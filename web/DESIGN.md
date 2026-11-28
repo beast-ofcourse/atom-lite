@@ -494,7 +494,7 @@ they produce a toast pointing to `/help`. `/search` filters the sidebar,
 
 The header workbench toggle or `Ctrl/Cmd+Shift+R` opens a right dock;
 `Ctrl/Cmd+J` selects its Tasks tab. It starts at 520px, resizes by drag or arrow
-keys between 280 and 620px, and persists width and tab layout per workspace in
+keys between 280 and 900px, and persists width and tab layout per workspace in
 browser storage. At `≤1024px` it becomes a drawer over a scrim. The tab strip
 uses the shared 52px header rhythm, hairline separators, 10px radii, and
 authored sprite icons — no Unicode glyphs stand in for icons. `+` opens a

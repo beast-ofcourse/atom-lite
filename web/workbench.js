@@ -13,7 +13,7 @@ const TAB_KINDS = {
 const RECENT_LIMIT = 12;
 const DEFAULT_WIDTH = 520;
 const MIN_WIDTH = 280;
-const MAX_WIDTH = 620;
+const MAX_WIDTH = 900;
 const DOCK_MOTION_MS = 200;
 const PANE_FADE_MS = 140;
 
