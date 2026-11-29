@@ -55,6 +55,22 @@ export function createWorkbench(deps) {
   const paneHost = element.querySelector(".wb-panes");
   const resizer = element.querySelector(".wb-resizer");
 
+  const tabMenu = document.createElement("div");
+  tabMenu.className = "wb-tab-menu-pop";
+  tabMenu.hidden = true;
+  tabMenu.setAttribute("role", "menu");
+  tabMenu.setAttribute("aria-label", "Terminal tab actions");
+  tabMenu.innerHTML = `
+    <button type="button" class="wb-tab-menu-item" role="menuitem" data-action="rename">
+      <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg><span>Rename</span>
+    </button>
+    <button type="button" class="wb-tab-menu-item" role="menuitem" data-action="kill">
+      <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg><span>Close shell</span>
+    </button>
+  `;
+  document.body.append(tabMenu);
+  let tabMenuTarget = null;
+
   const dropHint = document.createElement("div");
   dropHint.className = "wb-drop";
   dropHint.hidden = true;
@@ -239,6 +255,87 @@ export function createWorkbench(deps) {
     return tab.title || kindInfo(tab.kind).title;
   }
 
+  function closeTabMenu(restoreFocus = false) {
+    if (tabMenu.hidden) return;
+    const button = tabMenuTarget?.button;
+    tabMenu.hidden = true;
+    button?.setAttribute("aria-expanded", "false");
+    tabMenuTarget = null;
+    if (restoreFocus) button?.focus();
+  }
+
+  function openTabMenu(button, tab) {
+    const wasOpen = !tabMenu.hidden && tabMenuTarget?.tabId === tab.id;
+    closeTabMenu();
+    if (wasOpen) return;
+    tabMenuTarget = { tabId: tab.id, button };
+    button.setAttribute("aria-expanded", "true");
+    tabMenu.hidden = false;
+    const rect = button.getBoundingClientRect();
+    const width = tabMenu.offsetWidth;
+    const height = tabMenu.offsetHeight;
+    const left = Math.max(
+      8,
+      Math.min(rect.left, window.innerWidth - width - 8),
+    );
+    const above = rect.top - height - 6;
+    const top =
+      above >= 8
+        ? above
+        : Math.min(rect.bottom + 6, window.innerHeight - height - 8);
+    tabMenu.style.left = `${left}px`;
+    tabMenu.style.top = `${Math.max(8, top)}px`;
+    tabMenu.querySelector('[data-action="rename"]')?.focus();
+  }
+
+  tabMenu
+    .querySelector('[data-action="rename"]')
+    ?.addEventListener("click", () => {
+      const target = tabMenuTarget;
+      closeTabMenu();
+      if (!target) return;
+      const row = strip.querySelector(
+        `[data-tab-id="${CSS.escape(target.tabId)}"]`,
+      );
+      row?._startRename?.();
+    });
+
+  tabMenu
+    .querySelector('[data-action="kill"]')
+    ?.addEventListener("click", () => {
+      const target = tabMenuTarget;
+      closeTabMenu();
+      if (!target) return;
+      paneHosts.get(target.tabId)?._pane?.kill?.();
+      closeTab(target.tabId);
+    });
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (
+        tabMenu.hidden ||
+        !(event.target instanceof Node) ||
+        tabMenu.contains(event.target) ||
+        tabMenuTarget?.button.contains(event.target)
+      )
+        return;
+      closeTabMenu();
+    },
+    { capture: true, signal },
+  );
+
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || tabMenu.hidden) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeTabMenu(true);
+    },
+    { capture: true, signal },
+  );
+
   function registerTabType(kind, factory) {
     if (typeof kind !== "string" || typeof factory !== "function") return;
     registry.set(kind, factory);
@@ -374,6 +471,7 @@ export function createWorkbench(deps) {
   function closeTab(id) {
     const index = tabs.findIndex((tab) => tab.id === id);
     if (index === -1) return;
+    if (tabMenuTarget?.tabId === id) closeTabMenu();
     const [tab] = tabs.splice(index, 1);
     const neighbour = tabs[index] ?? tabs[index - 1] ?? null;
     const hadFocus = strip.contains(document.activeElement);
@@ -395,6 +493,19 @@ export function createWorkbench(deps) {
     setActive(id);
     focusActiveTab();
     return tabs.find((tab) => tab.id === id);
+  }
+
+  function focusTerminal() {
+    if (document.activeElement?.classList?.contains("wb-tab-rename"))
+      return true;
+    const tab =
+      tabs.find((item) => item.id === activeId && item.kind === "terminal") ??
+      tabs.find((item) => item.kind === "terminal");
+    if (!tab) return false;
+    setOpen(true);
+    focusTab(tab.id);
+    paneHosts.get(tab.id)?._pane?.focus?.();
+    return true;
   }
 
   function renameTab(id, title) {
@@ -445,11 +556,13 @@ export function createWorkbench(deps) {
   }
 
   function renderStrip() {
+    closeTabMenu();
     const buttons = tabs.map((tab) => {
       const active = tab.id === activeId;
       const row = document.createElement("div");
       row.className = "wb-tab";
       row.dataset.active = String(active);
+      row.dataset.tabId = tab.id;
       row.draggable = true;
 
       const select = document.createElement("button");
@@ -470,6 +583,75 @@ export function createWorkbench(deps) {
       title.className = "wb-tab-title";
       title.textContent = tabTitle(tab);
 
+      row._startRename = () => {
+        if (row.querySelector(".wb-tab-rename")) return;
+        const field = document.createElement("input");
+        field.type = "text";
+        field.className = "wb-tab-rename";
+        field.value = tab.title;
+        field.setAttribute("aria-label", `Rename ${tabTitle(tab)}`);
+        let settled = false;
+
+        const finish = (save, restoreFocus) => {
+          if (settled) return;
+          settled = true;
+          const next = field.value.trim();
+          const changed = save && next !== tab.title;
+          if (changed) renameTab(tab.id, next);
+          else {
+            field.remove();
+            title.hidden = false;
+          }
+          if (restoreFocus)
+            document.getElementById(`wb-tab-${tab.id}`)?.focus();
+        };
+
+        for (const type of [
+          "click",
+          "dblclick",
+          "pointerdown",
+          "auxclick",
+          "keydown",
+          "keyup",
+        ]) {
+          field.addEventListener(type, (event) => event.stopPropagation());
+        }
+        field.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            finish(true, true);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            finish(false, true);
+          }
+        });
+        field.addEventListener("blur", () => finish(true, false));
+        title.hidden = true;
+        row.append(field);
+        field.focus();
+        field.select();
+      };
+
+      const actions = [];
+      if (tab.kind === "terminal") {
+        const menu = document.createElement("button");
+        menu.type = "button";
+        menu.className = "wb-tab-menu";
+        menu.setAttribute(
+          "aria-label",
+          `Terminal actions for ${tabTitle(tab)}`,
+        );
+        menu.setAttribute("aria-haspopup", "menu");
+        menu.setAttribute("aria-expanded", "false");
+        menu.innerHTML =
+          '<svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg>';
+        menu.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openTabMenu(menu, tab);
+        });
+        actions.push(menu);
+      }
+
       const close = document.createElement("button");
       close.type = "button";
       close.className = "wb-tab-close";
@@ -487,7 +669,7 @@ export function createWorkbench(deps) {
 
       select.append(icon, title);
       select.addEventListener("click", () => focusTab(tab.id));
-      row.append(select, close);
+      row.append(select, ...actions, close);
       row.addEventListener("dragstart", (event) => {
         event.dataTransfer.setData("text/plain", tab.id);
         event.dataTransfer.effectAllowed = "move";
@@ -522,6 +704,21 @@ export function createWorkbench(deps) {
     });
     strip.replaceChildren(...buttons, plus);
   }
+
+  strip.addEventListener(
+    "mousedown",
+    (event) => {
+      if (event.detail !== 2 || !(event.target instanceof Element)) return;
+      const row = event.target.closest(".wb-tab[data-tab-id]");
+      if (!row || !event.target.closest(".wb-tab-title")) return;
+      const tab = tabs.find((item) => item.id === row.dataset.tabId);
+      if (tab?.kind !== "terminal") return;
+      event.preventDefault();
+      event.stopPropagation();
+      row._startRename?.();
+    },
+    { capture: true, signal },
+  );
 
   function reorderTab(id, targetId, after) {
     if (id === targetId) return;
@@ -945,6 +1142,7 @@ export function createWorkbench(deps) {
     paneHosts.clear();
     tabs.length = 0;
     recent.length = 0;
+    tabMenu.remove();
     element.remove();
     toggle.remove();
     scrim.remove();
@@ -960,6 +1158,7 @@ export function createWorkbench(deps) {
     closeTab,
     focusTab,
     renameTab,
+    focusTerminal,
     get activeTab() {
       return tabs.find((tab) => tab.id === activeId) ?? null;
     },

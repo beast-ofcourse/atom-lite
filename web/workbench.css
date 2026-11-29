@@ -93,6 +93,7 @@ body.wb-resizing {
 }
 
 .wb-tab {
+  position: relative;
   display: flex;
   flex: 0 1 180px;
   align-items: center;
@@ -192,6 +193,113 @@ body.wb-resizing {
 .wb-tab-close:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+.wb-tab-rename {
+  position: absolute;
+  top: 5px;
+  right: 48px;
+  left: var(--space-2);
+  width: auto;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--focus);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.wb-tab-rename:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.wb-tab-menu {
+  display: grid;
+  flex: 0 0 22px;
+  place-items: center;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.wb-tab:hover .wb-tab-menu,
+.wb-tab[data-active="true"] .wb-tab-menu,
+.wb-tab-menu:focus-visible,
+.wb-tab-menu[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.wb-tab-menu:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.wb-tab-menu:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.wb-tab-menu .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.wb-tab-menu-pop {
+  position: fixed;
+  z-index: 80;
+  min-width: 168px;
+  max-width: calc(100vw - 16px);
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.wb-tab-menu-pop[hidden] {
+  display: none;
+}
+
+.wb-tab-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 6px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-tab-menu-item:hover,
+.wb-tab-menu-item:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+
+.wb-tab-menu-item .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--text-dim);
+}
+
+.wb-tab-menu-item[data-action="kill"],
+.wb-tab-menu-item[data-action="kill"] .icon {
+  color: var(--danger);
 }
 
 .wb-plus {
