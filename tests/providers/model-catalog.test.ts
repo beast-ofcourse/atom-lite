@@ -1,12 +1,50 @@
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
+import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
 import {
   mapUpstreamModel,
   setRemoteOverlay,
   clearRemoteOverlay,
+  setRemoteCatalog,
+  clearRemoteCatalog,
   catalogLookup,
   resolveModelCapabilities,
 } from "../../dist/providers/model-catalog.js";
+
+function catalogFixture(
+  model: Partial<Model> & { id: string },
+  provider = "acme",
+): ProviderMap {
+  const full: Model = {
+    id: model.id,
+    name: model.id,
+    description: "",
+    attachment: false,
+    reasoning: false,
+    tool_call: true,
+    modalities: { input: ["text"], output: ["text"] },
+    open_weights: false,
+    limit: { context: 0, output: 0 },
+    release_date: "2026-01-01",
+    last_updated: "2026-01-01",
+    ...model,
+  };
+  return {
+    [provider]: {
+      id: provider,
+      name: provider,
+      doc: "",
+      env: [],
+      npm: "",
+      models: { [model.id]: full },
+    },
+  };
+}
+
+afterEach(() => {
+  clearRemoteOverlay();
+  clearRemoteCatalog();
+});
 
 test("map upstream metadata to catalog entry", () => {
   const entry = mapUpstreamModel("acme", {
@@ -54,4 +92,212 @@ test("user override wins over overlay and seed", () => {
   });
   assert.equal(resolved.contextWindow, 123);
   clearRemoteOverlay();
+});
+
+test("explicit config window wins over live metadata and catalog", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-large",
+      limit: { context: 50000, output: 4096 },
+    }),
+  );
+  const resolved = resolveModelCapabilities("acme", "acme-large", {
+    override: { contextWindow: 12345 },
+    liveMetadata: { context_length: 77777 },
+  });
+  assert.equal(resolved.contextWindow, 12345);
+});
+
+test("live provider metadata wins over catalog but not explicit config", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-large",
+      limit: { context: 50000, output: 4096 },
+    }),
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-large", {
+      liveMetadata: { n_ctx: 77777 },
+    }).contextWindow,
+    77777,
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-large", {
+      profileContextWindow: 33333,
+      liveMetadata: { n_ctx: 77777 },
+    }).contextWindow,
+    33333,
+  );
+});
+
+test("catalog window wins over the known-family fallback", () => {
+  setRemoteCatalog(
+    catalogFixture(
+      { id: "gpt-4o", limit: { context: 90000, output: 4096 } },
+      "openai",
+    ),
+  );
+  assert.equal(
+    resolveModelCapabilities("openai", "gpt-4o").contextWindow,
+    90000,
+  );
+});
+
+test("known families supply a window when no catalog knows the model", () => {
+  assert.equal(
+    resolveModelCapabilities("custom-profile", "gpt-4o-mini").contextWindow,
+    128000,
+  );
+});
+
+test("a model unknown everywhere keeps its window unresolved", () => {
+  assert.equal(
+    resolveModelCapabilities("custom-profile", "totally-unknown-xyz")
+      .contextWindow,
+    undefined,
+  );
+});
+
+test("bundled snapshot resolves known metadata without network", () => {
+  const resolved = resolveModelCapabilities("openai", "gpt-4o");
+  assert.equal(resolved.contextWindow, 128000);
+  assert.equal(resolved.maxTokens, 16384);
+  assert.equal(resolved.reasoning, false);
+});
+
+test("effort declarations yield exactly the published effort variants", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-reasoning",
+      reasoning: true,
+      reasoning_options: [
+        { type: "effort", values: ["low", "high", "default"] },
+      ],
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  const variants = resolveModelCapabilities("acme", "acme-reasoning").variants!;
+  assert.deepEqual(
+    variants.map((v) => v.id),
+    ["default", "low", "high"],
+  );
+  assert.deepEqual(variants[0].settings, undefined);
+  assert.deepEqual(variants[1].settings, { reasoningEffort: "low" });
+});
+
+test("toggle declarations yield off and on variants", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-toggle",
+      reasoning: true,
+      reasoning_options: [{ type: "toggle" }],
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  const variants = resolveModelCapabilities("acme", "acme-toggle").variants!;
+  assert.deepEqual(
+    variants.map((v) => v.id),
+    ["default", "none", "thinking"],
+  );
+  assert.deepEqual(variants[1].settings, { reasoning: false });
+  assert.deepEqual(variants[2].settings, { reasoning: true });
+});
+
+test("budget variants stay below the output limit", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-budget",
+      reasoning: true,
+      reasoning_options: [{ type: "budget_tokens", min: 128, max: 32768 }],
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  const variants = resolveModelCapabilities("acme", "acme-budget").variants!;
+  assert.deepEqual(
+    variants.map((v) => v.id),
+    ["default", "high", "max"],
+  );
+  const maxSetting = variants[2].settings?.reasoningBudget;
+  assert.equal(typeof maxSetting, "number");
+  assert.ok(maxSetting! < 16000);
+  assert.ok(variants[1].settings!.reasoningBudget < maxSetting!);
+});
+
+test("budget declarations without a published max are capped by output", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-budget",
+      reasoning: true,
+      reasoning_options: [{ type: "budget_tokens", min: 128 }],
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-budget").variants![2].settings
+      ?.reasoningBudget,
+    15999,
+  );
+});
+
+test("a legacy thinking map supplies effort variants when no declaration exists", () => {
+  setRemoteOverlay({
+    acme: [
+      {
+        id: "acme-legacy",
+        contextWindow: 100000,
+        maxTokens: 16000,
+        reasoning: true,
+        thinkingLevelMap: { off: null, low: "low", high: "high" },
+      },
+    ],
+  });
+  const variants = resolveModelCapabilities("acme", "acme-legacy").variants!;
+  assert.deepEqual(
+    variants.map((variant) => variant.id),
+    ["default", "low", "high"],
+  );
+  assert.deepEqual(variants[1].settings, { reasoningEffort: "low" });
+});
+
+test("a bare reasoning boolean produces no variants", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-bare",
+      reasoning: true,
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  const resolved = resolveModelCapabilities("acme", "acme-bare");
+  assert.equal(resolved.reasoning, true);
+  assert.deepEqual(resolved.variants, []);
+});
+
+test("non-reasoning models get no variants", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-plain",
+      reasoning: false,
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  assert.deepEqual(resolveModelCapabilities("acme", "acme-plain").variants, []);
+});
+
+test("config can declare reasoning options for a custom model", () => {
+  const options: ReasoningOption[] = [{ type: "toggle" }];
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-custom",
+      reasoning: false,
+      limit: { context: 100000, output: 16000 },
+    }),
+  );
+  const resolved = resolveModelCapabilities("acme", "acme-custom", {
+    override: { reasoning: true, reasoningOptions: options },
+  });
+  assert.equal(resolved.reasoning, true);
+  assert.deepEqual(
+    resolved.variants!.map((v) => v.id),
+    ["default", "none", "thinking"],
+  );
 });

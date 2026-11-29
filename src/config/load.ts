@@ -85,6 +85,29 @@ function normalizeRuntime(
   return out;
 }
 
+function normalizeModelVariants(
+  explicit: unknown,
+  thinkingLevels: unknown,
+): Record<string, string> {
+  const variants: Record<string, string> = {};
+  if (explicit && typeof explicit === "object" && !Array.isArray(explicit)) {
+    for (const [key, value] of Object.entries(explicit)) {
+      if (typeof value === "string") variants[key] = value;
+    }
+  }
+  if (
+    thinkingLevels &&
+    typeof thinkingLevels === "object" &&
+    !Array.isArray(thinkingLevels)
+  ) {
+    for (const [key, value] of Object.entries(thinkingLevels)) {
+      if (typeof value !== "string" || key in variants) continue;
+      variants[key] = value === "off" ? "none" : value;
+    }
+  }
+  return variants;
+}
+
 function normalizeMcpDisable(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const servers: Record<string, unknown> = {};
@@ -185,6 +208,10 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
 
   const userWeb = (userRaw.web ?? {}) as Record<string, unknown>;
   const projectWeb = (projectRaw.web ?? {}) as Record<string, unknown>;
+  const thinkingLevels = {
+    ...((userRaw.modelThinkingLevels as object) ?? {}),
+    ...((projectRaw.modelThinkingLevels as object) ?? {}),
+  };
   const userWebFetch = (userWeb.fetch ?? {}) as Record<string, unknown>;
   const userWebSearch = (userWeb.search ?? {}) as Record<string, unknown>;
   const projectWebFetch = (projectWeb.fetch ?? {}) as Record<string, unknown>;
@@ -288,6 +315,10 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     mcpServers: {
       ...((userRaw.mcpServers as object) ?? {}),
     },
+    modelVariants: normalizeModelVariants(
+      userRaw.modelVariants,
+      thinkingLevels,
+    ),
   };
 
   // Protect security-critical user settings from project override.

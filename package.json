@@ -81,6 +81,7 @@
     "@betteroffice/pptx": "0.2.0",
     "@betteroffice/xlsx": "0.3.0",
     "@earendil-works/pi-tui": "^1.6.0",
+    "@opencode-ai/models": "0.0.150",
     "acorn": "^8.15.0",
     "effect": "^4.1.5",
     "ghostty-web": "0.4.0",
@@ -102,5 +103,10 @@
     "prettier": "^3.3.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
+  },
+  "overrides": {
+    "@opencode-ai/models": {
+      "effect": "$effect"
+    }
   }
 }

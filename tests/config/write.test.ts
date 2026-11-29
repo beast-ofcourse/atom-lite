@@ -8,6 +8,7 @@ import {
   saveMcpDisabled,
   saveProviderModel,
   saveProviderSelection,
+  saveModelVariant,
   saveTheme,
   updateUserConfig,
 } from "../../dist/config/write.js";
@@ -74,6 +75,35 @@ test("ephemeral provider selection does not write a partial provider to config.j
     { model: "extension-model" },
     { defaultProvider: "extension-provider", ephemeral: true, path },
   );
+  assert.equal(readFileSync(path, "utf8"), original);
+});
+
+test("saveModelVariant persists the per-model default without touching other settings", () => {
+  const path = tempConfigPath();
+  writeFileSync(
+    path,
+    JSON.stringify({
+      runtime: { mode: "plan" },
+      modelVariants: { "openai/o1": "low" },
+    }),
+  );
+  saveModelVariant("openai/gpt-4o", "high", { path });
+  const raw = readUserConfig(path) as any;
+  assert.deepEqual(raw.modelVariants, {
+    "openai/o1": "low",
+    "openai/gpt-4o": "high",
+  });
+  assert.equal(raw.runtime.mode, "plan");
+});
+
+test("ephemeral provider profiles do not persist a variant default", () => {
+  const path = tempConfigPath();
+  const original = JSON.stringify({ defaultProvider: "openai" });
+  writeFileSync(path, original);
+  saveModelVariant("extension-provider/model", "high", {
+    ephemeral: true,
+    path,
+  });
   assert.equal(readFileSync(path, "utf8"), original);
 });
 

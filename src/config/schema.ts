@@ -2,6 +2,37 @@ import { z } from "zod";
 
 const CompactionStrategySchema = z.enum(["auto", "summary", "native"]);
 
+const ReasoningOptionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("toggle") }).strict(),
+  z
+    .object({
+      type: z.literal("effort"),
+      values: z.array(
+        z.union([
+          z.null(),
+          z.enum([
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "default",
+          ]),
+        ]),
+      ),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("budget_tokens"),
+      min: z.number().int().optional(),
+      max: z.number().int().optional(),
+    })
+    .strict(),
+]);
+
 export const ProviderConfigSchema = z
   .object({
     type: z.string(),
@@ -254,6 +285,7 @@ export const ConfigSchema = z
         z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
       )
       .default({}),
+    modelVariants: z.record(z.string(), z.string()).default({}),
     modelOverrides: z
       .record(
         z.string(),
@@ -262,6 +294,7 @@ export const ConfigSchema = z
             contextWindow: z.number().int().positive().optional(),
             maxTokens: z.number().int().positive().optional(),
             reasoning: z.boolean().optional(),
+            reasoningOptions: z.array(ReasoningOptionSchema).optional(),
             thinkingLevelMap: z
               .record(z.string(), z.union([z.string(), z.null()]))
               .optional(),

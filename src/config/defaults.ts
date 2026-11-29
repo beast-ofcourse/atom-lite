@@ -1,5 +1,6 @@
 export const DEFAULT_CONFIG = {
   defaultProvider: "kilo",
+  modelVariants: {} as Record<string, string>,
   providers: {
     kilo: {
       type: "openai-compatible",

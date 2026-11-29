@@ -50,15 +50,24 @@ export type ThinkingLevelMap = Partial<
   Record<ModelThinkingLevel, string | null>
 >;
 
+export interface ModelVariant {
+  id: string;
+  settings?: Record<string, unknown>;
+  headers?: Record<string, string>;
+  body?: Record<string, unknown>;
+}
+
 export interface ModelInfo {
   id: string;
   contextWindow?: number;
   maxTokens?: number;
+  type?: string;
   supportsTools?: boolean;
   supportsStreaming?: boolean;
   supportsVision?: boolean;
   reasoning?: boolean;
   thinkingLevelMap?: ThinkingLevelMap;
+  variants?: ModelVariant[];
 }
 
 export interface ModelResponse {

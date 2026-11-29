@@ -1,11 +1,21 @@
-import type { ModelInfo, ThinkingLevelMap } from "../types.js";
+import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
+import { providers as bundledProviders } from "@opencode-ai/models/snapshot";
+import type { ModelInfo, ModelVariant, ThinkingLevelMap } from "../types.js";
+import {
+  contextWindowFromModelEntry,
+  knownContextWindow,
+} from "./context-window.js";
 import seed from "./model-catalog.seed.json" with { type: "json" };
+
+export const DEFAULT_VARIANT_ID = "default";
 
 export interface CatalogEntry {
   id: string;
   contextWindow?: number;
   maxTokens?: number;
   reasoning: boolean;
+  reasoningOptions?: ReasoningOption[];
+  type?: string;
   thinkingLevelMap?: ThinkingLevelMap;
 }
 
@@ -14,8 +24,8 @@ const SEED: Record<string, CatalogEntry[]> = seed as Record<
   CatalogEntry[]
 >;
 
-// Overlay entries fetched at runtime (remote catalog). Empty until loaded.
 let overlay: Record<string, CatalogEntry[]> = {};
+let remoteProviders: ProviderMap | undefined;
 
 export function setRemoteOverlay(
   entries: Record<string, CatalogEntry[]>,
@@ -27,34 +37,137 @@ export function clearRemoteOverlay(): void {
   overlay = {};
 }
 
-function mergedSeed(provider: string): CatalogEntry[] | undefined {
-  const base = SEED[provider];
-  const over = overlay[provider];
-  if (!base && !over) return undefined;
-  if (!over) return base;
-  if (!base) return over;
-  const byId = new Map<string, CatalogEntry>();
-  for (const e of base) byId.set(e.id, e);
-  for (const e of over) byId.set(e.id, e); // overlay wins
-  return [...byId.values()];
+export function setRemoteCatalog(providers: ProviderMap | undefined): void {
+  remoteProviders = providers ?? undefined;
+}
+
+export function clearRemoteCatalog(): void {
+  remoteProviders = undefined;
+}
+
+function positive(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+function catalogProviderId(provider: string): string {
+  const id = provider.toLowerCase();
+  if (id === "openai-compatible") return "openai";
+  if (id === "gemini") return "google";
+  return id;
+}
+
+function legacyLookup(
+  entries: Record<string, CatalogEntry[]>,
+  provider: string,
+  model: string,
+): CatalogEntry | undefined {
+  const candidates = entries[provider] ?? entries[provider.toLowerCase()];
+  if (!candidates) return undefined;
+  const exact = candidates.find((entry) => entry.id === model);
+  if (exact) return exact;
+  return candidates.find((entry) =>
+    model.toLowerCase().startsWith(entry.id.toLowerCase()),
+  );
+}
+
+function fromSdkModel(model: Model): CatalogEntry {
+  return {
+    id: model.id,
+    contextWindow: positive(model.limit?.context),
+    maxTokens: positive(model.limit?.output),
+    reasoning: model.reasoning === true,
+    reasoningOptions: model.reasoning_options,
+    type: model.type,
+  };
+}
+
+function fromSdkCatalog(
+  providers: ProviderMap | undefined,
+  provider: string,
+  model: string,
+): CatalogEntry | undefined {
+  if (!providers) return undefined;
+  const sdkModel = providers[catalogProviderId(provider)]?.models[model];
+  return sdkModel ? fromSdkModel(sdkModel) : undefined;
 }
 
 export function catalogLookup(
   provider: string,
   model: string,
 ): CatalogEntry | undefined {
-  const entries = mergedSeed(provider);
-  if (!entries) return undefined;
-  const exact = entries.find((e) => e.id === model);
-  if (exact) return exact;
-  return entries.find((e) =>
-    model.toLowerCase().startsWith(e.id.toLowerCase()),
+  return (
+    legacyLookup(overlay, provider, model) ??
+    fromSdkCatalog(remoteProviders, provider, model) ??
+    fromSdkCatalog(bundledProviders, provider, model) ??
+    legacyLookup(SEED, provider, model)
   );
+}
+
+function fromThinkingLevelMap(map?: ThinkingLevelMap): ReasoningOption[] {
+  if (!map) return [];
+  const effects = (
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const
+  ).filter((level) => {
+    const setting = map[level === "none" ? "off" : level];
+    return setting !== null && setting !== undefined;
+  });
+  return effects.length > 0 ? [{ type: "effort", values: [...effects] }] : [];
+}
+
+export function deriveVariants(
+  reasoning: boolean | undefined,
+  options: ReasoningOption[] | undefined,
+  outputLimit?: number,
+  thinkingLevelMap?: ThinkingLevelMap,
+): ModelVariant[] {
+  if (!reasoning) return [];
+  const declarations = options?.length
+    ? options
+    : fromThinkingLevelMap(thinkingLevelMap);
+  if (declarations.length === 0) return [];
+  const variants: ModelVariant[] = [{ id: DEFAULT_VARIANT_ID }];
+  const seen = new Set(variants.map((variant) => variant.id));
+  const add = (id: string, settings?: Record<string, unknown>): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    variants.push(settings ? { id, settings } : { id });
+  };
+
+  for (const option of declarations) {
+    if (option.type === "toggle") {
+      add("none", { reasoning: false });
+      add("thinking", { reasoning: true });
+    } else if (option.type === "effort") {
+      for (const value of option.values ?? []) {
+        if (value !== null && value !== DEFAULT_VARIANT_ID)
+          add(value, { reasoningEffort: value });
+      }
+      if (option.values?.includes(null)) add("none", { reasoning: false });
+    } else {
+      const ceiling = positive(outputLimit);
+      const maximum = Math.min(
+        option.max ?? Infinity,
+        ceiling === undefined ? Infinity : ceiling - 1,
+      );
+      if (!Number.isFinite(maximum) || maximum <= 0) continue;
+      const minimum = Math.max(0, option.min ?? 0);
+      const high = Math.min(
+        Math.max(minimum, Math.floor((maximum + 1) / 2)),
+        maximum,
+      );
+      add("high", { reasoningBudget: high });
+      add("max", { reasoningBudget: maximum });
+    }
+  }
+  return variants;
 }
 
 export interface ResolveOptions {
   profileContextWindow?: number;
   override?: Partial<CatalogEntry>;
+  liveMetadata?: unknown;
 }
 
 export function resolveModelCapabilities(
@@ -64,35 +177,37 @@ export function resolveModelCapabilities(
 ): ModelInfo {
   const catalog = catalogLookup(provider, model);
   const override = options.override;
-  const window =
-    typeof options.profileContextWindow === "number" &&
-    options.profileContextWindow > 0
-      ? options.profileContextWindow
-      : typeof override?.contextWindow === "number" &&
-          override.contextWindow > 0
-        ? override.contextWindow
-        : typeof catalog?.contextWindow === "number" &&
-            catalog.contextWindow > 0
-          ? catalog.contextWindow
-          : undefined;
+  const liveWindow =
+    typeof options.liveMetadata === "number"
+      ? positive(options.liveMetadata)
+      : contextWindowFromModelEntry(options.liveMetadata);
+  const contextWindow =
+    positive(override?.contextWindow) ??
+    positive(options.profileContextWindow) ??
+    liveWindow ??
+    positive(catalog?.contextWindow) ??
+    knownContextWindow(model);
   const maxTokens =
-    typeof override?.maxTokens === "number" && override.maxTokens > 0
-      ? override.maxTokens
-      : typeof catalog?.maxTokens === "number" && catalog.maxTokens > 0
-        ? catalog.maxTokens
-        : undefined;
+    positive(override?.maxTokens) ?? positive(catalog?.maxTokens);
   const reasoning =
     typeof override?.reasoning === "boolean"
       ? override.reasoning
       : (catalog?.reasoning ?? false);
-  const thinkingLevelMap =
-    override?.thinkingLevelMap ?? catalog?.thinkingLevelMap;
+  const reasoningOptions =
+    override?.reasoningOptions ?? catalog?.reasoningOptions;
   return {
     id: model,
-    contextWindow: window,
+    contextWindow,
     maxTokens,
+    type: override?.type ?? catalog?.type,
     reasoning,
-    thinkingLevelMap,
+    thinkingLevelMap: override?.thinkingLevelMap ?? catalog?.thinkingLevelMap,
+    variants: deriveVariants(
+      reasoning,
+      reasoningOptions,
+      maxTokens,
+      override?.thinkingLevelMap ?? catalog?.thinkingLevelMap,
+    ),
   };
 }
 
