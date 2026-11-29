@@ -74,6 +74,42 @@ test("loadConfig survives an invalid runtime value and reports it", () => {
   assert.ok(warnings.some((w) => w.includes("maxParallelToolCalls")));
 });
 
+test("legacy thinking levels migrate to per-model variants", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      modelThinkingLevels: {
+        "openai/gpt-4o": "high",
+        "openai/o1": "off",
+      },
+    }),
+  );
+  const cfg = loadConfig({ projectRoot: dir, userConfigPath: userPath });
+  assert.deepEqual(cfg.modelVariants, {
+    "openai/gpt-4o": "high",
+    "openai/o1": "none",
+  });
+});
+
+test("an explicit per-model variant wins over a migrated thinking level", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      modelThinkingLevels: { "openai/gpt-4o": "low" },
+      modelVariants: { "openai/gpt-4o": "max", "openai/o1": "high" },
+    }),
+  );
+  const cfg = loadConfig({ projectRoot: dir, userConfigPath: userPath });
+  assert.deepEqual(cfg.modelVariants, {
+    "openai/gpt-4o": "max",
+    "openai/o1": "high",
+  });
+});
+
 test("invalid JSON in user config starts with defaults and warns", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-"));
   const userPath = join(dir, "user.json");

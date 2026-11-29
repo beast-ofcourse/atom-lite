@@ -99,6 +99,29 @@ export function saveProviderModel(
   }, path);
 }
 
+export interface SaveVariantOptions {
+  path?: string;
+  /** Ephemeral provider profiles have no persisted config entry to update. */
+  ephemeral?: boolean;
+}
+
+/** Persist the default variant for a `profile/model` key. */
+export function saveModelVariant(
+  model: string,
+  variant: string,
+  opts: SaveVariantOptions = {},
+): void {
+  if (opts.ephemeral) return;
+  updateUserConfig((config) => {
+    const variants =
+      config.modelVariants && typeof config.modelVariants === "object"
+        ? (config.modelVariants as Record<string, unknown>)
+        : {};
+    variants[model] = variant;
+    config.modelVariants = variants;
+  }, opts.path);
+}
+
 /** Persist the selected UI theme without touching other user settings. */
 export function saveTheme(theme: string, path = defaultUserConfigPath()): void {
   updateUserConfig((config) => {
