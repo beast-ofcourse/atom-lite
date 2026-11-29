@@ -103,6 +103,7 @@ export interface ModelRequest {
   messages: Message[];
   tools?: ToolDefinition[];
   options?: Record<string, unknown>;
+  variant?: ModelVariant;
   signal?: AbortSignal;
   requestId?: string;
   /** Reports time spent serializing the provider request body. */

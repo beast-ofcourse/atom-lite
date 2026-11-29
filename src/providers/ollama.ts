@@ -17,6 +17,21 @@ import {
   resolveRequestId,
 } from "./http-headers.js";
 import { serializeBody } from "./serialization.js";
+import {
+  mergeVariantBody,
+  variantOverlay,
+  type VariantRequestOverlay,
+} from "./variant-request.js";
+
+function variantThink(
+  settings: VariantRequestOverlay["settings"],
+): boolean | undefined {
+  if (typeof settings.reasoning === "boolean") return settings.reasoning;
+  if (settings.effort !== undefined)
+    return settings.effort !== "none" && settings.effort !== "off";
+  if (settings.budget !== undefined) return settings.budget > 0;
+  return undefined;
+}
 
 export interface OllamaConfig {
   id?: string;
@@ -86,13 +101,17 @@ export class OllamaAdapter implements ProviderAdapter {
     return this.supportsStreamingFlag;
   }
 
-  private buildHeaders(requestId?: string): Record<string, string> {
+  private buildHeaders(
+    requestId?: string,
+    variantHeaders?: Record<string, string>,
+  ): Record<string, string> {
     const h = mergeHeaders(
       { "Content-Type": "application/json" },
       this.headers,
     );
-    applyRequestId(h, requestId);
-    return h;
+    const headers = mergeHeaders(h, variantHeaders);
+    applyRequestId(headers, requestId);
+    return headers;
   }
 
   private resolveModel(request: ModelRequest): string {
@@ -183,14 +202,17 @@ export class OllamaAdapter implements ProviderAdapter {
       reqOpts.keep_alive !== undefined ? reqOpts.keep_alive : this.keepAlive;
     if (keepAlive !== undefined) body.keep_alive = keepAlive;
 
+    const overlay = variantOverlay(request);
     let think = reqOpts.think !== undefined ? reqOpts.think : this.think;
-    const candidate = reqOpts.reasoning ?? reqOpts.effort;
-    if (think === undefined && candidate !== undefined) {
-      think = candidate as string;
+    if (request.variant) {
+      think = variantThink(overlay.settings) ?? think;
+    } else if (think === undefined) {
+      const candidate = reqOpts.reasoning ?? reqOpts.effort;
+      if (candidate !== undefined) think = candidate as string;
     }
     if (think !== undefined) body.think = think;
 
-    return body;
+    return mergeVariantBody(body, overlay.body);
   }
 
   private parseToolCalls(raw: any, startIndex = 0): ToolCall[] {
@@ -227,6 +249,7 @@ export class OllamaAdapter implements ProviderAdapter {
   async generate(request: ModelRequest): Promise<ModelResponse> {
     const url = `${this.baseUrl}/api/chat`;
     const body = this.buildBody(request, false);
+    const overlay = variantOverlay(request);
     const requestId = resolveRequestId(request.requestId);
     let res: Response | undefined;
     let lastErr: Error | undefined;
@@ -234,7 +257,7 @@ export class OllamaAdapter implements ProviderAdapter {
       try {
         res = await fetch(url, {
           method: "POST",
-          headers: this.buildHeaders(requestId),
+          headers: this.buildHeaders(requestId, overlay.headers),
           body: serializeBody(body, request.onSerialized),
           signal: request.signal,
         });
@@ -301,6 +324,7 @@ export class OllamaAdapter implements ProviderAdapter {
   async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
     const url = `${this.baseUrl}/api/chat`;
     const body = this.buildBody(request, true);
+    const overlay = variantOverlay(request);
     const requestId = resolveRequestId(request.requestId);
     let res: Response | undefined;
     let lastErr: Error | undefined;
@@ -308,7 +332,7 @@ export class OllamaAdapter implements ProviderAdapter {
       try {
         res = await fetch(url, {
           method: "POST",
-          headers: this.buildHeaders(requestId),
+          headers: this.buildHeaders(requestId, overlay.headers),
           body: serializeBody(body, request.onSerialized),
           signal: request.signal,
         });

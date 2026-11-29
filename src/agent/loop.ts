@@ -6,7 +6,13 @@ import type {
   TurnTiming,
 } from "./types.js";
 import { DEFAULT_LIMITS } from "../types.js";
-import type { Message, AgentLimits, ToolCall } from "../types.js";
+import type {
+  Message,
+  AgentLimits,
+  ModelVariant,
+  ToolCall,
+} from "../types.js";
+import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
 import type { Tool, ToolContext } from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
 import { randomUUID } from "node:crypto";
@@ -78,6 +84,8 @@ export class AgentRuntime {
   private tools: AgentRuntimeOptions["tools"];
   private effort: string;
   private reasoning: string;
+  private variantId: string;
+  private variants: ModelVariant[];
   private bashConcurrency: "serial" | "parallel";
   private toolMap: Map<string, AgentRuntimeOptions["tools"][number]>;
   private codeModeContext: ToolContext | null = null;
@@ -124,6 +132,8 @@ export class AgentRuntime {
     this.tools = options.tools;
     this.effort = options.effort ?? "medium";
     this.reasoning = options.reasoning ?? options.effort ?? "medium";
+    this.variantId = options.variant ?? DEFAULT_VARIANT_ID;
+    this.variants = options.variants ?? [];
     this.bashConcurrency = options.bashConcurrency ?? "parallel";
     this.contextManager =
       options.contextManager ??
@@ -312,14 +322,28 @@ export class AgentRuntime {
     });
   }
 
+  setVariant(id: string): void {
+    this.variantId = id;
+  }
+
+  getVariant(): string {
+    return this.variantId;
+  }
+
   setEffort(effort: string): void {
     this.effort = effort;
     this.reasoning = effort;
+    this.variantId = effort;
   }
 
   setReasoning(reasoning: string): void {
     this.reasoning = reasoning;
     this.effort = reasoning;
+    this.variantId = reasoning;
+  }
+
+  private currentVariant(): ModelVariant | undefined {
+    return this.variants.find((variant) => variant.id === this.variantId);
   }
 
   setMode(mode: "plan" | "yolo"): void {
@@ -1091,6 +1115,7 @@ export class AgentRuntime {
             tools: this.tools.map((t) => t.definition),
             effort: this.effort,
             reasoning: this.reasoning,
+            variant: this.currentVariant(),
             temperature: this.persona?.temperature,
             signal,
             requestId,
@@ -1621,6 +1646,7 @@ export class AgentRuntime {
       tools: toolDefs,
       effort: this.effort,
       reasoning: this.reasoning,
+      variant: this.currentVariant(),
       temperature: this.persona?.temperature,
       signal,
       requestId,
