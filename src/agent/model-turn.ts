@@ -1,4 +1,10 @@
-import type { Message, ModelRequest, ToolCall, TokenUsage } from "../types.js";
+import type {
+  Message,
+  ModelRequest,
+  ModelVariant,
+  ToolCall,
+  TokenUsage,
+} from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import { recordModelUsage, type UsageLedger } from "../usage/ledger.js";
 import { attributeMessages } from "../context/attribution.js";
@@ -10,6 +16,7 @@ export interface ModelTurnRequest {
   tools: ModelRequest["tools"];
   effort: string;
   reasoning?: string;
+  variant?: ModelVariant;
   temperature?: number;
   signal: AbortSignal;
   /** Optional caller-supplied id for the outgoing model request. */
@@ -77,6 +84,7 @@ export async function* runModelTurn(
     tools: request.tools,
     signal: request.signal,
     options,
+    variant: request.variant,
     requestId: request.requestId,
     onSerialized: request.onSerialized,
   };

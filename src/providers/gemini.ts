@@ -18,6 +18,37 @@ import {
 } from "./http-headers.js";
 import { parseGeminiUsage } from "./usage.js";
 import { serializeBody } from "./serialization.js";
+import {
+  mergeVariantBody,
+  variantOverlay,
+  type VariantRequestOverlay,
+} from "./variant-request.js";
+
+const LEGACY_BUDGETS: Record<string, number> = { low: 1024, high: 16384 };
+const EFFORT_BUDGETS: Record<string, number> = {
+  none: 0,
+  off: 0,
+  minimal: 512,
+  low: 1024,
+  medium: 4096,
+  high: 16384,
+  xhigh: 24576,
+  max: 32768,
+};
+
+function thinkingBudget(
+  overlay: VariantRequestOverlay,
+  hasVariant: boolean,
+): number | undefined {
+  const { effort, reasoning, budget } = overlay.settings;
+  if (budget !== undefined) return budget;
+  if (reasoning === false) return 0;
+  if (effort !== undefined)
+    return hasVariant
+      ? (EFFORT_BUDGETS[effort] ?? 4096)
+      : (LEGACY_BUDGETS[effort] ?? 4096);
+  return reasoning === true ? 4096 : undefined;
+}
 
 export interface GeminiConfig {
   id: string;
@@ -118,13 +149,17 @@ export class GeminiAdapter implements ProviderAdapter {
     this.supportsVisionOverride = config.supportsVision;
   }
 
-  private buildHeaders(requestId?: string): Record<string, string> {
+  private buildHeaders(
+    requestId?: string,
+    variantHeaders?: Record<string, string>,
+  ): Record<string, string> {
     const headers = mergeHeaders(
       { "Content-Type": "application/json" },
       this.headers,
     );
-    applyRequestId(headers, requestId);
-    return headers;
+    const merged = mergeHeaders(headers, variantHeaders);
+    applyRequestId(merged, requestId);
+    return merged;
   }
 
   /** Shared request body for generate() and stream(). */
@@ -132,17 +167,15 @@ export class GeminiAdapter implements ProviderAdapter {
     request: ModelRequest,
     systemInstruction: any,
     contents: any[],
+    overlay: VariantRequestOverlay,
   ): any {
     const body: any = { contents };
     if (systemInstruction) body.systemInstruction = systemInstruction;
-    const opts = (request.options ?? {}) as Record<string, unknown>;
-    const effort = opts.reasoning ?? opts.effort;
+    const budget = thinkingBudget(overlay, request.variant !== undefined);
     const temperature = (request.options as any)?.temperature;
-    if (effort || typeof temperature === "number") {
+    if (budget !== undefined || typeof temperature === "number") {
       body.generationConfig = { ...(body.generationConfig ?? {}) };
-      if (effort) {
-        const budget =
-          effort === "low" ? 1024 : effort === "high" ? 16384 : 4096;
+      if (budget !== undefined) {
         body.generationConfig.thinkingConfig = { thinkingBudget: budget };
       }
       if (typeof temperature === "number") {
@@ -160,7 +193,7 @@ export class GeminiAdapter implements ProviderAdapter {
         },
       ];
     }
-    return body;
+    return mergeVariantBody(body, overlay.body);
   }
 
   /** Shared POST with transient-failure retries. */
@@ -170,6 +203,7 @@ export class GeminiAdapter implements ProviderAdapter {
     requestId: string,
     signal: AbortSignal | undefined,
     onSerialized?: (elapsedMs: number) => void,
+    variantHeaders?: Record<string, string>,
   ): Promise<Response> {
     let res: Response | undefined;
     let lastErr: Error | undefined;
@@ -177,7 +211,7 @@ export class GeminiAdapter implements ProviderAdapter {
       try {
         res = await fetch(url, {
           method: "POST",
-          headers: this.buildHeaders(requestId),
+          headers: this.buildHeaders(requestId, variantHeaders),
           body: serializeBody(body, onSerialized),
           signal,
         });
@@ -263,7 +297,8 @@ export class GeminiAdapter implements ProviderAdapter {
   async generate(request: ModelRequest): Promise<ModelResponse> {
     if (!this.apiKey) throw new Error("PROVIDER_AUTH_FAILED: missing API key");
     const { systemInstruction, contents } = toGeminiContents(request.messages);
-    const body = this.buildBody(request, systemInstruction, contents);
+    const overlay = variantOverlay(request);
+    const body = this.buildBody(request, systemInstruction, contents, overlay);
     const requestId = resolveRequestId(request.requestId);
     const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
     const res = await this.postWithRetries(
@@ -272,6 +307,7 @@ export class GeminiAdapter implements ProviderAdapter {
       requestId,
       request.signal,
       request.onSerialized,
+      overlay.headers,
     );
     const json = (await res.json()) as any;
     const candidate = json.candidates?.[0];
@@ -317,7 +353,8 @@ export class GeminiAdapter implements ProviderAdapter {
   async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
     if (!this.apiKey) throw new Error("PROVIDER_AUTH_FAILED: missing API key");
     const { systemInstruction, contents } = toGeminiContents(request.messages);
-    const body = this.buildBody(request, systemInstruction, contents);
+    const overlay = variantOverlay(request);
+    const body = this.buildBody(request, systemInstruction, contents, overlay);
     const requestId = resolveRequestId(request.requestId);
     const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(this.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
     const res = await this.postWithRetries(
@@ -326,6 +363,7 @@ export class GeminiAdapter implements ProviderAdapter {
       requestId,
       request.signal,
       request.onSerialized,
+      overlay.headers,
     );
 
     let text = "";

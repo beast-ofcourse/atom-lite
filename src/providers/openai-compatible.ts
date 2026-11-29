@@ -29,12 +29,27 @@ import {
 } from "./http-headers.js";
 import { parseOpenAIUsage } from "./usage.js";
 import { serializeBody } from "./serialization.js";
+import {
+  mergeVariantBody,
+  variantOverlay,
+  type VariantRequestOverlay,
+} from "./variant-request.js";
 
 function resolveReasoningEffort(value: unknown): string | undefined {
   if (typeof value !== "string" || value === "") return undefined;
   if (value === "off") return "none";
   if (value === "max") return "xhigh";
   return value;
+}
+
+function reasoningEffortFor(
+  request: ModelRequest,
+  overlay: VariantRequestOverlay,
+): string | undefined {
+  const effort = request.variant
+    ? overlay.settings.effort
+    : resolveReasoningEffort(overlay.settings.effort);
+  return effort ?? (overlay.settings.reasoning === false ? "none" : undefined);
 }
 
 export interface OpenAICompatibleConfig {
@@ -146,7 +161,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     return ids.length ? ids : [this.model];
   }
 
-  private buildHeaders(requestId?: string): Record<string, string> {
+  private buildHeaders(
+    requestId?: string,
+    variantHeaders?: Record<string, string>,
+  ): Record<string, string> {
     const h = mergeHeaders(
       { "Content-Type": "application/json" },
       this.headers,
@@ -156,8 +174,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     if (this.apiKey) {
       setHeader(h, "Authorization", `Bearer ${this.apiKey}`);
     }
-    applyRequestId(h, requestId);
-    return h;
+    const headers = mergeHeaders(h, variantHeaders);
+    applyRequestId(headers, requestId);
+    return headers;
   }
 
   private async fetchWithRetry(
@@ -226,20 +245,20 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         },
       }));
     }
-    if (request.options) {
-      const opts = { ...request.options };
-      const effort = resolveReasoningEffort(opts.reasoning ?? opts.effort);
-      delete opts.effort;
-      delete opts.reasoning;
-      if (effort) opts.reasoning_effort = effort;
-      Object.assign(body, opts);
-    }
+    const overlay = variantOverlay(request);
+    const reasoningEffort = reasoningEffortFor(request, overlay);
+    const opts = { ...(request.options ?? {}) };
+    delete opts.effort;
+    delete opts.reasoning;
+    if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
+    Object.assign(body, opts);
+    const wireBody = mergeVariantBody(body, overlay.body);
 
     const requestId = resolveRequestId(request.requestId);
     const res = await this.fetchWithRetry(url, {
       method: "POST",
-      headers: this.buildHeaders(requestId),
-      body: serializeBody(body, request.onSerialized),
+      headers: this.buildHeaders(requestId, overlay.headers),
+      body: serializeBody(wireBody, request.onSerialized),
       signal: request.signal,
     });
     const json = (await res.json()) as any;
@@ -303,20 +322,20 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         },
       }));
     }
-    if (request.options) {
-      const opts = { ...request.options };
-      const effort = resolveReasoningEffort(opts.reasoning ?? opts.effort);
-      delete opts.effort;
-      delete opts.reasoning;
-      if (effort) opts.reasoning_effort = effort;
-      Object.assign(body, opts);
-    }
+    const overlay = variantOverlay(request);
+    const reasoningEffort = reasoningEffortFor(request, overlay);
+    const opts = { ...(request.options ?? {}) };
+    delete opts.effort;
+    delete opts.reasoning;
+    if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
+    Object.assign(body, opts);
+    const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
     const post = () =>
       fetch(url, {
         method: "POST",
-        headers: this.buildHeaders(requestId),
-        body: serializeBody(body, request.onSerialized),
+        headers: this.buildHeaders(requestId, overlay.headers),
+        body: serializeBody(wireBody, request.onSerialized),
         signal: request.signal,
       });
     let res: Response | undefined;
@@ -352,13 +371,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       if (
         !res.ok &&
         (res.status === 400 || res.status === 422) &&
-        "stream_options" in body
+        "stream_options" in wireBody
       ) {
         const text = await res.text().catch(() => "");
         if (
           /stream_options|include_usage|unknown|unsupported|extra/i.test(text)
         ) {
-          delete body.stream_options;
+          delete wireBody.stream_options;
           res = await post();
         } else {
           throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);

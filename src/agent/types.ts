@@ -1,4 +1,4 @@
-import type { AgentLimits } from "../types.js";
+import type { AgentLimits, ModelVariant } from "../types.js";
 export type { AgentLimits };
 import type { Message } from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
@@ -165,6 +165,9 @@ export interface AgentRuntimeOptions {
   onEvent?: (event: AgentEvent) => void;
   effort?: string;
   reasoning?: string;
+  /** Selected variant id; resolved against `variants` for each turn. */
+  variant?: string;
+  variants?: ModelVariant[];
   bashConcurrency?: "serial" | "parallel";
   /** Selected model's context window, when known. */
   contextWindow?: number;
