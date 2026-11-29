@@ -536,11 +536,41 @@ keyboard focus; annotations persist in browser storage keyed by workspace,
 path, and revision.
 
 The Review tab lists capped workspace diffs with expandable hunks and an
-open-file action. Terminal tabs are PTY-backed, numbered, and resize-aware;
-when the native PTY is unavailable they fall back to a pipe-backed shell without
-full-screen programs or resizing. Opening a terminal uses the same approval
-dialog as the agent's shell tool, and read-only or plan-mode tabs are refused.
-Typing `@` in the composer opens a
+open-file action. A terminal tab replaces the earlier ANSI log with a lazily
+loaded `ghostty-web` screen-buffer emulator: one shared load from the
+same-origin `/engine` route, full-screen programs and alternate screens, 10,000
+lines of scrollback, a blinking bar cursor, a 14px mono font, and foreground,
+background, and selection colours read from the surface tokens at open so the
+pane matches the active theme and repaints on replay. The chrome is the tab
+title alone; there is no
+fake prompt row, short identifier, or status badge. Loading, refused, failed,
+and exited states occupy the pane, with Retry where recovery is possible. When
+the native PTY is unavailable the pane falls back to a pipe-backed shell without
+full-screen programs or resizing.
+
+Shell ownership sits in a bounded server registry, not in the tab. Closing a tab
+or the socket detaches; the process keeps its canonical size and retained
+output. A reconnecting tab attaches with its identity and last-seen cursor,
+replays the retained tail, and holds input until an explicit replay-complete
+signal. The first attachment controls, later attachments observe, and a takeover
+revokes the previous controller and announces the change to every attachment.
+Only the controller resizes, and the server owns the canonical dimensions.
+Closing a tab never frees a slot; the tab menu's **Close shell** action and
+server shutdown do. At most four shells run at once, output and replay rings are
+capped, and stale or oversized input frames are refused. Approval, persona,
+plan-mode, and read-only checks apply at shell creation; read-only viewers
+observe without input or resize.
+
+`Ctrl/Cmd+Alt+T` opens a terminal, `Ctrl/Cmd+\` focuses it, double-clicking the
+tab title renames it, `Ctrl+Shift+C` copies a selection, and paste goes through
+the emulator for bracketed paste. Modifier-click on an OSC 8 link validates the
+target and asks for confirmation before opening only `http`, `https`, or
+`mailto` URLs. A floating **Quote** action follows a settled selection, is
+bounded at 20,000 characters, and inserts `> ` lines at the composer caret.
+Focus follows the emulator textarea with a retry after render, pointer-down
+takes control before focus, blur stops cursor blink, and reduced motion
+suppresses tab cross-fades and overlay transitions. Typing `@` in the composer
+opens a
 path picker backed by the same tree contract, inserts a `@path` chip, and uses
 the existing attachment flow.
 
@@ -764,6 +794,25 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   page and the default dock is 520px, giving a 282px canvas at 1440. Tab and
   action icons use authored sprite SVGs after Unicode glyphs were found in the
   rendered tabs.
+
+- **Web terminal (2026-11-29):** the ghostty pane was driven against the real
+  server at 1440×900, 1024×768, and 390×844 in both themes. A full-screen
+  `top` session rendered its alternate screen and redrew after the divider
+  widened the dock from 520px to 642px; `Ctrl+C` then ended it. Selection copy,
+  paste through the emulator, a settled-selection **Quote** action inserting
+  `> T05_SECOND` at the composer caret, modifier-click confirmation for an
+  OSC 8 `https://example.com` link, refusal of a `file://` target, double-click
+  rename with Enter saving and Escape cancelling, `Ctrl/Cmd+Alt+T` and
+  `Ctrl/Cmd+\` focus, and replay under the light theme were exercised. A reload
+  reattached three restored tabs as controllers with retained output; a second
+  authenticated attachment observed and then took over, flipping the page role
+  to observer. Closing a tab left its shell alive while the tab menu's
+  **Close shell** ended it. Reduced motion gave the terminal overlays a 0s
+  transition. Page width matched viewport width at every size, and the mobile
+  canvas measured 297px inside its 343px surface. Two limitations were seen:
+  after `Ctrl+C` ended the full-screen program the pane kept its last rendered
+  screen until replay, and a theme switch did not repaint already-drawn cells
+  until replay.
 
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming

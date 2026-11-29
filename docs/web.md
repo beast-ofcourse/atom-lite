@@ -73,11 +73,31 @@ The Review tab lists workspace changes from a token-guarded read-only endpoint. 
 
 ### Terminals
 
-A terminal tab runs a real shell with the workspace as its working directory. Output renders ANSI colours and follows the tail until you scroll up; Ctrl+C interrupts the running command. Each tab owns one numbered shell. Terminal count and output buffers are capped. Closing a tab, disconnecting, or stopping the server ends its shell.
+A terminal tab runs a real shell with the workspace as its working directory. The pane uses the `ghostty-web` screen-buffer emulator, loaded once per page from the token-guarded, same-origin `/engine` route when you first open a terminal. No CDN or remote font request is involved. A failed load is retried on the next open. Full-screen programs, cursor movement, alternate screens, and selection render as in a terminal instead of a scrolling ANSI log; scrollback keeps the last 10,000 lines. Ctrl+C interrupts the running command.
 
-When the native PTY binary is unavailable, Atom-lite falls back to a pipe-backed shell. Commands and coloured output still work, but full-screen programs and terminal resizing are unavailable. This keeps `atom-lite --serve` working after installs where native install scripts are blocked.
+The emulator proposes columns and rows from the rendered cell size and the server owns that canonical size. The pane measures on open, on resize, after fonts settle, and when the workbench divider moves; measurements coalesce into one frame and later changes are debounced by 100 ms. Hidden panes report no size. Foreground and background come from the surface tokens, selection from the focus token, and the font from the mono token, so a pane matches the theme it opened under and picks up a changed theme on replay. The bar cursor blinks only while the pane has focus.
 
-Opening a terminal uses the same approval dialog and persona checks as the agent's shell tool. Plan mode and read-only viewers are refused. An interactive shell is not confined to the workspace by a path guard; that is a documented limit of terminal mode.
+Opening a terminal uses the same approval dialog, persona permission, plan-mode, and read-only checks as the agent's shell tool. Approval happens when the shell is created, not when another client takes over. Shells start in the workspace through a path guard at creation. When the native PTY binary is unavailable, Atom-lite falls back to a pipe-backed shell: commands and coloured output still work, but full-screen programs and resizing are unavailable. This keeps `atom-lite --serve` working when native install scripts are blocked.
+
+Shells live in a bounded server registry, not in the browser tab. Closing a tab detaches from the shell; the process keeps running and its screen stays. Closing the browser or losing the socket also detaches. A reconnecting page attaches to the surviving shell, replays retained output into a fresh terminal, and holds input until replay completes. The terminal identity is stored with the workbench layout, so a restored tab reattaches to the same shell. A shell whose process exited reports that state when you attach again. At most four shells can run at once.
+
+The first attachment controls a shell; later attachments observe. Observers receive output but cannot send input or resize. Clicking the pane takes control before it focuses the emulator. A controller takeover revokes the previous controller, so stale input is refused, and announces the new controller to every attachment. Only the controller can resize; the server applies the size and broadcasts it to all attachments. Input travels in a binary frame carrying the canonical size, and a frame with a stale size is refused. Read-only viewers attach only as observers and cannot open, control, or take over a shell. Session control in the header is separate from terminal control.
+
+Closing a tab does not free a shell slot. Use **Close shell** in the tab menu to kill the process deliberately. Stopping the server also ends every shell. Retained output is bounded: a client attaching with an older cursor receives the retained tail, not a byte-exact screen, so a very long or graph-heavy program can age out of the ring. Live output is capped per shell and a visible notice reports when the cap is reached.
+
+Select terminal text to raise a floating **Quote** action once the selection settles. It inserts the selection into the composer as `> ` lines at the caret. A selection over 20,000 characters shows a notice and disables the button. Modifier-click a terminal link to open it after confirmation; only `http`, `https`, and `mailto` targets are accepted, and the link opens without a referrer.
+
+| Shortcut                   | Behavior                                                      |
+| -------------------------- | ------------------------------------------------------------- |
+| `ctrl/cmd+alt+t`           | Open a terminal tab                                           |
+| `ctrl/cmd+\``              | Focus the active terminal, or open one when none is open      |
+| Double-click the tab title | Rename the terminal; Enter saves, Escape cancels              |
+| `ctrl+shift+c`             | Copy the terminal selection                                   |
+| Paste                      | Send clipboard text through the emulator with bracketed paste |
+| Middle-click or tab close  | Detach from the shell                                         |
+| Tab menu → Close shell     | Kill the shell                                                |
+
+Activating a terminal focuses the emulator's text area. Pointer-down in the pane takes control before focusing, and the cursor stops blinking when the pane loses focus. Closing a tab selects its neighbour and keeps focus on the tab strip when focus was there. With `prefers-reduced-motion: reduce`, tab cross-fades and the terminal overlays do not animate. Controls carry labels and visible focus rings, and failures are announced in the pane and as a toast.
 
 ### Tasks and goals
 
@@ -121,6 +141,6 @@ Share mode uses plain HTTP on the local network and relies on the token for acce
 
 The browser is an observe + steer surface for session state, not a pixel-parity TUI. State that already has an event and a controller guard is ported as it appears: goal, task ledger, compaction status, approvals, questions, and the context meter.
 
-Browser terminal tabs render ANSI output and run interactive programs. Shell mode, extension widgets, tool-specific TUI chrome, and the visualizer remain terminal-only or deferred. The terminal remains the primary surface. See [CLI](./cli.md).
+Browser terminal tabs run a screen-buffer emulator with interactive programs and persistent shells. Shell mode, extension widgets, tool-specific TUI chrome, and the visualizer remain terminal-only or deferred. The terminal remains the primary surface. See [CLI](./cli.md).
 
 The visual system lives in [`web/DESIGN.md`](../web/DESIGN.md).
