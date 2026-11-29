@@ -1,5 +1,6 @@
 import { hasWorkspaceDrag, readWorkspaceDrag } from "./file-drag.js";
 import { FILE_KINDS, fileKind } from "./file-kind.js";
+import { placeFloatingPopup } from "./popup-place.js";
 
 const TAB_KINDS = {
   file: { icon: "i-file", title: "File" },
@@ -271,20 +272,7 @@ export function createWorkbench(deps) {
     tabMenuTarget = { tabId: tab.id, button };
     button.setAttribute("aria-expanded", "true");
     tabMenu.hidden = false;
-    const rect = button.getBoundingClientRect();
-    const width = tabMenu.offsetWidth;
-    const height = tabMenu.offsetHeight;
-    const left = Math.max(
-      8,
-      Math.min(rect.left, window.innerWidth - width - 8),
-    );
-    const above = rect.top - height - 6;
-    const top =
-      above >= 8
-        ? above
-        : Math.min(rect.bottom + 6, window.innerHeight - height - 8);
-    tabMenu.style.left = `${left}px`;
-    tabMenu.style.top = `${Math.max(8, top)}px`;
+    placeFloatingPopup(tabMenu, button.getBoundingClientRect(), 6);
     tabMenu.querySelector('[data-action="rename"]')?.focus();
   }
 
@@ -307,7 +295,7 @@ export function createWorkbench(deps) {
       closeTabMenu();
       if (!target) return;
       paneHosts.get(target.tabId)?._pane?.kill?.();
-      closeTab(target.tabId);
+      closeTab(target.tabId, target.button);
     });
 
   document.addEventListener(
@@ -468,13 +456,17 @@ export function createWorkbench(deps) {
     return insertTab(tab, { focusPane: true });
   }
 
-  function closeTab(id) {
+  function closeTab(id, invoker = null) {
     const index = tabs.findIndex((tab) => tab.id === id);
     if (index === -1) return;
     if (tabMenuTarget?.tabId === id) closeTabMenu();
     const [tab] = tabs.splice(index, 1);
     const neighbour = tabs[index] ?? tabs[index - 1] ?? null;
     const hadFocus = strip.contains(document.activeElement);
+    const paneHadFocus = Boolean(
+      tab.kind === "terminal" &&
+      paneHosts.get(id)?.contains(document.activeElement),
+    );
     paneHosts.get(id)?._pane?.destroy?.();
     paneHosts.get(id)?.remove();
     paneHosts.delete(id);
@@ -485,7 +477,12 @@ export function createWorkbench(deps) {
     recent.splice(RECENT_LIMIT);
     setActive(neighbour?.id ?? null);
     renderRecent();
-    if (hadFocus) focusActiveTab();
+    if (paneHadFocus) {
+      if (invoker?.isConnected) invoker.focus();
+      else if (strip.querySelector('[role="tab"][aria-selected="true"]'))
+        focusActiveTab();
+      else toggle.focus();
+    } else if (hadFocus) focusActiveTab();
   }
 
   function focusTab(id) {
@@ -659,12 +656,12 @@ export function createWorkbench(deps) {
       close.textContent = "×";
       close.addEventListener("click", (event) => {
         event.stopPropagation();
-        closeTab(tab.id);
+        closeTab(tab.id, close);
       });
       row.addEventListener("auxclick", (event) => {
         if (event.button !== 1) return;
         event.preventDefault();
-        closeTab(tab.id);
+        closeTab(tab.id, close);
       });
 
       select.append(icon, title);

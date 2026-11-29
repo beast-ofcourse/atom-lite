@@ -1,3 +1,5 @@
+import { classifyTerminalError } from "./terminal-error.js";
+
 const encoder = new TextEncoder();
 
 function createWriter(write) {
@@ -117,27 +119,27 @@ export function createTerminalConnection(input) {
   }
 
   function handleError(text) {
+    const kind = classifyTerminalError(text);
     if (phase === "attaching") {
-      if (text.includes("unknown terminal session")) {
+      if (kind === "unknown-session") {
         resume = false;
         open();
-      } else if (text.includes("stale") || text.includes("already connected")) {
+      } else if (kind === "stale" || kind === "already-connected") {
         fail(text);
       }
       return;
     }
-    if (phase !== "opening") return;
-    if (text.includes("already exists")) {
-      resume = true;
-      attach();
+    if (phase === "opening") {
+      if (kind === "already-exists") {
+        resume = true;
+        attach();
+        return;
+      }
+      if (kind === "unknown-session" || kind === "binary-input") return;
+      fail(text || "The terminal could not be opened.");
       return;
     }
-    if (
-      text.includes("unknown terminal session") ||
-      text.startsWith("binary input")
-    )
-      return;
-    fail(text || "The terminal could not be opened.");
+    if (kind === "cap") input.onCapped?.();
   }
 
   function takeControl() {
@@ -148,13 +150,17 @@ export function createTerminalConnection(input) {
   function sendFrame(text, bytes) {
     if (role !== "controller" || !canonical) return;
     const { cols, rows } = canonical;
-    const frame = new Uint8Array(5 + bytes.length);
+    const shellId = encoder.encode(id);
+    const frame = new Uint8Array(7 + shellId.length + bytes.length);
     frame[0] = 1;
     frame[1] = (cols >> 8) & 255;
     frame[2] = cols & 255;
     frame[3] = (rows >> 8) & 255;
     frame[4] = rows & 255;
-    frame.set(bytes, 5);
+    frame[5] = (shellId.length >> 8) & 255;
+    frame[6] = shellId.length & 255;
+    frame.set(shellId, 7);
+    frame.set(bytes, 7 + shellId.length);
     sendInput({ frame, data: text });
   }
 
@@ -180,6 +186,7 @@ export function createTerminalConnection(input) {
     if (disposed || !message || typeof message !== "object") return;
 
     if (message.type === "error") {
+      if (typeof message.id === "string" && message.id !== id) return;
       handleError(typeof message.message === "string" ? message.message : "");
       return;
     }
@@ -201,6 +208,7 @@ export function createTerminalConnection(input) {
         writer.push(() => applySize(canonical));
         report("replaying");
         input.onRole?.(role);
+        if (message.capped) input.onCapped?.();
         if (wantsControl && role !== "controller") takeControl();
         return;
       }

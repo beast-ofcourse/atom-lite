@@ -298,13 +298,15 @@ export type ServerMessage =
       cols: number;
       rows: number;
       replayFrom: number;
+      /** True when this shell already hit its output cap before the attach. */
+      capped: boolean;
     }
   | { type: "terminal_output"; id: string; data: string; cursor: number }
   | { type: "terminal_replay_complete"; id: string }
   | { type: "terminal_resized"; id: string; cols: number; rows: number }
   | { type: "terminal_controller_changed"; id: string; attachmentId: string }
   | { type: "terminal_exited"; id: string; code: number | null }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; id?: string };
 
 export type ClientParseResult = { message: ClientMessage } | { error: string };
 

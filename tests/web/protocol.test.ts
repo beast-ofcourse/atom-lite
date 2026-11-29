@@ -209,16 +209,6 @@ class Client {
     });
   }
 
-  /** Resolve with a past or future message matching an arbitrary predicate. */
-  waitForMatchingIncludingPast(
-    matches: (message: any) => boolean,
-    timeoutMs = 5000,
-  ): Promise<any> {
-    const existing = this.messages.find(matches);
-    if (existing) return Promise.resolve(existing);
-    return this.waitForMatching(matches, timeoutMs);
-  }
-
   /** Resolve with a message received after the given buffer index. */
   waitForMatchingFrom(
     index: number,
@@ -1696,7 +1686,8 @@ test("a session can be renamed and deleted from the browser", async () => {
     await client.waitFor("hello");
 
     client.send({ type: "rename_session", id: "s1", title: "Renamed chat" });
-    const renamed = await client.waitForMatchingIncludingPast(
+    const renamed = await client.waitForMatchingFrom(
+      0,
       (m) =>
         m.type === "sessions" &&
         m.sessions.some(
@@ -1718,11 +1709,13 @@ test("a session can be renamed and deleted from the browser", async () => {
     assert.equal(existsSync(attachmentRoot), true);
 
     client.send({ type: "delete_session", id: "s1" });
-    const changed = await client.waitForMatchingIncludingPast(
+    const changed = await client.waitForMatchingFrom(
+      0,
       (m) => m.type === "session_changed" && m.sessionId !== "s1",
     );
     assert.ok(changed.sessionId);
-    await client.waitForMatchingIncludingPast(
+    await client.waitForMatchingFrom(
+      0,
       (m) =>
         m.type === "sessions" &&
         !m.sessions.some((item: any) => item.id === "s1"),
@@ -1761,13 +1754,15 @@ test("thinking is part of the durable resume history", async () => {
     await client.waitFor("turn_end");
 
     client.send({ type: "new_session" });
-    await client.waitForMatchingIncludingPast(
+    await client.waitForMatchingFrom(
+      0,
       (message) =>
         message.type === "session_changed" && message.sessionId !== "think-1",
     );
 
     client.send({ type: "resume_session", id: "think-1" });
-    const resumed = await client.waitForMatchingIncludingPast(
+    const resumed = await client.waitForMatchingFrom(
+      0,
       (message) =>
         message.type === "session_changed" && message.sessionId === "think-1",
     );
@@ -1889,13 +1884,15 @@ test("effort and mode switch through the protocol and broadcast state", async ()
     assert.equal(hello.effort, "medium");
 
     client.send({ type: "set_effort", effort: "high" });
-    const high = await client.waitForMatchingIncludingPast(
+    const high = await client.waitForMatchingFrom(
+      0,
       (m) => m.type === "runtime_state" && m.effort === "high",
     );
     assert.equal(high.mode, "yolo");
 
     client.send({ type: "set_mode", mode: "plan" });
-    const plan = await client.waitForMatchingIncludingPast(
+    const plan = await client.waitForMatchingFrom(
+      0,
       (m) => m.type === "runtime_state" && m.mode === "plan",
     );
     assert.equal(plan.effort, "high");
@@ -3420,18 +3417,21 @@ async function openTerminal(
   client.send({ type: "terminal_open", id, cols, rows });
   const request = await client.waitForNext("approval_request");
   client.send({ type: "approval", id: request.id, decision: "approve" });
-  const started = await client.waitForMatchingIncludingPast(
+  const started = await client.waitForMatchingFrom(
+    0,
     (message) => message.type === "terminal_started" && message.id === id,
   );
   assert.equal(started.id, id);
   client.send({ type: "terminal_attach", id, attachmentId, cursor: 0 });
-  const attached = await client.waitForMatchingIncludingPast(
+  const attached = await client.waitForMatchingFrom(
+    0,
     (message) => message.type === "terminal_attached" && message.id === id,
   );
   assert.equal(attached.role, "controller");
   assert.equal(attached.cols, cols);
   assert.equal(attached.rows, rows);
-  await client.waitForMatchingIncludingPast(
+  await client.waitForMatchingFrom(
+    0,
     (message) =>
       message.type === "terminal_replay_complete" && message.id === id,
   );
@@ -3462,15 +3462,19 @@ async function attachTerminal(
 function binaryFrame(
   cols: number,
   rows: number,
+  id: string,
   payload: string | Buffer,
 ): Buffer {
   const bytes =
     typeof payload === "string" ? Buffer.from(payload, "utf8") : payload;
-  const frame = Buffer.alloc(5 + bytes.length);
+  const shellId = Buffer.from(id, "utf8");
+  const frame = Buffer.alloc(7 + shellId.length + bytes.length);
   frame[0] = 1;
   frame.writeUInt16BE(cols, 1);
   frame.writeUInt16BE(rows, 3);
-  bytes.copy(frame, 5);
+  frame.writeUInt16BE(shellId.length, 5);
+  shellId.copy(frame, 7);
+  bytes.copy(frame, 7 + shellId.length);
   return frame;
 }
 
@@ -3963,7 +3967,8 @@ async function startLongShell(
   client.send({ type: "terminal_open", id });
   const request = await client.waitForNext("approval_request");
   client.send({ type: "approval", id: request.id, decision: "approve" });
-  await client.waitForMatchingIncludingPast(
+  await client.waitForMatchingFrom(
+    0,
     (m) => m.type === "terminal_started" && m.id === id,
   );
   client.send({
@@ -3972,7 +3977,8 @@ async function startLongShell(
     attachmentId: `${id}-controller`,
     cursor: 0,
   });
-  await client.waitForMatchingIncludingPast(
+  await client.waitForMatchingFrom(
+    0,
     (m) => m.type === "terminal_attached" && m.id === id,
   );
   client.send({
@@ -4279,7 +4285,7 @@ test("takeover revokes the previous controller and announces the change", async 
   }
 });
 
-test("binary input frames carry the canonical size and validate bounds", async () => {
+test("binary input frames carry the shell id, canonical size, and validate bounds", async () => {
   const built = buildRuntime([]);
   const server = await start(built);
   const client = new Client(server.wsUrl);
@@ -4288,7 +4294,7 @@ test("binary input frames carry the canonical size and validate bounds", async (
     await client.open();
     await observer.open();
     await openTerminal(client, "bin1", 100, 30);
-    client.sendBinary(binaryFrame(100, 30, "stty size\r"));
+    client.sendBinary(binaryFrame(100, 30, "bin1", "stty size\r"));
     await client.waitForMatching(
       (message) =>
         message.type === "terminal_output" && /30 100/.test(message.data),
@@ -4296,17 +4302,17 @@ test("binary input frames carry the canonical size and validate bounds", async (
 
     await expectError(
       client,
-      () => client.sendBinary(binaryFrame(80, 24, "x")),
+      () => client.sendBinary(binaryFrame(80, 24, "bin1", "x")),
       /canonical terminal size/,
     );
     await expectError(
       client,
-      () => client.sendBinary(binaryFrame(0, 30, "x")),
+      () => client.sendBinary(binaryFrame(0, 30, "bin1", "x")),
       /between 1 and 1000/,
     );
     await expectError(
       client,
-      () => client.sendBinary(binaryFrame(100, 1001, "x")),
+      () => client.sendBinary(binaryFrame(100, 1001, "bin1", "x")),
       /between 1 and 1000/,
     );
     await expectError(
@@ -4316,29 +4322,65 @@ test("binary input frames carry the canonical size and validate bounds", async (
     );
     await expectError(
       client,
-      () => client.sendBinary(Buffer.from([0, 0, 100, 0, 30, 65])),
+      () => {
+        const frame = binaryFrame(100, 30, "bin1", "x");
+        frame[0] = 0;
+        client.sendBinary(frame);
+      },
       /unsupported binary frame type/,
     );
     await expectError(
       client,
-      () => client.sendBinary(binaryFrame(100, 30, Buffer.alloc(65_537))),
+      () =>
+        client.sendBinary(binaryFrame(100, 30, "bin1", Buffer.alloc(65_537))),
       /out of bounds/,
     );
     await expectError(
       client,
-      () => client.sendBinary(binaryFrame(100, 30, Buffer.from([0xff, 0xfe]))),
+      () =>
+        client.sendBinary(
+          binaryFrame(100, 30, "bin1", Buffer.from([0xff, 0xfe])),
+        ),
       /utf-8/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(binaryFrame(100, 30, "missing", "x")),
+      /unknown terminal session/,
     );
 
     await attachTerminal(observer, "bin1", "bin-observer");
     await expectError(
       observer,
-      () => observer.sendBinary(binaryFrame(100, 30, "x")),
+      () => observer.sendBinary(binaryFrame(100, 30, "bin1", "x")),
       /another tab|controller|viewer/i,
     );
   } finally {
     client.close();
     observer.close();
+    await server.close();
+  }
+});
+
+test("two controller attachments on one socket route binary input by shell id", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await openTerminal(client, "route-a", 80, 24, "attach-a");
+    await openTerminal(client, "route-b", 80, 24, "attach-b");
+    client.sendBinary(binaryFrame(80, 24, "route-a", "printf 'ONLY_A\\n'\r"));
+    client.sendBinary(binaryFrame(80, 24, "route-b", "printf 'ONLY_B\\n'\r"));
+    await terminalOutput(client, "route-a", "ONLY_A");
+    await terminalOutput(client, "route-b", "ONLY_B");
+    for (const message of client.messages) {
+      if (message.type !== "terminal_output") continue;
+      if (message.id === "route-a") assert.ok(!message.data.includes("ONLY_B"));
+      if (message.id === "route-b") assert.ok(!message.data.includes("ONLY_A"));
+    }
+  } finally {
+    client.close();
     await server.close();
   }
 });
@@ -4387,6 +4429,7 @@ test("server shutdown kills every shell", async () => {
     await observer.open();
     const pid = await startLongShell(client, workspace, "shutdown1");
     assert.doesNotThrow(() => process.kill(pid, 0));
+    await attachTerminal(observer, "shutdown1", "shutdown-observer");
     const exit = terminalExit(observer, "shutdown1");
     const closing = server.close();
     await exit;
@@ -4404,8 +4447,10 @@ test("terminal output is capped per session", async () => {
   const built = buildRuntime([]);
   const server = await start(built);
   const client = new Client(server.wsUrl);
+  const bystander = new Client(server.wsUrl);
   try {
     await client.open();
+    await bystander.open();
     await openTerminal(client, "capped1");
     const exit = terminalExit(client, "capped1");
     client.send({
@@ -4423,8 +4468,71 @@ test("terminal output is capped per session", async () => {
         (m) => m.type === "error" && /output limit/.test(m.message),
       ),
     );
+
+    const late = new Client(server.wsUrl);
+    await late.open();
+    const attached = await attachTerminal(late, "capped1", "capped-late");
+    assert.equal(attached.capped, true);
+    late.close();
+    assert.ok(
+      !bystander.messages.some((m) => m.type === "error" && m.id === "capped1"),
+    );
   } finally {
     client.close();
+    bystander.close();
+    await server.close();
+  }
+});
+
+test("controller changes and exits reach only attachments of that shell", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const first = new Client(server.wsUrl);
+  const second = new Client(server.wsUrl);
+  const other = new Client(server.wsUrl);
+  try {
+    await first.open();
+    await second.open();
+    await other.open();
+    await openTerminal(first, "scope1");
+    await openTerminal(first, "scope2");
+    await attachTerminal(second, "scope1", "scope-observer");
+
+    const changeFirst = first.waitForMatchingFrom(
+      first.messages.length,
+      (message) =>
+        message.type === "terminal_controller_changed" &&
+        message.id === "scope1",
+    );
+    const changeSecond = second.waitForMatchingFrom(
+      second.messages.length,
+      (message) =>
+        message.type === "terminal_controller_changed" &&
+        message.id === "scope1",
+    );
+    second.send({
+      type: "terminal_takeover",
+      id: "scope1",
+      attachmentId: "scope-observer",
+    });
+    await Promise.all([changeFirst, changeSecond]);
+
+    const exit = terminalExit(second, "scope1");
+    second.send({ type: "terminal_close", id: "scope1" });
+    await exit;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const scoped = (message: any) =>
+      (message.type === "terminal_controller_changed" ||
+        message.type === "terminal_exited") &&
+      message.id === "scope1";
+    assert.ok(!other.messages.some(scoped));
+    assert.ok(first.messages.some(scoped));
+    assert.ok(second.messages.some(scoped));
+  } finally {
+    first.close();
+    second.close();
+    other.close();
     await server.close();
   }
 });
