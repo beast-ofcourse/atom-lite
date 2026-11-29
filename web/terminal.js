@@ -1,220 +1,18 @@
-const MAX_SCROLLBACK = 60_000;
+import { loadTerminalEngine } from "./terminal-engine.js";
+import { createTerminalConnection } from "./terminal-connection.js";
+import { createQuoteToolbar } from "./terminal-quote.js";
+
 const RESIZE_DEBOUNCE_MS = 100;
-const MEASURE_CHARS = 100;
-const TAIL_TOLERANCE = 4;
+const FONT_SIZE = 14;
+const OPENED_KEY = "atom-lite.web.terminal.opened";
+const OSC8_PATTERN = /\x1b\]8;;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
-const ANSI_COLORS = [
-  "#000000",
-  "#cd3131",
-  "#0dbc79",
-  "#e5e510",
-  "#2472c8",
-  "#bc3fbc",
-  "#11a8cd",
-  "#e5e5e5",
-  "#666666",
-  "#f14c4c",
-  "#23d18b",
-  "#f5f543",
-  "#3b8eea",
-  "#d670d6",
-  "#29b8db",
-  "#ffffff",
-];
-
-const ANSI_PATTERN =
-  /(\u001B\[([0-9;]*)m)|(\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)|\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B[\u0040-\u005F]|\u009B[0-9;?]*[ -/]*[@-~])/g;
-
-const REFUSAL_TYPES = new Set(["terminal_refused", "terminal_error", "error"]);
-
-const CONTROL_KEYS = {
-  ArrowUp: "\u001B[A",
-  ArrowDown: "\u001B[B",
-  ArrowRight: "\u001B[C",
-  ArrowLeft: "\u001B[D",
-  Home: "\u001B[H",
-  End: "\u001B[F",
-  PageUp: "\u001B[5~",
-  PageDown: "\u001B[6~",
-  Delete: "\u001B[3~",
+const THEME_FALLBACKS = {
+  dark: { fg: "#ececec", bg: "#212121", focus: "#a8c7fa" },
+  light: { fg: "#0d0d0d", bg: "#ffffff", focus: "#0b57d0" },
 };
 
 let terminalCounter = 0;
-
-function defaultStyle() {
-  return {
-    fg: null,
-    bg: null,
-    bold: false,
-    dim: false,
-    italic: false,
-    underline: false,
-    strike: false,
-    inverse: false,
-    hidden: false,
-  };
-}
-
-function color256(index) {
-  if (!Number.isInteger(index) || index < 0) return null;
-  if (index < 16) return ANSI_COLORS[index];
-  if (index < 232) {
-    const levels = [0, 95, 135, 175, 215, 255];
-    const level = index - 16;
-    const r = levels[Math.floor(level / 36) % 6];
-    const g = levels[Math.floor(level / 6) % 6];
-    const b = levels[level % 6];
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  const gray = Math.min(255, 8 + (index - 232) * 10);
-  return `rgb(${gray}, ${gray}, ${gray})`;
-}
-
-function applySgr(style, codes) {
-  const next = { ...style };
-  const params = (codes === "" ? "0" : codes)
-    .split(";")
-    .map((value) => (value === "" ? 0 : Number(value)));
-
-  for (let i = 0; i < params.length; i += 1) {
-    const code = params[i];
-    if (code === 0) Object.assign(next, defaultStyle());
-    else if (code === 1) next.bold = true;
-    else if (code === 2) next.dim = true;
-    else if (code === 3) next.italic = true;
-    else if (code === 4) next.underline = true;
-    else if (code === 7) next.inverse = true;
-    else if (code === 8) next.hidden = true;
-    else if (code === 9) next.strike = true;
-    else if (code === 21 || code === 22) {
-      next.bold = false;
-      next.dim = false;
-    } else if (code === 23) next.italic = false;
-    else if (code === 24) next.underline = false;
-    else if (code === 27) next.inverse = false;
-    else if (code === 28) next.hidden = false;
-    else if (code === 29) next.strike = false;
-    else if (code === 39) next.fg = null;
-    else if (code === 49) next.bg = null;
-    else if (code >= 30 && code <= 37) next.fg = code - 30;
-    else if (code >= 90 && code <= 97) next.fg = code - 90 + 8;
-    else if (code >= 40 && code <= 47) next.bg = code - 40;
-    else if (code >= 100 && code <= 107) next.bg = code - 100 + 8;
-    else if (code === 38 || code === 48) {
-      const target = code === 38 ? "fg" : "bg";
-      if (params[i + 1] === 5 && params.length > i + 2) {
-        next[target] = color256(params[i + 2]);
-        i += 2;
-      } else if (params[i + 1] === 2 && params.length > i + 4) {
-        next[target] =
-          `rgb(${params[i + 2]}, ${params[i + 3]}, ${params[i + 4]})`;
-        i += 4;
-      }
-    }
-  }
-  return next;
-}
-
-function sameStyle(a, b) {
-  return (
-    a.fg === b.fg &&
-    a.bg === b.bg &&
-    a.bold === b.bold &&
-    a.dim === b.dim &&
-    a.italic === b.italic &&
-    a.underline === b.underline &&
-    a.strike === b.strike &&
-    a.inverse === b.inverse &&
-    a.hidden === b.hidden
-  );
-}
-
-export function parseAnsi(data) {
-  const segments = [];
-  let style = defaultStyle();
-  let cursor = 0;
-  let match;
-
-  ANSI_PATTERN.lastIndex = 0;
-  while ((match = ANSI_PATTERN.exec(data)) !== null) {
-    if (match.index > cursor) {
-      const previous = segments[segments.length - 1];
-      const text = data.slice(cursor, match.index);
-      if (previous && sameStyle(previous.style, style)) previous.text += text;
-      else segments.push({ text, style });
-    }
-    if (match[1]) style = applySgr(style, match[2]);
-    cursor = match.index + match[0].length;
-  }
-  if (cursor < data.length) {
-    const previous = segments[segments.length - 1];
-    const text = data.slice(cursor);
-    if (previous && sameStyle(previous.style, style)) previous.text += text;
-    else segments.push({ text, style });
-  }
-
-  return segments.map(({ text, style }) => ({ text, ...style }));
-}
-
-function cssColor(value, fallback) {
-  if (value === null || value === undefined) return fallback;
-  return typeof value === "number" ? ANSI_COLORS[value] : value;
-}
-
-function renderSegment(segment) {
-  const styled =
-    segment.fg !== null ||
-    segment.bg !== null ||
-    segment.bold ||
-    segment.dim ||
-    segment.italic ||
-    segment.underline ||
-    segment.strike ||
-    segment.inverse ||
-    segment.hidden;
-
-  if (!styled) return document.createTextNode(segment.text);
-
-  const span = document.createElement("span");
-  span.className = "terminal-segment";
-  if (segment.bold) span.classList.add("terminal-bold");
-  if (segment.dim) span.classList.add("terminal-dim");
-  if (segment.italic) span.classList.add("terminal-italic");
-  if (segment.underline) span.classList.add("terminal-underline");
-  if (segment.strike) span.classList.add("terminal-strike");
-  if (segment.hidden) span.classList.add("terminal-hidden");
-
-  if (segment.inverse) {
-    span.style.color = cssColor(segment.bg, "var(--terminal-default-bg)");
-    span.style.backgroundColor = cssColor(
-      segment.fg,
-      "var(--terminal-default-fg)",
-    );
-  } else {
-    if (segment.fg !== null) span.style.color = cssColor(segment.fg, "");
-    if (segment.bg !== null)
-      span.style.backgroundColor = cssColor(segment.bg, "");
-  }
-
-  span.textContent = segment.text;
-  return span;
-}
-
-function refusalText(message) {
-  const raw = message.message ?? message.error ?? message.reason;
-  if (typeof raw !== "string" || raw.trim() === "") return null;
-  const value = raw.toLowerCase();
-  if (
-    value.includes("read-only") ||
-    value.includes("read only") ||
-    value.includes("readonly") ||
-    value.includes("read_only")
-  ) {
-    return "Terminal is unavailable in read-only mode.";
-  }
-  if (value.includes("plan")) return "Terminal is unavailable in plan mode.";
-  return raw;
-}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -223,7 +21,7 @@ function element(tag, className, text) {
   return node;
 }
 
-function createTerminalId() {
+function createId() {
   terminalCounter += 1;
   return (
     globalThis.crypto?.randomUUID?.() ??
@@ -231,280 +29,494 @@ function createTerminalId() {
   );
 }
 
+function resolveToken(name, depth = 0) {
+  if (depth > 8) return "";
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue(name)
+    .trim();
+  if (!raw) return "";
+  const reference = /^var\(\s*(--[^)\s]+)\s*\)$/.exec(raw);
+  if (reference) return resolveToken(reference[1], depth + 1);
+  return /^#[0-9a-fA-F]{8}$/.test(raw) ? raw.slice(0, 7) : raw;
+}
+
+function withAlpha(color, alpha) {
+  const hex = /^#([0-9a-fA-F]{6})$/.exec(color);
+  if (!hex) return color;
+  const value = Number.parseInt(hex[1], 16);
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`;
+}
+
+function readTheme() {
+  const dark = document.documentElement.dataset.theme !== "light";
+  const fallback = dark ? THEME_FALLBACKS.dark : THEME_FALLBACKS.light;
+  const foreground = resolveToken("--text") || fallback.fg;
+  const focus = resolveToken("--focus") || fallback.focus;
+  return {
+    fontFamily: resolveToken("--font-mono") || "monospace",
+    colors: {
+      foreground,
+      background: resolveToken("--bg") || fallback.bg,
+      cursor: foreground,
+      selectionBackground: withAlpha(focus, dark ? 0.25 : 0.2),
+    },
+  };
+}
+
+function refusalText(message) {
+  const raw = typeof message === "string" ? message : "";
+  const value = raw.toLowerCase();
+  if (!value.trim()) return "The terminal could not be opened.";
+  if (value.includes("read-only") || value.includes("viewer")) {
+    return "Terminal is unavailable in read-only mode.";
+  }
+  if (value.includes("plan")) return "Terminal is unavailable in plan mode.";
+  if (value.includes("permission"))
+    return "Terminal access was denied by permissions.";
+  if (value.includes("approval")) return "Terminal approval was denied.";
+  return raw;
+}
+
+function openedTerminals(deps) {
+  try {
+    const value = JSON.parse(deps.storage?.get(OPENED_KEY) ?? "[]");
+    return Array.isArray(value)
+      ? value.filter((id) => typeof id === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function markOpened(deps, id) {
+  const ids = openedTerminals(deps);
+  if (ids.includes(id)) return;
+  deps.storage?.set(OPENED_KEY, JSON.stringify([...ids, id].slice(-20)));
+}
+
+function trackOsc8(data, uris) {
+  const text = typeof data === "string" ? data : new TextDecoder().decode(data);
+  OSC8_PATTERN.lastIndex = 0;
+  let match;
+  while ((match = OSC8_PATTERN.exec(text)) !== null) {
+    if (match[1] && !uris.includes(match[1])) uris.push(match[1]);
+  }
+}
+
+function registerOsc8Links(term, uris) {
+  // ghostty-web 0.4.0 keeps hyperlink URIs private, so map them to cell IDs in first-seen order.
+  term.registerLinkProvider({
+    provideLinks(y, callback) {
+      const line = term.buffer.active.getLine(y);
+      if (!line) return callback(undefined);
+      const links = [];
+      let id = 0;
+      let start = 0;
+      for (let x = 0; x <= line.length; x += 1) {
+        const next =
+          x < line.length ? (line.getCell(x)?.getHyperlinkId?.() ?? 0) : 0;
+        if (next === id) continue;
+        if (id > 0 && uris[id - 1]) {
+          links.push({
+            text: uris[id - 1],
+            range: { start: { x: start, y }, end: { x: x - 1, y } },
+            activate() {},
+          });
+        }
+        id = next;
+        start = x;
+      }
+      callback(links.length > 0 ? links : undefined);
+    },
+  });
+}
+
+function linkTarget(event, text) {
+  if (!text || text.length > 4096 || text.trim() !== text) return "blocked";
+  if (/[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(text))
+    return "blocked";
+  if (!URL.canParse(text)) return "blocked";
+  const url = new URL(text);
+  if (url.username || url.password) return "blocked";
+  if (/^https?:\/\//i.test(text) || url.protocol === "mailto:") return "open";
+  return "blocked";
+}
+
 function createTerminalPane(deps, tab) {
   const terminalId =
     typeof tab?.terminalId === "string" && tab.terminalId
       ? tab.terminalId
-      : createTerminalId();
+      : createId();
+  const attachmentId = createId();
+
   const root = element("div", "terminal-pane");
   root.dataset.terminalId = terminalId;
 
   const header = element("div", "terminal-header");
   const name = element("span", "terminal-name", tab?.title || "Terminal");
-  const idLabel = element("span", "terminal-id", terminalId.slice(0, 8));
-  const status = element("span", "terminal-status", "Connecting…");
-  header.append(name, idLabel, status);
+  header.append(name);
 
-  const output = element("div", "terminal-output");
-  output.setAttribute("role", "log");
-  output.setAttribute("aria-live", "polite");
-  output.setAttribute("aria-label", `${name.textContent} output`);
-  output.tabIndex = 0;
+  const surface = element("div", "terminal-surface");
+  surface.tabIndex = -1;
+  surface.setAttribute("dir", "ltr");
+  surface.setAttribute("aria-label", `${name.textContent} terminal`);
 
-  const measure = element(
-    "span",
-    "terminal-measure",
-    "0".repeat(MEASURE_CHARS),
-  );
-  measure.setAttribute("aria-hidden", "true");
-  output.append(measure);
+  const state = element("div", "terminal-state");
+  const stateText = element("span", "terminal-state-text");
+  const retry = element("button", "terminal-state-retry", "Retry");
+  retry.type = "button";
+  state.append(stateText, retry);
+  state.hidden = true;
 
-  const inputRow = element("div", "terminal-input-row");
-  const prompt = element("span", "terminal-prompt", "$");
-  const input = element("input", "terminal-input");
-  input.type = "text";
-  input.disabled = true;
-  input.autocomplete = "off";
-  input.spellcheck = false;
-  input.setAttribute("aria-label", "Terminal input");
-  inputRow.append(prompt, input);
-  root.append(header, output, inputRow);
+  root.append(header, surface, state);
 
-  const chunks = [];
-  let charCount = 0;
-  let started = false;
-  let everStarted = false;
-  let destroyed = false;
-  let follow = true;
-  let resizeTimer = null;
+  const cleanups = [];
+  let disposed = false;
+  let term = null;
+  let fit = null;
+  let connection = null;
+  let quote = null;
+  let unsub = null;
+  let resizeObserver = null;
+  let themeObserver = null;
+  let measureFrame = null;
+  let themeTimer = null;
+  let sizeTimer = null;
+  let focusTimer = null;
+  let pendingDims = null;
+  let measuredOnce = false;
+  let wasVisible = false;
+  let everAttached = false;
+  const linkUris = [];
 
-  function isAtTail() {
-    return (
-      output.scrollHeight - output.scrollTop - output.clientHeight <=
-      TAIL_TOLERANCE
-    );
+  function listen(target, type, handler, options) {
+    target.addEventListener(type, handler, options);
+    cleanups.push(() => target.removeEventListener(type, handler, options));
   }
 
-  function scrollToBottom() {
-    output.scrollTop = output.scrollHeight;
+  function showState(text, canRetry, tone = "info") {
+    stateText.textContent = text;
+    retry.hidden = !canRetry;
+    state.dataset.tone = tone;
+    state.hidden = false;
   }
 
-  function trimScrollback() {
-    while (charCount > MAX_SCROLLBACK && chunks.length > 0) {
-      const first = chunks[0];
-      const excess = charCount - MAX_SCROLLBACK;
-      if (first.text.length <= excess) {
-        first.node.remove();
-        charCount -= first.text.length;
-        chunks.shift();
-      } else {
-        first.text = first.text.slice(excess);
-        first.node.textContent = first.text;
-        charCount -= excess;
-      }
-    }
+  function hideState() {
+    state.hidden = true;
   }
 
-  function appendNotice(text, tone) {
-    const notice = element(
-      "div",
-      `terminal-notice terminal-notice-${tone}`,
-      text,
-    );
-    output.append(notice);
-    chunks.push({ node: notice, text });
-    charCount += text.length;
-    trimScrollback();
-    scrollToBottom();
-  }
-
-  function appendOutput(data) {
-    if (data === "") return;
-    const shouldFollow = follow && isAtTail();
-    let added = 0;
-    for (const segment of parseAnsi(data)) {
-      const node = renderSegment(segment);
-      output.append(node);
-      chunks.push({ node, text: segment.text });
-      added += segment.text.length;
-    }
-    charCount += added;
-    trimScrollback();
-    if (shouldFollow && follow) scrollToBottom();
-  }
-
-  function sendResize() {
-    if (!started || destroyed) return;
-    const style = getComputedStyle(output);
-    const charWidth = measure.getBoundingClientRect().width / MEASURE_CHARS;
-    const fontSize = parseFloat(style.fontSize) || 13;
-    const padX =
-      (parseFloat(style.paddingLeft) || 0) +
-      (parseFloat(style.paddingRight) || 0);
-    const padY =
-      (parseFloat(style.paddingTop) || 0) +
-      (parseFloat(style.paddingBottom) || 0);
-    const lineHeight = parseFloat(style.lineHeight) || fontSize * 1.4;
-    const cols = Math.max(
-      1,
-      Math.floor((output.clientWidth - padX) / (charWidth || fontSize * 0.6)),
-    );
-    const rows = Math.max(
-      1,
-      Math.floor((output.clientHeight - padY) / lineHeight),
-    );
-    deps.send({ type: "terminal_resize", id: terminalId, cols, rows });
-  }
-
-  function sendInput(data) {
-    if (!started || destroyed || data === "") return;
-    deps.send({ type: "terminal_input", id: terminalId, data });
-  }
-
-  function showRefusal(message) {
-    const text = refusalText(message) ?? "The terminal could not be opened.";
-    input.disabled = true;
-    status.textContent = "Unavailable";
-    appendNotice(text, "error");
-    deps.toast?.(text, "warn");
-  }
-
-  function handleMessage(message) {
+  function focus() {
+    if (disposed || !term) return;
+    const active = document.activeElement;
     if (
-      destroyed ||
-      !message ||
-      typeof message !== "object" ||
-      message.id !== terminalId
+      active instanceof HTMLInputElement &&
+      active.closest('[role="tablist"]')
     )
       return;
-    const type = message.type;
+    const apply = () => {
+      if (disposed || !term) return;
+      if (term.textarea) term.textarea.focus({ preventScroll: true });
+      else term.focus();
+    };
+    apply();
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(apply, 0);
+  }
 
-    if (type === "terminal_started") {
-      if (message.error) {
-        showRefusal(message);
+  function applySize() {
+    if (pendingDims && connection) connection.size(pendingDims);
+    pendingDims = null;
+  }
+
+  function measure() {
+    if (disposed || !term || !fit || measureFrame !== null) return;
+    measureFrame = requestAnimationFrame(() => {
+      measureFrame = null;
+      if (disposed || !term || !fit) return;
+      const width = surface.clientWidth;
+      const height = surface.clientHeight;
+      const visible = width > 0 && height > 0;
+      if (visible && !wasVisible) focus();
+      wasVisible = visible;
+      if (!visible) return;
+      const dims = fit.proposeDimensions();
+      if (!dims || dims.cols < 1 || dims.rows < 1) return;
+      pendingDims = dims;
+      if (!measuredOnce) {
+        measuredOnce = true;
+        applySize();
         return;
       }
-      started = true;
-      everStarted = true;
-      input.disabled = false;
-      status.textContent = "Running";
-      sendResize();
-      return;
-    }
-
-    if (type === "terminal_output") {
-      appendOutput(typeof message.data === "string" ? message.data : "");
-      return;
-    }
-
-    if (type === "terminal_exited") {
-      started = false;
-      input.disabled = true;
-      const code = Number.isInteger(message.code) ? ` ${message.code}` : "";
-      status.textContent = `Exited${code}`;
-      if (!everStarted) showRefusal(message);
-      else appendNotice(`Process exited${code}.`, "info");
-      return;
-    }
-
-    if (
-      REFUSAL_TYPES.has(type) ||
-      typeof message.error === "string" ||
-      (typeof message.reason === "string" && !everStarted)
-    ) {
-      showRefusal(message);
-    }
+      clearTimeout(sizeTimer);
+      sizeTimer = setTimeout(() => {
+        sizeTimer = null;
+        applySize();
+      }, RESIZE_DEBOUNCE_MS);
+    });
   }
 
-  function onScroll() {
-    follow = isAtTail();
+  function onThemeChange() {
+    if (themeTimer !== null) return;
+    themeTimer = setTimeout(() => {
+      themeTimer = null;
+      if (disposed || !term) return;
+      const theme = readTheme();
+      term.renderer?.setTheme(theme.colors);
+      term.options.fontFamily = theme.fontFamily;
+      measure();
+    }, 0);
   }
 
-  function onOutputClick() {
-    if (document.getSelection()?.toString()) return;
-    input.focus();
-  }
-
-  function onKeyDown(event) {
-    if (event.ctrlKey && !event.altKey && !event.metaKey) {
-      const key = event.key.toLowerCase();
-      const control = { c: "\u0003", d: "\u0004", l: "\u000c" }[key];
-      if (control) {
-        sendInput(control);
+  function bindUi() {
+    listen(
+      surface,
+      "copy",
+      (event) => {
+        const selection = term.getSelection();
+        if (!selection || !event.clipboardData) return;
         event.preventDefault();
-        input.value = "";
-        follow = true;
-        scrollToBottom();
-        return;
+        event.clipboardData.setData("text/plain", selection);
+      },
+      true,
+    );
+    listen(
+      surface,
+      "paste",
+      (event) => {
+        const data =
+          event.clipboardData?.getData("text/plain") ??
+          event.clipboardData?.getData("text") ??
+          "";
+        if (!data) return;
+        event.preventDefault();
+        event.stopPropagation();
+        term.paste(data);
+      },
+      true,
+    );
+    listen(surface, "pointerdown", () => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        active !== surface &&
+        !surface.contains(active)
+      ) {
+        active.blur();
       }
+      connection?.interact();
+      focus();
+    });
+    listen(
+      surface,
+      "click",
+      (event) => {
+        if (
+          event.button !== 0 ||
+          event.altKey ||
+          (!event.ctrlKey && !event.metaKey && !event.shiftKey)
+        )
+          return;
+        const text = term.currentHoveredLink?.text;
+        if (typeof text !== "string") return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (linkTarget(event, text) !== "open") return;
+        if (window.confirm(`Open ${text}?`)) {
+          window.open(text, "_blank", "noopener,noreferrer");
+        }
+      },
+      true,
+    );
+
+    const textarea = term.textarea;
+    if (textarea) {
+      listen(textarea, "focus", () => {
+        term.options.cursorBlink = true;
+      });
+      listen(textarea, "blur", () => {
+        term.options.cursorBlink = false;
+      });
     }
 
-    let data = null;
-    if (event.key === "Enter") data = "\r";
-    else if (event.key === "Backspace") data = "\u007F";
-    else if (event.key === "Tab") data = "\t";
-    else if (event.key === "Escape") data = "\u001B";
-    else if (CONTROL_KEYS[event.key]) data = CONTROL_KEYS[event.key];
-    else if (
-      event.key.length === 1 &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.metaKey
-    )
-      data = event.key;
+    term.attachCustomKeyEventHandler((event) => {
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey && event.shiftKey && !event.metaKey && key === "c") {
+        if (term.hasSelection()) document.execCommand("copy");
+        return true;
+      }
+      if (
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        key === "backspace"
+      ) {
+        term.input("\x15", true);
+        return true;
+      }
+      if (
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.code !== "KeyV" &&
+        event.code !== "KeyC" &&
+        event.key.length === 1
+      )
+        return true;
+      return false;
+    });
 
-    if (data !== null) {
-      sendInput(data);
-      event.preventDefault();
-      input.value = "";
-      follow = true;
-      scrollToBottom();
+    if (typeof deps.quoteTerminalText === "function") {
+      quote = createQuoteToolbar({
+        term,
+        container: surface,
+        onQuote: deps.quoteTerminalText,
+      });
+      cleanups.push(() => quote.dispose());
     }
+
+    const theme = readTheme();
+    term.renderer?.setTheme(theme.colors);
+    term.options.fontFamily = theme.fontFamily;
+    term.options.cursorBlink = false;
+
+    resizeObserver = new ResizeObserver(measure);
+    resizeObserver.observe(surface);
+    cleanups.push(() => resizeObserver.disconnect());
+    listen(window, "resize", measure);
+    document.fonts?.ready.then(measure);
+    themeObserver = new MutationObserver(onThemeChange);
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-theme-mode", "style"],
+    });
+    cleanups.push(() => themeObserver.disconnect());
   }
 
-  function onPaste(event) {
-    const data = event.clipboardData?.getData("text");
-    if (!data) return;
-    event.preventDefault();
-    input.value = "";
-    sendInput(data);
-    follow = true;
-    scrollToBottom();
+  function open(loaded) {
+    const theme = readTheme();
+    term = new loaded.mod.Terminal({
+      cursorBlink: true,
+      cursorStyle: "bar",
+      fontSize: FONT_SIZE,
+      fontFamily: theme.fontFamily,
+      allowTransparency: false,
+      convertEol: false,
+      theme: theme.colors,
+      scrollback: 10_000,
+      ghostty: loaded.ghostty,
+    });
+    cleanups.push(() => term.dispose());
+
+    fit = new loaded.mod.FitAddon();
+    cleanups.push(() => fit.dispose());
+    term.loadAddon(fit);
+    term.open(surface);
+    registerOsc8Links(term, linkUris);
+    bindUi();
+
+    connection = createTerminalConnection({
+      id: terminalId,
+      attachmentId,
+      resume: openedTerminals(deps).includes(terminalId),
+      readOnly: () => Boolean(deps.getReadOnly?.()),
+      write(data, done) {
+        if (disposed || !term) {
+          done();
+          return;
+        }
+        trackOsc8(data, linkUris);
+        term.write(data, done);
+      },
+      applySize(size) {
+        if (disposed || !term || !size) return;
+        term.resize(size.cols, size.rows);
+      },
+      sendInput({ frame, data }) {
+        if (typeof deps.sendBinary === "function") deps.sendBinary(frame);
+        else deps.send({ type: "terminal_input", id: terminalId, data });
+      },
+      sendText: (message) => deps.send(message),
+      onCreated() {
+        markOpened(deps, terminalId);
+      },
+      onState(value) {
+        if (value === "loading") showState("Connecting to terminal…", false);
+        else if (value === "replaying") {
+          everAttached = true;
+          markOpened(deps, terminalId);
+          showState("Restoring terminal…", false);
+        } else if (value === "live") hideState();
+      },
+      onRole(role) {
+        surface.dataset.role = role;
+      },
+      onFailure(message) {
+        const text = refusalText(message);
+        showState(text, true, "error");
+        deps.toast?.(text, "warn");
+      },
+      onExit(code) {
+        const suffix = Number.isInteger(code) ? ` (${code})` : "";
+        showState(`Process exited${suffix}.`, false);
+      },
+    });
+    const dataSubscription = term.onData((data) => connection.input(data));
+    cleanups.push(() => dataSubscription.dispose());
+    measure();
   }
 
-  const unsubscribe = deps.onSocket(handleMessage);
-  const observer = new ResizeObserver(() => {
-    if (resizeTimer !== null) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      resizeTimer = null;
-      sendResize();
-    }, RESIZE_DEBOUNCE_MS);
-  });
-  observer.observe(output);
+  function start() {
+    if (disposed) return;
+    if (term && connection) {
+      connection.retry();
+      return;
+    }
+    showState("Connecting to terminal…", false);
+    loadTerminalEngine(deps.token).then(
+      (loaded) => {
+        if (!disposed) open(loaded);
+      },
+      () => {
+        if (!disposed)
+          showState("Terminal engine failed to load.", true, "error");
+      },
+    );
+  }
 
-  output.addEventListener("scroll", onScroll);
-  output.addEventListener("click", onOutputClick);
-  input.addEventListener("keydown", onKeyDown);
-  input.addEventListener("paste", onPaste);
-
-  deps.send({ type: "terminal_open", id: terminalId });
+  retry.addEventListener("click", start);
+  unsub = deps.onSocket((message) => connection?.handleMessage(message));
+  start();
 
   return {
     element: root,
-    focus() {
-      input.focus();
+    focus,
+    kill() {
+      if (!disposed) connection?.kill();
     },
     destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      unsubscribe();
-      observer.disconnect();
-      if (resizeTimer !== null) clearTimeout(resizeTimer);
-      output.removeEventListener("scroll", onScroll);
-      output.removeEventListener("click", onOutputClick);
-      input.removeEventListener("keydown", onKeyDown);
-      input.removeEventListener("paste", onPaste);
-      deps.send({ type: "terminal_close", id: terminalId });
+      if (disposed) return;
+      disposed = true;
+      unsub?.();
+      resizeObserver?.disconnect();
+      themeObserver?.disconnect();
+      clearTimeout(sizeTimer);
+      clearTimeout(focusTimer);
+      clearTimeout(themeTimer);
+      if (measureFrame !== null) cancelAnimationFrame(measureFrame);
+      cleanups
+        .splice(0)
+        .reverse()
+        .forEach((cleanup) => {
+          try {
+            cleanup();
+          } catch {
+            // A single failed listener removal must not block the rest of teardown.
+          }
+        });
+      connection?.dispose();
+      if (everAttached) {
+        deps.send({ type: "terminal_detach", id: terminalId, attachmentId });
+      }
       root.remove();
     },
   };
