@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -178,6 +179,10 @@ class Client {
     this.ws.send(JSON.stringify(message));
   }
 
+  sendBinary(frame: Uint8Array): void {
+    this.ws.send(frame);
+  }
+
   /** Resolve with the first matching message (past or future). */
   waitFor(type: string, timeoutMs = 5000): Promise<any> {
     const existing = this.messages.find((m) => m.type === type);
@@ -210,6 +215,17 @@ class Client {
     timeoutMs = 5000,
   ): Promise<any> {
     const existing = this.messages.find(matches);
+    if (existing) return Promise.resolve(existing);
+    return this.waitForMatching(matches, timeoutMs);
+  }
+
+  /** Resolve with a message received after the given buffer index. */
+  waitForMatchingFrom(
+    index: number,
+    matches: (message: any) => boolean,
+    timeoutMs = 5000,
+  ): Promise<any> {
+    const existing = this.messages.slice(index).find(matches);
     if (existing) return Promise.resolve(existing);
     return this.waitForMatching(matches, timeoutMs);
   }
@@ -2420,14 +2436,40 @@ test("office engine assets are served from a strict same-origin allowlist", asyn
     assert.equal(esm.status, 200);
     assert.match(esm.headers.get("content-type") ?? "", /javascript/);
 
+    const ghosttyDist = resolve("node_modules/ghostty-web/dist");
+    if (existsSync(ghosttyDist)) {
+      const asset = readdirSync(ghosttyDist).find((name) =>
+        /\.(js|mjs|wasm|woff2?)$/.test(name),
+      );
+      if (asset) {
+        const engine = await fetch(
+          new URL(
+            `/engine/ghostty-web/dist/${asset}?token=${server.token}`,
+            server.url,
+          ),
+        );
+        assert.equal(engine.status, 200);
+        assert.match(
+          engine.headers.get("content-type") ?? "",
+          /javascript|wasm|font/,
+        );
+        assert.equal(engine.headers.get("cache-control"), "no-store");
+        assert.equal(engine.headers.get("x-content-type-options"), "nosniff");
+      }
+    }
+
     for (const path of [
       "/engine/evil/index.js",
       "/engine/@betteroffice/xlsx/package.json",
       "/engine/@betteroffice/xlsx/%2e%2e%2f%2e%2e%2fpackage.json",
       "/engine/@betteroffice/xlsx/dist/missing.js",
+      "/engine/ghostty-web/package.json",
+      "/engine/ghostty-web/src/index.js",
+      "/engine/ghostty-web/%2e%2e%2fpackage.json",
+      "/engine/ghostty-web/dist/missing.js",
     ]) {
       assert.notEqual(
-        (await fetch(new URL(`${path}&token=${server.token}`, server.url)))
+        (await fetch(new URL(`${path}?token=${server.token}`, server.url)))
           .status,
         200,
         `asset ${path}`,
@@ -2437,6 +2479,25 @@ test("office engine assets are served from a strict same-origin allowlist", asyn
     assert.equal(
       (await fetch(new URL(endpoint.pathname, server.url))).status,
       401,
+    );
+    const ghostty = new URL("/engine/ghostty-web/dist/index.js", server.url);
+    ghostty.searchParams.set("token", server.token);
+    assert.equal(
+      (await fetch(new URL(ghostty.pathname, server.url))).status,
+      401,
+    );
+    assert.equal(
+      (await fetch(ghostty, { headers: { Origin: "http://evil.example" } }))
+        .status,
+      403,
+    );
+    assert.equal(
+      await rawStatus(
+        server.port,
+        { Host: "evil.example" },
+        `${ghostty.pathname}?token=${server.token}`,
+      ),
+      403,
     );
     assert.equal(
       (await fetch(endpoint, { headers: { Origin: "http://evil.example" } }))
@@ -3354,14 +3415,63 @@ async function openTerminal(
   id: string,
   cols = 80,
   rows = 24,
+  attachmentId = `${id}-controller`,
 ): Promise<void> {
   client.send({ type: "terminal_open", id, cols, rows });
   const request = await client.waitForNext("approval_request");
   client.send({ type: "approval", id: request.id, decision: "approve" });
-  const started = await client.waitForMatching(
+  const started = await client.waitForMatchingIncludingPast(
     (message) => message.type === "terminal_started" && message.id === id,
   );
   assert.equal(started.id, id);
+  client.send({ type: "terminal_attach", id, attachmentId, cursor: 0 });
+  const attached = await client.waitForMatchingIncludingPast(
+    (message) => message.type === "terminal_attached" && message.id === id,
+  );
+  assert.equal(attached.role, "controller");
+  assert.equal(attached.cols, cols);
+  assert.equal(attached.rows, rows);
+  await client.waitForMatchingIncludingPast(
+    (message) =>
+      message.type === "terminal_replay_complete" && message.id === id,
+  );
+}
+
+async function attachTerminal(
+  client: Client,
+  id: string,
+  attachmentId: string,
+  cursor = 0,
+  role: "controller" | "observer" = "observer",
+): Promise<any> {
+  const before = client.messages.length;
+  client.send({ type: "terminal_attach", id, attachmentId, cursor });
+  const attached = await client.waitForMatchingFrom(
+    before,
+    (message) => message.type === "terminal_attached" && message.id === id,
+  );
+  assert.equal(attached.role, role);
+  await client.waitForMatchingFrom(
+    before,
+    (message) =>
+      message.type === "terminal_replay_complete" && message.id === id,
+  );
+  return attached;
+}
+
+function binaryFrame(
+  cols: number,
+  rows: number,
+  payload: string | Buffer,
+): Buffer {
+  const bytes =
+    typeof payload === "string" ? Buffer.from(payload, "utf8") : payload;
+  const frame = Buffer.alloc(5 + bytes.length);
+  frame[0] = 1;
+  frame.writeUInt16BE(cols, 1);
+  frame.writeUInt16BE(rows, 3);
+  bytes.copy(frame, 5);
+  return frame;
 }
 
 function terminalOutput(client: Client, id: string, text: string) {
@@ -3596,6 +3706,54 @@ test("terminal messages validate against the strict schema", () => {
       ),
     false,
   );
+
+  const attached = parseClientMessage(
+    JSON.stringify({
+      type: "terminal_attach",
+      id: "t1",
+      attachmentId: "tab-1",
+      cursor: 12,
+    }),
+  );
+  assert.deepEqual(attached, {
+    message: {
+      type: "terminal_attach",
+      id: "t1",
+      attachmentId: "tab-1",
+      cursor: 12,
+    },
+  });
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({
+        type: "terminal_detach",
+        id: "t1",
+        attachmentId: "tab-1",
+      }),
+    ),
+    { message: { type: "terminal_detach", id: "t1", attachmentId: "tab-1" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({
+        type: "terminal_takeover",
+        id: "t1",
+        attachmentId: "tab-2",
+      }),
+    ),
+    { message: { type: "terminal_takeover", id: "t1", attachmentId: "tab-2" } },
+  );
+  for (const frame of [
+    { type: "terminal_attach", id: "", attachmentId: "tab-1", cursor: 0 },
+    { type: "terminal_attach", id: "t1", attachmentId: "", cursor: 0 },
+    { type: "terminal_attach", id: "t1", attachmentId: "tab-1", cursor: -1 },
+    { type: "terminal_attach", id: "t1", attachmentId: "tab-1", cursor: 1.5 },
+    { type: "terminal_detach", id: "t1" },
+    { type: "terminal_takeover", id: "t1", attachmentId: 7 },
+  ]) {
+    const result = parseClientMessage(JSON.stringify(frame));
+    assert.ok("error" in result, JSON.stringify(frame));
+  }
 });
 
 // Reason: spec (ticket 03) — the PTY carries raw bytes, so the browser needs a
@@ -3763,11 +3921,33 @@ test("terminal sessions are capped at four", async () => {
     for (let index = 0; index < 4; index += 1) {
       await openTerminal(client, `cap${index}`);
     }
-    client.send({ type: "terminal_open", id: "cap4" });
-    assert.match(
-      (await client.waitForMatching((m) => m.type === "error")).message,
+    await expectError(
+      client,
+      () => client.send({ type: "terminal_open", id: "cap4" }),
       /at most four|cap reached/i,
     );
+    const exit = terminalExit(client, "cap0");
+    client.send({ type: "terminal_close", id: "cap0" });
+    await exit;
+    await openTerminal(client, "cap4");
+  } finally {
+    client.close();
+    await server.close();
+  }
+});
+
+// Reason: the shell starts inside the workspace, so a browser cannot open a
+// process rooted elsewhere even before any input arrives.
+test("a terminal shell starts in the workspace", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "web-pty-cwd-ws-"));
+  const built = buildRuntime([], { workspace });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await openTerminal(client, "cwd1");
+    client.send({ type: "terminal_input", id: "cwd1", data: "pwd\r" });
+    await terminalOutput(client, "cwd1", workspace);
   } finally {
     client.close();
     await server.close();
@@ -3783,8 +3963,17 @@ async function startLongShell(
   client.send({ type: "terminal_open", id });
   const request = await client.waitForNext("approval_request");
   client.send({ type: "approval", id: request.id, decision: "approve" });
-  await client.waitForMatching(
+  await client.waitForMatchingIncludingPast(
     (m) => m.type === "terminal_started" && m.id === id,
+  );
+  client.send({
+    type: "terminal_attach",
+    id,
+    attachmentId: `${id}-controller`,
+    cursor: 0,
+  });
+  await client.waitForMatchingIncludingPast(
+    (m) => m.type === "terminal_attached" && m.id === id,
   );
   client.send({
     type: "terminal_input",
@@ -3798,9 +3987,23 @@ async function startLongShell(
   return Number(readFileSync(pidPath, "utf8").trim());
 }
 
-// Reason: cleanup is observable at the server seam through terminal_exited and
-// the absence of the shell process, not by sleeping and hoping.
-test("closing a terminal tab kills its shell", async () => {
+async function expectError(
+  client: Client,
+  send: () => void,
+  pattern: RegExp,
+): Promise<void> {
+  const before = client.messages.length;
+  send();
+  const error = await client.waitForMatchingFrom(
+    before,
+    (message) => message.type === "error",
+  );
+  assert.match(error.message, pattern);
+}
+
+// Reason: tab close is a detach, not a kill; only the explicit action ends the
+// process, and the exit is observable at the server seam.
+test("detaching a terminal tab keeps its shell until an explicit close", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "web-pty-close-ws-"));
   const built = buildRuntime([], { workspace });
   const server = await start(built);
@@ -3808,7 +4011,35 @@ test("closing a terminal tab kills its shell", async () => {
   try {
     await client.open();
     const pid = await startLongShell(client, workspace, "close1");
-    assert.doesNotThrow(() => process.kill(pid, 0));
+    const alive = (): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    assert.ok(alive());
+    client.send({
+      type: "terminal_detach",
+      id: "close1",
+      attachmentId: "close1-controller",
+    });
+    await waitUntil(alive, "the detached shell to stay alive");
+    const attached = await attachTerminal(
+      client,
+      "close1",
+      "close1-again",
+      0,
+      "controller",
+    );
+    assert.equal(attached.cols, 80);
+    client.send({
+      type: "terminal_input",
+      id: "close1",
+      data: "printf 'AFTER\\n'\r",
+    });
+    await terminalOutput(client, "close1", "AFTER");
     const exit = terminalExit(client, "close1");
     client.send({ type: "terminal_close", id: "close1" });
     await exit;
@@ -3819,7 +4050,7 @@ test("closing a terminal tab kills its shell", async () => {
   }
 });
 
-test("closing the socket kills its shells", async () => {
+test("closing the socket detaches its shells instead of killing them", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "web-pty-socket-ws-"));
   const built = buildRuntime([], { workspace });
   const server = await start(built);
@@ -3830,13 +4061,317 @@ test("closing the socket kills its shells", async () => {
     await observer.open();
     const pid = await startLongShell(client, workspace, "socket1");
     assert.doesNotThrow(() => process.kill(pid, 0));
-    const exit = terminalExit(observer, "socket1");
     client.close();
+    await waitUntil(() => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "a shell to survive its socket closing");
+    await attachTerminal(observer, "socket1", "socket1-next");
+    observer.send({
+      type: "terminal_takeover",
+      id: "socket1",
+      attachmentId: "socket1-next",
+    });
+    await observer.waitForMatchingFrom(
+      observer.messages.length,
+      (message) =>
+        message.type === "terminal_controller_changed" &&
+        message.id === "socket1",
+    );
+    const exit = terminalExit(observer, "socket1");
+    observer.send({
+      type: "terminal_input",
+      id: "socket1",
+      data: "done\rexit 0\r",
+    });
     await exit;
     assert.throws(() => process.kill(pid, 0));
   } finally {
     client.close();
     observer.close();
+    await server.close();
+  }
+});
+
+test("attaching replays retained output with a cursor and a completion frame", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const controller = new Client(server.wsUrl);
+  const observer = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    await observer.open();
+    await openTerminal(controller, "replay1");
+    controller.send({
+      type: "terminal_input",
+      id: "replay1",
+      data: "printf 'BEFORE\\n'\r",
+    });
+    await terminalOutput(controller, "replay1", "BEFORE");
+
+    const before = observer.messages.length;
+    const attached = await attachTerminal(observer, "replay1", "observer-1");
+    assert.equal(attached.cols, 80);
+    assert.equal(attached.rows, 24);
+    assert.ok(attached.replayFrom >= 1);
+    const replay = observer.messages
+      .slice(before)
+      .filter(
+        (message) =>
+          message.type === "terminal_output" && message.id === "replay1",
+      );
+    assert.ok(replay.length > 0);
+    assert.ok(replay.some((message) => message.data.includes("BEFORE")));
+    const cursors = replay.map((message) => message.cursor);
+    assert.deepEqual(
+      cursors,
+      [...cursors].sort((a, b) => a - b),
+      "replay frames are ordered by cursor",
+    );
+    assert.ok(cursors.every((cursor) => cursor <= attached.replayFrom));
+    assert.ok(
+      observer.messages
+        .slice(before)
+        .some(
+          (message) =>
+            message.type === "terminal_replay_complete" &&
+            message.id === "replay1",
+        ),
+    );
+
+    controller.send({
+      type: "terminal_input",
+      id: "replay1",
+      data: "printf 'AFTER\\n'\r",
+    });
+    await terminalOutput(observer, "replay1", "AFTER");
+    const live = observer.messages.filter(
+      (message) =>
+        message.type === "terminal_output" &&
+        message.id === "replay1" &&
+        message.data.includes("AFTER"),
+    );
+    assert.ok(live.every((message) => message.cursor > attached.replayFrom));
+
+    await expectError(
+      observer,
+      () =>
+        observer.send({
+          type: "terminal_input",
+          id: "replay1",
+          data: "printf 'DENIED\\n'\r",
+        }),
+      /another tab|controller|viewer/i,
+    );
+    await expectError(
+      observer,
+      () =>
+        observer.send({
+          type: "terminal_resize",
+          id: "replay1",
+          cols: 120,
+          rows: 40,
+        }),
+      /another tab|controller|viewer/i,
+    );
+    assert.ok(
+      !controller.messages.some(
+        (message) =>
+          message.type === "terminal_resized" && message.id === "replay1",
+      ),
+    );
+
+    controller.send({
+      type: "terminal_resize",
+      id: "replay1",
+      cols: 120,
+      rows: 40,
+    });
+    const resized = await observer.waitForMatchingFrom(
+      observer.messages.length,
+      (message) =>
+        message.type === "terminal_resized" &&
+        message.id === "replay1" &&
+        message.cols === 120 &&
+        message.rows === 40,
+    );
+    assert.equal(resized.cols, 120);
+    const canonical = await attachTerminal(
+      observer,
+      "replay1",
+      "observer-again",
+    );
+    assert.equal(canonical.cols, 120);
+    assert.equal(canonical.rows, 40);
+  } finally {
+    controller.close();
+    observer.close();
+    await server.close();
+  }
+});
+
+test("takeover revokes the previous controller and announces the change", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const first = new Client(server.wsUrl);
+  const second = new Client(server.wsUrl);
+  try {
+    await first.open();
+    await second.open();
+    await openTerminal(first, "take1");
+    await attachTerminal(second, "take1", "second");
+
+    const announcedFirst = first.waitForMatchingFrom(
+      first.messages.length,
+      (message) =>
+        message.type === "terminal_controller_changed" &&
+        message.id === "take1",
+    );
+    const announcedSecond = second.waitForMatchingFrom(
+      second.messages.length,
+      (message) =>
+        message.type === "terminal_controller_changed" &&
+        message.id === "take1",
+    );
+    second.send({
+      type: "terminal_takeover",
+      id: "take1",
+      attachmentId: "second",
+    });
+    const [changeFirst, changeSecond] = await Promise.all([
+      announcedFirst,
+      announcedSecond,
+    ]);
+    assert.equal(changeFirst.attachmentId, "second");
+    assert.equal(changeSecond.attachmentId, "second");
+
+    await expectError(
+      first,
+      () =>
+        first.send({ type: "terminal_input", id: "take1", data: "echo NO\r" }),
+      /another tab|controller/i,
+    );
+    second.send({
+      type: "terminal_input",
+      id: "take1",
+      data: "printf 'YES\\n'\r",
+    });
+    await terminalOutput(second, "take1", "YES");
+    await expectError(
+      first,
+      () =>
+        first.send({
+          type: "terminal_attach",
+          id: "take1",
+          attachmentId: "take1-controller",
+          cursor: 0,
+        }),
+      /stale terminal attachment/,
+    );
+  } finally {
+    first.close();
+    second.close();
+    await server.close();
+  }
+});
+
+test("binary input frames carry the canonical size and validate bounds", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  const observer = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await observer.open();
+    await openTerminal(client, "bin1", 100, 30);
+    client.sendBinary(binaryFrame(100, 30, "stty size\r"));
+    await client.waitForMatching(
+      (message) =>
+        message.type === "terminal_output" && /30 100/.test(message.data),
+    );
+
+    await expectError(
+      client,
+      () => client.sendBinary(binaryFrame(80, 24, "x")),
+      /canonical terminal size/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(binaryFrame(0, 30, "x")),
+      /between 1 and 1000/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(binaryFrame(100, 1001, "x")),
+      /between 1 and 1000/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(Buffer.alloc(4)),
+      /too short/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(Buffer.from([0, 0, 100, 0, 30, 65])),
+      /unsupported binary frame type/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(binaryFrame(100, 30, Buffer.alloc(65_537))),
+      /out of bounds/,
+    );
+    await expectError(
+      client,
+      () => client.sendBinary(binaryFrame(100, 30, Buffer.from([0xff, 0xfe]))),
+      /utf-8/,
+    );
+
+    await attachTerminal(observer, "bin1", "bin-observer");
+    await expectError(
+      observer,
+      () => observer.sendBinary(binaryFrame(100, 30, "x")),
+      /another tab|controller|viewer/i,
+    );
+  } finally {
+    client.close();
+    observer.close();
+    await server.close();
+  }
+});
+
+test("a reattach reports the exit of a shell that ended while detached", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  const late = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await late.open();
+    await openTerminal(client, "exit1");
+    const exit = terminalExit(client, "exit1");
+    client.send({ type: "terminal_input", id: "exit1", data: "exit 3\r" });
+    assert.equal((await exit).code, 3);
+
+    const before = late.messages.length;
+    const attached = await attachTerminal(late, "exit1", "late1");
+    assert.equal(attached.role, "observer");
+    const reported = await late.waitForMatchingFrom(
+      before,
+      (message) => message.type === "terminal_exited" && message.id === "exit1",
+    );
+    assert.equal(reported.code, 3);
+    await expectError(
+      late,
+      () => late.send({ type: "terminal_input", id: "exit1", data: "x" }),
+      /unknown terminal session/,
+    );
+  } finally {
+    client.close();
+    late.close();
     await server.close();
   }
 });

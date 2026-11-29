@@ -290,6 +290,9 @@ const WORKSPACE_DIFF_MAX_LINES = 20_000;
 const WORKSPACE_WRITE_BODY_MAX_BYTES = WORKSPACE_FILE_MAX_BYTES + 65_536;
 const TERMINAL_MAX_SESSIONS = 4;
 const TERMINAL_OUTPUT_MAX_CHARS = 60_000;
+const TERMINAL_REPLAY_MAX_CHARS = 32_000;
+const TERMINAL_INPUT_MAX_BYTES = 64 * 1024;
+const TERMINAL_INPUT_FRAME_INPUT = 1;
 const TERMINAL_INVOCATION = "web terminal";
 const naturalCompare = new Intl.Collator("en", {
   numeric: true,
@@ -495,6 +498,7 @@ const ENGINE_ROOTS: Record<string, readonly string[]> = {
   "@betteroffice/fonts": ["dist/", "assets/"],
   "@betteroffice/pptx": ["dist/"],
   "@betteroffice/xlsx": ["dist/"],
+  "ghostty-web": ["dist/"],
 };
 const MEDIA_CONTENT_POLICY =
   "default-src 'none'; img-src 'self'; media-src 'self'; sandbox";
@@ -832,11 +836,19 @@ interface PendingQuestion {
 
 interface TerminalSession {
   id: string;
-  owner: WebSocket;
   process: TerminalProcess;
+  cols: number;
+  rows: number;
+  controller: string | null;
+  attachments: Map<string, WebSocket>;
+  revoked: Set<string>;
+  retained: Array<{ data: string; cursor: number }>;
+  retainedChars: number;
+  cursor: number;
   outputChars: number;
   capped: boolean;
   finished: boolean;
+  exitCode: number | null;
   exited: Promise<void>;
   resolveExit: () => void;
 }
@@ -985,18 +997,75 @@ export async function startWebServer(
   };
 
   const terminals = new Map<string, TerminalSession>();
+  const activeBySocket = new Map<WebSocket, string>();
+  const isTerminalViewer = (): boolean => options.approvals.mode === "deny";
+
+  const liveTerminalCount = (): number => {
+    let count = 0;
+    for (const session of terminals.values()) {
+      if (!session.finished) count += 1;
+    }
+    return count;
+  };
+
+  const sendTerminalError = (client: WebSocket, message: string): void => {
+    sendTo(client, { type: "error", message });
+  };
+
+  const sendToAttachments = (
+    session: TerminalSession,
+    message: ServerMessage,
+  ): void => {
+    for (const socket of session.attachments.values()) sendTo(socket, message);
+  };
+
+  const detachAttachment = (
+    session: TerminalSession,
+    attachmentId: string,
+  ): void => {
+    const socket = session.attachments.get(attachmentId);
+    if (!socket) return;
+    session.attachments.delete(attachmentId);
+    if (session.controller === attachmentId) {
+      session.controller = null;
+      if (activeBySocket.get(socket) === session.id)
+        activeBySocket.delete(socket);
+    }
+  };
+
+  const detachSocket = (client: WebSocket): void => {
+    for (const session of terminals.values()) {
+      for (const attachmentId of [...session.attachments.keys()]) {
+        if (session.attachments.get(attachmentId) === client) {
+          detachAttachment(session, attachmentId);
+        }
+      }
+    }
+    for (const [socket, id] of activeBySocket) {
+      if (socket === client) activeBySocket.delete(socket);
+    }
+  };
 
   const finishTerminal = (session: TerminalSession, code: number): void => {
     if (session.finished) return;
     session.finished = true;
-    terminals.delete(session.id);
+    session.exitCode = code;
+    session.controller = null;
+    session.attachments.clear();
     session.resolveExit();
     broadcast({ type: "terminal_exited", id: session.id, code });
+    const finished = [...terminals.values()].filter((item) => item.finished);
+    while (finished.length > TERMINAL_MAX_SESSIONS) {
+      const oldest = finished.shift();
+      if (oldest) terminals.delete(oldest.id);
+    }
+    for (const [socket, id] of activeBySocket) {
+      if (id === session.id) activeBySocket.delete(socket);
+    }
   };
 
   const terminateTerminal = (session: TerminalSession): void => {
     if (session.finished) return;
-    terminals.delete(session.id);
     try {
       session.process.kill();
     } catch {
@@ -1040,7 +1109,7 @@ export async function startWebServer(
       });
       return;
     }
-    if (terminals.size >= TERMINAL_MAX_SESSIONS) {
+    if (liveTerminalCount() >= TERMINAL_MAX_SESSIONS) {
       sendTo(client, {
         type: "error",
         message: "at most four terminal sessions may run at once",
@@ -1089,22 +1158,29 @@ export async function startWebServer(
       });
       const session: TerminalSession = {
         id,
-        owner: client,
         process: child,
+        cols: cols ?? 80,
+        rows: rows ?? 24,
+        controller: null,
+        attachments: new Map(),
+        revoked: new Set(),
+        retained: [],
+        retainedChars: 0,
+        cursor: 0,
         outputChars: 0,
         capped: false,
         finished: false,
+        exitCode: null,
         exited,
         resolveExit,
       };
       terminals.set(id, session);
       child.onData((data) => {
         if (session.finished) return;
-        const raw = data;
         if (session.outputChars >= TERMINAL_OUTPUT_MAX_CHARS) {
           if (!session.capped) {
             session.capped = true;
-            sendTo(client, {
+            sendToAttachments(session, {
               type: "error",
               message: `terminal output limit reached (${TERMINAL_OUTPUT_MAX_CHARS} characters)`,
             });
@@ -1112,9 +1188,25 @@ export async function startWebServer(
           return;
         }
         const remaining = TERMINAL_OUTPUT_MAX_CHARS - session.outputChars;
-        const text = raw.length > remaining ? raw.slice(0, remaining) : raw;
+        const text = data.length > remaining ? data.slice(0, remaining) : data;
         session.outputChars += text.length;
-        if (text) sendTo(client, { type: "terminal_output", id, data: text });
+        if (!text) return;
+        const cursor = ++session.cursor;
+        session.retained.push({ data: text, cursor });
+        session.retainedChars += text.length;
+        while (
+          session.retained.length > 1 &&
+          session.retainedChars > TERMINAL_REPLAY_MAX_CHARS
+        ) {
+          const dropped = session.retained.shift();
+          if (dropped) session.retainedChars -= dropped.data.length;
+        }
+        sendToAttachments(session, {
+          type: "terminal_output",
+          id,
+          data: text,
+          cursor,
+        });
       });
       child.onExit((exitCode) => {
         finishTerminal(session, exitCode ?? -1);
@@ -1126,26 +1218,146 @@ export async function startWebServer(
     }
   };
 
-  const activeTerminal = (
+  const controllableTerminal = (
     client: WebSocket,
     id: string,
   ): TerminalSession | null => {
     const session = terminals.get(id);
     if (!session || session.finished) {
-      sendTo(client, {
-        type: "error",
-        message: "unknown terminal session",
-      });
+      sendTerminalError(client, "unknown terminal session");
       return null;
     }
-    if (session.owner !== client) {
-      sendTo(client, {
-        type: "error",
-        message: "terminal session belongs to another tab",
-      });
+    if (isTerminalViewer()) {
+      sendTerminalError(client, "this viewer cannot control a terminal");
+      return null;
+    }
+    if (
+      session.controller === null ||
+      session.attachments.get(session.controller) !== client
+    ) {
+      sendTerminalError(client, "terminal session belongs to another tab");
       return null;
     }
     return session;
+  };
+
+  const sendReplay = (
+    session: TerminalSession,
+    client: WebSocket,
+    cursor: number,
+  ): void => {
+    for (const frame of session.retained) {
+      if (frame.cursor <= cursor) continue;
+      sendTo(client, {
+        type: "terminal_output",
+        id: session.id,
+        data: frame.data,
+        cursor: frame.cursor,
+      });
+    }
+    sendTo(client, { type: "terminal_replay_complete", id: session.id });
+  };
+
+  const attachTerminal = (
+    client: WebSocket,
+    id: string,
+    attachmentId: string,
+    cursor: number,
+  ): void => {
+    const session = terminals.get(id);
+    if (!session) {
+      sendTerminalError(client, "unknown terminal session");
+      return;
+    }
+    if (session.revoked.has(attachmentId)) {
+      sendTerminalError(client, "stale terminal attachment");
+      return;
+    }
+    const existing = session.attachments.get(attachmentId);
+    if (existing && existing !== client) {
+      sendTerminalError(client, "terminal attachment already connected");
+      return;
+    }
+    const role: "controller" | "observer" =
+      !session.finished &&
+      !isTerminalViewer() &&
+      (session.controller === null ||
+        (session.controller === attachmentId && existing === client))
+        ? "controller"
+        : "observer";
+    if (role === "controller") session.controller = attachmentId;
+    session.attachments.set(attachmentId, client);
+    if (role === "controller") activeBySocket.set(client, id);
+    sendTo(client, {
+      type: "terminal_attached",
+      id,
+      role,
+      cols: session.cols,
+      rows: session.rows,
+      replayFrom: session.cursor,
+    });
+    sendReplay(session, client, cursor);
+    if (session.finished) {
+      sendTo(client, { type: "terminal_exited", id, code: session.exitCode });
+    }
+  };
+
+  const detachTerminal = (
+    client: WebSocket,
+    id: string,
+    attachmentId: string,
+  ): void => {
+    const session = terminals.get(id);
+    if (!session) {
+      sendTerminalError(client, "unknown terminal session");
+      return;
+    }
+    if (session.attachments.get(attachmentId) !== client) return;
+    detachAttachment(session, attachmentId);
+  };
+
+  const takeoverTerminal = (
+    client: WebSocket,
+    id: string,
+    attachmentId: string,
+  ): void => {
+    if (isTerminalViewer()) {
+      sendTerminalError(client, "this viewer cannot take over a terminal");
+      return;
+    }
+    const session = terminals.get(id);
+    if (!session || session.finished) {
+      sendTerminalError(client, "unknown terminal session");
+      return;
+    }
+    if (session.revoked.has(attachmentId)) {
+      sendTerminalError(client, "stale terminal attachment");
+      return;
+    }
+    if (session.controller === attachmentId) return;
+    if (session.controller) {
+      session.revoked.add(session.controller);
+      session.attachments.delete(session.controller);
+      for (const [socket, controlled] of activeBySocket) {
+        if (controlled === id) activeBySocket.delete(socket);
+      }
+    }
+    session.controller = attachmentId;
+    session.attachments.set(attachmentId, client);
+    activeBySocket.set(client, id);
+    broadcast({ type: "terminal_controller_changed", id, attachmentId });
+  };
+
+  const writeTerminalInput = (
+    client: WebSocket,
+    session: TerminalSession,
+    data: string,
+  ): void => {
+    try {
+      session.process.write(data);
+    } catch (err) {
+      fail(client, err);
+    }
   };
 
   /** Expand `~`, resolve relative paths against the current workspace. */
@@ -2148,6 +2360,72 @@ export async function startWebServer(
     switchSession(result.session);
   };
 
+  const handleBinaryFrame = (
+    client: WebSocket,
+    raw: WebSocket.RawData,
+  ): void => {
+    const frame = Array.isArray(raw)
+      ? Buffer.concat(raw)
+      : Buffer.isBuffer(raw)
+        ? raw
+        : Buffer.from(raw);
+    if (frame.length < 5) {
+      sendTerminalError(client, "binary input frame is too short");
+      return;
+    }
+    if (frame[0] !== TERMINAL_INPUT_FRAME_INPUT) {
+      sendTerminalError(client, "unsupported binary frame type");
+      return;
+    }
+    const cols = frame.readUInt16BE(1);
+    const rows = frame.readUInt16BE(3);
+    if (cols < 1 || cols > 1000 || rows < 1 || rows > 1000) {
+      sendTerminalError(
+        client,
+        "binary input needs cols and rows between 1 and 1000",
+      );
+      return;
+    }
+    const payload = frame.subarray(5);
+    if (payload.length === 0 || payload.length > TERMINAL_INPUT_MAX_BYTES) {
+      sendTerminalError(client, "binary input payload is out of bounds");
+      return;
+    }
+    let data: string;
+    try {
+      data = new TextDecoder("utf-8", { fatal: true }).decode(payload);
+    } catch {
+      sendTerminalError(client, "binary input payload must be valid utf-8");
+      return;
+    }
+    let id = activeBySocket.get(client);
+    if (!id) {
+      for (const session of terminals.values()) {
+        for (const socket of session.attachments.values()) {
+          if (socket === client) {
+            id = session.id;
+            break;
+          }
+        }
+        if (id) break;
+      }
+    }
+    if (!id) {
+      sendTerminalError(client, "no active terminal attachment");
+      return;
+    }
+    const session = controllableTerminal(client, id);
+    if (!session) return;
+    if (cols !== session.cols || rows !== session.rows) {
+      sendTerminalError(
+        client,
+        "input size does not match the canonical terminal size",
+      );
+      return;
+    }
+    writeTerminalInput(client, session, data);
+  };
+
   const handleClientMessage = (
     client: WebSocket,
     message: ClientMessage,
@@ -2421,31 +2699,47 @@ export async function startWebServer(
         void startTerminal(client, message.id, message.cols, message.rows);
         return;
       case "terminal_input": {
-        const session = activeTerminal(client, message.id);
-        if (!session) return;
-        try {
-          session.process.write(message.data);
-        } catch (err) {
-          fail(client, err);
-        }
+        const session = controllableTerminal(client, message.id);
+        if (session) writeTerminalInput(client, session, message.data);
         return;
       }
       case "terminal_resize": {
-        const session = activeTerminal(client, message.id);
+        const session = controllableTerminal(client, message.id);
         if (!session) return;
         try {
           session.process.resize(message.cols, message.rows);
+          session.cols = message.cols;
+          session.rows = message.rows;
+          sendToAttachments(session, {
+            type: "terminal_resized",
+            id: session.id,
+            cols: message.cols,
+            rows: message.rows,
+          });
         } catch (err) {
           fail(client, err);
         }
         return;
       }
       case "terminal_close": {
-        const session = activeTerminal(client, message.id);
-        if (!session) return;
-        terminateTerminal(session);
+        const session = controllableTerminal(client, message.id);
+        if (session) terminateTerminal(session);
         return;
       }
+      case "terminal_attach":
+        attachTerminal(
+          client,
+          message.id,
+          message.attachmentId,
+          message.cursor,
+        );
+        return;
+      case "terminal_detach":
+        detachTerminal(client, message.id, message.attachmentId);
+        return;
+      case "terminal_takeover":
+        takeoverTerminal(client, message.id, message.attachmentId);
+        return;
     }
   };
 
@@ -2492,7 +2786,11 @@ export async function startWebServer(
     sendPendingApprovals(ws);
     sendPendingQuestions(ws);
 
-    ws.on("message", (data) => {
+    ws.on("message", (data, isBinary) => {
+      if (isBinary) {
+        handleBinaryFrame(ws, data);
+        return;
+      }
       const parsed = parseClientMessage(data.toString());
       if ("error" in parsed) {
         sendTo(ws, { type: "error", message: parsed.error });
@@ -2502,9 +2800,7 @@ export async function startWebServer(
     });
 
     ws.on("close", () => {
-      for (const session of [...terminals.values()]) {
-        if (session.owner === ws) terminateTerminal(session);
-      }
+      detachSocket(ws);
       clients.delete(ws);
       if (controller === ws) {
         controller = [...clients][0] ?? null;
@@ -2542,7 +2838,9 @@ export async function startWebServer(
       if (closePromise) return closePromise;
       closePromise = (async () => {
         closing = true;
-        const sessions = [...terminals.values()];
+        const sessions = [...terminals.values()].filter(
+          (session) => !session.finished,
+        );
         for (const session of sessions) {
           terminateTerminal(session);
         }
