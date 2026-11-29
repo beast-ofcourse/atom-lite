@@ -834,14 +834,24 @@ interface PendingQuestion {
   onAbort?: () => void;
 }
 
+interface TerminalAttachment {
+  id: string;
+  socket: WebSocket;
+  role: "controller" | "observer";
+}
+
+interface TerminalOwnership {
+  controllerId: string | null;
+  attachments: Map<string, TerminalAttachment>;
+  revoked: Set<string>;
+}
+
 interface TerminalSession {
   id: string;
   process: TerminalProcess;
   cols: number;
   rows: number;
-  controller: string | null;
-  attachments: Map<string, WebSocket>;
-  revoked: Set<string>;
+  ownership: TerminalOwnership;
   retained: Array<{ data: string; cursor: number }>;
   retainedChars: number;
   cursor: number;
@@ -997,7 +1007,6 @@ export async function startWebServer(
   };
 
   const terminals = new Map<string, TerminalSession>();
-  const activeBySocket = new Map<WebSocket, string>();
   const isTerminalViewer = (): boolean => options.approvals.mode === "deny";
 
   const liveTerminalCount = (): number => {
@@ -1008,41 +1017,42 @@ export async function startWebServer(
     return count;
   };
 
-  const sendTerminalError = (client: WebSocket, message: string): void => {
-    sendTo(client, { type: "error", message });
+  const sendTerminalError = (
+    client: WebSocket,
+    message: string,
+    id?: string,
+  ): void => {
+    sendTo(client, { type: "error", message, ...(id ? { id } : {}) });
   };
 
   const sendToAttachments = (
     session: TerminalSession,
     message: ServerMessage,
   ): void => {
-    for (const socket of session.attachments.values()) sendTo(socket, message);
+    for (const attachment of session.ownership.attachments.values()) {
+      sendTo(attachment.socket, message);
+    }
   };
 
   const detachAttachment = (
     session: TerminalSession,
     attachmentId: string,
   ): void => {
-    const socket = session.attachments.get(attachmentId);
-    if (!socket) return;
-    session.attachments.delete(attachmentId);
-    if (session.controller === attachmentId) {
-      session.controller = null;
-      if (activeBySocket.get(socket) === session.id)
-        activeBySocket.delete(socket);
+    const attachment = session.ownership.attachments.get(attachmentId);
+    if (!attachment) return;
+    session.ownership.attachments.delete(attachmentId);
+    if (session.ownership.controllerId === attachmentId) {
+      session.ownership.controllerId = null;
     }
   };
 
   const detachSocket = (client: WebSocket): void => {
     for (const session of terminals.values()) {
-      for (const attachmentId of [...session.attachments.keys()]) {
-        if (session.attachments.get(attachmentId) === client) {
-          detachAttachment(session, attachmentId);
+      for (const attachment of [...session.ownership.attachments.values()]) {
+        if (attachment.socket === client) {
+          detachAttachment(session, attachment.id);
         }
       }
-    }
-    for (const [socket, id] of activeBySocket) {
-      if (socket === client) activeBySocket.delete(socket);
     }
   };
 
@@ -1050,17 +1060,19 @@ export async function startWebServer(
     if (session.finished) return;
     session.finished = true;
     session.exitCode = code;
-    session.controller = null;
-    session.attachments.clear();
+    const sockets = [...session.ownership.attachments.values()].map(
+      (attachment) => attachment.socket,
+    );
+    session.ownership.controllerId = null;
+    session.ownership.attachments.clear();
     session.resolveExit();
-    broadcast({ type: "terminal_exited", id: session.id, code });
+    for (const socket of sockets) {
+      sendTo(socket, { type: "terminal_exited", id: session.id, code });
+    }
     const finished = [...terminals.values()].filter((item) => item.finished);
     while (finished.length > TERMINAL_MAX_SESSIONS) {
       const oldest = finished.shift();
       if (oldest) terminals.delete(oldest.id);
-    }
-    for (const [socket, id] of activeBySocket) {
-      if (id === session.id) activeBySocket.delete(socket);
     }
   };
 
@@ -1161,9 +1173,11 @@ export async function startWebServer(
         process: child,
         cols: cols ?? 80,
         rows: rows ?? 24,
-        controller: null,
-        attachments: new Map(),
-        revoked: new Set(),
+        ownership: {
+          controllerId: null,
+          attachments: new Map(),
+          revoked: new Set(),
+        },
         retained: [],
         retainedChars: 0,
         cursor: 0,
@@ -1183,6 +1197,7 @@ export async function startWebServer(
             sendToAttachments(session, {
               type: "error",
               message: `terminal output limit reached (${TERMINAL_OUTPUT_MAX_CHARS} characters)`,
+              id,
             });
           }
           return;
@@ -1224,18 +1239,19 @@ export async function startWebServer(
   ): TerminalSession | null => {
     const session = terminals.get(id);
     if (!session || session.finished) {
-      sendTerminalError(client, "unknown terminal session");
+      sendTerminalError(client, "unknown terminal session", id);
       return null;
     }
     if (isTerminalViewer()) {
-      sendTerminalError(client, "this viewer cannot control a terminal");
+      sendTerminalError(client, "this viewer cannot control a terminal", id);
       return null;
     }
+    const controllerId = session.ownership.controllerId;
     if (
-      session.controller === null ||
-      session.attachments.get(session.controller) !== client
+      controllerId === null ||
+      session.ownership.attachments.get(controllerId)?.socket !== client
     ) {
-      sendTerminalError(client, "terminal session belongs to another tab");
+      sendTerminalError(client, "terminal session belongs to another tab", id);
       return null;
     }
     return session;
@@ -1266,28 +1282,33 @@ export async function startWebServer(
   ): void => {
     const session = terminals.get(id);
     if (!session) {
-      sendTerminalError(client, "unknown terminal session");
+      sendTerminalError(client, "unknown terminal session", id);
       return;
     }
-    if (session.revoked.has(attachmentId)) {
-      sendTerminalError(client, "stale terminal attachment");
+    const ownership = session.ownership;
+    if (ownership.revoked.has(attachmentId)) {
+      sendTerminalError(client, "stale terminal attachment", id);
       return;
     }
-    const existing = session.attachments.get(attachmentId);
-    if (existing && existing !== client) {
-      sendTerminalError(client, "terminal attachment already connected");
+    const existing = ownership.attachments.get(attachmentId);
+    if (existing && existing.socket !== client) {
+      sendTerminalError(client, "terminal attachment already connected", id);
       return;
     }
     const role: "controller" | "observer" =
       !session.finished &&
       !isTerminalViewer() &&
-      (session.controller === null ||
-        (session.controller === attachmentId && existing === client))
+      (ownership.controllerId === null ||
+        (ownership.controllerId === attachmentId &&
+          existing?.socket === client))
         ? "controller"
         : "observer";
-    if (role === "controller") session.controller = attachmentId;
-    session.attachments.set(attachmentId, client);
-    if (role === "controller") activeBySocket.set(client, id);
+    if (role === "controller") ownership.controllerId = attachmentId;
+    ownership.attachments.set(attachmentId, {
+      id: attachmentId,
+      socket: client,
+      role,
+    });
     sendTo(client, {
       type: "terminal_attached",
       id,
@@ -1295,6 +1316,7 @@ export async function startWebServer(
       cols: session.cols,
       rows: session.rows,
       replayFrom: session.cursor,
+      capped: session.capped,
     });
     sendReplay(session, client, cursor);
     if (session.finished) {
@@ -1309,10 +1331,12 @@ export async function startWebServer(
   ): void => {
     const session = terminals.get(id);
     if (!session) {
-      sendTerminalError(client, "unknown terminal session");
+      sendTerminalError(client, "unknown terminal session", id);
       return;
     }
-    if (session.attachments.get(attachmentId) !== client) return;
+    if (session.ownership.attachments.get(attachmentId)?.socket !== client) {
+      return;
+    }
     detachAttachment(session, attachmentId);
   };
 
@@ -1322,30 +1346,39 @@ export async function startWebServer(
     attachmentId: string,
   ): void => {
     if (isTerminalViewer()) {
-      sendTerminalError(client, "this viewer cannot take over a terminal");
+      sendTerminalError(client, "this viewer cannot take over a terminal", id);
       return;
     }
     const session = terminals.get(id);
     if (!session || session.finished) {
-      sendTerminalError(client, "unknown terminal session");
+      sendTerminalError(client, "unknown terminal session", id);
       return;
     }
-    if (session.revoked.has(attachmentId)) {
-      sendTerminalError(client, "stale terminal attachment");
+    const ownership = session.ownership;
+    if (ownership.revoked.has(attachmentId)) {
+      sendTerminalError(client, "stale terminal attachment", id);
       return;
     }
-    if (session.controller === attachmentId) return;
-    if (session.controller) {
-      session.revoked.add(session.controller);
-      session.attachments.delete(session.controller);
-      for (const [socket, controlled] of activeBySocket) {
-        if (controlled === id) activeBySocket.delete(socket);
-      }
+    if (ownership.controllerId === attachmentId) return;
+    const notified = new Set(
+      [...ownership.attachments.values()].map(
+        (attachment) => attachment.socket,
+      ),
+    );
+    if (ownership.controllerId) {
+      ownership.revoked.add(ownership.controllerId);
+      ownership.attachments.delete(ownership.controllerId);
+      ownership.controllerId = null;
     }
-    session.controller = attachmentId;
-    session.attachments.set(attachmentId, client);
-    activeBySocket.set(client, id);
-    broadcast({ type: "terminal_controller_changed", id, attachmentId });
+    ownership.controllerId = attachmentId;
+    ownership.attachments.set(attachmentId, {
+      id: attachmentId,
+      socket: client,
+      role: "controller",
+    });
+    for (const socket of notified) {
+      sendTo(socket, { type: "terminal_controller_changed", id, attachmentId });
+    }
   };
 
   const writeTerminalInput = (
@@ -2369,7 +2402,7 @@ export async function startWebServer(
       : Buffer.isBuffer(raw)
         ? raw
         : Buffer.from(raw);
-    if (frame.length < 5) {
+    if (frame.length < 8) {
       sendTerminalError(client, "binary input frame is too short");
       return;
     }
@@ -2386,7 +2419,21 @@ export async function startWebServer(
       );
       return;
     }
-    const payload = frame.subarray(5);
+    const idLength = frame.readUInt16BE(5);
+    if (idLength < 1 || idLength > 512 || 7 + idLength >= frame.length) {
+      sendTerminalError(client, "binary input has an invalid shell id");
+      return;
+    }
+    let id: string;
+    try {
+      id = new TextDecoder("utf-8", { fatal: true }).decode(
+        frame.subarray(7, 7 + idLength),
+      );
+    } catch {
+      sendTerminalError(client, "binary shell id must be valid utf-8");
+      return;
+    }
+    const payload = frame.subarray(7 + idLength);
     if (payload.length === 0 || payload.length > TERMINAL_INPUT_MAX_BYTES) {
       sendTerminalError(client, "binary input payload is out of bounds");
       return;
@@ -2398,28 +2445,13 @@ export async function startWebServer(
       sendTerminalError(client, "binary input payload must be valid utf-8");
       return;
     }
-    let id = activeBySocket.get(client);
-    if (!id) {
-      for (const session of terminals.values()) {
-        for (const socket of session.attachments.values()) {
-          if (socket === client) {
-            id = session.id;
-            break;
-          }
-        }
-        if (id) break;
-      }
-    }
-    if (!id) {
-      sendTerminalError(client, "no active terminal attachment");
-      return;
-    }
     const session = controllableTerminal(client, id);
     if (!session) return;
     if (cols !== session.cols || rows !== session.rows) {
       sendTerminalError(
         client,
         "input size does not match the canonical terminal size",
+        id,
       );
       return;
     }

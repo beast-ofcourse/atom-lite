@@ -1,9 +1,12 @@
 import { loadTerminalEngine } from "./terminal-engine.js";
 import { createTerminalConnection } from "./terminal-connection.js";
 import { createQuoteToolbar } from "./terminal-quote.js";
+import { classifyTerminalError } from "./terminal-error.js";
 
 const RESIZE_DEBOUNCE_MS = 100;
 const FONT_SIZE = 14;
+const REPLAY_MAX_CHARS = 100_000;
+const CAPPED_NOTICE = "Output limit reached; earlier output was dropped.";
 const OPENED_KEY = "atom-lite.web.terminal.opened";
 const OSC8_PATTERN = /\x1b\]8;;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
@@ -65,16 +68,20 @@ function readTheme() {
 
 function refusalText(message) {
   const raw = typeof message === "string" ? message : "";
-  const value = raw.toLowerCase();
-  if (!value.trim()) return "The terminal could not be opened.";
-  if (value.includes("read-only") || value.includes("viewer")) {
-    return "Terminal is unavailable in read-only mode.";
+  switch (classifyTerminalError(message)) {
+    case "empty":
+      return "The terminal could not be opened.";
+    case "read-only":
+      return "Terminal is unavailable in read-only mode.";
+    case "plan":
+      return "Terminal is unavailable in plan mode.";
+    case "permission":
+      return "Terminal access was denied by permissions.";
+    case "approval":
+      return "Terminal approval was denied.";
+    default:
+      return raw;
   }
-  if (value.includes("plan")) return "Terminal is unavailable in plan mode.";
-  if (value.includes("permission"))
-    return "Terminal access was denied by permissions.";
-  if (value.includes("approval")) return "Terminal approval was denied.";
-  return raw;
 }
 
 function openedTerminals(deps) {
@@ -131,7 +138,7 @@ function registerOsc8Links(term, uris) {
   });
 }
 
-function linkTarget(event, text) {
+function linkTarget(text) {
   if (!text || text.length > 4096 || text.trim() !== text) return "blocked";
   if (/[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(text))
     return "blocked";
@@ -171,11 +178,14 @@ function createTerminalPane(deps, tab) {
   root.append(header, surface, state);
 
   const cleanups = [];
+  const instanceCleanups = [];
   let disposed = false;
+  let loadedEngine = null;
   let term = null;
   let fit = null;
   let connection = null;
   let quote = null;
+  let replayText = "";
   let unsub = null;
   let resizeObserver = null;
   let themeObserver = null;
@@ -187,11 +197,17 @@ function createTerminalPane(deps, tab) {
   let measuredOnce = false;
   let wasVisible = false;
   let everAttached = false;
+  let capped = false;
   const linkUris = [];
 
   function listen(target, type, handler, options) {
     target.addEventListener(type, handler, options);
     cleanups.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  function listenInstance(target, type, handler) {
+    target.addEventListener(type, handler);
+    instanceCleanups.push(() => target.removeEventListener(type, handler));
   }
 
   function showState(text, canRetry, tone = "info") {
@@ -255,15 +271,107 @@ function createTerminalPane(deps, tab) {
     });
   }
 
+  function bindInstance() {
+    const textarea = term.textarea;
+    if (textarea) {
+      listenInstance(textarea, "focus", () => {
+        term.options.cursorBlink = true;
+      });
+      listenInstance(textarea, "blur", () => {
+        term.options.cursorBlink = false;
+      });
+    }
+
+    term.attachCustomKeyEventHandler((event) => {
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey && event.shiftKey && !event.metaKey && key === "c") {
+        if (term.hasSelection()) document.execCommand("copy");
+        return true;
+      }
+      if (
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        key === "backspace"
+      ) {
+        term.input("\x15", true);
+        return true;
+      }
+      if (
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        event.code !== "KeyV" &&
+        event.code !== "KeyC" &&
+        event.key.length === 1
+      )
+        return true;
+      return false;
+    });
+
+    if (typeof deps.quoteTerminalText === "function") {
+      quote = createQuoteToolbar({
+        term,
+        container: surface,
+        onQuote: deps.quoteTerminalText,
+      });
+      instanceCleanups.push(() => quote.dispose());
+    }
+
+    const subscription = term.onData((data) => connection.input(data));
+    instanceCleanups.push(() => subscription.dispose());
+  }
+
+  function createInstance(loaded, replay, size) {
+    const theme = readTheme();
+    term = new loaded.mod.Terminal({
+      cursorBlink: true,
+      cursorStyle: "bar",
+      fontSize: FONT_SIZE,
+      fontFamily: theme.fontFamily,
+      allowTransparency: false,
+      convertEol: false,
+      theme: theme.colors,
+      scrollback: 10_000,
+      ghostty: loaded.ghostty,
+    });
+    fit = new loaded.mod.FitAddon();
+    term.loadAddon(fit);
+    term.open(surface);
+    if (size) term.resize(size.cols, size.rows);
+    registerOsc8Links(term, linkUris);
+    if (replay) term.write(replay);
+    bindInstance();
+    term.options.cursorBlink = false;
+    measure();
+  }
+
+  function disposeInstance() {
+    for (const cleanup of instanceCleanups.splice(0).reverse()) {
+      try {
+        cleanup();
+      } catch {
+        // One failed teardown step must not block the remaining ones.
+      }
+    }
+    try {
+      term?.dispose();
+    } catch {
+      // A disposed emulator still releases its DOM and WASM resources.
+    }
+    term = null;
+    fit = null;
+    quote = null;
+  }
+
   function onThemeChange() {
     if (themeTimer !== null) return;
     themeTimer = setTimeout(() => {
       themeTimer = null;
-      if (disposed || !term) return;
-      const theme = readTheme();
-      term.renderer?.setTheme(theme.colors);
-      term.options.fontFamily = theme.fontFamily;
-      measure();
+      if (disposed || !term || !loadedEngine) return;
+      const size = { cols: term.cols, rows: term.rows };
+      disposeInstance();
+      createInstance(loadedEngine, replayText, size);
     }, 0);
   }
 
@@ -320,64 +428,13 @@ function createTerminalPane(deps, tab) {
         if (typeof text !== "string") return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (linkTarget(event, text) !== "open") return;
+        if (linkTarget(text) !== "open") return;
         if (window.confirm(`Open ${text}?`)) {
           window.open(text, "_blank", "noopener,noreferrer");
         }
       },
       true,
     );
-
-    const textarea = term.textarea;
-    if (textarea) {
-      listen(textarea, "focus", () => {
-        term.options.cursorBlink = true;
-      });
-      listen(textarea, "blur", () => {
-        term.options.cursorBlink = false;
-      });
-    }
-
-    term.attachCustomKeyEventHandler((event) => {
-      const key = event.key.toLowerCase();
-      if (event.ctrlKey && event.shiftKey && !event.metaKey && key === "c") {
-        if (term.hasSelection()) document.execCommand("copy");
-        return true;
-      }
-      if (
-        event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        key === "backspace"
-      ) {
-        term.input("\x15", true);
-        return true;
-      }
-      if (
-        event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        event.code !== "KeyV" &&
-        event.code !== "KeyC" &&
-        event.key.length === 1
-      )
-        return true;
-      return false;
-    });
-
-    if (typeof deps.quoteTerminalText === "function") {
-      quote = createQuoteToolbar({
-        term,
-        container: surface,
-        onQuote: deps.quoteTerminalText,
-      });
-      cleanups.push(() => quote.dispose());
-    }
-
-    const theme = readTheme();
-    term.renderer?.setTheme(theme.colors);
-    term.options.fontFamily = theme.fontFamily;
-    term.options.cursorBlink = false;
 
     resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(surface);
@@ -393,27 +450,7 @@ function createTerminalPane(deps, tab) {
   }
 
   function open(loaded) {
-    const theme = readTheme();
-    term = new loaded.mod.Terminal({
-      cursorBlink: true,
-      cursorStyle: "bar",
-      fontSize: FONT_SIZE,
-      fontFamily: theme.fontFamily,
-      allowTransparency: false,
-      convertEol: false,
-      theme: theme.colors,
-      scrollback: 10_000,
-      ghostty: loaded.ghostty,
-    });
-    cleanups.push(() => term.dispose());
-
-    fit = new loaded.mod.FitAddon();
-    cleanups.push(() => fit.dispose());
-    term.loadAddon(fit);
-    term.open(surface);
-    registerOsc8Links(term, linkUris);
-    bindUi();
-
+    loadedEngine = loaded;
     connection = createTerminalConnection({
       id: terminalId,
       attachmentId,
@@ -425,6 +462,7 @@ function createTerminalPane(deps, tab) {
           return;
         }
         trackOsc8(data, linkUris);
+        replayText = (replayText + data).slice(-REPLAY_MAX_CHARS);
         term.write(data, done);
       },
       applySize(size) {
@@ -445,7 +483,14 @@ function createTerminalPane(deps, tab) {
           everAttached = true;
           markOpened(deps, terminalId);
           showState("Restoring terminal…", false);
-        } else if (value === "live") hideState();
+        } else if (value === "live") {
+          if (capped) showState(CAPPED_NOTICE, false, "warn");
+          else hideState();
+        }
+      },
+      onCapped() {
+        capped = true;
+        showState(CAPPED_NOTICE, false, "warn");
       },
       onRole(role) {
         surface.dataset.role = role;
@@ -460,14 +505,15 @@ function createTerminalPane(deps, tab) {
         showState(`Process exited${suffix}.`, false);
       },
     });
-    const dataSubscription = term.onData((data) => connection.input(data));
-    cleanups.push(() => dataSubscription.dispose());
-    measure();
+    createInstance(loaded, "", null);
+    bindUi();
   }
 
   function start() {
     if (disposed) return;
+    capped = false;
     if (term && connection) {
+      replayText = "";
       connection.retry();
       return;
     }
@@ -503,6 +549,7 @@ function createTerminalPane(deps, tab) {
       clearTimeout(focusTimer);
       clearTimeout(themeTimer);
       if (measureFrame !== null) cancelAnimationFrame(measureFrame);
+      disposeInstance();
       cleanups
         .splice(0)
         .reverse()

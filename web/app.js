@@ -31,6 +31,7 @@ import { registerOfficePreviews } from "./office-view.js";
 import { registerPdfPreview } from "./pdf-view.js";
 import { registerReview } from "./review.js";
 import { registerTerminal } from "./terminal.js";
+import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 import { createMentionPicker } from "./mention.js";
 import {
   normalizeTodos,
@@ -150,7 +151,6 @@ const SIDEBAR_MAX_WIDTH = 420;
 const TODO_KEY = "atom-lite.web.todos";
 const MARKDOWN_CACHE_LIMIT = 300;
 const MARKDOWN_CACHE_MAX_CHARS = 20_000;
-const TERMINAL_QUOTE_MAX_CHARS = 20_000;
 const HISTORY_PAGE_EVENTS = 80;
 
 const hljs = window.hljs ?? null;
@@ -2576,13 +2576,8 @@ function renderSkills(skills) {
       meta.textContent = skill.scope ?? "";
       item.append(main, meta);
       item.addEventListener("click", () => {
-        const insert = `/${skill.name} `;
-        const start = inputEl.selectionStart ?? inputEl.value.length;
-        const end = inputEl.selectionEnd ?? start;
-        inputEl.setRangeText(insert, start, end, "end");
-        inputEl.dispatchEvent(new Event("input", { bubbles: true }));
         closeModal(skillsModal);
-        inputEl.focus();
+        insertIntoComposer(`/${skill.name} `);
       });
       skillsList.append(item);
     }
@@ -4332,19 +4327,24 @@ function openReviewTab() {
   workbench.openTab({ id: "review", kind: "review", title: "Review" });
 }
 
+function insertIntoComposer(text) {
+  const start = inputEl.selectionStart ?? inputEl.value.length;
+  const end = inputEl.selectionEnd ?? start;
+  inputEl.setRangeText(text, start, end, "end");
+  inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+  inputEl.focus();
+}
+
 function quoteTerminalText(text) {
   if (typeof text !== "string") return;
   const bounded = text.slice(0, TERMINAL_QUOTE_MAX_CHARS);
   if (!bounded) return;
-  const quoted = bounded
-    .split("\n")
-    .map((line) => `> ${line}`)
-    .join("\n");
-  const start = inputEl.selectionStart ?? inputEl.value.length;
-  const end = inputEl.selectionEnd ?? start;
-  inputEl.setRangeText(quoted, start, end, "end");
-  inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-  inputEl.focus();
+  insertIntoComposer(
+    bounded
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n"),
+  );
 }
 
 const deps = {

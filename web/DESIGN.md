@@ -642,6 +642,10 @@ coverage was a deliberate user decision; the pinned engines are accepted runtime
 dependencies, installed with the package and loaded lazily per format, not
 optional development tools.
 
+`ghostty-web` 0.4.0 is likewise an accepted pinned runtime dependency for terminal
+parity. Its published ESM build embeds the WASM as a data URL, so it provides a
+real screen-buffer emulator without a separate asset or build step.
+
 ## Decisions
 
 - One visual world: ChatGPT's achromatic conversation shell. No decorative
@@ -809,10 +813,9 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   to observer. Closing a tab left its shell alive while the tab menu's
   **Close shell** ended it. Reduced motion gave the terminal overlays a 0s
   transition. Page width matched viewport width at every size, and the mobile
-  canvas measured 297px inside its 343px surface. Two limitations were seen:
+  canvas measured 297px inside its 343px surface. One limitation was seen:
   after `Ctrl+C` ended the full-screen program the pane kept its last rendered
-  screen until replay, and a theme switch did not repaint already-drawn cells
-  until replay.
+  screen until replay.
 
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming

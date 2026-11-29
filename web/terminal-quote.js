@@ -1,7 +1,7 @@
-const MAX_QUOTE_CHARS = 20_000;
+import { placeFloatingPopup } from "./popup-place.js";
+
+export const TERMINAL_QUOTE_MAX_CHARS = 20_000;
 const SETTLE_MS = 150;
-const PLACE_MS = 0;
-const GAP_PX = 8;
 
 export function createQuoteToolbar({ term, container, onQuote }) {
   const element = document.createElement("div");
@@ -51,25 +51,11 @@ export function createQuoteToolbar({ term, container, onQuote }) {
     const offset = term.getScrollbackLength() - term.getViewportY();
     const x = rect.left + range.end.x * metrics.width;
     const y = rect.top + (range.end.y - offset) * metrics.height;
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const left = Math.max(
-      GAP_PX,
-      Math.min(x, window.innerWidth - width - GAP_PX),
-    );
-    const above = y - height - GAP_PX;
-    const top =
-      above >= GAP_PX
-        ? above
-        : Math.max(
-            GAP_PX,
-            Math.min(
-              y + metrics.height + GAP_PX,
-              window.innerHeight - height - GAP_PX,
-            ),
-          );
-    element.style.left = `${left}px`;
-    element.style.top = `${top}px`;
+    placeFloatingPopup(element, {
+      left: x,
+      top: y,
+      bottom: y + metrics.height,
+    });
     element.style.visibility = "visible";
   }
 
@@ -79,7 +65,7 @@ export function createQuoteToolbar({ term, container, onQuote }) {
     placeTimer = setTimeout(() => {
       placeTimer = null;
       place();
-    }, PLACE_MS);
+    }, 0);
   }
 
   function schedule() {
@@ -93,7 +79,7 @@ export function createQuoteToolbar({ term, container, onQuote }) {
         return;
       }
       text = selection;
-      const tooLong = text.length > MAX_QUOTE_CHARS;
+      const tooLong = text.length > TERMINAL_QUOTE_MAX_CHARS;
       notice.hidden = !tooLong;
       button.disabled = tooLong;
       visible = true;
