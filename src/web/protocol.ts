@@ -162,7 +162,16 @@ export type ClientMessage =
     }
   | { type: "terminal_input"; id: string; data: string }
   | { type: "terminal_resize"; id: string; cols: number; rows: number }
-  | { type: "terminal_close"; id: string };
+  | { type: "terminal_close"; id: string }
+  | {
+      type: "terminal_attach";
+      id: string;
+      attachmentId: string;
+      /** Last output cursor the client rendered; retained frames above it replay. */
+      cursor: number;
+    }
+  | { type: "terminal_detach"; id: string; attachmentId: string }
+  | { type: "terminal_takeover"; id: string; attachmentId: string };
 
 export type SessionListing = Pick<
   SessionSummary,
@@ -282,7 +291,18 @@ export type ServerMessage =
   | { type: "directory"; listing: DirectoryListing }
   | { type: "control"; readOnly: boolean }
   | { type: "terminal_started"; id: string }
-  | { type: "terminal_output"; id: string; data: string }
+  | {
+      type: "terminal_attached";
+      id: string;
+      role: "controller" | "observer";
+      cols: number;
+      rows: number;
+      replayFrom: number;
+    }
+  | { type: "terminal_output"; id: string; data: string; cursor: number }
+  | { type: "terminal_replay_complete"; id: string }
+  | { type: "terminal_resized"; id: string; cols: number; rows: number }
+  | { type: "terminal_controller_changed"; id: string; attachmentId: string }
   | { type: "terminal_exited"; id: string; code: number | null }
   | { type: "error"; message: string };
 
@@ -303,6 +323,12 @@ function terminalSize(value: unknown): number | null {
     Number.isInteger(value) &&
     value >= 1 &&
     value <= 1000
+    ? value
+    : null;
+}
+
+function terminalCursor(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
     : null;
 }
@@ -582,6 +608,39 @@ export function parseClientMessage(raw: string): ClientParseResult {
       const id = terminalId(value.id);
       if (!id) return { error: "terminal_close needs an id" };
       return { message: { type: "terminal_close", id } };
+    }
+    case "terminal_attach": {
+      const id = terminalId(value.id);
+      if (!id) return { error: "terminal_attach needs an id" };
+      const attachmentId = terminalId(value.attachmentId);
+      if (!attachmentId) {
+        return { error: "terminal_attach needs an attachmentId" };
+      }
+      const cursor = terminalCursor(value.cursor);
+      if (cursor === null) {
+        return {
+          error: "terminal_attach cursor must be a non-negative integer",
+        };
+      }
+      return { message: { type: "terminal_attach", id, attachmentId, cursor } };
+    }
+    case "terminal_detach": {
+      const id = terminalId(value.id);
+      if (!id) return { error: "terminal_detach needs an id" };
+      const attachmentId = terminalId(value.attachmentId);
+      if (!attachmentId) {
+        return { error: "terminal_detach needs an attachmentId" };
+      }
+      return { message: { type: "terminal_detach", id, attachmentId } };
+    }
+    case "terminal_takeover": {
+      const id = terminalId(value.id);
+      if (!id) return { error: "terminal_takeover needs an id" };
+      const attachmentId = terminalId(value.attachmentId);
+      if (!attachmentId) {
+        return { error: "terminal_takeover needs an attachmentId" };
+      }
+      return { message: { type: "terminal_takeover", id, attachmentId } };
     }
     default:
       return { error: "unknown message type" };
