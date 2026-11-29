@@ -150,6 +150,7 @@ const SIDEBAR_MAX_WIDTH = 420;
 const TODO_KEY = "atom-lite.web.todos";
 const MARKDOWN_CACHE_LIMIT = 300;
 const MARKDOWN_CACHE_MAX_CHARS = 20_000;
+const TERMINAL_QUOTE_MAX_CHARS = 20_000;
 const HISTORY_PAGE_EVENTS = 80;
 
 const hljs = window.hljs ?? null;
@@ -3081,6 +3082,12 @@ function send(message) {
   }
 }
 
+function sendBinary(frame) {
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  if (frame instanceof ArrayBuffer || ArrayBuffer.isView(frame))
+    socket.send(frame);
+}
+
 function handleEvent(event) {
   switch (event.type) {
     case "assistant_delta":
@@ -4176,6 +4183,16 @@ document.addEventListener("keydown", (event) => {
     openWorkspaceModal();
     return;
   }
+  if (
+    modifier &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.code === "Backquote"
+  ) {
+    event.preventDefault();
+    if (!workbench.focusTerminal()) openTerminalTab();
+    return;
+  }
   if (modifier && event.altKey && !event.shiftKey) {
     const key = event.key.toLowerCase();
     if (key === "p") {
@@ -4315,6 +4332,21 @@ function openReviewTab() {
   workbench.openTab({ id: "review", kind: "review", title: "Review" });
 }
 
+function quoteTerminalText(text) {
+  if (typeof text !== "string") return;
+  const bounded = text.slice(0, TERMINAL_QUOTE_MAX_CHARS);
+  if (!bounded) return;
+  const quoted = bounded
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const start = inputEl.selectionStart ?? inputEl.value.length;
+  const end = inputEl.selectionEnd ?? start;
+  inputEl.setRangeText(quoted, start, end, "end");
+  inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+  inputEl.focus();
+}
+
 const deps = {
   token: TOKEN,
   getWorkspace: () => workspacePath,
@@ -4322,6 +4354,8 @@ const deps = {
   getMode: () => currentMode,
   request: requestWithToken,
   send,
+  sendBinary,
+  quoteTerminalText,
   onSocket(listener) {
     socketListeners.add(listener);
     return () => socketListeners.delete(listener);
