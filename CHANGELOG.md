@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v0.19.8 — 2026-11-30
+
+### Added
+
+- `cli`: extension package commands install, remove, uninstall, list, update, enable, disable, doctor, link, new, and test, with local, npm, git, and URL sources.
+- `config`: `extensions.installed` declarations record user and project installs, enabled state, and pins.
+- `extensions`: one-run source caching, version pins with safe updates, and TypeScript or Lua scaffolding with a passing test fixture.
+- `extensions`: engine declaration warnings and automatic repair of missing installs on start, reload, list, and doctor.
+
+### Changed
+
+- `docs`: extensions, CLI, config, and install guides document the full installation workflow; shipped extension skill synced.
+- `extensions`: scopes come from the source manifest before trust approval; managed npm manifests preserve engine and capability declarations; dry runs print resolved entrypoints and manifests.
+
+### Fixed
+
+- `tools`: `glob` caps results at 100 and rejects `max_results` above 100.
+- `extensions`: doctor reports load failures instead of swallowing them; update failures name the real cause; npm identity ignores version pins; conflicting extension ids are rejected.
+
 ## v0.19.7 — 2026-11-30
 
 ### Added
