@@ -1,17 +1,22 @@
 import { join } from "node:path";
 import { defaultAgentDir, userConfigDir } from "../config/paths.js";
+import { MISSING_INSTALL_HINT } from "../extensions/discovery.js";
 import {
   findInstalled,
   installLocal,
+  installNpm,
   installedDir,
+  isNpmSourceLike,
   planLocalInstall,
+  planNpmInstall,
   readDeclarations,
   removeInstalled,
   setInstalledEnabled,
+  updateNpm,
 } from "../extensions/installed.js";
 import { ExtensionLoader } from "../extensions/loader.js";
 import { isProjectTrusted, trustProject } from "../extensions/trust.js";
-import { dim, green, red } from "./panel.js";
+import { dim, green, red, yellow } from "./panel.js";
 
 interface CommandFlags {
   local: boolean;
@@ -21,16 +26,20 @@ interface CommandFlags {
   dryRun: boolean;
   yes: boolean;
   json: boolean;
+  allowScripts: boolean;
+  all: boolean;
+  oneRun: string[];
 }
 
 const HELP = [
-  "atom-lite extension <install|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]",
-  "  install <source>          install a local file or directory",
+  "atom-lite extension <install|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]",
+  "  install <source>          install a local path or npm source",
   "  remove|uninstall <id>     remove an installed extension",
   "  list [--json]             list installed extensions",
+  "  update <id|source>|--all  update installed extensions",
   "  doctor [--json]           extension diagnostics",
   "  enable|disable <id>       toggle an installed extension",
-  "  flags: -l/--local, --approve, --no-approve, --name ID, --dry-run, --yes, --json",
+  "  flags: -l/--local, --approve, --no-approve, --name ID, --dry-run, --yes, --json, --allow-scripts, --all, -e SOURCE",
   "atom-lite extension test <path>  run an extension fixture without a provider",
 ].join("\n");
 
@@ -61,6 +70,9 @@ function parseFlags(
     dryRun: false,
     yes: false,
     json: false,
+    allowScripts: false,
+    all: false,
+    oneRun: [],
   };
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -72,6 +84,12 @@ function parseFlags(
     else if (arg === "--dry-run") flags.dryRun = true;
     else if (arg === "--yes") flags.yes = true;
     else if (arg === "--json") flags.json = true;
+    else if (arg === "--allow-scripts") flags.allowScripts = true;
+    else if (arg === "--all") flags.all = true;
+    else if (arg === "-e" || arg === "--extension") {
+      const value = args[++i];
+      if (value) flags.oneRun.push(value);
+    }
     else if (arg.startsWith("-")) {
       error(`unknown option ${arg}`);
       return undefined;
@@ -155,6 +173,40 @@ async function install(args: string[]): Promise<void> {
   }
   progress(`Installing ${source}...`);
   const scope = flags.local ? "project" : "user";
+  const npmSource = isNpmSourceLike(source, process.cwd());
+
+  if (npmSource) {
+    let plan;
+    try {
+      plan = planNpmInstall({ source, cwd: process.cwd(), scope, name: flags.name });
+    } catch (err) {
+      error(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    if (flags.dryRun) {
+      message(`Would install ${plan.id} (${plan.source})`);
+      message(`Target: ${join(installedDir(scope), plan.id)}`);
+      message(`Scopes: ${scopeLabel(plan.scopes, plan.legacy)}`);
+      return;
+    }
+    if (scope === "project" && !(await authorizeProject(plan.scopes, flags))) {
+      return;
+    }
+    try {
+      const result = installNpm(plan, flags.allowScripts);
+      if (result.noop) {
+        success(`${plan.id} is already installed (${plan.source})`);
+        return;
+      }
+      success(
+        `Installed ${plan.id} (${plan.source}) — ${scopeLabel(plan.scopes, plan.legacy)}`,
+      );
+    } catch (err) {
+      error(err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   let plan;
   try {
     plan = planLocalInstall({ source, cwd: process.cwd(), scope, name: flags.name });
@@ -185,6 +237,69 @@ async function install(args: string[]): Promise<void> {
   success(
     `Installed ${result.plan.id} (${result.plan.source}) — ${scopeLabel(result.plan.scopes, result.plan.legacy)}`,
   );
+}
+
+async function update(args: string[]): Promise<void> {
+  const parsed = parseFlags(args);
+  if (!parsed) return;
+  const { flags, positional } = parsed;
+  let declarations;
+  if (flags.all) {
+    declarations = readDeclarations().filter(
+      (declaration) => declaration.installKind === "npm",
+    );
+  } else {
+    const target = positional[0];
+    if (!target) {
+      error("extension update requires an id, source, or --all");
+      return;
+    }
+    const found = findInstalled(target);
+    if (!found) {
+      error(`no installed extension matching ${target}`);
+      return;
+    }
+    if (found.declaration.installKind !== "npm") {
+      message(`${found.declaration.id} is not an npm extension; update skipped`);
+      return;
+    }
+    declarations = [found.declaration];
+  }
+  if (declarations.length === 0) {
+    message("No npm extensions installed.");
+    return;
+  }
+
+  for (const declaration of declarations) {
+    if (
+      declaration.scope === "project" &&
+      !(await authorizeProject([], flags))
+    ) {
+      continue;
+    }
+    try {
+      const result = updateNpm(declaration, flags.allowScripts);
+      if (result.reason === "pinned") {
+        message(
+          `${declaration.id} is already up to date (pinned to ${result.before})`,
+        );
+      } else if (result.reason === "offline") {
+        process.stderr.write(
+          yellow(`atom-lite: skipping ${declaration.id}: offline\n`),
+        );
+      } else if (!result.changed) {
+        message(`${declaration.id} is already up to date`);
+      } else {
+        success(
+          `Updated ${declaration.id}: ${result.before ?? "?"} -> ${result.after ?? "?"}`,
+        );
+      }
+    } catch (err) {
+      error(
+        `update failed for ${declaration.id} (${declaration.source}); ${MISSING_INSTALL_HINT}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
 }
 
 function list(flags: CommandFlags): void {
@@ -240,8 +355,16 @@ function toggle(subcommand: string, args: string[]): void {
   success(`${subcommand === "enable" ? "Enabled" : "Disabled"} ${id}`);
 }
 
-async function doctor(json: boolean): Promise<void> {
+async function doctor(json: boolean, flags: CommandFlags): Promise<void> {
+  const cliPaths: string[] = [];
+  const oneRunNpmSources: string[] = [];
+  for (const source of flags.oneRun) {
+    if (isNpmSourceLike(source, process.cwd())) oneRunNpmSources.push(source);
+    else cliPaths.push(source);
+  }
   const loader = new ExtensionLoader({
+    cliPaths,
+    oneRunNpmSources,
     cwd: process.cwd(),
     agentDir: defaultAgentDir(),
     userDir: join(userConfigDir(), "extensions"),
@@ -257,6 +380,7 @@ export async function runExtensionCommand(args: string[]): Promise<void> {
     return;
   }
   if (subcommand === "install") return install(rest);
+  if (subcommand === "update") return update(rest);
   if (subcommand === "remove" || subcommand === "uninstall") return remove(rest);
   if (subcommand === "list") {
     const parsed = parseFlags(rest);
@@ -267,7 +391,7 @@ export async function runExtensionCommand(args: string[]): Promise<void> {
     return toggle(subcommand, rest);
   if (subcommand === "doctor") {
     const parsed = parseFlags(rest);
-    if (parsed) await doctor(parsed.flags.json);
+    if (parsed) await doctor(parsed.flags.json, parsed.flags);
     return;
   }
   error(`unknown extension subcommand ${subcommand}`);

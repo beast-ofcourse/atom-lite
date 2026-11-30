@@ -5,6 +5,9 @@ import type { InstalledExtension } from "../config/schema.js";
 
 export type ExtensionSource = "cli" | "user" | "project" | "package";
 
+export const MISSING_INSTALL_HINT =
+  "install directory is missing; reinstall with 'atom-lite extension install <source>'";
+
 export interface ExtensionManifest {
   name?: string;
   version?: string;
@@ -413,13 +416,26 @@ export function discoverExtensions(
       installedRoots.add(target);
       const source: ExtensionSource =
         declaration.scope === "project" ? "project" : "user";
-      for (const found of discoverPath(
+      const found = discoverPath(
         source,
         `installed:${declaration.id}`,
         target,
-      )) {
+      );
+      if (found.length === 0 && !existsSync(target)) {
         additions.push({
-          ...found,
+          id: declaration.id,
+          source,
+          origin: `installed:${declaration.id}`,
+          rootPath: target,
+          entryPath: target,
+          errors: [],
+          trusted: source !== "project",
+          skipReason: MISSING_INSTALL_HINT,
+        });
+      }
+      for (const entry of found) {
+        additions.push({
+          ...entry,
           id: declaration.id,
           ...(declaration.enabled ? {} : { skipReason: "disabled" }),
         });

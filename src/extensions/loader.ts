@@ -47,9 +47,12 @@ import type {
   ExtensionModuleRuntime,
   ModuleRuntimeOverrides,
 } from "./module-runtime.js";
+import { resolveOneRunNpm } from "./installed.js";
 
 export interface ExtensionLoaderOptions {
   cliPaths?: string[];
+  /** npm sources staged into a user cache for a single run; refreshed on discover. */
+  oneRunNpmSources?: string[];
   hasUI?: boolean;
   uiFactory?: (
     registries: ReturnType<typeof createExtensionRegistries>,
@@ -266,8 +269,16 @@ export class ExtensionLoader {
   discover(): DiscoveredExtension[] {
     const cwd = this.workspace();
     const decisions = this.decisions();
+    const cliPaths = [...(this.options.cliPaths ?? [])];
+    for (const source of this.options.oneRunNpmSources ?? []) {
+      try {
+        cliPaths.push(resolveOneRunNpm(source, cwd));
+      } catch (error) {
+        this.reportTopLevelError(error, `one-run ${source}`);
+      }
+    }
     const discovered = discoverExtensions({
-      cliPaths: this.options.cliPaths,
+      cliPaths,
       cwd,
       agentDir: this.options.agentDir ?? defaultAgentDir(),
       userDir: this.options.userDir ?? join(userConfigDir(), "extensions"),
