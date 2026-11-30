@@ -60,8 +60,7 @@ export interface CommandContext {
   openProviderPicker(): void;
   openKeybindings(): void;
   shortcutsText(): string;
-  openEffortPicker(): void;
-  openThinkingPicker(): void;
+  openVariantPicker(): void;
   openThemePicker(): void;
   openSessionsPicker(scope: "workspace" | "all"): void;
   showUsage(): void;
@@ -73,7 +72,7 @@ export interface CommandContext {
   reloadExtensions(): Promise<void>;
   switchModel(target: string): void;
   startProviderSetup(profile: string): void;
-  setEffort(level: string): void;
+  setVariant(variant: string): void;
   toggleThinking(): boolean;
   setTheme(name: string): void;
   listSkills(): LoadedSkill[];
@@ -348,30 +347,44 @@ export function createCommandRegistry(
   });
 
   registry.register({
-    name: "effort",
-    description: "set effort level (alias for /thinking)",
+    name: "variants",
+    description: "select a variant for the current model",
     category: "Model",
-    argumentHint: "[level]",
+    argumentHint: "[variant]",
     run(ctx, args) {
       if (!args) {
-        ctx.openThinkingPicker();
+        ctx.openVariantPicker();
         return;
       }
-      ctx.setEffort(args as any);
+      ctx.setVariant(args);
+    },
+  });
+
+  registry.register({
+    name: "effort",
+    description: "alias for /variants",
+    category: "Model",
+    argumentHint: "[variant]",
+    run(ctx, args) {
+      if (!args) {
+        ctx.openVariantPicker();
+        return;
+      }
+      ctx.setVariant(args);
     },
   });
 
   registry.register({
     name: "thinking",
-    description: "set thinking level",
+    description: "alias for /variants",
     category: "Model",
-    argumentHint: "[off|minimal|low|medium|high|xhigh|max]",
+    argumentHint: "[variant]",
     run(ctx, args) {
       if (!args) {
-        ctx.openThinkingPicker();
+        ctx.openVariantPicker();
         return;
       }
-      ctx.setEffort(args as any);
+      ctx.setVariant(args);
     },
   });
 
