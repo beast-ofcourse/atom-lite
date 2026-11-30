@@ -28,7 +28,12 @@ import {
   type Session,
 } from "../../dist/sessions/store.js";
 import { startWebServer, webThemeFor } from "../../dist/web/server.js";
-import { parseClientMessage } from "../../dist/web/protocol.js";
+import {
+  clampVariant,
+  legacyEffortVariant,
+  parseClientMessage,
+  type WebModel,
+} from "../../dist/web/protocol.js";
 import type { ProviderAdapter } from "../../dist/providers/types.js";
 import type {
   ModelRequest,
@@ -91,14 +96,16 @@ async function start(
     maxClients?: number;
     maxMessageBytes?: number;
     maxReplayBytes?: number;
-    models?: { provider: string; model: string; label?: string }[];
+    models?: WebModel[];
     switchModel?: (provider: string, model: string) => any;
     agent?: string | null;
     agents?: (workspace: string) => any[];
     switchAgent?: (name: string, workspace: string) => any;
     mode?: "plan" | "yolo";
+    variant?: string;
     effort?: string;
     setMode?: (mode: "plan" | "yolo") => void;
+    setVariant?: (variant: string) => void;
     setEffort?: (effort: string) => void;
     refreshModels?: () => Promise<any[]>;
     skills?: () => any[];
@@ -124,8 +131,10 @@ async function start(
     agents: extras.agents,
     switchAgent: extras.switchAgent,
     mode: extras.mode,
+    variant: extras.variant,
     effort: extras.effort,
     setMode: extras.setMode,
+    setVariant: extras.setVariant,
     setEffort: extras.setEffort,
     refreshModels: extras.refreshModels,
     skills: extras.skills,
@@ -1822,6 +1831,139 @@ test("model switching updates the live runtime and broadcast state", async () =>
   } finally {
     client.close();
     second?.close();
+    await server.close();
+  }
+});
+
+// Reason: spec (ticket 04) — variant frames are typed at the wire boundary and
+// clamped against the selected model before they can reach a provider request.
+test("variant frames validate and clamp against the selected model", () => {
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "set_variant", variant: "high" })),
+    { message: { type: "set_variant", variant: "high" } },
+  );
+  for (const frame of [
+    { type: "set_variant", variant: "" },
+    { type: "set_variant", variant: 7 },
+    { type: "set_variant", variant: "x".repeat(33) },
+  ]) {
+    const result = parseClientMessage(JSON.stringify(frame));
+    assert.ok("error" in result, JSON.stringify(frame));
+  }
+
+  const reasoning: WebModel = {
+    provider: "fake",
+    model: "fake-model",
+    contextWindow: 128000,
+    reasoning: true,
+    variants: ["default", "low", "high"],
+  };
+  assert.equal(clampVariant(reasoning, "high"), "high");
+  assert.equal(clampVariant(reasoning, "xhigh"), "default");
+  assert.equal(clampVariant(reasoning, "bogus"), undefined);
+  assert.equal(clampVariant({ ...reasoning, variants: [] }, "high"), undefined);
+  assert.equal(clampVariant({ provider: "fake", model: "legacy" }, "low"), "low");
+  assert.equal(
+    clampVariant({ provider: "fake", model: "legacy" }, "arbitrary"),
+    undefined,
+  );
+  assert.equal(legacyEffortVariant("off"), "none");
+  assert.equal(legacyEffortVariant("low"), "low");
+});
+
+// Reason: spec (ticket 04) — the browser menu reads model facts from the same
+// payload, and mutations stay guarded, validated, and broadcast to every tab.
+test("variant selection is validated, guarded, and broadcast to every tab", async () => {
+  const provider = new GatedProvider();
+  const built = buildRuntime([], { provider });
+  const applied: string[] = [];
+  const models: WebModel[] = [
+    {
+      provider: "fake",
+      model: "fake-model",
+      label: "Gated",
+      contextWindow: 128000,
+      reasoning: true,
+      variants: ["default", "low", "high"],
+    },
+  ];
+  const server = await start(built, {
+    models,
+    effort: "medium",
+    setVariant: (variant) => applied.push(`variant:${variant}`),
+    setEffort: (effort) => applied.push(`effort:${effort}`),
+  });
+  const client = new Client(server.wsUrl);
+  let viewer: Client | undefined;
+  try {
+    await client.open();
+    const hello = await client.waitFor("hello");
+    assert.equal(hello.models[0].contextWindow, 128000);
+    assert.equal(hello.models[0].reasoning, true);
+    assert.deepEqual(hello.models[0].variants, ["default", "low", "high"]);
+    assert.equal(hello.variant, "default");
+    assert.equal(hello.effort, "default");
+
+    client.send({ type: "set_variant", variant: "high" });
+    const high = await client.waitForMatchingFrom(
+      0,
+      (m) => m.type === "runtime_state" && m.variant === "high",
+    );
+    assert.equal(high.effort, "high");
+
+    const before = client.messages.length;
+    client.send({ type: "set_variant", variant: "xhigh" });
+    const clamped = await client.waitForMatchingFrom(
+      before,
+      (m) => m.type === "runtime_state" && m.variant === "default",
+    );
+    assert.equal(clamped.effort, "default");
+
+    const rejected = client.messages.length;
+    client.send({ type: "set_variant", variant: "bogus" });
+    const invalid = await client.waitForMatchingFrom(
+      rejected,
+      (m) => m.type === "error",
+    );
+    assert.match(invalid.message, /unknown variant/);
+    assert.deepEqual(applied, ["variant:high", "variant:default"]);
+
+    client.send({ type: "set_effort", effort: "low" });
+    const low = await client.waitForMatchingFrom(
+      0,
+      (m) => m.type === "runtime_state" && m.variant === "low",
+    );
+    assert.equal(low.effort, "low");
+    assert.deepEqual(applied, ["variant:high", "variant:default", "variant:low"]);
+
+    viewer = new Client(server.wsUrl);
+    await viewer.open();
+    const viewerHello = await viewer.waitFor("hello");
+    assert.equal(viewerHello.variant, "low");
+    viewer.send({ type: "set_variant", variant: "high" });
+    const refused = await viewer.waitForMatchingFrom(
+      0,
+      (m) => m.type === "error",
+    );
+    assert.match(refused.message, /read-only viewer/);
+    assert.deepEqual(applied, ["variant:high", "variant:default", "variant:low"]);
+
+    client.send({ type: "input", text: "hold" });
+    await client.waitForNext("turn_start");
+    const running = client.messages.length;
+    client.send({ type: "set_variant", variant: "high" });
+    const whileRunning = await client.waitForMatchingFrom(
+      running,
+      (m) => m.type === "error",
+    );
+    assert.match(whileRunning.message, /while a turn is running/);
+    assert.deepEqual(applied, ["variant:high", "variant:default", "variant:low"]);
+    provider.open();
+    await client.waitForNext("turn_end");
+  } finally {
+    client.close();
+    viewer?.close();
+    provider.open();
     await server.close();
   }
 });

@@ -77,6 +77,7 @@ import {
   variantStatus,
 } from "./variant-controls.js";
 import { startRemoteCatalogRefresh } from "../providers/remote-catalog.js";
+import type { WebModel } from "../web/protocol.js";
 import { getUsageBreakdown } from "../usage/ledger.js";
 import {
   STREAM_LIVE_LINES,
@@ -874,6 +875,8 @@ export async function run(args: string[]): Promise<void> {
         "atom-lite: a task argument is ignored in --serve mode; type it in the browser\n",
       );
     }
+    await refreshContextWindow();
+    runtime.setVariants(currentModelCapabilities?.variants ?? []);
     // Picker values encode provider and model in one string; keep that split
     // in one place so the initial list and the live refresh read it alike.
     const parseModelKey = (
@@ -882,13 +885,25 @@ export async function run(args: string[]): Promise<void> {
       const [provider, model] = key.split("\u0000");
       return { provider, model };
     };
+    const webModelFacts = (profile: string, model: string) => {
+      const configuredWindow = profileConfig(profile)?.contextWindow;
+      return resolveModelCapabilities(profile, model, {
+        profileContextWindow:
+          typeof configuredWindow === "number" ? configuredWindow : undefined,
+        override: config.modelOverrides?.[`${profile}/${model}`],
+      });
+    };
     const webModels = () =>
       buildModelItems().map((item) => {
         const { provider, model } = parseModelKey(item.value);
+        const resolved = webModelFacts(provider, model);
         return {
           provider,
           model,
           label: item.description ?? providerLabel(provider),
+          contextWindow: resolved.contextWindow,
+          reasoning: resolved.reasoning,
+          variants: (resolved.variants ?? []).map((variant) => variant.id),
         };
       });
     const webSwitchModel = async (profile: string, model: string) => {
@@ -901,7 +916,8 @@ export async function run(args: string[]): Promise<void> {
       provider = createProvider(config, profile, model);
       runtime.switchModel(provider, model);
       try {
-        refreshContextWindow();
+        await refreshContextWindow();
+        runtime.setVariants(currentModelCapabilities?.variants ?? []);
       } catch (err) {
         // The live switch already succeeded; metadata refresh is best effort.
         process.stderr.write(
@@ -983,15 +999,19 @@ export async function run(args: string[]): Promise<void> {
           }),
         );
         const seen = new Set<string>();
-        const found: { provider: string; model: string; label?: string }[] = [];
+        const found: WebModel[] = [];
         for (const key of batches.flat()) {
           if (seen.has(key)) continue;
           seen.add(key);
           const { provider, model } = parseModelKey(key);
+          const resolved = webModelFacts(provider, model);
           found.push({
             provider,
             model,
             label: providerLabel(provider),
+            contextWindow: resolved.contextWindow,
+            reasoning: resolved.reasoning,
+            variants: (resolved.variants ?? []).map((variant) => variant.id),
           });
         }
         return found;
@@ -1025,14 +1045,14 @@ export async function run(args: string[]): Promise<void> {
         return mcpManager.status();
       },
       mode: currentMode,
-      effort: variantId,
+      variant: variantId,
       setMode: (mode) => {
         currentMode = mode;
         runtime.setMode(mode);
       },
-      setEffort: (effort) => {
-        variantId = effort;
-        runtime.setVariant(effort);
+      setVariant: (variant) => {
+        variantId = variant;
+        runtime.setVariant(variant);
       },
       store: sessionsEnabled ? store : undefined,
       workspace: process.cwd(),

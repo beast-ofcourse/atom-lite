@@ -13,7 +13,7 @@
 //             | list_sessions | new_session | resume_session
 //             | rename_session | delete_session | switch_model | list_agents
 //             | switch_agent | pick_workspace | browse_directory
-//             | switch_workspace | set_effort | set_mode
+//             | switch_workspace | set_variant | set_effort | set_mode
 //             | set_goal | set_goal_criteria | set_goal_constraints
 //             | goal_action | refresh_models | attach_file | remove_attachment
 //             | list_skills | list_mcp | set_mcp_enabled
@@ -201,7 +201,7 @@ let paletteIndex = 0;
 let sessionRenderTimer = null;
 let scrollFrame = null;
 let themeMode = "system";
-let currentEffort = "medium";
+let currentVariant = "default";
 let currentMode = "yolo";
 let mermaidPromise = null;
 let mermaidSequence = 0;
@@ -824,16 +824,15 @@ function renderContextUsage() {
   if (!contextValueEl || !contextFillEl || !contextNoteEl || !contextPanelEl) {
     return;
   }
-  const knownUsed = Number.isFinite(contextUsed) && contextUsed > 0;
+  const knownUsed = Number.isFinite(contextUsed) && contextUsed >= 0;
   const knownWindow = Number.isFinite(contextWindow) && contextWindow > 0;
   const rawPercent =
     knownUsed && knownWindow ? (contextUsed / contextWindow) * 100 : null;
   const percent = rawPercent === null ? null : Math.min(100, rawPercent);
-  contextValueEl.textContent = knownUsed
-    ? knownWindow
-      ? `${formatTokenCount(contextUsed)} / ${formatTokenCount(contextWindow)}`
-      : `${formatTokenCount(contextUsed)} / —`
-    : "—";
+  contextValueEl.textContent =
+    !knownUsed && !knownWindow
+      ? "?"
+      : `${knownUsed ? formatTokenCount(contextUsed) : "?"}/${knownWindow ? formatTokenCount(contextWindow) : "?"}`;
   contextFillEl.style.width = percent === null ? "0%" : `${percent}%`;
   contextNoteEl.textContent =
     rawPercent !== null
@@ -1537,7 +1536,7 @@ function updateSessionControls() {
   newSessionEl.disabled = readOnly;
   modelButton.disabled = readOnly;
   agentButton.disabled = readOnly || turnActive;
-  effortButton.disabled = readOnly;
+  effortButton.disabled = readOnly || variantValues().length === 0;
   modeButton.disabled = readOnly;
   attachButton.disabled = readOnly;
   for (const row of sessionsEl.querySelectorAll(".session-item")) {
@@ -2051,7 +2050,16 @@ function renderModelList() {
     title.textContent = option.model;
     const sub = document.createElement("div");
     sub.className = "overlay-item-sub";
-    sub.textContent = option.provider;
+    const facts = [];
+    if (Number.isFinite(option.contextWindow) && option.contextWindow > 0) {
+      facts.push(formatTokenCount(option.contextWindow));
+    }
+    if (Array.isArray(option.variants) && option.variants.length > 0) {
+      facts.push("Reasoning");
+    }
+    sub.textContent = facts.length
+      ? `${option.provider} · ${facts.join(" · ")}`
+      : option.provider;
     main.append(title, sub);
     button.append(main, icon("check", "icon popover-check"));
     button.addEventListener("click", () => {
@@ -2197,33 +2205,20 @@ function openThemeMenu() {
   themeMenu.querySelector(`[data-theme-mode="${themeMode}"]`)?.focus();
 }
 
-/* ---------------- effort and mode ---------------- */
+/* ---------------- variant and mode ---------------- */
 
-const EFFORTS = ["low", "medium", "high"];
 const MODES = ["plan", "yolo"];
+let renderedVariants = "";
 
-function effortText(value) {
-  return value ? value[0].toUpperCase() + value.slice(1) : "Medium";
+function variantValues() {
+  const info = modelsCache.find(
+    (item) => item.provider === currentProvider && item.model === currentModel,
+  );
+  return Array.isArray(info?.variants) ? info.variants : [];
 }
 
-function renderRuntimeState() {
-  effortLabel.textContent = effortText(currentEffort);
-  modeLabel.textContent = currentMode.toUpperCase();
-  modeButton.classList.toggle("mode-plan", currentMode === "plan");
-  effortButton.setAttribute("aria-label", `Effort: ${currentEffort} — change`);
-  modeButton.setAttribute("aria-label", `Mode: ${currentMode} — change`);
-  for (const item of effortMenu.querySelectorAll("[data-value]")) {
-    item.setAttribute(
-      "aria-checked",
-      String(item.dataset.value === currentEffort),
-    );
-  }
-  for (const item of modeMenu.querySelectorAll("[data-value]")) {
-    item.setAttribute(
-      "aria-checked",
-      String(item.dataset.value === currentMode),
-    );
-  }
+function variantText(value) {
+  return value ? value[0].toUpperCase() + value.slice(1) : "Default";
 }
 
 function buildChoiceMenu(menu, values, label, onSelect) {
@@ -2244,17 +2239,54 @@ function buildChoiceMenu(menu, values, label, onSelect) {
     });
     menu.append(button);
   }
-  renderRuntimeState();
+}
+
+function renderVariantMenu() {
+  const values = variantValues();
+  const signature = values.join("\u0000");
+  if (signature === renderedVariants) return;
+  renderedVariants = signature;
+  buildChoiceMenu(effortMenu, values, variantText, setVariant);
+}
+
+function renderRuntimeState() {
+  const values = variantValues();
+  renderVariantMenu();
+  effortLabel.textContent = values.length
+    ? variantText(currentVariant)
+    : "No reasoning";
+  modeLabel.textContent = currentMode.toUpperCase();
+  modeButton.classList.toggle("mode-plan", currentMode === "plan");
+  effortButton.setAttribute(
+    "aria-label",
+    values.length
+      ? `Variant: ${currentVariant} — change`
+      : "No reasoning available for this model",
+  );
+  modeButton.setAttribute("aria-label", `Mode: ${currentMode} — change`);
+  effortButton.disabled = readOnly || values.length === 0;
+  for (const item of effortMenu.querySelectorAll("[data-value]")) {
+    item.setAttribute(
+      "aria-checked",
+      String(item.dataset.value === currentVariant),
+    );
+  }
+  for (const item of modeMenu.querySelectorAll("[data-value]")) {
+    item.setAttribute(
+      "aria-checked",
+      String(item.dataset.value === currentMode),
+    );
+  }
 }
 
 function openEffortMenu() {
-  if (readOnly) return;
+  if (readOnly || variantValues().length === 0) return;
   closePopovers(effortMenu);
   effortMenu.hidden = false;
   placePopover(effortMenu, effortButton, true);
   effortButton.setAttribute("aria-expanded", "true");
   renderRuntimeState();
-  effortMenu.querySelector(`[data-value="${currentEffort}"]`)?.focus();
+  effortMenu.querySelector(`[data-value="${currentVariant}"]`)?.focus();
 }
 
 function openModeMenu() {
@@ -2267,8 +2299,13 @@ function openModeMenu() {
   modeMenu.querySelector(`[data-value="${currentMode}"]`)?.focus();
 }
 
+function setVariant(value) {
+  if (readOnly || !variantValues().includes(value)) return;
+  send({ type: "set_variant", variant: value });
+}
+
 function setEffort(value) {
-  if (readOnly || !EFFORTS.includes(value)) return;
+  if (readOnly) return;
   send({ type: "set_effort", effort: value });
 }
 
@@ -2277,8 +2314,8 @@ function setMode(value) {
   send({ type: "set_mode", mode: value });
 }
 
-buildChoiceMenu(effortMenu, EFFORTS, effortText, setEffort);
 buildChoiceMenu(modeMenu, MODES, (value) => value.toUpperCase(), setMode);
+renderRuntimeState();
 
 /* ---------------- session row actions and dialogs ---------------- */
 
@@ -3204,7 +3241,7 @@ function handleMessage(message) {
       workspacePath = message.workspace ?? workspacePath;
       storageSet(WORKSPACE_KEY, workspacePath);
       currentMode = message.mode ?? "yolo";
-      currentEffort = message.effort ?? "medium";
+      currentVariant = message.variant ?? message.effort ?? "default";
       renderRuntimeState();
       const label = `${message.provider} · ${message.model}`;
       metaEl.textContent = label;
@@ -3320,6 +3357,7 @@ function handleMessage(message) {
       modelsCache = Array.isArray(message.models) ? message.models : [];
       metaEl.textContent = `${currentProvider} · ${currentModel}`;
       renderModelLabel();
+      renderRuntimeState();
       if (!modelModal.hidden) renderModelList();
       modelButton.disabled = readOnly;
       showToast(`Using ${currentProvider} · ${currentModel}`);
@@ -3329,13 +3367,14 @@ function handleMessage(message) {
       break;
     case "runtime_state":
       currentMode = message.mode;
-      currentEffort = message.effort;
+      currentVariant = message.variant ?? message.effort ?? "default";
       renderRuntimeState();
       break;
     case "models":
       modelsCache = Array.isArray(message.models) ? message.models : [];
       modelRefresh.disabled = false;
       modelRefresh.textContent = "Refresh";
+      renderRuntimeState();
       if (!modelModal.hidden) renderModelList();
       break;
     case "agents":
