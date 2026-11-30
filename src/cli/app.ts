@@ -255,11 +255,10 @@ export async function run(args: string[]): Promise<void> {
     if (a === "-e" || a === "--extension") {
       const path = args[++i];
       if (!path) continue;
-      const { isNpmSourceLike, isGitSourceLike } = await import(
-        "../extensions/installed.js"
-      );
-      if (isNpmSourceLike(path, process.cwd())) oneRunNpmSources.push(path);
-      else if (isGitSourceLike(path)) oneRunGitSources.push(path);
+      const { classifySource } = await import("../extensions/installed.js");
+      const kind = classifySource(path, process.cwd());
+      if (kind === "npm") oneRunNpmSources.push(path);
+      else if (kind === "git") oneRunGitSources.push(path);
       else extensionPaths.push(path);
     } else if (a === "--provider") providerOverride = args[++i];
     else if (a === "--model") modelOverride = args[++i];
@@ -1609,15 +1608,18 @@ export async function run(args: string[]): Promise<void> {
   const turnTimingRef: {
     current?: import("../agent/types.js").TurnTiming;
   } = {};
-  const currentTurnTiming = (): import("../agent/types.js").TurnTiming | undefined =>
-    turnTimingRef.current;
+  const currentTurnTiming = ():
+    import("../agent/types.js").TurnTiming | undefined => turnTimingRef.current;
   let shellMode = false;
   const messageQueue: Array<{ text: string; submittedAt: number }> = [];
   const steeringQueue: string[] = [];
   runtime.setSteeringQueue(steeringQueue);
 
   /** Run one interactive turn while keeping the status bar's activity fresh. */
-  async function runTurn(prompt: string, submittedAt = Date.now()): Promise<void> {
+  async function runTurn(
+    prompt: string,
+    submittedAt = Date.now(),
+  ): Promise<void> {
     activity.start("formulating");
     turnStartedAt = Date.now();
     const queuedMs = Math.max(0, turnStartedAt - submittedAt);
@@ -1769,7 +1771,9 @@ export async function run(args: string[]): Promise<void> {
       const wrapper = new Container();
       wrapper.addChild(new Text(theme.tokens.accent("/btw")));
       wrapper.addChild(
-        new Text(theme.tokens.dim("Ask a side question about the conversation")),
+        new Text(
+          theme.tokens.dim("Ask a side question about the conversation"),
+        ),
       );
       const editor = new Editor(tui, editorTheme, {});
       let settled = false;
@@ -1809,7 +1813,10 @@ export async function run(args: string[]): Promise<void> {
     });
   }
 
-  async function showBtwAnswer(question: string, answer: string): Promise<void> {
+  async function showBtwAnswer(
+    question: string,
+    answer: string,
+  ): Promise<void> {
     return new Promise<void>((resolve) => {
       uiModalOpen = true;
       closeOverlay();
@@ -1830,9 +1837,7 @@ export async function run(args: string[]): Promise<void> {
       );
       const scroll = new ScrollView(body, { follow: "none" });
       wrapper.addChild(scroll);
-      wrapper.addChild(
-        new Text(theme.tokens.dim("Enter/Esc to close")),
-      );
+      wrapper.addChild(new Text(theme.tokens.dim("Enter/Esc to close")));
       dropdownContainer.addChild(wrapper);
       tui.requestRender();
 

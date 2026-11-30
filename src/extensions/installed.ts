@@ -5,6 +5,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -12,7 +13,15 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
   defaultUserConfigPath,
@@ -24,6 +33,7 @@ import {
   InstalledExtensionSchema,
   type InstalledExtension,
 } from "../config/schema.js";
+import { isObject } from "../config/object.js";
 import { readUserConfig, updateUserConfig } from "../config/write.js";
 import { describeScopes, parseScopeManifest } from "./manifest.js";
 import {
@@ -32,6 +42,7 @@ import {
   MISSING_INSTALL_HINT,
 } from "./discovery.js";
 import { ExtensionStore } from "./store.js";
+import { isProjectTrusted } from "./trust.js";
 
 export type InstallScope = "user" | "project";
 
@@ -51,10 +62,40 @@ export interface InstallPlan {
   scopes: string[];
   legacy: boolean;
   kind: "file" | "directory";
+  manifest: Record<string, unknown>;
+  entrypoints: string[];
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+export type SourceKind = "npm" | "git" | "local";
+
+const SOURCE_KINDS: Record<
+  "npm" | "git",
+  { matches: (source: string, cwd: string) => boolean }
+> = {
+  npm: { matches: (source, cwd) => isNpmSourceLike(source, cwd) },
+  git: { matches: (source) => isGitSourceLike(source) },
+};
+
+export function classifySource(
+  source: string,
+  cwd = process.cwd(),
+): SourceKind {
+  for (const [kind, parser] of Object.entries(SOURCE_KINDS) as [
+    "npm" | "git",
+    { matches: (source: string, cwd: string) => boolean },
+  ][]) {
+    if (parser.matches(source, cwd)) return kind;
+  }
+  return "local";
+}
+
+class SourceOperationError extends Error {
+  constructor(
+    message: string,
+    readonly output: string,
+  ) {
+    super(message);
+  }
 }
 
 export function installedDir(scope: InstallScope): string {
@@ -104,43 +145,94 @@ export function findInstalled(
   };
 }
 
-function writeDeclaration(
-  declaration: InstalledExtension,
+function editDeclarations(
   configPath: string,
+  edit: (installed: Record<string, unknown>) => void,
 ): void {
   updateUserConfig((config) => {
     const extensions = isObject(config.extensions) ? config.extensions : {};
     const installed = isObject(extensions.installed)
       ? { ...extensions.installed }
       : {};
-    installed[declaration.id] = declaration;
+    edit(installed);
     extensions.installed = installed;
     config.extensions = extensions;
   }, configPath);
 }
 
-function sourceScopes(source: string, kind: InstallPlan["kind"]): {
+function writeDeclaration(
+  declaration: InstalledExtension,
+  configPath: string,
+): void {
+  editDeclarations(configPath, (installed) => {
+    installed[declaration.id] = declaration;
+  });
+}
+
+function patchDeclaration(
+  id: string,
+  configPath: string,
+  patch: Record<string, unknown>,
+): void {
+  editDeclarations(configPath, (installed) => {
+    if (isObject(installed[id])) installed[id] = { ...installed[id], ...patch };
+  });
+}
+
+function deleteDeclaration(id: string, configPath: string): void {
+  editDeclarations(configPath, (installed) => {
+    delete installed[id];
+  });
+}
+
+function validateId(id: string): string {
+  if (id === "" || id === "." || id === ".." || basename(id) !== id) {
+    throw new Error(`invalid extension id: ${id}`);
+  }
+  return id;
+}
+
+function installTarget(scope: InstallScope, id: string): string {
+  const dir = resolve(installedDir(scope));
+  const target = resolve(dir, id);
+  if (dirname(target) !== dir) {
+    throw new Error(`extension id escapes the install directory: ${id}`);
+  }
+  return target;
+}
+
+function sourcePlan(
+  raw: Record<string, unknown> | undefined,
+  packageDir: string,
+  target: string,
+  scopeRaw = raw,
+): {
+  manifest: Record<string, unknown>;
+  entrypoints: string[];
   scopes: string[];
   legacy: boolean;
 } {
-  const root = kind === "file" ? dirname(source) : source;
-  const packagePath = join(root, "package.json");
-  if (!existsSync(packagePath)) return { scopes: [], legacy: true };
-  try {
-    const raw = JSON.parse(readFileSync(packagePath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    const declaration = isObject(raw.atom) ? raw.atom : raw.pi;
-    const permissions = isObject(declaration)
-      ? declaration.permissions
+  const declaration = isObject(raw?.atom)
+    ? raw.atom
+    : isObject(raw?.pi)
+      ? raw.pi
       : undefined;
-    const { manifest, errors } = parseScopeManifest(permissions);
-    if (!manifest || errors.length > 0) return { scopes: [], legacy: true };
-    return { scopes: describeScopes(manifest), legacy: false };
-  } catch {
-    return { scopes: [], legacy: true };
-  }
+  const entries = Array.isArray(declaration?.extensions)
+    ? declaration.extensions.filter(
+        (entry): entry is string => typeof entry === "string",
+      )
+    : [];
+  const names = entries.length > 0 ? entries : ["index.js"];
+  const entrypoints = names.map((entry) =>
+    relative(target, resolve(packageDir, entry)),
+  );
+  const { scopes, legacy } = scopesFromFacts(scopeRaw);
+  return {
+    manifest: raw ?? { atom: { extensions: names } },
+    entrypoints,
+    scopes,
+    legacy,
+  };
 }
 
 export function planLocalInstall(options: LocalInstallOptions): InstallPlan {
@@ -159,17 +251,11 @@ export function planLocalInstall(options: LocalInstallOptions): InstallPlan {
   }
 
   const suffix = kind === "file" ? extensionSuffix(source)! : "";
-  const derived = suffix ? basename(source).slice(0, -suffix.length) : basename(source);
-  const id = options.name ?? derived;
-  if (id === "" || id === "." || id === ".." || basename(id) !== id) {
-    throw new Error(`invalid extension id: ${id}`);
-  }
-
-  const dir = resolve(installedDir(options.scope));
-  const target = resolve(dir, id);
-  if (dirname(target) !== dir) {
-    throw new Error(`extension id escapes the install directory: ${id}`);
-  }
+  const derived = suffix
+    ? basename(source).slice(0, -suffix.length)
+    : basename(source);
+  const id = validateId(options.name ?? derived);
+  const target = installTarget(options.scope, id);
 
   const existing = findInstalled(id);
   if (existing && existing.declaration.source !== source) {
@@ -178,8 +264,31 @@ export function planLocalInstall(options: LocalInstallOptions): InstallPlan {
     );
   }
 
-  const { scopes, legacy } = sourceScopes(source, kind);
-  return { id, source, scope: options.scope, target, scopes, legacy, kind };
+  const raw =
+    kind === "directory"
+      ? readPackageFacts(join(source, "package.json"))
+      : { atom: { extensions: [basename(source)] } };
+  const scopeRaw =
+    kind === "file"
+      ? readPackageFacts(join(dirname(source), "package.json"))
+      : raw;
+  const { manifest, entrypoints, scopes, legacy } = sourcePlan(
+    raw,
+    target,
+    target,
+    scopeRaw,
+  );
+  return {
+    id,
+    source,
+    scope: options.scope,
+    target,
+    scopes,
+    legacy,
+    kind,
+    manifest,
+    entrypoints,
+  };
 }
 
 export interface InstallResult {
@@ -191,7 +300,9 @@ export interface InstallResult {
 export function installLocal(options: LocalInstallOptions): InstallResult {
   const plan = planLocalInstall(options);
   if (options.dryRun) return { plan, created: false, noop: false };
-  if (findInstalled(plan.id)) return { plan, created: false, noop: true };
+  if (findInstalled(plan.id) && existsSync(plan.target)) {
+    return { plan, created: false, noop: true };
+  }
 
   mkdirSync(dirname(plan.target), { recursive: true });
   rmSync(plan.target, { recursive: true, force: true });
@@ -217,21 +328,16 @@ export function installLocal(options: LocalInstallOptions): InstallResult {
     );
   }
 
-  updateUserConfig((config) => {
-    const extensions = isObject(config.extensions) ? config.extensions : {};
-    const installed = isObject(extensions.installed)
-      ? { ...extensions.installed }
-      : {};
-    installed[plan.id] = {
+  writeDeclaration(
+    {
       id: plan.id,
       source: plan.source,
       scope: plan.scope,
       enabled: true,
       installKind: "local",
-    };
-    extensions.installed = installed;
-    config.extensions = extensions;
-  }, declarationConfigPath(plan.scope));
+    },
+    declarationConfigPath(plan.scope),
+  );
 
   return { plan, created: true, noop: false };
 }
@@ -243,14 +349,7 @@ export function removeInstalled(
   if (!found) return undefined;
   const { declaration, configPath } = found;
 
-  updateUserConfig((config) => {
-    const extensions = isObject(config.extensions) ? config.extensions : {};
-    if (!isObject(extensions.installed)) return;
-    const installed = { ...extensions.installed };
-    delete installed[declaration.id];
-    extensions.installed = installed;
-    config.extensions = extensions;
-  }, configPath);
+  deleteDeclaration(declaration.id, configPath);
 
   const dir = resolve(installedDir(declaration.scope));
   const target = resolve(dir, declaration.id);
@@ -277,30 +376,12 @@ export function resolveInstalledFixture(id: string): string | undefined {
 export function setInstalledEnabled(id: string, enabled: boolean): boolean {
   const found = findInstalled(id);
   if (!found || found.declaration.id !== id) return false;
-  updateUserConfig((config) => {
-    const extensions = isObject(config.extensions) ? config.extensions : {};
-    if (!isObject(extensions.installed)) return;
-    const installed = { ...extensions.installed };
-    const declaration = installed[id];
-    if (!isObject(declaration)) return;
-    installed[id] = { ...declaration, enabled };
-    extensions.installed = installed;
-    config.extensions = extensions;
-  }, found.configPath);
+  patchDeclaration(id, found.configPath, { enabled });
   return true;
 }
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const NPM_SPEC = /^(@?[\w.-]+\/)?[\w.-]+(?:@[^\s]+)?$/;
-
-class NpmError extends Error {
-  constructor(
-    message: string,
-    readonly output: string,
-  ) {
-    super(message);
-  }
-}
 
 function readPackageFacts(path: string): Record<string, unknown> | undefined {
   try {
@@ -314,7 +395,7 @@ function readPackageFacts(path: string): Record<string, unknown> | undefined {
 function readTarballFacts(path: string): Record<string, unknown> | undefined {
   try {
     const archive = gunzipSync(readFileSync(path));
-    for (let offset = 0; offset + 512 <= archive.length; ) {
+    for (let offset = 0; offset + 512 <= archive.length;) {
       const header = archive.subarray(offset, offset + 512);
       if (header.every((byte) => byte === 0)) break;
       const name = header
@@ -347,7 +428,9 @@ function scopesFromFacts(raw?: Record<string, unknown>): {
 } {
   if (!raw) return { scopes: [], legacy: true };
   const declaration = isObject(raw.atom) ? raw.atom : raw.pi;
-  const permissions = isObject(declaration) ? declaration.permissions : undefined;
+  const permissions = isObject(declaration)
+    ? declaration.permissions
+    : undefined;
   if (!isObject(permissions)) return { scopes: [], legacy: true };
   const { manifest, errors } = parseScopeManifest(permissions);
   if (!manifest || errors.length > 0) return { scopes: [], legacy: true };
@@ -364,10 +447,7 @@ export interface NpmSource {
   facts?: Record<string, unknown>;
 }
 
-export function parseNpmSource(
-  source: string,
-  cwd = process.cwd(),
-): NpmSource {
+export function parseNpmSource(source: string, cwd = process.cwd()): NpmSource {
   const spec = source.startsWith("npm:") ? source.slice(4) : source;
   if (spec.trim() === "") throw new Error("npm source is empty");
 
@@ -394,7 +474,10 @@ export function parseNpmSource(
     version = match[2];
   }
 
-  const id = name.split("/").pop()!.replace(/[^A-Za-z0-9._-]/g, "-");
+  const id = name
+    .split("/")
+    .pop()!
+    .replace(/[^A-Za-z0-9._-]/g, "-");
   if (id === "" || id === "." || id === "..") {
     throw new Error(`invalid npm package name: ${name}`);
   }
@@ -404,7 +487,10 @@ export function parseNpmSource(
     name,
     id,
     version,
-    pin: version && EXACT_VERSION.test(version) && (archive || !file) ? version : undefined,
+    pin:
+      version && EXACT_VERSION.test(version) && (archive || !file)
+        ? version
+        : undefined,
     archive,
     facts,
   };
@@ -426,6 +512,36 @@ export function isNpmSourceLike(source: string, cwd = process.cwd()): boolean {
   return !existsSync(resolve(cwd, source)) && NPM_SPEC.test(source);
 }
 
+export function npmIdentity(source: string, cwd = process.cwd()): string {
+  return parseNpmSource(source, cwd).name;
+}
+
+function registryFacts(spec: string): Record<string, unknown> | undefined {
+  const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+  const run = spawnSync(npmCommand, ["view", spec, "--json"], {
+    encoding: "utf8",
+    timeout: 15_000,
+    env: {
+      ...process.env,
+      npm_config_fetch_retries: "0",
+      npm_config_fetch_timeout: "5_000",
+    },
+  });
+  if (run.status !== 0) return undefined;
+  try {
+    const raw = JSON.parse(run.stdout ?? "") as unknown;
+    return isObject(raw) ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function npmFacts(npm: NpmSource): Record<string, unknown> | undefined {
+  if (npm.facts || npm.archive || npm.spec.startsWith("file:"))
+    return npm.facts;
+  return registryFacts(npm.spec);
+}
+
 export interface NpmInstallPlan {
   id: string;
   source: string;
@@ -433,6 +549,8 @@ export interface NpmInstallPlan {
   target: string;
   scopes: string[];
   legacy: boolean;
+  manifest: Record<string, unknown>;
+  entrypoints: string[];
   npm: NpmSource;
 }
 
@@ -443,22 +561,26 @@ export function planNpmInstall(options: {
   name?: string;
 }): NpmInstallPlan {
   const npm = parseNpmSource(options.source, options.cwd);
-  const id = options.name ?? npm.id;
-  if (id === "" || id === "." || id === ".." || basename(id) !== id) {
-    throw new Error(`invalid extension id: ${id}`);
-  }
-  const dir = resolve(installedDir(options.scope));
-  const target = resolve(dir, id);
-  if (dirname(target) !== dir) {
-    throw new Error(`extension id escapes the install directory: ${id}`);
-  }
+  const id = validateId(options.name ?? npm.id);
+  const target = installTarget(options.scope, id);
   const existing = findInstalled(id);
-  if (existing && existing.declaration.source !== options.source) {
-    throw new Error(
-      `"${id}" is already installed from a different source; use --name to choose another id`,
-    );
+  if (existing) {
+    const same =
+      existing.declaration.installKind === "npm"
+        ? npmIdentity(existing.declaration.source, options.cwd) === npm.name
+        : existing.declaration.source === options.source;
+    if (!same) {
+      throw new Error(
+        `"${id}" is already installed from a different source; use --name to choose another id`,
+      );
+    }
   }
-  const { scopes, legacy } = scopesFromFacts(npm.facts);
+  const facts = npmFacts(npm);
+  const { manifest, entrypoints, scopes, legacy } = sourcePlan(
+    facts,
+    dirname(installedPackagePath(target, npm.name)),
+    target,
+  );
   return {
     id,
     source: options.source,
@@ -466,6 +588,8 @@ export function planNpmInstall(options: {
     target,
     scopes,
     legacy,
+    manifest,
+    entrypoints,
     npm,
   };
 }
@@ -480,7 +604,7 @@ function installedVersion(target: string, name: string): string | undefined {
 }
 
 function writeManagedManifest(
-  plan: NpmInstallPlan,
+  plan: Pick<NpmInstallPlan, "id" | "target" | "npm">,
   installed: Record<string, unknown>,
 ): void {
   const declaration = isObject(installed.atom)
@@ -493,8 +617,8 @@ function writeManagedManifest(
   const entries = Array.isArray(entriesRaw)
     ? entriesRaw.filter((entry): entry is string => typeof entry === "string")
     : [];
-  const extensions = (entries.length > 0 ? entries : ["index.js"]).map((entry) =>
-    relative(plan.target, resolve(packageDir, entry)),
+  const extensions = (entries.length > 0 ? entries : ["index.js"]).map(
+    (entry) => relative(plan.target, resolve(packageDir, entry)),
   );
   const manifest: Record<string, unknown> = {
     name: plan.id,
@@ -508,6 +632,12 @@ function writeManagedManifest(
       ...(isObject(declaration?.permissions)
         ? { permissions: declaration.permissions }
         : {}),
+      ...(Array.isArray(declaration?.capabilities)
+        ? { capabilities: declaration.capabilities }
+        : {}),
+      ...(isObject(declaration?.engines)
+        ? { engines: declaration.engines }
+        : {}),
     },
   };
   writeFileSync(
@@ -516,7 +646,10 @@ function writeManagedManifest(
   );
 }
 
-function materializeNpm(plan: NpmInstallPlan, allowScripts: boolean): string {
+function materializeNpm(
+  plan: Pick<NpmInstallPlan, "id" | "source" | "target" | "npm">,
+  allowScripts: boolean,
+): string {
   rmSync(plan.target, { recursive: true, force: true });
   mkdirSync(plan.target, { recursive: true });
   writeFileSync(
@@ -544,18 +677,22 @@ function materializeNpm(plan: NpmInstallPlan, allowScripts: boolean): string {
   const output = `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
   if (run.error || run.status !== 0) {
     rmSync(plan.target, { recursive: true, force: true });
-    throw new NpmError(
+    throw new SourceOperationError(
       `npm install failed for ${plan.source}: ${output.trim().split("\n")[0]}`,
       output,
     );
   }
 
   if (allowScripts) {
-    const approve = spawnSync(npmCommand, ["install-scripts", "approve", "--all"], {
-      cwd: plan.target,
-      encoding: "utf8",
-      timeout: 120_000,
-    });
+    const approve = spawnSync(
+      npmCommand,
+      ["install-scripts", "approve", "--all"],
+      {
+        cwd: plan.target,
+        encoding: "utf8",
+        timeout: 120_000,
+      },
+    );
     if (approve.status === 0) {
       const rebuild = spawnSync(npmCommand, ["rebuild"], {
         cwd: plan.target,
@@ -564,7 +701,7 @@ function materializeNpm(plan: NpmInstallPlan, allowScripts: boolean): string {
       });
       if (rebuild.status !== 0) {
         rmSync(plan.target, { recursive: true, force: true });
-        throw new NpmError(
+        throw new SourceOperationError(
           `npm rebuild failed for ${plan.source}`,
           `${rebuild.stdout ?? ""}${rebuild.stderr ?? ""}`,
         );
@@ -576,7 +713,7 @@ function materializeNpm(plan: NpmInstallPlan, allowScripts: boolean): string {
   const installed = readPackageFacts(packagePath);
   if (!installed) {
     rmSync(plan.target, { recursive: true, force: true });
-    throw new NpmError(
+    throw new SourceOperationError(
       `npm install produced no package for ${plan.source}`,
       output,
     );
@@ -597,32 +734,28 @@ export function installNpm(
 ): NpmInstallResult {
   const existing = findInstalled(plan.id);
   if (
-    existing?.declaration.source === plan.source &&
+    existing?.declaration.installKind === "npm" &&
+    npmIdentity(existing.declaration.source) === plan.npm.name &&
     existsSync(plan.target)
   ) {
     return { plan, created: false, noop: true };
   }
   materializeNpm(plan, allowScripts);
-  updateUserConfig((config) => {
-    const extensions = isObject(config.extensions) ? config.extensions : {};
-    const installed = isObject(extensions.installed)
-      ? { ...extensions.installed }
-      : {};
-    installed[plan.id] = {
+  writeDeclaration(
+    {
       id: plan.id,
       source: plan.source,
       scope: plan.scope,
       enabled: true,
       ...(plan.npm.pin ? { pin: plan.npm.pin } : {}),
       installKind: "npm",
-    };
-    extensions.installed = installed;
-    config.extensions = extensions;
-  }, declarationConfigPath(plan.scope));
+    },
+    declarationConfigPath(plan.scope),
+  );
   return { plan, created: true, noop: false };
 }
 
-export interface NpmUpdateResult {
+export interface UpdateResult {
   id: string;
   changed: boolean;
   before?: string;
@@ -658,10 +791,10 @@ function withRollback<T>(
   }
 }
 
-export function updateNpm(
+function runUpdate(
   declaration: InstalledExtension,
-  allowScripts = false,
-): NpmUpdateResult {
+  prepare: () => { target: string; before: string; materialize: () => string },
+): UpdateResult {
   const { id } = declaration;
   if (declaration.pin) {
     return { id, changed: false, before: declaration.pin, reason: "pinned" };
@@ -669,51 +802,50 @@ export function updateNpm(
   if (process.env.npm_config_offline === "true") {
     return { id, changed: false, reason: "offline" };
   }
-
-  const plan = planNpmInstall({
-    source: declaration.source,
-    cwd: process.cwd(),
-    scope: declaration.scope,
-    name: id,
-  });
-  const managed = readPackageFacts(join(plan.target, "package.json"));
-  const before =
-    typeof managed?.version === "string"
-      ? managed.version
-      : installedVersion(plan.target, plan.npm.name);
-  const result = withRollback<string | NpmUpdateResult>(
-    plan.target,
-    () => materializeNpm(plan, allowScripts),
+  const { target, before, materialize } = prepare();
+  const after = withRollback<string | UpdateResult>(
+    target,
+    materialize,
     (error) =>
-      error instanceof NpmError && isOfflineError(error.output)
+      error instanceof SourceOperationError && isOfflineError(error.output)
         ? { id, changed: false, before, reason: "offline" }
         : undefined,
   );
-  if (typeof result !== "string") return result;
-  return { id, changed: before !== result, before, after: result };
+  if (typeof after !== "string") return after;
+  return { id, changed: before !== after, before, after };
 }
 
-export function resolveOneRunNpm(
-  source: string,
-  cwd = process.cwd(),
-): string {
+export function updateNpm(
+  declaration: InstalledExtension,
+  allowScripts = false,
+): UpdateResult {
+  return runUpdate(declaration, () => {
+    const plan = planNpmInstall({
+      source: declaration.source,
+      cwd: process.cwd(),
+      scope: declaration.scope,
+      name: declaration.id,
+    });
+    const managed = readPackageFacts(join(plan.target, "package.json"));
+    const before =
+      (typeof managed?.version === "string"
+        ? managed.version
+        : installedVersion(plan.target, plan.npm.name)) ?? "";
+    return {
+      target: plan.target,
+      before,
+      materialize: () => materializeNpm(plan, allowScripts),
+    };
+  });
+}
+
+export function resolveOneRunNpm(source: string, cwd = process.cwd()): string {
   const npm = parseNpmSource(source, cwd);
   const hash = createHash("sha256").update(npm.spec).digest("hex").slice(0, 16);
   const target = join(userCacheDir(), "one-run", hash, npm.id);
   const packagePath = installedPackagePath(target, npm.name);
   if (npm.pin && existsSync(packagePath)) return target;
-  materializeNpm(
-    {
-      id: npm.id,
-      source,
-      scope: "user",
-      target,
-      scopes: [],
-      legacy: true,
-      npm,
-    },
-    false,
-  );
+  materializeNpm({ id: npm.id, source, target, npm }, false);
   return target;
 }
 
@@ -721,15 +853,6 @@ const GIT_URL = /^(https?|ssh|git|file):\/\//i;
 const SCP_GIT = /^(?:[^@/\s]+@)?([^:/\s]+):([^\s]+)$/;
 const COMMIT_REF = /^[0-9a-f]{7,40}$/i;
 const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-
-class GitError extends Error {
-  constructor(
-    message: string,
-    readonly output: string,
-  ) {
-    super(message);
-  }
-}
 
 function splitGitRef(source: string): { base: string; ref?: string } {
   const hash = source.indexOf("#");
@@ -742,7 +865,8 @@ function splitGitRef(source: string): { base: string; ref?: string } {
   if (at > 0) {
     const before = source.slice(0, at);
     const scheme = before.indexOf("://");
-    const separator = scheme >= 0 ? before.indexOf("/", scheme + 3) : before.indexOf(":");
+    const separator =
+      scheme >= 0 ? before.indexOf("/", scheme + 3) : before.indexOf(":");
     if (separator >= 0 && at > separator) {
       return { base: before, ref: source.slice(at + 1) };
     }
@@ -750,7 +874,10 @@ function splitGitRef(source: string): { base: string; ref?: string } {
   return { base: source };
 }
 
-function normalizeGitBase(base: string): { identity: string; cloneUrl: string } {
+function normalizeGitBase(base: string): {
+  identity: string;
+  cloneUrl: string;
+} {
   let rest = base;
   if (/^git:/i.test(rest)) {
     rest = rest.slice(4);
@@ -787,7 +914,7 @@ function normalizeGitBase(base: string): { identity: string; cloneUrl: string } 
 }
 
 export interface GitSource {
-  url: string;
+  identity: string;
   cloneUrl: string;
   ref?: string;
   id: string;
@@ -800,16 +927,19 @@ export function parseGitSource(source: string): GitSource {
     throw new Error(`invalid git ref: ${ref}`);
   }
   const id =
-    identity.split("/").pop()!.replace(/[^A-Za-z0-9._-]/g, "-").replace(/\.git$/i, "") ||
-    "";
+    identity
+      .split("/")
+      .pop()!
+      .replace(/[^A-Za-z0-9._-]/g, "-")
+      .replace(/\.git$/i, "") || "";
   if (!id || id === "." || id === "..") {
     throw new Error(`invalid git repository name: ${base}`);
   }
-  return { url: identity, cloneUrl, ref, id };
+  return { identity, cloneUrl, ref, id };
 }
 
 export function gitIdentity(source: string): string {
-  return parseGitSource(source).url;
+  return parseGitSource(source).identity;
 }
 
 export function isGitSourceLike(source: string): boolean {
@@ -821,7 +951,10 @@ export function isGitSourceLike(source: string): boolean {
   );
 }
 
-function gitRun(args: string[], cwd?: string): { status: number | null; output: string } {
+function gitRun(
+  args: string[],
+  cwd?: string,
+): { status: number | null; output: string } {
   const run = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -836,8 +969,10 @@ function gitRun(args: string[], cwd?: string): { status: number | null; output: 
 function isPinnedRef(ref: string | undefined, target: string): boolean {
   if (!ref) return false;
   if (COMMIT_REF.test(ref)) return true;
-  return gitRun(["-C", target, "rev-parse", "--verify", `refs/tags/${ref}`])
-    .status === 0;
+  return (
+    gitRun(["-C", target, "rev-parse", "--verify", `refs/tags/${ref}`])
+      .status === 0
+  );
 }
 
 function installGitDependencies(target: string, allowScripts: boolean): void {
@@ -856,7 +991,7 @@ function installGitDependencies(target: string, allowScripts: boolean): void {
   });
   if (run.error || run.status !== 0) {
     const output = `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
-    throw new GitError(
+    throw new SourceOperationError(
       `dependency install failed for ${target}: ${output.trim().split("\n")[0]}`,
       output,
     );
@@ -871,6 +1006,33 @@ export interface GitInstallPlan {
   git: GitSource;
   scopes: string[];
   legacy: boolean;
+  manifest: Record<string, unknown>;
+  entrypoints: string[];
+}
+
+function inspectGitSource(git: GitSource): ReturnType<typeof sourcePlan> {
+  const dir = mkdtempSync(join(tmpdir(), "atom-lite-git-inspect-"));
+  try {
+    const clone = gitRun(["clone", "--", git.cloneUrl, dir]);
+    if (clone.status !== 0) {
+      throw new SourceOperationError(
+        `git clone failed for ${git.identity}: ${clone.output.trim().split("\n")[0]}`,
+        clone.output,
+      );
+    }
+    if (git.ref) {
+      const checkout = gitRun(["-C", dir, "checkout", git.ref]);
+      if (checkout.status !== 0) {
+        throw new SourceOperationError(
+          `git checkout ${git.ref} failed for ${git.identity}: ${checkout.output.trim().split("\n")[0]}`,
+          checkout.output,
+        );
+      }
+    }
+    return sourcePlan(readPackageFacts(join(dir, "package.json")), dir, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function planGitInstall(options: {
@@ -879,20 +1041,13 @@ export function planGitInstall(options: {
   name?: string;
 }): GitInstallPlan {
   const git = parseGitSource(options.source);
-  const id = options.name ?? git.id;
-  if (id === "" || id === "." || id === ".." || basename(id) !== id) {
-    throw new Error(`invalid extension id: ${id}`);
-  }
-  const dir = resolve(installedDir(options.scope));
-  const target = resolve(dir, id);
-  if (dirname(target) !== dir) {
-    throw new Error(`extension id escapes the install directory: ${id}`);
-  }
+  const id = validateId(options.name ?? git.id);
+  const target = installTarget(options.scope, id);
   const existing = findInstalled(id);
   if (existing) {
     const same =
       existing.declaration.installKind === "git"
-        ? gitIdentity(existing.declaration.source) === git.url
+        ? gitIdentity(existing.declaration.source) === git.identity
         : existing.declaration.source === options.source;
     if (!same) {
       throw new Error(
@@ -900,14 +1055,17 @@ export function planGitInstall(options: {
       );
     }
   }
+  const { manifest, entrypoints, scopes, legacy } = inspectGitSource(git);
   return {
     id,
     source: options.source,
     scope: options.scope,
     target,
     git,
-    scopes: [],
-    legacy: true,
+    scopes,
+    legacy,
+    manifest,
+    entrypoints,
   };
 }
 
@@ -916,13 +1074,16 @@ interface GitMaterial {
   pinned: boolean;
 }
 
-function materializeGit(plan: GitInstallPlan, allowScripts: boolean): GitMaterial {
+function materializeGit(
+  plan: Pick<GitInstallPlan, "source" | "target" | "git">,
+  allowScripts: boolean,
+): GitMaterial {
   try {
     rmSync(plan.target, { recursive: true, force: true });
     mkdirSync(dirname(plan.target), { recursive: true });
     const clone = gitRun(["clone", "--", plan.git.cloneUrl, plan.target]);
     if (clone.status !== 0) {
-      throw new GitError(
+      throw new SourceOperationError(
         `git clone failed for ${plan.source}: ${clone.output.trim().split("\n")[0]}`,
         clone.output,
       );
@@ -930,7 +1091,7 @@ function materializeGit(plan: GitInstallPlan, allowScripts: boolean): GitMateria
     if (plan.git.ref) {
       const checkout = gitRun(["-C", plan.target, "checkout", plan.git.ref]);
       if (checkout.status !== 0) {
-        throw new GitError(
+        throw new SourceOperationError(
           `git checkout ${plan.git.ref} failed for ${plan.source}: ${checkout.output.trim().split("\n")[0]}`,
           checkout.output,
         );
@@ -938,7 +1099,7 @@ function materializeGit(plan: GitInstallPlan, allowScripts: boolean): GitMateria
     }
     const head = gitRun(["-C", plan.target, "rev-parse", "HEAD"]);
     if (head.status !== 0) {
-      throw new GitError(
+      throw new SourceOperationError(
         `cannot read git HEAD for ${plan.source}`,
         head.output,
       );
@@ -963,7 +1124,9 @@ export function installGit(
   plan: GitInstallPlan,
   allowScripts = false,
 ): GitInstallResult {
-  if (findInstalled(plan.id)) return { plan, created: false, noop: true };
+  if (findInstalled(plan.id) && existsSync(plan.target)) {
+    return { plan, created: false, noop: true };
+  }
   const material = materializeGit(plan, allowScripts);
   writeDeclaration(
     {
@@ -984,55 +1147,33 @@ export function installGit(
   };
 }
 
-export interface GitUpdateResult {
-  id: string;
-  changed: boolean;
-  before?: string;
-  after?: string;
-  reason?: "pinned" | "offline";
-}
-
 export function updateGit(
   declaration: InstalledExtension,
   allowScripts = false,
-): GitUpdateResult {
-  const { id } = declaration;
-  if (declaration.pin) {
-    return { id, changed: false, before: declaration.pin, reason: "pinned" };
-  }
-  if (process.env.npm_config_offline === "true") {
-    return { id, changed: false, reason: "offline" };
-  }
-  const plan = planGitInstall({
-    source: declaration.source,
-    scope: declaration.scope,
-    name: id,
+): UpdateResult {
+  return runUpdate(declaration, () => {
+    const plan = planGitInstall({
+      source: declaration.source,
+      scope: declaration.scope,
+      name: declaration.id,
+    });
+    const head = existsSync(plan.target)
+      ? gitRun(["-C", plan.target, "rev-parse", "HEAD"])
+      : undefined;
+    const before =
+      head?.status === 0 ? head.output.trim().split("\n")[0].slice(0, 7) : "";
+    return {
+      target: plan.target,
+      before,
+      materialize: () => materializeGit(plan, allowScripts).commit.slice(0, 7),
+    };
   });
-  const head = existsSync(plan.target)
-    ? gitRun(["-C", plan.target, "rev-parse", "HEAD"])
-    : undefined;
-  const before = head?.status === 0 ? head.output.trim().split("\n")[0] : "";
-  const result = withRollback<GitMaterial | GitUpdateResult>(
-    plan.target,
-    () => materializeGit(plan, allowScripts),
-    (error) =>
-      error instanceof GitError && isOfflineError(error.output)
-        ? { id, changed: false, before: before.slice(0, 7), reason: "offline" }
-        : undefined,
-  );
-  if (!("commit" in result)) return result;
-  return {
-    id,
-    changed: before !== result.commit,
-    before: before.slice(0, 7),
-    after: result.commit.slice(0, 7),
-  };
 }
 
 export function resolveOneRunGit(source: string): string {
   const git = parseGitSource(source);
   const hash = createHash("sha256")
-    .update(`${git.url}@${git.ref ?? ""}`)
+    .update(`${git.identity}@${git.ref ?? ""}`)
     .digest("hex")
     .slice(0, 16);
   const cacheRoot = join(userCacheDir(), "one-run");
@@ -1040,24 +1181,48 @@ export function resolveOneRunGit(source: string): string {
   if (dirname(target) !== resolve(cacheRoot, hash)) {
     throw new Error(`invalid git source name: ${git.id}`);
   }
-  if (
-    git.ref &&
-    existsSync(target) &&
-    isPinnedRef(git.ref, target)
-  ) {
+  if (git.ref && existsSync(target) && isPinnedRef(git.ref, target)) {
     return target;
   }
-  materializeGit(
-    {
-      id: git.id,
-      source,
-      scope: "user",
-      target,
-      git,
-      scopes: [],
-      legacy: true,
-    },
-    false,
-  );
+  materializeGit({ source, target, git }, false);
   return target;
+}
+
+export function healMissingInstalls(onError: (error: unknown) => void): void {
+  const cwd = process.cwd();
+  for (const declaration of readDeclarations()) {
+    if (declaration.scope === "project" && !isProjectTrusted(cwd)) continue;
+    const dir = resolve(installedDir(declaration.scope));
+    const target = resolve(dir, declaration.id);
+    if (dirname(target) !== dir || existsSync(target)) continue;
+    try {
+      if (declaration.installKind === "local") {
+        installLocal({
+          source: declaration.source,
+          cwd,
+          scope: declaration.scope,
+          name: declaration.id,
+        });
+      } else if (declaration.installKind === "npm") {
+        installNpm(
+          planNpmInstall({
+            source: declaration.source,
+            cwd,
+            scope: declaration.scope,
+            name: declaration.id,
+          }),
+        );
+      } else if (declaration.installKind === "git") {
+        installGit(
+          planGitInstall({
+            source: declaration.source,
+            scope: declaration.scope,
+            name: declaration.id,
+          }),
+        );
+      }
+    } catch (error) {
+      onError(error);
+    }
+  }
 }
