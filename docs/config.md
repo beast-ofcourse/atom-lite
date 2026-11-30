@@ -41,22 +41,23 @@ agent persona, or change your colours and editor behaviour.
 
 ## Top level
 
-| Key                   | Type   | Default        | Description                                             |
-| --------------------- | ------ | -------------- | ------------------------------------------------------- |
-| `defaultProvider`     | string | `"kilo"`       | Profile used when `--provider` is omitted.              |
-| `providers`           | object | `kilo` profile | Named provider profiles.                                |
-| `modelOverrides`      | object | `{}`           | Per-model metadata overrides keyed by `provider/model`. |
-| `modelThinkingLevels` | object | `{}`           | Default thinking level per `provider/model`.            |
-| `runtime`             | object | see below      | Loop, scheduler, and execution limits.                  |
-| `context`             | object | see below      | Context budget and compaction.                          |
-| `web`                 | object | see below      | Web search and fetch settings.                          |
-| `sessions`            | object | see below      | Session persistence.                                    |
-| `usage`               | object | see below      | Per-call usage ledger and prices.                       |
-| `lsp`                 | object | see below      | Optional language server integration.                   |
-| `ui`                  | object | see below      | Theme and editor preferences. User config only.         |
-| `keybindings`         | object | see below      | Keyboard shortcut overrides.                            |
-| `mcpServers`          | object | `{}`           | Stdio MCP server definitions. User config only.         |
-| `extensions`          | object | see below      | Extension trust settings. User config only.             |
+| Key                   | Type   | Default        | Description                                               |
+| --------------------- | ------ | -------------- | --------------------------------------------------------- |
+| `defaultProvider`     | string | `"kilo"`       | Profile used when `--provider` is omitted.                |
+| `providers`           | object | `kilo` profile | Named provider profiles.                                  |
+| `modelOverrides`      | object | `{}`           | Per-model capability overrides keyed by `provider/model`. |
+| `modelVariants`       | object | `{}`           | Default variant per `provider/model`.                     |
+| `modelThinkingLevels` | object | `{}`           | Legacy thinking levels, migrated to `modelVariants`.      |
+| `runtime`             | object | see below      | Loop, scheduler, and execution limits.                    |
+| `context`             | object | see below      | Context budget and compaction.                            |
+| `web`                 | object | see below      | Web search and fetch settings.                            |
+| `sessions`            | object | see below      | Session persistence.                                      |
+| `usage`               | object | see below      | Per-call usage ledger and prices.                         |
+| `lsp`                 | object | see below      | Optional language server integration.                     |
+| `ui`                  | object | see below      | Theme and editor preferences. User config only.           |
+| `keybindings`         | object | see below      | Keyboard shortcut overrides.                              |
+| `mcpServers`          | object | `{}`           | Stdio MCP server definitions. User config only.           |
+| `extensions`          | object | see below      | Extension trust settings. User config only.               |
 
 ## `providers.<name>`
 
@@ -70,7 +71,7 @@ A profile is a named endpoint plus model and credentials.
 | `apiKeyEnv`          | string \| null                        | none              | Environment variable that holds the key.                                                                            |
 | `apiKey`             | string \| null                        | none              | Inline key. Prefer `apiKeyEnv` or the credentials file.                                                             |
 | `headers`            | object of strings                     | none              | Extra HTTP headers.                                                                                                 |
-| `contextWindow`      | positive integer                      | catalog           | Explicit context window. Highest-priority source for the footer and compaction budget.                              |
+| `contextWindow`      | positive integer                      | catalog           | Explicit context window for the profile's model. See [Context window](#context) for precedence with live metadata.  |
 | `supportsVision`     | boolean                               | provider metadata | Whether the selected model accepts image input. Overrides provider detection.                                       |
 | `compactionStrategy` | `"auto"` \| `"summary"` \| `"native"` | context setting   | Provider-level compaction policy. A model entry overrides it.                                                       |
 | `models`             | object                                | none              | Map of model id to `{ "compactionStrategy": ... }` for per-model policy.                                            |
@@ -86,42 +87,68 @@ stored credential, then inline `apiKey`.
 Overrides catalog metadata for a model without replacing its profile. Keys are
 `<provider>/<model>`; unknown keys are ignored.
 
-| Key                | Type                     | Default | Description                                                            |
-| ------------------ | ------------------------ | ------- | ---------------------------------------------------------------------- |
-| `contextWindow`    | positive integer         | none    | Override the catalog context window.                                   |
-| `maxTokens`        | positive integer         | none    | Override the catalog output limit.                                     |
-| `reasoning`        | boolean                  | none    | Override whether the model supports thinking.                          |
-| `thinkingLevelMap` | object of string \| null | none    | Map each thinking level to a provider value; `null` means unsupported. |
+| Key                | Type                       | Default | Description                                                                          |
+| ------------------ | -------------------------- | ------- | ------------------------------------------------------------------------------------ |
+| `contextWindow`    | positive integer           | none    | Override the resolved context window.                                                |
+| `maxTokens`        | positive integer           | none    | Override the resolved output limit.                                                  |
+| `reasoning`        | boolean                    | none    | Override whether the model supports reasoning. `false` removes all variants.         |
+| `reasoningOptions` | array of reasoning options | none    | Declare the accepted variants: `toggle`, `effort` with `values`, or `budget_tokens`. |
+| `thinkingLevelMap` | object of string \| null   | none    | Legacy effort-to-provider-value map; used when no `reasoningOptions` are present.    |
+
+A `reasoningOptions` entry takes one of three shapes: `{ "type": "toggle" }`,
+`{ "type": "effort", "values": [...] }`, or
+`{ "type": "budget_tokens", "min": 0, "max": 4096 }`. Effort values are `none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `default`, or `null`. A
+budget is capped below `maxTokens`. See [Providers](./providers.md#variants).
+
+## `modelVariants`
+
+Per-model default variant, keyed by `<provider>/<model>`. The value is a variant
+id: `default`, an effort id, `none` or `thinking`, or `high` or `max`. Selecting
+a variant in either surface writes this map, except for ephemeral provider
+profiles, which persist nothing. A new Session starts from this default.
+
+```json title="~/.config/atom-lite/config.json"
+{
+  "modelVariants": {
+    "ollama/qwen3:8b": "high",
+    "openai/gpt-4o-mini": "default"
+  }
+}
+```
 
 ## `modelThinkingLevels`
 
-Default thinking level per `<provider>/<model>` key. Values are `off`, `minimal`,
-`low`, `medium`, `high`, `xhigh`, or `max`. A level the model does not support is
-clamped to the nearest supported one when applied. `/thinking` updates this map.
+Legacy thinking-level map keyed by `<provider>/<model>`, with values `off`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. On load, Atom-lite
+migrates these values into `modelVariants`, mapping `off` to `none`; explicit
+`modelVariants` entries win. The map is accepted for compatibility but new
+config should use `modelVariants`. `/thinking` and `/effort` remain aliases for
+variant selection.
 
 ## `runtime`
 
-| Key                    | Type                       | Default    | Description                                                                                                                                                                                                |
-| ---------------------- | -------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maxParallelToolCalls` | positive integer           | `10`       | Concurrency cap for a tool-call batch.                                                                                                                                                                     |
-| `maxToolOutputBytes`   | positive integer           | `30000`    | Output cap per tool result.                                                                                                                                                                                |
-| `maxBashTimeMs`        | positive integer           | `120000`   | Timeout for a single `bash` call (2 minutes).                                                                                                                                                              |
-| `bashConcurrency`      | `"serial"` \| `"parallel"` | `"parallel"` | `parallel` lets bash calls run together under a shared barrier exclusive with file operations; `serial` keeps `bash` as a global exclusive barrier.                                                                                                                                                       |
-| `mode`                 | `"plan"` \| `"yolo"`       | `"yolo"`   | `plan` allows read-only tools (built-in read-only tools and any tool declaring `readOnlyHint`, including MCP/extension tools); `yolo` allows all tools without approval. User config and environment only. |
-| `agent`                | string                     | unset      | Default primary persona name applied at startup. User config only. See [Agent personas](./agents.md).                                                                                                      |
-| `maxTokensPerSession`  | positive integer \| null   | `null`     | Optional session token budget (hard stop). `null` means no limit. User config only.                                                                                                                        |
-| `maxTokensPerTurn`     | positive integer \| null   | `null`     | Optional per-turn token soft warning. `null` means no warning. User config only.                                                                                                                           |
-| `codeMode`             | object                     | see below  | Code Mode execution limits.                                                                                                                                                                               |
-| `checkpointing`        | boolean                    | (ignored)  | Deprecated: automatic checkpoints were removed. Accepted for config compatibility; no effect.                                                                                                              |
+| Key                    | Type                       | Default      | Description                                                                                                                                                                                                |
+| ---------------------- | -------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxParallelToolCalls` | positive integer           | `10`         | Concurrency cap for a tool-call batch.                                                                                                                                                                     |
+| `maxToolOutputBytes`   | positive integer           | `30000`      | Output cap per tool result.                                                                                                                                                                                |
+| `maxBashTimeMs`        | positive integer           | `120000`     | Timeout for a single `bash` call (2 minutes).                                                                                                                                                              |
+| `bashConcurrency`      | `"serial"` \| `"parallel"` | `"parallel"` | `parallel` lets bash calls run together under a shared barrier exclusive with file operations; `serial` keeps `bash` as a global exclusive barrier.                                                        |
+| `mode`                 | `"plan"` \| `"yolo"`       | `"yolo"`     | `plan` allows read-only tools (built-in read-only tools and any tool declaring `readOnlyHint`, including MCP/extension tools); `yolo` allows all tools without approval. User config and environment only. |
+| `agent`                | string                     | unset        | Default primary persona name applied at startup. User config only. See [Agent personas](./agents.md).                                                                                                      |
+| `maxTokensPerSession`  | positive integer \| null   | `null`       | Optional session token budget (hard stop). `null` means no limit. User config only.                                                                                                                        |
+| `maxTokensPerTurn`     | positive integer \| null   | `null`       | Optional per-turn token soft warning. `null` means no warning. User config only.                                                                                                                           |
+| `codeMode`             | object                     | see below    | Code Mode execution limits.                                                                                                                                                                                |
+| `checkpointing`        | boolean                    | (ignored)    | Deprecated: automatic checkpoints were removed. Accepted for config compatibility; no effect.                                                                                                              |
 
 ### `runtime.codeMode`
 
-| Key              | Type              | Default  | Description                      |
-| ---------------- | ----------------- | -------- | -------------------------------- |
-| `enabled`        | boolean           | `true`   | Expose the `execute` tool.       |
-| `timeoutMs`      | positive integer  | `30000`  | Wall-clock timeout per run.      |
-| `maxToolCalls`   | nonnegative integer | `100`  | Maximum tool calls per run.      |
-| `maxOutputBytes` | positive integer  | `100000` | Maximum retained output bytes.   |
+| Key              | Type                | Default  | Description                    |
+| ---------------- | ------------------- | -------- | ------------------------------ |
+| `enabled`        | boolean             | `true`   | Expose the `execute` tool.     |
+| `timeoutMs`      | positive integer    | `30000`  | Wall-clock timeout per run.    |
+| `maxToolCalls`   | nonnegative integer | `100`    | Maximum tool calls per run.    |
+| `maxOutputBytes` | positive integer    | `100000` | Maximum retained output bytes. |
 
 ## `context`
 
@@ -141,10 +168,13 @@ clamped to the nearest supported one when applied. `/thinking` updates this map.
 | `cacheMode`                  | `"off"` \| `"automatic"` \| `"explicit"` | `"off"`   | Prompt-cache layout mode. `off` keeps today's message order.                                                                                                                         |
 | `repoMap`                    | object                                   | see below | Opt-in bounded repo map injected as a trailing system message.                                                                                                                       |
 
-The model window is resolved from, in order: `providers.<name>.contextWindow`,
-`modelOverrides.<provider>/<model>.contextWindow`, the built-in model catalog,
-then a built-in table of known model families. Live provider metadata is no
-longer consulted for the window.
+The model window is resolved from the first source that reports one:
+`modelOverrides.<provider>/<model>.contextWindow`,
+`providers.<name>.contextWindow`, live provider metadata from the adapter's
+`/models` probe, the models.dev catalog (live, then bundled snapshot, then
+seed), then a built-in table of known model families. Live provider metadata
+**is** consulted. When no source reports a window, the context meter shows `?`
+rather than a fabricated number. See [Providers](./providers.md#context-window).
 
 With `automatic`, the system prompt, session memory, and replayed conversation
 form the stable prefix. The goal, task ledger, active files, and project
@@ -277,18 +307,19 @@ rm -rf ~/.config/atom-lite/checkpoints
 
 Keyboard shortcut overrides. All fields are nullable; set a field to `null` to disable its shortcut.
 
-| Key                | Type           | Default       | Description                                 |
-| ------------------ | -------------- | ------------- | ------------------------------------------- |
-| `jumpBottom`       | string or null | `"ctrl+b"`    | Jump to bottom.                             |
-| `newSession`       | string or null | `"ctrl+n"`    | Start a new session.                        |
-| `searchSessions`   | string or null | `"ctrl+f"`    | Search sessions.                            |
-| `scrollUp`         | string or null | `"ctrl+up"`   | Scroll up.                                  |
-| `scrollDown`       | string or null | `"ctrl+down"` | Scroll down.                                |
-| `toggleThinking`   | string or null | `"ctrl+t"`    | Toggle thinking display.                    |
-| `cycleThinking`    | string or null | `null`        | Cycle to the next supported thinking level. |
-| `toggleGoalPanel`  | string or null | `"ctrl+j"`    | Toggle the todo sidebar.                    |
-| `inputHistoryUp`   | string or null | `"up"`        | Previous input history.                     |
-| `inputHistoryDown` | string or null | `"down"`      | Next input history.                         |
+| Key                | Type           | Default       | Description                                     |
+| ------------------ | -------------- | ------------- | ----------------------------------------------- |
+| `jumpBottom`       | string or null | `"ctrl+b"`    | Jump to bottom.                                 |
+| `newSession`       | string or null | `"ctrl+n"`    | Start a new session.                            |
+| `searchSessions`   | string or null | `"ctrl+f"`    | Search sessions.                                |
+| `scrollUp`         | string or null | `"ctrl+up"`   | Scroll up.                                      |
+| `scrollDown`       | string or null | `"ctrl+down"` | Scroll down.                                    |
+| `toggleThinking`   | string or null | `"ctrl+t"`    | Toggle thinking display.                        |
+| `cycleVariant`     | string or null | `null`        | Cycle to the next variant of the current model. |
+| `cycleThinking`    | string or null | `null`        | Legacy alias for `cycleVariant`.                |
+| `toggleGoalPanel`  | string or null | `"ctrl+j"`    | Toggle the todo sidebar.                        |
+| `inputHistoryUp`   | string or null | `"up"`        | Previous input history.                         |
+| `inputHistoryDown` | string or null | `"down"`      | Next input history.                             |
 
 ### Editor keybindings (fixed)
 

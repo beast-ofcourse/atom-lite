@@ -76,7 +76,7 @@ function fakeContext() {
     runExport: async () => {},
     openModelPicker: () => calls.push("model-picker"),
     openProviderPicker: () => calls.push("provider-picker"),
-    openEffortPicker: () => calls.push("effort-picker"),
+    openVariantPicker: () => calls.push("variant-picker"),
     openThemePicker: () => calls.push("theme-picker"),
     openAgentPicker: () => calls.push("agent-picker"),
     openSessionsPicker: (scope) => calls.push(`sessions:${scope}`),
@@ -85,7 +85,7 @@ function fakeContext() {
     listExtensions: () => "extensions",
     switchModel: (target) => calls.push(`model:${target}`),
     startProviderSetup: (profile) => calls.push(`provider:${profile}`),
-    setEffort: (level) => calls.push(`effort:${level}`),
+    setVariant: (variant) => calls.push(`variant:${variant}`),
     toggleThinking: () => true,
     setTheme: (name) => calls.push(`theme:${name}`),
     listSkills: () =>
@@ -119,6 +119,7 @@ test("registry lists every built-in command plus skills", () => {
     "help",
     "model",
     "provider",
+    "variants",
     "effort",
     "rename",
     "sessions",
@@ -171,15 +172,26 @@ test("dispatch runs the matching handler with arguments", async () => {
 
   await registry.dispatch("/theme dark", ctx);
   await registry.dispatch("/theme", ctx);
-  await registry.dispatch("/effort high", ctx);
+  await registry.dispatch("/variants high", ctx);
   await registry.dispatch("/model gpt", ctx);
 
   assert.deepEqual(calls, [
     "theme:dark",
     "theme-picker",
-    "effort:high",
+    "variant:high",
     "model:gpt",
   ]);
+});
+
+test("/effort and /thinking select variants through the same path", async () => {
+  const registry = createCommandRegistry({ skills: SKILLS });
+  const { ctx, calls } = fakeContext();
+
+  await registry.dispatch("/effort low", ctx);
+  await registry.dispatch("/thinking medium", ctx);
+  await registry.dispatch("/variants", ctx);
+
+  assert.deepEqual(calls, ["variant:low", "variant:medium", "variant-picker"]);
 });
 
 test("skills dispatch through the registry with no separate handler", async () => {

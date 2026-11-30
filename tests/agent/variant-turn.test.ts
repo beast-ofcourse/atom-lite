@@ -79,6 +79,19 @@ test("effort and reasoning setters alias variant selection", async () => {
   assert.deepEqual(provider.requests[0].variant, VARIANTS[1]);
 });
 
+test("a model switch installs its variants before selecting one", async () => {
+  const provider = new RecordingProvider();
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: mkdtempSync(join(tmpdir(), "variant-")),
+    tools: [],
+  });
+  runtime.setVariants(VARIANTS);
+  runtime.setVariant("none");
+  await turnWith(runtime, provider);
+  assert.deepEqual(provider.requests[0].variant, VARIANTS[2]);
+});
+
 test("unknown variant ids leave the legacy effort setting in place", async () => {
   const provider = new RecordingProvider();
   const runtime = new AgentRuntime({

@@ -20,7 +20,9 @@ The command prints a localhost URL with a per-run token. Treat that URL as a sec
 
 ## Use
 
-The header model chip opens a searchable catalog refreshed from every configured provider. The composer switches effort (`low`/`medium`/`high`) and mode (`plan`/`yolo`), attaches files, and turns into a Stop control while a turn runs. Escape and `/stop` also cancel the turn.
+The header model chip opens a searchable list built from the models.dev catalog and every configured provider. It shows each model's resolved context window and whether it reasons. The composer's variant menu lists the exact variants of the selected model instead of a fixed three-level list; a non-reasoning model shows an explicit no-reasoning state. Mode switching stays `plan`/`yolo`.
+
+A variant change goes through the guarded session-state mutation path: it is validated against the current model and refused for read-only viewers or while a turn runs. Legacy effort mutations map onto the same variant path. The context meter uses the resolved window from [Providers](./providers.md#context-window), shows `?` when no window is known, and reads the same as the terminal. The composer attaches files and turns into a Stop control while a turn runs. Escape and `/stop` also cancel the turn.
 
 Open a chat's row menu to **Pin** or **Unpin** it. Pinned chats stay in a `Pinned` group above the dated history and the choice is stored in browser storage.
 
@@ -30,7 +32,7 @@ When the agent calls the `question` tool, the controlling tab shows a **Question
 
 `/mcp` opens the MCP servers overlay. Each server shows its state, tool count, exposed tools, and last error. **Refresh** re-reads the manager; **Connect** or **Disconnect** enables or closes that server for the running process without changing the config file. Connection changes are refused while a turn is running, and read-only viewer tabs cannot toggle servers.
 
-Click the workspace path in the sidebar footer to open the host OS's native folder picker: Zenity or KDialog on Linux, Finder's chooser on macOS, and FolderBrowserDialog on Windows. On Android and Termux the same click opens the in-app directory explorer, because the native SAF folder picker is unreliable there. `ctrl/cmd+o` always opens the in-app directory explorer; `ctrl/cmd+k` opens the command palette. Typing `/` offers `/new`, `/help`, `/stop`, `/model`, `/theme`, `/cwd`, `/rename`, `/delete`, `/search`, `/export`, `/effort`, `/mode`, `/goal`, `/skills`, and `/mcp`.
+Click the workspace path in the sidebar footer to open the host OS's native folder picker: Zenity or KDialog on Linux, Finder's chooser on macOS, and FolderBrowserDialog on Windows. On Android and Termux the same click opens the in-app directory explorer, because the native SAF folder picker is unreliable there. `ctrl/cmd+o` always opens the in-app directory explorer; `ctrl/cmd+k` opens the command palette. Typing `/` offers `/new`, `/help`, `/stop`, `/model`, `/variants`, `/effort`, `/theme`, `/cwd`, `/rename`, `/delete`, `/search`, `/export`, `/mode`, `/goal`, `/skills`, and `/mcp`.
 
 Drag the left sidebar's right edge to resize it between 220 and 420 pixels, or focus the separator and use the arrow keys; double-click resets the width. The sidebar width is stored in browser storage.
 
@@ -139,8 +141,8 @@ Share mode uses plain HTTP on the local network and relies on the token for acce
 
 ## Parity boundary
 
-The browser is an observe + steer surface for session state, not a pixel-parity TUI. State that already has an event and a controller guard is ported as it appears: goal, task ledger, compaction status, approvals, questions, and the context meter.
+The browser is an observe + steer surface for session state, not a pixel-parity TUI. State that already has an event and a controller guard is ported as it appears: goal, task ledger, compaction status, approvals, questions, the context meter, and the selected variant. The server broadcasts the active variant; the browser does not keep a private copy. Resuming or switching Sessions restores that Session's provider profile, model, and variant, and a notice appears only when the restored selection differs.
 
-Browser terminal tabs run a screen-buffer emulator with interactive programs and persistent shells. Shell mode, extension widgets, tool-specific TUI chrome, and the visualizer remain terminal-only or deferred. The terminal remains the primary surface. See [CLI](./cli.md).
+Browser terminal tabs run a screen-buffer emulator with interactive programs and persistent shells. Shell mode, extension widgets, tool-specific TUI chrome, and the visualizer remain terminal-only or deferred. The terminal remains the primary surface. See [CLI](./cli.md) and [Sessions](./sessions.md).
 
 The visual system lives in [`web/DESIGN.md`](../web/DESIGN.md).

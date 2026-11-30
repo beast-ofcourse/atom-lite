@@ -9,6 +9,7 @@ import {
 } from "../config/paths.js";
 import {
   saveMcpDisabled,
+  saveModelVariant,
   saveProviderSelection,
   saveTheme,
 } from "../config/write.js";
@@ -63,17 +64,18 @@ import { UserBox } from "./user-box.js";
 import { ApprovalPrompt, type ApprovalDecision } from "./approval-prompt.js";
 import { QuestionPromptView } from "./question-prompt.js";
 import { Banner } from "./banner.js";
+import { formatTokens, knownVisionModel } from "../providers/context-window.js";
 import {
-  formatContextUsage,
-  formatTokens,
-  knownContextWindow,
-  knownVisionModel,
-} from "../providers/context-window.js";
-import { resolveModelCapabilities } from "../providers/model-catalog.js";
+  DEFAULT_VARIANT_ID,
+  resolveModelCapabilities,
+} from "../providers/model-catalog.js";
 import {
-  clampThinkingLevel,
-  getSupportedThinkingLevels,
-} from "../providers/thinking-levels.js";
+  clampVariant,
+  modelFacts,
+  nextVariant,
+  variantIds,
+  variantStatus,
+} from "./variant-controls.js";
 import { startRemoteCatalogRefresh } from "../providers/remote-catalog.js";
 import type { WebModel } from "../web/protocol.js";
 import { getUsageBreakdown } from "../usage/ledger.js";
@@ -376,7 +378,7 @@ export async function run(args: string[]): Promise<void> {
   }
   let provider = createProvider(config, providerOverride, modelOverride);
   const modelByProvider = new Map<string, string>();
-  let effortLevel = "medium";
+  let variantId = DEFAULT_VARIANT_ID;
   let currentModelCapabilities: import("../types.js").ModelInfo | undefined;
   let currentMode: "plan" | "yolo" = config.runtime.mode;
   let tuiReady = false;
@@ -802,9 +804,8 @@ export async function run(args: string[]): Promise<void> {
     },
   });
   if (thinkingOverride) {
-    effortLevel = thinkingOverride;
-    runtime.setEffort(thinkingOverride);
-    runtime.setReasoning(thinkingOverride);
+    variantId = thinkingOverride === "off" ? "none" : thinkingOverride;
+    runtime.setVariant(variantId);
   }
 
   backgroundTasks.registerProducer(
@@ -1044,14 +1045,14 @@ export async function run(args: string[]): Promise<void> {
         return mcpManager.status();
       },
       mode: currentMode,
-      variant: effortLevel,
+      variant: variantId,
       setMode: (mode) => {
         currentMode = mode;
         runtime.setMode(mode);
       },
       setVariant: (variant) => {
-        // Keeps the legacy effort path working for models without catalog variants.
-        runtime.setEffort(variant);
+        variantId = variant;
+        runtime.setVariant(variant);
       },
       store: sessionsEnabled ? store : undefined,
       workspace: process.cwd(),
@@ -1190,7 +1191,7 @@ export async function run(args: string[]): Promise<void> {
   });
   const mouseCapture = createMouseCapture((data) => terminal.write(data));
 
-  runtime.setEffort(effortLevel);
+  runtime.setVariant(variantId);
 
   let themeName = themeOverride ?? config.ui.theme;
   if (noColor) themeName = "ansi";
@@ -1262,7 +1263,7 @@ export async function run(args: string[]): Promise<void> {
   statusBar.setParts({
     left: `${provider.id}/${provider.model ?? "default"}`,
     cwd: headerLabel(),
-    effort: "effort: medium",
+    variant: variantStatus(currentModelCapabilities, variantId),
     mode: currentMode,
     agent: runtime.getPersona()?.name ?? "default",
     activity: activity.text(),
@@ -2021,10 +2022,11 @@ export async function run(args: string[]): Promise<void> {
   function updateStatus(): void {
     const usage = runtime.getContextUsage();
     const cum = runtime.getCumulativeUsage();
+    const activeVariant = clampVariant(currentModelCapabilities, variantId);
     statusBar.setParts({
       left: `${provider.id}/${currentModelLabel()}`,
       cwd: headerLabel(),
-      effort: `effort: ${effortLevel}`,
+      variant: activeVariant ? `variant: ${activeVariant}` : undefined,
       mode: currentMode,
       agent: runtime.getPersona()?.name ?? "default",
       activity: activity.text(),
@@ -2034,6 +2036,8 @@ export async function run(args: string[]): Promise<void> {
       used: usage.used,
       window: usage.window,
       percent: usage.percent ?? null,
+      reasoning: currentModelCapabilities?.reasoning === true,
+      variant: activeVariant,
       autoCompact: true,
       cumulativeInput: cum.input,
       cumulativeOutput: cum.output,
@@ -2097,40 +2101,31 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
-  /**
-   * Resolve the window from the catalog first. Gateway models the catalog does
-   * not know (for example Kilo's routed models) fall back to the provider's own
-   * /models metadata, which is authoritative for those model ids.
-   */
   async function refreshContextWindow(): Promise<void> {
     const profile = provider.id;
     const model = currentModelLabel();
     const pcfg = profileConfig(profile);
     const override = config.modelOverrides?.[`${profile}/${model}`];
+    let liveMetadata: unknown;
+    if (typeof provider.getModelInfo === "function") {
+      try {
+        liveMetadata = await provider.getModelInfo.call(provider);
+      } catch {
+        // Keep the catalog resolution when the provider probe fails.
+      }
+    }
     const resolved = resolveModelCapabilities(profile, model, {
       profileContextWindow:
         typeof pcfg?.contextWindow === "number"
           ? pcfg.contextWindow
           : undefined,
       override: override as any,
+      liveMetadata,
     });
-    let window = resolved.contextWindow;
-    let info: any;
-    if (typeof provider.getModelInfo === "function") {
-      try {
-        info = await provider.getModelInfo.call(provider);
-      } catch {
-        // keep catalog resolution
-      }
-    }
-    if (typeof info?.contextWindow === "number" && info.contextWindow > 0) {
-      window = info.contextWindow;
-    }
-    if (window === undefined) {
-      window = knownContextWindow(model);
-    }
-    runtime.setContextWindow(window);
     currentModelCapabilities = resolved;
+    runtime.setVariants(resolved.variants ?? []);
+    runtime.setContextWindow(resolved.contextWindow);
+    const info = liveMetadata as { supportsVision?: boolean } | undefined;
     if (typeof pcfg?.supportsVision === "boolean") {
       runtime.setSupportsVision(pcfg.supportsVision);
     } else {
@@ -2143,34 +2138,35 @@ export async function run(args: string[]): Promise<void> {
     if (tuiReady) updateStatus();
   }
 
-  function applyModelThinkingDefault(profile: string, model: string): void {
-    const key = `${profile}/${model}`;
-    const configured = config.modelThinkingLevels?.[key];
-    const resolved = resolveModelCapabilities(profile, model, {
-      profileContextWindow: profileConfig(profile)?.contextWindow as
-        number | undefined,
-      override: config.modelOverrides?.[key],
-    });
-    const supported = getSupportedThinkingLevels(resolved);
-    let level: string = configured ?? effortLevel;
-    if (!supported.includes(level as any)) {
-      level = clampThinkingLevel(resolved, level as any);
-    }
-    effortLevel = level;
-    runtime.setEffort(level);
-    runtime.setReasoning(level);
+  function setVariantBorderColor(id: string | undefined): void {
     currentBorderColor =
-      level === "high" || level === "xhigh" || level === "max"
+      id === "high" || id === "xhigh" || id === "max"
         ? (s: string) => theme.tokens.warning(s)
-        : level === "off"
+        : id === "none"
           ? (s: string) => theme.tokens.border(s)
           : (s: string) => theme.tokens.accent(s);
+  }
+
+  function applyModelVariantDefault(profile: string, model: string): void {
+    const key = `${profile}/${model}`;
+    const resolved = resolveModelCapabilities(profile, model, {
+      profileContextWindow: profileConfig(profile)?.contextWindow as
+        | number
+        | undefined,
+      override: config.modelOverrides?.[key] as any,
+    });
+    variantId =
+      clampVariant(resolved, config.modelVariants?.[key] ?? variantId) ??
+      DEFAULT_VARIANT_ID;
+    runtime.setVariants(resolved.variants ?? []);
+    runtime.setVariant(variantId);
+    setVariantBorderColor(variantId);
     updateStatus();
   }
 
   // Resolve the initial model's window before the first response.
   await refreshContextWindow();
-  applyModelThinkingDefault(provider.id, currentModelLabel());
+  applyModelVariantDefault(provider.id, currentModelLabel());
 
   for (const loaded of extensionLoader.loadedExtensions()) {
     for (const [name, provider] of loaded.registries?.providers ?? new Map()) {
@@ -2243,10 +2239,20 @@ export async function run(args: string[]): Promise<void> {
         if (seen.has(value)) continue;
         seen.add(value);
         const isCurrent = name === provider.id && model === currentModelLabel();
+        const resolved =
+          isCurrent && currentModelCapabilities
+            ? currentModelCapabilities
+            : resolveModelCapabilities(name, model, {
+                profileContextWindow:
+                  typeof pcfg?.contextWindow === "number"
+                    ? pcfg.contextWindow
+                    : undefined,
+                override: config.modelOverrides?.[`${name}/${model}`] as any,
+              });
         items.push({
           value,
           label: `${model}${isCurrent ? "  (current)" : ""}`,
-          description: providerLabel(name),
+          description: `${providerLabel(name)} · ${modelFacts(resolved)}`,
         });
       }
     }
@@ -2296,8 +2302,11 @@ export async function run(args: string[]): Promise<void> {
     modelOverride = model;
     provider = createProvider(config, profile, model);
     runtime.switchModel(provider, model);
-    refreshContextWindow();
-    applyModelThinkingDefault(profile, model);
+    await refreshContextWindow();
+    applyModelVariantDefault(profile, model);
+    if (variantIds(currentModelCapabilities).length === 0) {
+      appendLine("no variants available for this model");
+    }
     await commitModelSelection(profile, model, (message) => {
       appendLine(`warning: could not persist model choice: ${message}`);
     });
@@ -2571,40 +2580,41 @@ export async function run(args: string[]): Promise<void> {
     closeActiveOverlay = picker.close;
   }
 
-  const THINKING_DESCRIPTIONS: Record<string, string> = {
-    off: "No reasoning",
-    minimal: "~1k tokens",
-    low: "~2k tokens",
-    medium: "~8k tokens",
-    high: "~16k tokens",
-    xhigh: "~32k tokens",
-    max: "Maximum reasoning",
-  };
-
-  function supportedThinkingLevels(): string[] {
-    if (!currentModelCapabilities)
-      return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-    return getSupportedThinkingLevels(currentModelCapabilities);
+  function variantDescription(id: string): string {
+    if (id === DEFAULT_VARIANT_ID) return "provider default";
+    const settings = currentModelCapabilities?.variants?.find(
+      (variant) => variant.id === id,
+    )?.settings;
+    if (settings?.reasoning === false) return "no reasoning";
+    const effort = settings?.reasoningEffort;
+    if (typeof effort === "string") return `effort: ${effort}`;
+    const budget = settings?.reasoningBudget;
+    if (typeof budget === "number") return `budget: ${budget} tokens`;
+    return "reasoning enabled";
   }
 
-  function openThinkingPicker(): void {
+  function openVariantPicker(): void {
+    const ids = variantIds(currentModelCapabilities);
+    if (ids.length === 0) {
+      appendLine("no variants available for this model");
+      return;
+    }
     uiModalOpen = true;
-    const levels = supportedThinkingLevels();
-    const items = levels.map((level) => ({
-      value: level,
-      label: level,
-      description: THINKING_DESCRIPTIONS[level] ?? "",
-    }));
     const picker = openSearchablePicker({
       tui,
       container: dropdownContainer,
-      title: "Select thinking level",
+      title: "Select variant",
       theme,
-      items,
-      maxVisible: Math.max(3, levels.length),
+      items: ids.map((id) => ({
+        value: id,
+        label: id,
+        description: variantDescription(id),
+      })),
+      maxVisible: Math.max(3, ids.length),
+      initialValue: variantId,
       onSelect: (item) => {
         uiModalOpen = false;
-        setThinkingTarget(item.value);
+        setVariantTarget(item.value);
       },
       onCancel: () => {
         uiModalOpen = false;
@@ -2616,41 +2626,31 @@ export async function run(args: string[]): Promise<void> {
     picker.setStatus("applies to the next turn");
   }
 
-  function setThinkingTarget(level: string): void {
-    const supported = supportedThinkingLevels();
-    const resolved = currentModelCapabilities
-      ? clampThinkingLevel(currentModelCapabilities, level as any)
-      : level;
-    const effective = supported.includes(resolved)
-      ? resolved
-      : (supported[0] ?? "off");
-    if (currentModelCapabilities && !currentModelCapabilities.reasoning) {
-      appendLine("Current model does not support thinking");
+  function setVariantTarget(requested: string): void {
+    const active = clampVariant(
+      currentModelCapabilities,
+      requested === "off" ? "none" : requested,
+    );
+    if (active === undefined) {
+      appendLine("no variants available for this model");
       return;
     }
-    effortLevel = effective;
-    runtime.setEffort(effective);
-    runtime.setReasoning(effective);
-    currentBorderColor =
-      effective === "high" || effective === "xhigh" || effective === "max"
-        ? (s: string) => theme.tokens.warning(s)
-        : effective === "off"
-          ? (s: string) => theme.tokens.border(s)
-          : (s: string) => theme.tokens.accent(s);
-    // persist the chosen level into the per-model default:
-
-    const mt = config.modelThinkingLevels as Record<string, string>;
-    mt[`${provider.id}/${currentModelLabel()}`] = effective;
+    variantId = active;
+    runtime.setVariant(active);
+    setVariantBorderColor(active);
+    const key = `${provider.id}/${currentModelLabel()}`;
+    config.modelVariants[key] = active;
+    try {
+      saveModelVariant(key, active, {
+        ephemeral: extensionProviderNames.has(provider.id),
+      });
+    } catch (err) {
+      appendLine(
+        `warning: could not persist variant choice: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     updateStatus();
-    appendLine(`thinking set to ${effortLevel}`);
-  }
-
-  // Back-compat alias
-  function openEffortPicker(): void {
-    openThinkingPicker();
-  }
-  function setEffortTarget(level: "low" | "medium" | "high"): void {
-    setThinkingTarget(level);
+    appendLine(`variant: ${active}`);
   }
 
   function themePickerItems(): PickerItem[] {
@@ -2805,8 +2805,7 @@ export async function run(args: string[]): Promise<void> {
     runExport,
     openModelPicker,
     openProviderPicker,
-    openEffortPicker,
-    openThinkingPicker,
+    openVariantPicker,
     openThemePicker,
     openAgentPicker,
     openSessionsPicker,
@@ -2884,7 +2883,7 @@ export async function run(args: string[]): Promise<void> {
     },
     switchModel: switchModelTarget,
     startProviderSetup,
-    setEffort: setThinkingTarget,
+    setVariant: setVariantTarget,
     toggleThinking: () => {
       showThinking = !showThinking;
       return showThinking;
@@ -3657,14 +3656,12 @@ export async function run(args: string[]): Promise<void> {
         tui.requestRender();
         return { consume: true };
       }
-      if (matchesBinding("cycleThinking")) {
-        const levels = supportedThinkingLevels();
-        if (levels.length === 0 || !currentModelCapabilities?.reasoning) {
-          appendLine("Current model does not support thinking");
+      if (matchesBinding("cycleVariant") || matchesBinding("cycleThinking")) {
+        const next = nextVariant(currentModelCapabilities, variantId);
+        if (next === undefined) {
+          appendLine("no variants available for this model");
         } else {
-          const idx = levels.indexOf(effortLevel);
-          const next = levels[(idx + 1) % levels.length];
-          setThinkingTarget(next);
+          setVariantTarget(next);
         }
         tui.requestRender();
         return { consume: true };

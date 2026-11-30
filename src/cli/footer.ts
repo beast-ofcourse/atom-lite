@@ -13,7 +13,7 @@ export interface FooterParts {
   percent?: number | null;
   model?: string;
   reasoning?: boolean;
-  thinkingLevel?: string;
+  variant?: string;
   autoCompact?: boolean;
   extraStats?: string[];
   cumulativeInput?: number;
@@ -85,12 +85,8 @@ export class Footer implements Component {
     statsParts.push(contextStr);
 
     let rightSide = this.parts.model ?? "";
-    if (rightSide && this.parts.reasoning) {
-      const level = this.parts.thinkingLevel || "off";
-      rightSide =
-        level === "off"
-          ? `${rightSide} • thinking off`
-          : `${rightSide} • ${level}`;
+    if (rightSide && this.parts.reasoning && this.parts.variant) {
+      rightSide = `${rightSide} • ${this.parts.variant}`;
     }
 
     const statsLeft = statsParts.join(" ");
