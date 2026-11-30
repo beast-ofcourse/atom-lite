@@ -61,7 +61,6 @@ export interface ModelInfo {
   id: string;
   contextWindow?: number;
   maxTokens?: number;
-  type?: string;
   supportsTools?: boolean;
   supportsStreaming?: boolean;
   supportsVision?: boolean;

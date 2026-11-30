@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
+import { resolveModelCapabilities } from "../../dist/providers/model-catalog.js";
 import { GeminiAdapter } from "../../dist/providers/gemini.js";
 import { OllamaAdapter } from "../../dist/providers/ollama.js";
 import type { ModelRequest } from "../../dist/types.js";
@@ -96,6 +97,67 @@ test("a toggle-off variant overrides the legacy effort on OpenAI-compatible", as
   assert.equal(captured.body.reasoning_effort, "none");
 });
 
+test("a toggle-on variant sends a real reasoning effort on OpenAI-compatible", async () => {
+  const resolved = resolveModelCapabilities("acme", "acme-toggle", {
+    override: {
+      reasoning: true,
+      reasoningOptions: [{ type: "toggle" }],
+    },
+  });
+  const thinking = resolved.variants?.find(
+    (variant) => variant.id === "thinking",
+  );
+  assert.ok(thinking);
+  const captured = await capture(
+    jsonResponse({ choices: [{ message: { content: "ok" } }] }),
+    async (port) => {
+      const adapter = new OpenAICompatibleAdapter({
+        id: "openai",
+        baseUrl: `http://127.0.0.1:${port}`,
+        model: "test-model",
+      });
+      await adapter.generate({
+        model: "test-model",
+        messages,
+        variant: thinking,
+      });
+    },
+  );
+  assert.equal(captured.body.reasoning_effort, "low");
+});
+
+test("a published effort list supplies the toggle-on default", async () => {
+  const resolved = resolveModelCapabilities("acme", "acme-toggle-effort", {
+    override: {
+      reasoning: true,
+      reasoningOptions: [
+        { type: "toggle" },
+        { type: "effort", values: ["high", "xhigh"] },
+      ],
+    },
+  });
+  const thinking = resolved.variants?.find(
+    (variant) => variant.id === "thinking",
+  );
+  assert.ok(thinking);
+  const captured = await capture(
+    jsonResponse({ choices: [{ message: { content: "ok" } }] }),
+    async (port) => {
+      const adapter = new OpenAICompatibleAdapter({
+        id: "openai",
+        baseUrl: `http://127.0.0.1:${port}`,
+        model: "test-model",
+      });
+      await adapter.generate({
+        model: "test-model",
+        messages,
+        variant: thinking,
+      });
+    },
+  );
+  assert.equal(captured.body.reasoning_effort, "high");
+});
+
 test("OpenAI-compatible stream applies the variant overlay", async () => {
   const captured = await capture(
     (res) => {
@@ -108,7 +170,8 @@ test("OpenAI-compatible stream applies the variant overlay", async () => {
         baseUrl: `http://127.0.0.1:${port}`,
         model: "test-model",
       });
-      for await (const _event of adapter.stream({
+      const events = [];
+      for await (const event of adapter.stream({
         model: "test-model",
         messages,
         variant: {
@@ -118,8 +181,9 @@ test("OpenAI-compatible stream applies the variant overlay", async () => {
           body: { top_p: 0.4 },
         },
       })) {
-        // consume the stream
+        events.push(event);
       }
+      assert.ok(events.length > 0);
     },
   );
   assert.equal(captured.body.reasoning_effort, "high");

@@ -1,4 +1,5 @@
 import type { AgentEvent } from "../agent/types.js";
+import { clampVariantId } from "../providers/model-catalog.js";
 import type { QuestionPrompt } from "../runtime/questions.js";
 import type { SessionEvent, SessionSummary } from "../sessions/events.js";
 
@@ -38,9 +39,7 @@ export function clampVariant(
   variant: string,
 ): string | undefined {
   if (!KNOWN_VARIANTS.has(variant)) return undefined;
-  if (!model?.variants) return variant;
-  if (model.variants.includes(variant)) return variant;
-  return model.variants.includes("default") ? "default" : undefined;
+  return clampVariantId(model?.variants, variant);
 }
 
 /** Old effort mutations map through the same compatibility rule as config. */

@@ -200,7 +200,10 @@ test("toggle declarations yield off and on variants", () => {
     ["default", "none", "thinking"],
   );
   assert.deepEqual(variants[1].settings, { reasoning: false });
-  assert.deepEqual(variants[2].settings, { reasoning: true });
+  assert.deepEqual(variants[2].settings, {
+    reasoning: true,
+    reasoningEffort: "low",
+  });
 });
 
 test("budget variants stay below the output limit", () => {

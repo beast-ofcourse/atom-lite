@@ -1711,7 +1711,7 @@ export async function startWebServer(
     if (result.variant) {
       const next =
         clampVariant(currentWebModel(), result.variant) ?? DEFAULT_VARIANT_ID;
-      if (next !== currentVariant) {
+      if (next !== currentVariant && applyVariant(next)) {
         currentVariant = next;
         broadcastRuntimeState();
       }
@@ -1747,6 +1747,7 @@ export async function startWebServer(
     saved: SessionSelection,
   ): Promise<void> => {
     const notice = providerSwitchNotice(currentSelection(), saved);
+    let restoreError: string | undefined;
     if (
       saved.provider &&
       saved.model &&
@@ -1754,8 +1755,8 @@ export async function startWebServer(
     ) {
       try {
         await switchModel(saved.provider, saved.model);
-      } catch {
-        // The notice still reports the selection this Session wanted.
+      } catch (err) {
+        restoreError = err instanceof Error ? err.message : String(err);
       }
     }
     if (saved.variant) {
@@ -1768,7 +1769,10 @@ export async function startWebServer(
         }
       }
     }
-    if (notice) broadcast({ type: "notice", message: notice });
+    const message = restoreError
+      ? `${notice ? `${notice} ` : ""}Could not restore the session's model: ${restoreError}`
+      : notice;
+    if (message) broadcast({ type: "notice", message });
   };
 
   const agentList = (): WebAgent[] => {
