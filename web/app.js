@@ -4270,6 +4270,19 @@ document.addEventListener("keydown", (event) => {
   }
   if (!approvalLayer.hidden) return;
 
+  const key = event.key.toLowerCase();
+  const focusComposer =
+    (modifier && !event.shiftKey && !event.altKey && key === "l") ||
+    (event.altKey && !modifier && !event.shiftKey && key === "l");
+  const modalOpen = [...document.querySelectorAll(".modal-layer")].some(
+    (layer) => !layer.hidden,
+  );
+  if (focusComposer && questionModal.hidden && !modalOpen) {
+    event.preventDefault();
+    inputEl.focus();
+    return;
+  }
+
   if (event.key === "Escape" && !questionModal.hidden) {
     event.preventDefault();
     dismissQuestion();
