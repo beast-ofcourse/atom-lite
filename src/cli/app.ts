@@ -248,11 +248,15 @@ export async function run(args: string[]): Promise<void> {
   let showQr = true;
   const positional: string[] = [];
   const extensionPaths: string[] = [];
+  const oneRunNpmSources: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "-e" || a === "--extension") {
       const path = args[++i];
-      if (path) extensionPaths.push(path);
+      if (!path) continue;
+      const { isNpmSourceLike } = await import("../extensions/installed.js");
+      if (isNpmSourceLike(path, process.cwd())) oneRunNpmSources.push(path);
+      else extensionPaths.push(path);
     } else if (a === "--provider") providerOverride = args[++i];
     else if (a === "--model") modelOverride = args[++i];
     else if (a === "--json") jsonMode = true;
@@ -299,8 +303,8 @@ export async function run(args: string[]): Promise<void> {
       showQr = false;
     } else if (a === "--help") {
       process.stdout.write(
-        "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH] [--serve [PORT]] [--share] [--no-qr] [--version] [--help]\n" +
-          "atom-lite extension <install|link|new|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]\n" +
+        "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH|NPM_SOURCE] [--serve [PORT]] [--share] [--no-qr] [--version] [--help]\n" +
+          "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]\n" +
           "atom-lite extension test <path>  run an extension fixture without a provider\n",
       );
       return;
@@ -543,6 +547,7 @@ export async function run(args: string[]): Promise<void> {
   let activeExtensionSignal: AbortSignal | undefined;
   const extensionLoader = new ExtensionLoader({
     cliPaths: extensionPaths,
+    oneRunNpmSources,
     cwd: process.cwd(),
     agentDir: defaultAgentDir(),
     userDir: join(userConfigDir(), "extensions"),
