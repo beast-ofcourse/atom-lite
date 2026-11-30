@@ -10,14 +10,13 @@ Type `/help` in the prompt to list every command grouped by category. `ctrl+p` o
 
 ## General
 
-| Command                         | Behavior                                 |
-| ------------------------------- | ---------------------------------------- |
-| `/help` (alias `/?`)            | Show the grouped command list.           |
-| `/doctor`                       | Run diagnostics.                         |
-| `/keybindings`                  | Open the keybindings config file.        |
-| `/shortcuts`                    | List configured shortcuts.               |
-| `/thinking`                     | Toggle thinking display for the session. |
-| `/exit` (aliases `/quit`, `/q`) | Exit the TUI.                            |
+| Command                         | Behavior                          |
+| ------------------------------- | --------------------------------- |
+| `/help` (alias `/?`)            | Show the grouped command list.    |
+| `/doctor`                       | Run diagnostics.                  |
+| `/keybindings`                  | Open the keybindings config file. |
+| `/shortcuts`                    | List configured shortcuts.        |
+| `/exit` (aliases `/quit`, `/q`) | Exit the TUI.                     |
 
 ## Model
 
@@ -25,12 +24,13 @@ Type `/help` in the prompt to list every command grouped by category. `ctrl+p` o
 | --------------------- | -------------------------------------------- |
 | `/model [model]`      | Fuzzy picker, or switch directly to `model`. |
 | `/provider [profile]` | Add or select a provider profile.            |
-| `/thinking [level]`   | Set the thinking level, or open a picker.    |
-| `/effort [level]`     | Alias for `/thinking`.                       |
+| `/variants [id]`      | Select a variant, or open a picker.          |
+| `/thinking [id]`      | Alias for `/variants`.                       |
+| `/effort [id]`        | Alias for `/variants`.                       |
 
 `/model <provider>/<model>` selects a model from a specific provider. Selections persist to user config. See [Providers](./providers.md).
 
-`/thinking` accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. The picker and completion list only the levels the selected model supports; a requested level is clamped to the nearest supported one. On a model without reasoning, the command reports that thinking is unsupported. The chosen level applies from the next turn and persists as that model's default.
+`/variants` accepts the ids the selected model publishes: the implicit `default`, an effort id (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`), `none` or `thinking` for toggle models, and `high` or `max` for budget models. The picker and completion list only those ids; an unsupported id is clamped to a supported one. A model with no variants reports that none are available instead of showing an empty control. The chosen variant applies from the next turn and persists as that model's default in `modelVariants`. See [Config](./config.md#modelvariants).
 
 ## Agent
 

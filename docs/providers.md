@@ -48,6 +48,21 @@ atom-lite --provider openai --model gpt-4o-mini
 
 The selected provider and model persist to user config.
 
+## Model capabilities
+
+Atom-lite resolves one capability object per provider profile and model. It
+carries the context window, output limit, reasoning support, and the exact
+variants the model accepts. The TUI, the web surface, and the web protocol read
+the same result, so both surfaces show the same numbers and choices.
+
+Metadata comes from the typed [models.dev](https://models.dev) catalog. A bundled
+offline snapshot supplies known models at startup; a live catalog refresh runs
+every five minutes with a four-second timeout and is cached in memory. A failed
+refresh keeps the last known catalog, and startup never waits on the network.
+When the catalog has no entry, Atom-lite probes the provider's own `/models`
+metadata. Explicit config overrides win over both. Image, video, embedding, and
+transcription models are excluded from the chat model list.
+
 ## Credentials
 
 Lookup order for a profile:
@@ -60,17 +75,42 @@ Prefer `apiKeyEnv` or the credentials file over inline keys. Never put secrets i
 
 ## Context window
 
-The footer and compaction budget resolve the model window in this order:
+The footer and compaction budget resolve the model window from the first source
+that reports one:
 
-1. `providers.<name>.contextWindow`.
-2. `modelOverrides.<provider>/<model>.contextWindow`.
-3. The built-in model catalog (including a refreshed overlay).
-4. A built-in table of known model families.
+1. `modelOverrides.<provider>/<model>.contextWindow`.
+2. `providers.<name>.contextWindow`.
+3. Live provider metadata from the adapter's `/models` probe, when the endpoint
+   reports a positive window.
+4. The models.dev catalog: the refreshed catalog, then the bundled offline
+   snapshot, then the built-in seed.
+5. A built-in table of known model families.
 
-Live provider metadata is not used for the window. Set `contextWindow` explicitly for local or custom models that the catalog does not know. The window is fixed for the session; when a request exceeds it, compaction handles the overflow instead of raising the window.
+Live provider metadata **is** consulted for the window. For a local or custom
+model the catalog does not know, the provider probe supplies the real number;
+set `contextWindow` only when you need to correct it. When no source reports a
+window, the context meter shows `?` instead of a fabricated number. The window
+is fixed for the session; when a request exceeds it, compaction handles the
+overflow instead of raising the window.
 
-The footer shows context occupancy as a percentage of the window with an auto-compaction indicator. The percentage turns yellow above 70% and red above 90%. After compaction the occupancy is unknown (`?`) until the next model response supplies real usage. Cumulative input, output, cache, and cost totals appear on the same line.
+The footer shows context occupancy as a percentage of the window with an
+auto-compaction indicator. The percentage turns yellow above 70% and red above
+90%. After compaction the occupancy is unknown (`?`) until the next model
+response supplies real usage. Cumulative input, output, cache, and cost totals
+appear on the same line. The web context meter uses the same resolved window and
+the same `?` presentation. See [Web UI](./web.md).
 
-## Thinking levels
+## Variants
 
-Models advertise their reasoning capability in the catalog. The level you choose is clamped to the levels the selected model supports, so unsupported levels are never sent. Use `/thinking` to pick a level, or `/effort` as an alias. See [Commands](./commands.md#thinking).
+Reasoning models publish the exact variants they accept, and Atom-lite derives
+the control from that declaration. The implicit `default` variant uses the
+provider's own setting. Effort models expose their published effort ids;
+toggle models expose `none` and `thinking`; token-budget models expose `high`
+and `max`, capped below the output limit. A non-reasoning model has no variants,
+so no control or misleading `off` label is shown.
+
+Use `/variants [id]` to select one, with `/effort` and `/thinking` as aliases.
+The status line shows the active variant only when the model has variants. You
+can also set `keybindings.cycleThinking` to cycle through them. The choice
+applies from the next turn and becomes that model's default. See
+[Commands](./commands.md#model) and [Config](./config.md#modelvariants).

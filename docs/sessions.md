@@ -24,6 +24,8 @@ A new session stays in memory until its first message, so creating one and quitt
 
 `/cd` records a `session_directory_changed` event. Resume restores the latest directory from that event, so the session's workspace follows the last directory you used.
 
+Selection events record the provider profile, model, and variant. Resume restores all three in the terminal and in the browser, and shows a notice only when the restored selection differs from the current one. Switching Sessions in the browser restores that Session's variant and broadcasts it to the tab. A new Session starts from the per-model default in `modelVariants`. See [Config](./config.md#modelvariants).
+
 ## Ownership
 
 While a session is open, a sibling `<sessionId>.jsonl.lock` file records the owning process. The terminal and the browser server both take this lock, so one session cannot be driven from two places at once. The refusal names the holder. A lock left by a killed process is reclaimed automatically.
@@ -32,7 +34,7 @@ While a session is open, a sibling `<sessionId>.jsonl.lock` file records the own
 
 The context manager estimates tokens and summarizes older history before the context budget is exceeded. The full transcript stays on disk. Goal, ledger, success criteria, active file paths, and a bounded recent tail are injected alongside the summary.
 
-The model window stays fixed for the session. When a request exceeds it, compaction reduces the context; Atom-lite does not grow the window to fit. After a compaction the footer shows context occupancy as unknown until the next response supplies real usage. Run `/usage` to see token and cost totals grouped by the models that answered in this session.
+The model window is resolved from catalog and provider metadata and stays fixed for the session; see [Providers](./providers.md#context-window). When a request exceeds it, compaction reduces the context; Atom-lite does not grow the window to fit. After a compaction the footer shows context occupancy as `?` until the next response supplies real usage, and a window no source can resolve also shows `?`. The browser context meter uses the same wording. Run `/usage` to see token and cost totals grouped by the models that answered in this session.
 
 The summary is a memory checkpoint with fixed sections: Objective, Requirements, Decisions, Work State, Next Move, Relevant Files, and Important Context. A later compaction updates the existing checkpoint instead of rewriting it from scratch. A response missing the required sections gets one corrective prompt; if it still fails, the previous checkpoint stays in place and a `context_compaction_failed` event is emitted.
 
