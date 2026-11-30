@@ -85,15 +85,38 @@ export function readDeclarations(): InstalledExtension[] {
 export function findInstalled(
   idOrSource: string,
 ): { declaration: InstalledExtension; configPath: string } | undefined {
-  const match = readDeclarations().find(
-    (declaration) =>
-      declaration.id === idOrSource || declaration.source === idOrSource,
-  );
+  const match = readDeclarations().find((declaration) => {
+    if (declaration.id === idOrSource || declaration.source === idOrSource)
+      return true;
+    if (declaration.installKind === "git" && isGitSourceLike(idOrSource)) {
+      try {
+        return gitIdentity(declaration.source) === gitIdentity(idOrSource);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
   if (!match) return undefined;
   return {
     declaration: match,
     configPath: declarationConfigPath(match.scope),
   };
+}
+
+function writeDeclaration(
+  declaration: InstalledExtension,
+  configPath: string,
+): void {
+  updateUserConfig((config) => {
+    const extensions = isObject(config.extensions) ? config.extensions : {};
+    const installed = isObject(extensions.installed)
+      ? { ...extensions.installed }
+      : {};
+    installed[declaration.id] = declaration;
+    extensions.installed = installed;
+    config.extensions = extensions;
+  }, configPath);
 }
 
 function sourceScopes(source: string, kind: InstallPlan["kind"]): {
@@ -608,9 +631,31 @@ export interface NpmUpdateResult {
 }
 
 function isOfflineError(output: string): boolean {
-  return /ENOTFOUND|ENETUNREACH|EAI_AGAIN|ERR_NETWORK|ENOTCACHED|\boffline\b/i.test(
+  return /ENOTFOUND|ENETUNREACH|EAI_AGAIN|ERR_NETWORK|ENOTCACHED|\boffline\b|could not resolve host|temporary failure in name resolution|connection timed out|unable to access/i.test(
     output,
   );
+}
+
+function withRollback<T>(
+  target: string,
+  materialize: () => T,
+  recover: (error: unknown) => T | undefined,
+): T {
+  const missing = !existsSync(target);
+  const backup = `${target}.bak`;
+  rmSync(backup, { recursive: true, force: true });
+  if (!missing) renameSync(target, backup);
+  try {
+    const result = materialize();
+    rmSync(backup, { recursive: true, force: true });
+    return result;
+  } catch (error) {
+    rmSync(target, { recursive: true, force: true });
+    if (!missing && existsSync(backup)) renameSync(backup, target);
+    const recovered = recover(error);
+    if (recovered !== undefined) return recovered;
+    throw error;
+  }
 }
 
 export function updateNpm(
@@ -636,23 +681,16 @@ export function updateNpm(
     typeof managed?.version === "string"
       ? managed.version
       : installedVersion(plan.target, plan.npm.name);
-  const missing = !existsSync(plan.target);
-  const backup = `${plan.target}.bak`;
-  rmSync(backup, { recursive: true, force: true });
-  if (!missing) renameSync(plan.target, backup);
-
-  try {
-    const after = materializeNpm(plan, allowScripts);
-    rmSync(backup, { recursive: true, force: true });
-    return { id, changed: before !== after, before, after };
-  } catch (error) {
-    rmSync(plan.target, { recursive: true, force: true });
-    if (!missing && existsSync(backup)) renameSync(backup, plan.target);
-    if (error instanceof NpmError && isOfflineError(error.output)) {
-      return { id, changed: false, before, reason: "offline" };
-    }
-    throw error;
-  }
+  const result = withRollback<string | NpmUpdateResult>(
+    plan.target,
+    () => materializeNpm(plan, allowScripts),
+    (error) =>
+      error instanceof NpmError && isOfflineError(error.output)
+        ? { id, changed: false, before, reason: "offline" }
+        : undefined,
+  );
+  if (typeof result !== "string") return result;
+  return { id, changed: before !== result, before, after: result };
 }
 
 export function resolveOneRunNpm(
@@ -673,6 +711,351 @@ export function resolveOneRunNpm(
       scopes: [],
       legacy: true,
       npm,
+    },
+    false,
+  );
+  return target;
+}
+
+const GIT_URL = /^(https?|ssh|git|file):\/\//i;
+const SCP_GIT = /^(?:[^@/\s]+@)?([^:/\s]+):([^\s]+)$/;
+const COMMIT_REF = /^[0-9a-f]{7,40}$/i;
+const SAFE_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+
+class GitError extends Error {
+  constructor(
+    message: string,
+    readonly output: string,
+  ) {
+    super(message);
+  }
+}
+
+function splitGitRef(source: string): { base: string; ref?: string } {
+  const hash = source.indexOf("#");
+  if (hash >= 0) {
+    const ref = source.slice(hash + 1).trim();
+    if (!ref) throw new Error(`git source has an empty ref: ${source}`);
+    return { base: source.slice(0, hash), ref };
+  }
+  const at = source.lastIndexOf("@");
+  if (at > 0) {
+    const before = source.slice(0, at);
+    const scheme = before.indexOf("://");
+    const separator = scheme >= 0 ? before.indexOf("/", scheme + 3) : before.indexOf(":");
+    if (separator >= 0 && at > separator) {
+      return { base: before, ref: source.slice(at + 1) };
+    }
+  }
+  return { base: source };
+}
+
+function normalizeGitBase(base: string): { identity: string; cloneUrl: string } {
+  let rest = base;
+  if (/^git:/i.test(rest)) {
+    rest = rest.slice(4);
+    if (!GIT_URL.test(rest)) {
+      rest = `https://${rest}`;
+      if (!/\.git$/i.test(rest)) rest += ".git";
+    }
+  }
+  let identity: string;
+  const cloneUrl = rest;
+  if (GIT_URL.test(rest)) {
+    const withoutScheme = rest.replace(GIT_URL, "");
+    const slash = withoutScheme.indexOf("/");
+    const authority = (
+      slash >= 0 ? withoutScheme.slice(0, slash) : withoutScheme
+    )
+      .split("@")
+      .pop()!;
+    identity = `${authority.toLowerCase()}/${slash >= 0 ? withoutScheme.slice(slash + 1) : ""}`;
+  } else {
+    const scp = SCP_GIT.exec(rest);
+    if (!scp) throw new Error(`invalid git source: ${base}`);
+    identity = `${scp[1].toLowerCase()}/${scp[2]}`;
+  }
+  identity = identity
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/i, "")
+    .replace(/\/{2,}/g, "/");
+  if (!identity || identity.includes("..")) {
+    throw new Error(`invalid git source: ${base}`);
+  }
+  return { identity, cloneUrl };
+}
+
+export interface GitSource {
+  url: string;
+  cloneUrl: string;
+  ref?: string;
+  id: string;
+}
+
+export function parseGitSource(source: string): GitSource {
+  const { base, ref } = splitGitRef(source);
+  const { identity, cloneUrl } = normalizeGitBase(base);
+  if (ref && (!SAFE_REF.test(ref) || ref.includes(".."))) {
+    throw new Error(`invalid git ref: ${ref}`);
+  }
+  const id =
+    identity.split("/").pop()!.replace(/[^A-Za-z0-9._-]/g, "-").replace(/\.git$/i, "") ||
+    "";
+  if (!id || id === "." || id === "..") {
+    throw new Error(`invalid git repository name: ${base}`);
+  }
+  return { url: identity, cloneUrl, ref, id };
+}
+
+export function gitIdentity(source: string): string {
+  return parseGitSource(source).url;
+}
+
+export function isGitSourceLike(source: string): boolean {
+  if (!source) return false;
+  return (
+    /^git:/i.test(source) ||
+    GIT_URL.test(source) ||
+    /^[^@/\s]+@[^:/\s]+:/.test(source)
+  );
+}
+
+function gitRun(args: string[], cwd?: string): { status: number | null; output: string } {
+  const run = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  return {
+    status: run.status,
+    output: `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`,
+  };
+}
+
+function isPinnedRef(ref: string | undefined, target: string): boolean {
+  if (!ref) return false;
+  if (COMMIT_REF.test(ref)) return true;
+  return gitRun(["-C", target, "rev-parse", "--verify", `refs/tags/${ref}`])
+    .status === 0;
+}
+
+function installGitDependencies(target: string, allowScripts: boolean): void {
+  const facts = readPackageFacts(join(target, "package.json"));
+  const dependencies = isObject(facts?.dependencies)
+    ? Object.keys(facts.dependencies)
+    : [];
+  if (dependencies.length === 0) return;
+  const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+  const args = ["install", "--omit=dev", "--no-audit", "--no-fund"];
+  if (!allowScripts) args.push("--ignore-scripts");
+  const run = spawnSync(npmCommand, args, {
+    cwd: target,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  if (run.error || run.status !== 0) {
+    const output = `${run.stdout ?? ""}${run.stderr ?? ""}${run.error?.message ?? ""}`;
+    throw new GitError(
+      `dependency install failed for ${target}: ${output.trim().split("\n")[0]}`,
+      output,
+    );
+  }
+}
+
+export interface GitInstallPlan {
+  id: string;
+  source: string;
+  scope: InstallScope;
+  target: string;
+  git: GitSource;
+  scopes: string[];
+  legacy: boolean;
+}
+
+export function planGitInstall(options: {
+  source: string;
+  scope: InstallScope;
+  name?: string;
+}): GitInstallPlan {
+  const git = parseGitSource(options.source);
+  const id = options.name ?? git.id;
+  if (id === "" || id === "." || id === ".." || basename(id) !== id) {
+    throw new Error(`invalid extension id: ${id}`);
+  }
+  const dir = resolve(installedDir(options.scope));
+  const target = resolve(dir, id);
+  if (dirname(target) !== dir) {
+    throw new Error(`extension id escapes the install directory: ${id}`);
+  }
+  const existing = findInstalled(id);
+  if (existing) {
+    const same =
+      existing.declaration.installKind === "git"
+        ? gitIdentity(existing.declaration.source) === git.url
+        : existing.declaration.source === options.source;
+    if (!same) {
+      throw new Error(
+        `"${id}" is already installed from a different source; use --name to choose another id`,
+      );
+    }
+  }
+  return {
+    id,
+    source: options.source,
+    scope: options.scope,
+    target,
+    git,
+    scopes: [],
+    legacy: true,
+  };
+}
+
+interface GitMaterial {
+  commit: string;
+  pinned: boolean;
+}
+
+function materializeGit(plan: GitInstallPlan, allowScripts: boolean): GitMaterial {
+  try {
+    rmSync(plan.target, { recursive: true, force: true });
+    mkdirSync(dirname(plan.target), { recursive: true });
+    const clone = gitRun(["clone", "--", plan.git.cloneUrl, plan.target]);
+    if (clone.status !== 0) {
+      throw new GitError(
+        `git clone failed for ${plan.source}: ${clone.output.trim().split("\n")[0]}`,
+        clone.output,
+      );
+    }
+    if (plan.git.ref) {
+      const checkout = gitRun(["-C", plan.target, "checkout", plan.git.ref]);
+      if (checkout.status !== 0) {
+        throw new GitError(
+          `git checkout ${plan.git.ref} failed for ${plan.source}: ${checkout.output.trim().split("\n")[0]}`,
+          checkout.output,
+        );
+      }
+    }
+    const head = gitRun(["-C", plan.target, "rev-parse", "HEAD"]);
+    if (head.status !== 0) {
+      throw new GitError(
+        `cannot read git HEAD for ${plan.source}`,
+        head.output,
+      );
+    }
+    const pinned = isPinnedRef(plan.git.ref, plan.target);
+    installGitDependencies(plan.target, allowScripts);
+    return { commit: head.output.trim().split("\n")[0], pinned };
+  } catch (error) {
+    rmSync(plan.target, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export interface GitInstallResult {
+  plan: GitInstallPlan;
+  created: boolean;
+  noop: boolean;
+  commit?: string;
+}
+
+export function installGit(
+  plan: GitInstallPlan,
+  allowScripts = false,
+): GitInstallResult {
+  if (findInstalled(plan.id)) return { plan, created: false, noop: true };
+  const material = materializeGit(plan, allowScripts);
+  writeDeclaration(
+    {
+      id: plan.id,
+      source: plan.source,
+      scope: plan.scope,
+      enabled: true,
+      ...(material.pinned && plan.git.ref ? { pin: plan.git.ref } : {}),
+      installKind: "git",
+    },
+    declarationConfigPath(plan.scope),
+  );
+  return {
+    plan,
+    created: true,
+    noop: false,
+    commit: material.commit.slice(0, 7),
+  };
+}
+
+export interface GitUpdateResult {
+  id: string;
+  changed: boolean;
+  before?: string;
+  after?: string;
+  reason?: "pinned" | "offline";
+}
+
+export function updateGit(
+  declaration: InstalledExtension,
+  allowScripts = false,
+): GitUpdateResult {
+  const { id } = declaration;
+  if (declaration.pin) {
+    return { id, changed: false, before: declaration.pin, reason: "pinned" };
+  }
+  if (process.env.npm_config_offline === "true") {
+    return { id, changed: false, reason: "offline" };
+  }
+  const plan = planGitInstall({
+    source: declaration.source,
+    scope: declaration.scope,
+    name: id,
+  });
+  const head = existsSync(plan.target)
+    ? gitRun(["-C", plan.target, "rev-parse", "HEAD"])
+    : undefined;
+  const before = head?.status === 0 ? head.output.trim().split("\n")[0] : "";
+  const result = withRollback<GitMaterial | GitUpdateResult>(
+    plan.target,
+    () => materializeGit(plan, allowScripts),
+    (error) =>
+      error instanceof GitError && isOfflineError(error.output)
+        ? { id, changed: false, before: before.slice(0, 7), reason: "offline" }
+        : undefined,
+  );
+  if (!("commit" in result)) return result;
+  return {
+    id,
+    changed: before !== result.commit,
+    before: before.slice(0, 7),
+    after: result.commit.slice(0, 7),
+  };
+}
+
+export function resolveOneRunGit(source: string): string {
+  const git = parseGitSource(source);
+  const hash = createHash("sha256")
+    .update(`${git.url}@${git.ref ?? ""}`)
+    .digest("hex")
+    .slice(0, 16);
+  const cacheRoot = join(userCacheDir(), "one-run");
+  const target = resolve(cacheRoot, hash, git.id);
+  if (dirname(target) !== resolve(cacheRoot, hash)) {
+    throw new Error(`invalid git source name: ${git.id}`);
+  }
+  if (
+    git.ref &&
+    existsSync(target) &&
+    isPinnedRef(git.ref, target)
+  ) {
+    return target;
+  }
+  materializeGit(
+    {
+      id: git.id,
+      source,
+      scope: "user",
+      target,
+      git,
+      scopes: [],
+      legacy: true,
     },
     false,
   );

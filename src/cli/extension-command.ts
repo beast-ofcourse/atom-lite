@@ -3,15 +3,19 @@ import { defaultAgentDir, userConfigDir } from "../config/paths.js";
 import { MISSING_INSTALL_HINT } from "../extensions/discovery.js";
 import {
   findInstalled,
+  installGit,
   installLocal,
   installNpm,
   installedDir,
+  isGitSourceLike,
   isNpmSourceLike,
+  planGitInstall,
   planLocalInstall,
   planNpmInstall,
   readDeclarations,
   removeInstalled,
   setInstalledEnabled,
+  updateGit,
   updateNpm,
 } from "../extensions/installed.js";
 import { ExtensionLoader } from "../extensions/loader.js";
@@ -35,7 +39,7 @@ interface CommandFlags {
 
 const HELP = [
   "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]",
-  "  install <source>          install a local path or npm source",
+  "  install <source>          install a local path, npm or git source",
   "  link <path>               symlink a local extension into the install dir",
   "  new <name> --lang ts|lua  scaffold an entrypoint, manifest and fixture",
   "  remove|uninstall <id>     remove an installed extension",
@@ -217,6 +221,39 @@ async function installFrom(
     return;
   }
 
+  if (isGitSourceLike(source)) {
+    let plan;
+    try {
+      plan = planGitInstall({ source, scope, name: flags.name });
+    } catch (err) {
+      error(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    if (flags.dryRun) {
+      message(`Would install ${plan.id} (${plan.source})`);
+      message(`Target: ${plan.target}`);
+      message(`Git ref: ${plan.git.ref ?? "default branch"}`);
+      message(`Scopes: ${scopeLabel(plan.scopes, plan.legacy)}`);
+      return;
+    }
+    if (scope === "project" && !(await authorizeProject(plan.scopes, flags))) {
+      return;
+    }
+    try {
+      const result = installGit(plan, flags.allowScripts);
+      if (result.noop) {
+        success(`${plan.id} is already installed (${plan.source})`);
+        return;
+      }
+      success(
+        `Installed ${plan.id} (${plan.source}) — ${scopeLabel(plan.scopes, plan.legacy)}`,
+      );
+    } catch (err) {
+      error(err instanceof Error ? err.message : String(err));
+    }
+    return;
+  }
+
   let plan;
   try {
     plan = planLocalInstall({
@@ -295,7 +332,8 @@ async function update(args: string[]): Promise<void> {
   let declarations;
   if (flags.all) {
     declarations = readDeclarations().filter(
-      (declaration) => declaration.installKind === "npm",
+      (declaration) =>
+        declaration.installKind === "npm" || declaration.installKind === "git",
     );
   } else {
     const target = positional[0];
@@ -308,14 +346,19 @@ async function update(args: string[]): Promise<void> {
       error(`no installed extension matching ${target}`);
       return;
     }
-    if (found.declaration.installKind !== "npm") {
-      message(`${found.declaration.id} is not an npm extension; update skipped`);
+    if (
+      found.declaration.installKind !== "npm" &&
+      found.declaration.installKind !== "git"
+    ) {
+      message(
+        `${found.declaration.id} is not an npm or git extension; update skipped`,
+      );
       return;
     }
     declarations = [found.declaration];
   }
   if (declarations.length === 0) {
-    message("No npm extensions installed.");
+    message("No npm or git extensions installed.");
     return;
   }
 
@@ -327,7 +370,10 @@ async function update(args: string[]): Promise<void> {
       continue;
     }
     try {
-      const result = updateNpm(declaration, flags.allowScripts);
+      const result =
+        declaration.installKind === "git"
+          ? updateGit(declaration, flags.allowScripts)
+          : updateNpm(declaration, flags.allowScripts);
       if (result.reason === "pinned") {
         message(
           `${declaration.id} is already up to date (pinned to ${result.before})`,
@@ -407,13 +453,16 @@ function toggle(subcommand: string, args: string[]): void {
 async function doctor(json: boolean, flags: CommandFlags): Promise<void> {
   const cliPaths: string[] = [];
   const oneRunNpmSources: string[] = [];
+  const oneRunGitSources: string[] = [];
   for (const source of flags.oneRun) {
     if (isNpmSourceLike(source, process.cwd())) oneRunNpmSources.push(source);
+    else if (isGitSourceLike(source)) oneRunGitSources.push(source);
     else cliPaths.push(source);
   }
   const loader = new ExtensionLoader({
     cliPaths,
     oneRunNpmSources,
+    oneRunGitSources,
     cwd: process.cwd(),
     agentDir: defaultAgentDir(),
     userDir: join(userConfigDir(), "extensions"),

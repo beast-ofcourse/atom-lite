@@ -47,12 +47,14 @@ import type {
   ExtensionModuleRuntime,
   ModuleRuntimeOverrides,
 } from "./module-runtime.js";
-import { resolveOneRunNpm } from "./installed.js";
+import { resolveOneRunGit, resolveOneRunNpm } from "./installed.js";
 
 export interface ExtensionLoaderOptions {
   cliPaths?: string[];
   /** npm sources staged into a user cache for a single run; refreshed on discover. */
   oneRunNpmSources?: string[];
+  /** git sources staged into a user cache for a single run; refreshed on discover. */
+  oneRunGitSources?: string[];
   hasUI?: boolean;
   uiFactory?: (
     registries: ReturnType<typeof createExtensionRegistries>,
@@ -275,6 +277,13 @@ export class ExtensionLoader {
     for (const source of this.options.oneRunNpmSources ?? []) {
       try {
         cliPaths.push(resolveOneRunNpm(source, cwd));
+      } catch (error) {
+        this.reportTopLevelError(error, `one-run ${source}`);
+      }
+    }
+    for (const source of this.options.oneRunGitSources ?? []) {
+      try {
+        cliPaths.push(resolveOneRunGit(source));
       } catch (error) {
         this.reportTopLevelError(error, `one-run ${source}`);
       }
