@@ -9,13 +9,22 @@ import seed from "./model-catalog.seed.json" with { type: "json" };
 
 export const DEFAULT_VARIANT_ID = "default";
 
+export function clampVariantId(
+  ids: readonly string[] | undefined,
+  requested: string,
+): string | undefined {
+  if (!ids) return requested;
+  if (ids.includes(requested)) return requested;
+  if (ids.includes(DEFAULT_VARIANT_ID)) return DEFAULT_VARIANT_ID;
+  return ids[0];
+}
+
 export interface CatalogEntry {
   id: string;
   contextWindow?: number;
   maxTokens?: number;
   reasoning: boolean;
   reasoningOptions?: ReasoningOption[];
-  type?: string;
   thinkingLevelMap?: ThinkingLevelMap;
 }
 
@@ -79,7 +88,6 @@ function fromSdkModel(model: Model): CatalogEntry {
     maxTokens: positive(model.limit?.output),
     reasoning: model.reasoning === true,
     reasoningOptions: model.reasoning_options,
-    type: model.type,
   };
 }
 
@@ -116,6 +124,14 @@ function fromThinkingLevelMap(map?: ThinkingLevelMap): ReasoningOption[] {
   return effects.length > 0 ? [{ type: "effort", values: [...effects] }] : [];
 }
 
+function toggleEffort(options: ReasoningOption[]): string {
+  const effort = options.find((option) => option.type === "effort");
+  const published = effort?.values?.find(
+    (value) => value !== null && value !== DEFAULT_VARIANT_ID && value !== "none",
+  );
+  return published ?? "low";
+}
+
 export function deriveVariants(
   reasoning: boolean | undefined,
   options: ReasoningOption[] | undefined,
@@ -138,7 +154,10 @@ export function deriveVariants(
   for (const option of declarations) {
     if (option.type === "toggle") {
       add("none", { reasoning: false });
-      add("thinking", { reasoning: true });
+      add("thinking", {
+        reasoning: true,
+        reasoningEffort: toggleEffort(declarations),
+      });
     } else if (option.type === "effort") {
       for (const value of option.values ?? []) {
         if (value !== null && value !== DEFAULT_VARIANT_ID)
@@ -199,7 +218,6 @@ export function resolveModelCapabilities(
     id: model,
     contextWindow,
     maxTokens,
-    type: override?.type ?? catalog?.type,
     reasoning,
     thinkingLevelMap: override?.thinkingLevelMap ?? catalog?.thinkingLevelMap,
     variants: deriveVariants(

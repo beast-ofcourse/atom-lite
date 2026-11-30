@@ -55,10 +55,11 @@ carries the context window, output limit, reasoning support, and the exact
 variants the model accepts. The TUI, the web surface, and the web protocol read
 the same result, so both surfaces show the same numbers and choices.
 
-Metadata comes from the typed [models.dev](https://models.dev) catalog. A bundled
-offline snapshot supplies known models at startup; a live catalog refresh runs
-every five minutes with a four-second timeout and is cached in memory. A failed
-refresh keeps the last known catalog, and startup never waits on the network.
+Atom-lite uses the `@opencode-ai/models` typed client for
+[models.dev](https://models.dev): its bundled snapshot covers offline startup
+and its client refreshes the catalog live, every five minutes with a
+four-second timeout, cached in memory. A failed refresh keeps the last known
+catalog, and startup never waits on the network.
 When the catalog has no entry, Atom-lite probes the provider's own `/models`
 metadata. Explicit config overrides win over both. Image, video, embedding, and
 transcription models are excluded from the chat model list.

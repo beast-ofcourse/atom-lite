@@ -1,5 +1,8 @@
 import { formatTokenCount } from "../providers/context-window.js";
-import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
+import {
+  clampVariantId,
+  DEFAULT_VARIANT_ID,
+} from "../providers/model-catalog.js";
 import type { ModelInfo } from "../types.js";
 
 export function variantIds(model: ModelInfo | undefined): string[] {
@@ -10,10 +13,7 @@ export function clampVariant(
   model: ModelInfo | undefined,
   requested: string,
 ): string | undefined {
-  const ids = variantIds(model);
-  if (ids.includes(requested)) return requested;
-  if (ids.includes(DEFAULT_VARIANT_ID)) return DEFAULT_VARIANT_ID;
-  return ids[0];
+  return clampVariantId(variantIds(model), requested);
 }
 
 export function nextVariant(
@@ -24,6 +24,15 @@ export function nextVariant(
   if (ids.length === 0) return undefined;
   const index = ids.indexOf(current);
   return ids[(index + 1) % ids.length];
+}
+
+export function rejectVariantChange(
+  isTurnActive: () => boolean,
+  report: (message: string) => void,
+): boolean {
+  if (!isTurnActive()) return false;
+  report("cannot change variants while a turn is running");
+  return true;
 }
 
 export function variantStatus(

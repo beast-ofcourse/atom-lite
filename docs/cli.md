@@ -27,7 +27,7 @@ atom-lite extension test <path>
 | `--mode json`                 | Non-interactive NDJSON event stream, then a `result` record. |
 | `-p`                          | Print mode marker; forces non-interactive behavior.          |
 | `--no-session`                | Use an ephemeral session and write no session log.           |
-| `--thinking LEVEL`            | Select a variant: `default`, `low`, `medium`, `high`, `max`. |
+| `--thinking LEVEL`            | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `--tools NAMES`               | Comma-separated allowlist of model-visible tool names.       |
 | `--append-system-prompt FILE` | Append a file to the base system prompt. Repeatable.         |
 | `--theme NAME`                | `auto`, `dark`, `light`, or `ansi` for this run.             |
@@ -37,6 +37,9 @@ atom-lite extension test <path>
 | `--no-qr`                     | With `--share`, print the URL without a QR code.             |
 | `--version`                   | Print the version.                                           |
 | `--help`                      | Print usage.                                                 |
+
+> **Note:** The implicit `default` variant is available through `/variants`,
+> not through `--thinking`. An unsupported level exits with an error.
 
 ## Extension test
 

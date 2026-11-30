@@ -2054,9 +2054,8 @@ function renderModelList() {
     if (Number.isFinite(option.contextWindow) && option.contextWindow > 0) {
       facts.push(formatTokenCount(option.contextWindow));
     }
-    if (Array.isArray(option.variants) && option.variants.length > 0) {
-      facts.push("Reasoning");
-    }
+    const reasoning = reasoningLabel(option);
+    if (reasoning) facts.push(reasoning);
     sub.textContent = facts.length
       ? `${option.provider} · ${facts.join(" · ")}`
       : option.provider;
@@ -2210,10 +2209,20 @@ function openThemeMenu() {
 const MODES = ["plan", "yolo"];
 let renderedVariants = "";
 
-function variantValues() {
-  const info = modelsCache.find(
+function reasoningLabel(model) {
+  if (model?.reasoning === true) return "Reasoning";
+  if (model?.reasoning === false) return "No reasoning";
+  return undefined;
+}
+
+function currentModelInfo() {
+  return modelsCache.find(
     (item) => item.provider === currentProvider && item.model === currentModel,
   );
+}
+
+function variantValues() {
+  const info = currentModelInfo();
   return Array.isArray(info?.variants) ? info.variants : [];
 }
 
@@ -2252,9 +2261,11 @@ function renderVariantMenu() {
 function renderRuntimeState() {
   const values = variantValues();
   renderVariantMenu();
-  effortLabel.textContent = values.length
-    ? variantText(currentVariant)
-    : "No reasoning";
+  const noReasoning =
+    reasoningLabel(currentModelInfo()) === "No reasoning" || values.length === 0;
+  effortLabel.textContent = noReasoning
+    ? "No reasoning"
+    : variantText(currentVariant);
   modeLabel.textContent = currentMode.toUpperCase();
   modeButton.classList.toggle("mode-plan", currentMode === "plan");
   effortButton.setAttribute(

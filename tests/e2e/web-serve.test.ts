@@ -33,6 +33,13 @@ let requests = 0;
 const stub: Server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
+  if (req.method === "GET" && (req.url ?? "").endsWith("/models")) {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({ data: [{ id: "probe-model", context_length: 65_536 }] }),
+    );
+    return;
+  }
   if (req.method === "POST" && (req.url ?? "").endsWith("/chat/completions")) {
     requests++;
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -101,6 +108,24 @@ writeFileSync(
       "stub/e2e-model": {
         reasoning: true,
         reasoningOptions: [{ type: "effort", values: ["low", "high"] }],
+      },
+    },
+  }),
+);
+
+const probeConfigHome = join(root, "probe-config");
+const probeUserConfigDir = join(probeConfigHome, "atom-lite");
+mkdirSync(probeUserConfigDir, { recursive: true });
+writeFileSync(
+  join(probeUserConfigDir, "config.json"),
+  JSON.stringify({
+    defaultProvider: "probe",
+    providers: {
+      probe: {
+        type: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${stubPort}/v1`,
+        model: "probe-model",
+        apiKey: "e2e-key",
       },
     },
   }),
@@ -175,7 +200,7 @@ class Client {
   }
 }
 
-function startServer(): Promise<string> {
+function startServer(serverConfigHome = configHome): Promise<string> {
   child = spawn(
     process.execPath,
     [join(process.cwd(), "dist", "cli", "main.js"), "--serve", "0"],
@@ -184,7 +209,7 @@ function startServer(): Promise<string> {
       env: {
         ...process.env,
         HOME: home,
-        XDG_CONFIG_HOME: configHome,
+        XDG_CONFIG_HOME: serverConfigHome,
         PI_CODING_AGENT_DIR: agentDir,
         NO_COLOR: "1",
       },
@@ -325,4 +350,27 @@ test("the real binary serves a turn with a tool approval over the web protocol",
   child?.kill("SIGTERM");
   const [code] = (await once(child!, "exit")) as [number | null];
   assert.equal(code, 0, "SIGTERM shuts the server down cleanly");
+});
+
+test("the web model list and the runtime show the same probed context window", async () => {
+  const url = await startServer(probeConfigHome);
+  const client = new Client(url.replace(/^http:/, "ws:"));
+  try {
+    await client.open();
+    const hello = await client.waitFor("hello");
+    const listed = hello.models.find(
+      (model: any) => model.model === "probe-model",
+    );
+    assert.equal(listed?.contextWindow, 65_536);
+    assert.equal(hello.context.contextWindow, listed.contextWindow);
+    assert.equal(
+      listed?.reasoning,
+      false,
+      "a non-reasoning model is reported explicitly",
+    );
+  } finally {
+    client.ws.close();
+    child?.kill("SIGTERM");
+    if (child && child.exitCode === null) await once(child, "exit");
+  }
 });

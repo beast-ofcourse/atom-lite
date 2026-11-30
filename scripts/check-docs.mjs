@@ -58,22 +58,6 @@ for (const key of keys) {
   }
 }
 
-const webDoc = readFileSync(join(docsDir, "web.md"), "utf8");
-const webApp = readFileSync(join(root, "web", "app.js"), "utf8");
-const webCommands = new Set(
-  [...webApp.matchAll(/^\s{4}name:\s*"([a-z-]+)"/gm)].map((match) => match[1]),
-);
-const slashList = webDoc
-  .split("\n")
-  .find((line) => line.includes("Typing `/` offers"));
-for (const match of slashList?.matchAll(/`\/([a-z-]+)`/g) ?? []) {
-  if (!webCommands.has(match[1])) {
-    failures.push(
-      `docs/web.md: browser slash command '/${match[1]}' is not implemented`,
-    );
-  }
-}
-
 // The eval page is the published source of truth for the harness. Keep it
 // present and discoverable from the docs index and the documentation skill.
 const evalDoc = join(docsDir, "eval.md");

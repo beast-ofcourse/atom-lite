@@ -103,10 +103,13 @@ budget is capped below `maxTokens`. See [Providers](./providers.md#variants).
 
 ## `modelVariants`
 
-Per-model default variant, keyed by `<provider>/<model>`. The value is a variant
-id: `default`, an effort id, `none` or `thinking`, or `high` or `max`. Selecting
-a variant in either surface writes this map, except for ephemeral provider
-profiles, which persist nothing. A new Session starts from this default.
+Per-model default variant, keyed by `<provider>/<model>`. This map is
+user-owned; project config cannot set it. The value is a variant id: `default`,
+an effort id, `none` or `thinking`, or `high` or `max`. Selecting a variant in
+either surface writes this map, except for ephemeral provider profiles, which
+keep the choice in memory only. A new Session starts from this default. A value
+outside the selected model's variants is clamped to that model's `default`; a
+model with no variants offers no selection.
 
 ```json title="~/.config/atom-lite/config.json"
 {

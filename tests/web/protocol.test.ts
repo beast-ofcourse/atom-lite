@@ -4743,7 +4743,7 @@ test("resuming a session restores its provider, model, and variant", async () =>
       (m) => m.type === "runtime_state" && m.variant === "high",
     );
     assert.equal(restored.effort, "high");
-    assert.deepEqual(applied, ["high"]);
+    assert.deepEqual(applied, ["default", "high"]);
 
     const notice = await client.waitForMatchingFrom(
       0,
@@ -4752,6 +4752,67 @@ test("resuming a session restores its provider, model, and variant", async () =>
         /session used other\/other-model/.test(m.message),
     );
     assert.match(notice.message, /Run \/model or \/provider/);
+  } finally {
+    client.close();
+    await server.close();
+  }
+});
+
+test("a failed model restore reports the error to the browser", async () => {
+  const storeRoot = mkdtempSync(join(tmpdir(), "web-restore-error-store-"));
+  const workspace = mkdtempSync(join(tmpdir(), "web-restore-error-ws-"));
+  const store = new JsonlSessionStore(storeRoot);
+  const saved = store.create(workspace, "fake", "saved-1");
+  saved.appendEvent?.({
+    type: "model_switched",
+    provider: "other",
+    model: "other-model",
+    variant: "high",
+  });
+  saved.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "hi" }],
+  });
+  await saved.flush();
+
+  const built = buildRuntime([], {
+    workspace,
+    session: store.create(workspace, "fake", "running-1"),
+  });
+  const server = await start(built, {
+    store,
+    models: [
+      {
+        provider: "fake",
+        model: "fake-model",
+        variants: ["default", "medium"],
+      },
+    ],
+    variant: "medium",
+    switchModel: () => {
+      throw new Error("provider offline");
+    },
+  });
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+
+    client.send({ type: "resume_session", id: "saved-1" });
+    const switched = await client.waitForMatchingFrom(
+      0,
+      (m) => m.type === "session_changed" || m.type === "error",
+    );
+    assert.equal(switched.type, "session_changed");
+    const notice = await client.waitForMatchingFrom(
+      0,
+      (m) =>
+        m.type === "notice" &&
+          /Could not restore the session's model: provider offline/.test(
+            m.message,
+          ),
+    );
+    assert.match(notice.message, /session used other\/other-model/);
   } finally {
     client.close();
     await server.close();

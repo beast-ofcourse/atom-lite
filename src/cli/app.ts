@@ -73,6 +73,7 @@ import {
   clampVariant,
   modelFacts,
   nextVariant,
+  rejectVariantChange,
   variantIds,
   variantStatus,
 } from "./variant-controls.js";
@@ -124,7 +125,6 @@ import {
 import {
   providerSwitchNotice,
   sessionSelectionFromEvents,
-  type SessionSelection,
 } from "../sessions/history.js";
 import {
   blockAtScreenRow,
@@ -381,6 +381,7 @@ export async function run(args: string[]): Promise<void> {
   const modelByProvider = new Map<string, string>();
   let variantId = DEFAULT_VARIANT_ID;
   let currentModelCapabilities: import("../types.js").ModelInfo | undefined;
+  let currentLiveMetadata: unknown;
   let currentMode: "plan" | "yolo" = config.runtime.mode;
   let tuiReady = false;
   const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -889,10 +890,15 @@ export async function run(args: string[]): Promise<void> {
     };
     const webModelFacts = (profile: string, model: string) => {
       const configuredWindow = profileConfig(profile)?.contextWindow;
+      const liveMetadata =
+        profile === provider.id && model === currentModelLabel()
+          ? currentLiveMetadata
+          : undefined;
       return resolveModelCapabilities(profile, model, {
         profileContextWindow:
           typeof configuredWindow === "number" ? configuredWindow : undefined,
         override: config.modelOverrides?.[`${profile}/${model}`],
+        liveMetadata,
       });
     };
     const webModels = () =>
@@ -2119,6 +2125,7 @@ export async function run(args: string[]): Promise<void> {
         // Keep the catalog resolution when the provider probe fails.
       }
     }
+    currentLiveMetadata = liveMetadata;
     const resolved = resolveModelCapabilities(profile, model, {
       profileContextWindow:
         typeof pcfg?.contextWindow === "number"
@@ -2160,7 +2167,7 @@ export async function run(args: string[]): Promise<void> {
     const resolved = resolveModelCapabilities(profile, model, {
       profileContextWindow: profileConfig(profile)?.contextWindow as
         number | undefined,
-      override: config.modelOverrides?.[`${profile}/${model}`] as any,
+      override: config.modelOverrides?.[`${profile}/${model}`],
     });
     variantId = clampVariant(resolved, requested) ?? DEFAULT_VARIANT_ID;
     runtime.setVariants(resolved.variants ?? []);
@@ -2188,10 +2195,6 @@ export async function run(args: string[]): Promise<void> {
     return true;
   }
 
-  function recordSelection(type: string, selection: SessionSelection): void {
-    session.appendEvent?.({ type, ...selection });
-  }
-
   async function prepareSessionSelection(): Promise<void> {
     await restoreSessionSelection();
     if (
@@ -2201,7 +2204,8 @@ export async function run(args: string[]): Promise<void> {
         ),
       )
     ) {
-      recordSelection("provider_selected", {
+      session.appendEvent?.({
+        type: "provider_selected",
         provider: provider.id,
         model: currentModelLabel(),
         variant: variantId,
@@ -2314,7 +2318,7 @@ export async function run(args: string[]): Promise<void> {
                   typeof pcfg?.contextWindow === "number"
                     ? pcfg.contextWindow
                     : undefined,
-                override: config.modelOverrides?.[`${name}/${model}`] as any,
+                override: config.modelOverrides?.[`${name}/${model}`],
               });
         items.push({
           value,
@@ -2364,7 +2368,8 @@ export async function run(args: string[]): Promise<void> {
     }
     await refreshContextWindow();
     applyModelVariantDefault(profile, model);
-    recordSelection("model_switched", {
+    session.appendEvent?.({
+      type: "model_switched",
       provider: profile,
       model,
       variant: variantId,
@@ -2491,7 +2496,8 @@ export async function run(args: string[]): Promise<void> {
     if (!applyProviderModelLive(preset.id, chosen)) return;
     await refreshContextWindow();
     applyModelVariantDefault(preset.id, chosen);
-    recordSelection("provider_selected", {
+    session.appendEvent?.({
+      type: "provider_selected",
       provider: preset.id,
       model: chosen,
       variant: variantId,
@@ -2710,6 +2716,9 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function setVariantTarget(requested: string): void {
+    if (rejectVariantChange(() => activeTurnController !== null, appendLine)) {
+      return;
+    }
     const active = clampVariant(
       currentModelCapabilities,
       requested === "off" ? "none" : requested,
@@ -2721,7 +2730,8 @@ export async function run(args: string[]): Promise<void> {
     variantId = active;
     runtime.setVariant(active);
     setVariantBorderColor(active);
-    recordSelection("variant_selected", {
+    session.appendEvent?.({
+      type: "variant_selected",
       provider: provider.id,
       model: currentModelLabel(),
       variant: active,
