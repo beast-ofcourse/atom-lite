@@ -224,6 +224,85 @@ test("selection follows the newest provider/model event", () => {
   assert.deepEqual(selection, { provider: "openai", model: "gpt-4o" });
 });
 
+test("selection follows the newest variant event without erasing older fields", () => {
+  const selection = sessionSelectionFromEvents([
+    {
+      type: "provider_selected",
+      timestamp: "t",
+      sessionId: "s",
+      seq: 1,
+      provider: "openai",
+      model: "gpt-4o",
+      variant: "low",
+    },
+    {
+      type: "variant_selected",
+      timestamp: "t",
+      sessionId: "s",
+      seq: 2,
+      provider: "openai",
+      model: "gpt-4o",
+      variant: "high",
+    },
+  ]);
+  assert.deepEqual(selection, {
+    provider: "openai",
+    model: "gpt-4o",
+    variant: "high",
+  });
+
+  const legacy = sessionSelectionFromEvents([
+    {
+      type: "model_switched",
+      timestamp: "t",
+      sessionId: "s",
+      seq: 1,
+      provider: "openai",
+      model: "gpt-4o",
+      variant: "medium",
+    },
+    {
+      type: "model_switched",
+      timestamp: "t",
+      sessionId: "s",
+      seq: 2,
+      provider: "openai",
+      model: "gpt-4o",
+    },
+  ]);
+  assert.equal(legacy.variant, "medium");
+});
+
+test("a differing variant produces a notice only when provider and model match", () => {
+  const notice = providerSwitchNotice(
+    { provider: "openai", model: "gpt-4o", variant: "default" },
+    { provider: "openai", model: "gpt-4o", variant: "high" },
+  );
+  assert.match(notice ?? "", /variant high.*Run \/variants/);
+
+  assert.equal(
+    providerSwitchNotice(
+      { provider: "openai", model: "gpt-4o", variant: "high" },
+      { provider: "openai", model: "gpt-4o", variant: "high" },
+    ),
+    undefined,
+  );
+  assert.equal(
+    providerSwitchNotice(
+      { provider: "openai", model: "gpt-4o", variant: "default" },
+      { provider: "openai", model: "gpt-4o" },
+    ),
+    undefined,
+  );
+  assert.match(
+    providerSwitchNotice(
+      { provider: "openai", model: "gpt-4o", variant: "default" },
+      { provider: "openai", model: "gpt-4o-mini", variant: "high" },
+    ) ?? "",
+    /Run \/model to switch/,
+  );
+});
+
 test("provider or model differences produce a switch offer", () => {
   assert.match(
     providerSwitchNotice(

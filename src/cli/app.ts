@@ -124,6 +124,7 @@ import {
 import {
   providerSwitchNotice,
   sessionSelectionFromEvents,
+  type SessionSelection,
 } from "../sessions/history.js";
 import {
   blockAtScreenRow,
@@ -877,6 +878,7 @@ export async function run(args: string[]): Promise<void> {
     }
     await refreshContextWindow();
     runtime.setVariants(currentModelCapabilities?.variants ?? []);
+    await prepareSessionSelection();
     // Picker values encode provider and model in one string; keep that split
     // in one place so the initial list and the live refresh read it alike.
     const parseModelKey = (
@@ -907,30 +909,30 @@ export async function run(args: string[]): Promise<void> {
         };
       });
     const webSwitchModel = async (profile: string, model: string) => {
-      const pcfg = ensureProfile(profile);
-      if (!pcfg) return { error: `unknown provider: ${profile}` };
-      pcfg.model = model;
-      config.defaultProvider = profile;
-      modelByProvider.set(profile, model);
-      modelOverride = model;
-      provider = createProvider(config, profile, model);
-      runtime.switchModel(provider, model);
+      if (!applyProviderModelLive(profile, model)) {
+        return { error: `unknown provider: ${profile}` };
+      }
       try {
         await refreshContextWindow();
-        runtime.setVariants(currentModelCapabilities?.variants ?? []);
       } catch (err) {
         // The live switch already succeeded; metadata refresh is best effort.
         process.stderr.write(
           `atom-lite: could not refresh model metadata: ${err instanceof Error ? err.message : String(err)}\n`,
         );
       }
+      applyModelVariantDefault(profile, model);
       await commitModelSelection(profile, model, (message) => {
         // A read-only config must not block the live switch.
         process.stderr.write(
           `atom-lite: could not persist model choice: ${message}\n`,
         );
       });
-      return { provider: profile, model, models: webModels() };
+      return {
+        provider: profile,
+        model,
+        models: webModels(),
+        variant: variantId,
+      };
     };
     const lanAddress = shareMode
       ? (await import("../web/lan.js")).findLanAddress()
@@ -1054,6 +1056,8 @@ export async function run(args: string[]): Promise<void> {
         variantId = variant;
         runtime.setVariant(variant);
       },
+      defaultVariant: (profile, model) =>
+        config.modelVariants?.[`${profile}/${model}`] ?? DEFAULT_VARIANT_ID,
       store: sessionsEnabled ? store : undefined,
       workspace: process.cwd(),
       theme: webThemeFor(
@@ -2147,26 +2151,88 @@ export async function run(args: string[]): Promise<void> {
           : (s: string) => theme.tokens.accent(s);
   }
 
-  function applyModelVariantDefault(profile: string, model: string): void {
-    const key = `${profile}/${model}`;
+  function applyModelVariant(
+    profile: string,
+    model: string,
+    requested: string,
+  ): void {
     const resolved = resolveModelCapabilities(profile, model, {
       profileContextWindow: profileConfig(profile)?.contextWindow as
-        | number
-        | undefined,
-      override: config.modelOverrides?.[key] as any,
+        number | undefined,
+      override: config.modelOverrides?.[`${profile}/${model}`] as any,
     });
-    variantId =
-      clampVariant(resolved, config.modelVariants?.[key] ?? variantId) ??
-      DEFAULT_VARIANT_ID;
+    variantId = clampVariant(resolved, requested) ?? DEFAULT_VARIANT_ID;
     runtime.setVariants(resolved.variants ?? []);
     runtime.setVariant(variantId);
-    setVariantBorderColor(variantId);
-    updateStatus();
+    if (!serveMode) {
+      setVariantBorderColor(variantId);
+      updateStatus();
+    }
+  }
+
+  function applyModelVariantDefault(profile: string, model: string): void {
+    const key = `${profile}/${model}`;
+    applyModelVariant(profile, model, config.modelVariants?.[key] ?? variantId);
+  }
+
+  function applyProviderModelLive(profile: string, model: string): boolean {
+    const pcfg = ensureProfile(profile);
+    if (!pcfg) return false;
+    pcfg.model = model;
+    config.defaultProvider = profile;
+    modelByProvider.set(profile, model);
+    modelOverride = model;
+    provider = createProvider(config, profile, model);
+    runtime.switchModel(provider, model);
+    return true;
+  }
+
+  function recordSelection(type: string, selection: SessionSelection): void {
+    session.appendEvent?.({ type, ...selection });
+  }
+
+  async function prepareSessionSelection(): Promise<void> {
+    await restoreSessionSelection();
+    if (
+      !session.events.some((event) =>
+        ["provider_selected", "model_switched", "variant_selected"].includes(
+          event.type,
+        ),
+      )
+    ) {
+      recordSelection("provider_selected", {
+        provider: provider.id,
+        model: currentModelLabel(),
+        variant: variantId,
+      });
+    }
+  }
+
+  async function restoreSessionSelection(): Promise<void> {
+    const saved = sessionSelectionFromEvents(session.events);
+    let switched = false;
+    if (saved.provider && saved.provider !== provider.id) {
+      if (profileConfig(saved.provider) || getPreset(saved.provider)) {
+        const configured = profileConfig(saved.provider)?.model;
+        const model =
+          saved.model ??
+          modelByProvider.get(saved.provider) ??
+          (typeof configured === "string" ? configured : currentModelLabel());
+        switched = applyProviderModelLive(saved.provider, model);
+      }
+    } else if (saved.model && saved.model !== currentModelLabel()) {
+      switched = applyProviderModelLive(provider.id, saved.model);
+    }
+    if (switched) await refreshContextWindow();
+    if (saved.variant) {
+      applyModelVariant(provider.id, currentModelLabel(), saved.variant);
+    }
   }
 
   // Resolve the initial model's window before the first response.
   await refreshContextWindow();
   applyModelVariantDefault(provider.id, currentModelLabel());
+  await prepareSessionSelection();
 
   for (const loaded of extensionLoader.loadedExtensions()) {
     for (const [name, provider] of loaded.registries?.providers ?? new Map()) {
@@ -2291,19 +2357,17 @@ export async function run(args: string[]): Promise<void> {
   }
 
   async function switchToModel(profile: string, model: string): Promise<void> {
-    const pcfg = ensureProfile(profile);
-    if (!pcfg) {
+    if (!applyProviderModelLive(profile, model)) {
       appendLine(`unknown provider: ${profile}`);
       return;
     }
-    pcfg.model = model;
-    config.defaultProvider = profile;
-    modelByProvider.set(profile, model);
-    modelOverride = model;
-    provider = createProvider(config, profile, model);
-    runtime.switchModel(provider, model);
     await refreshContextWindow();
     applyModelVariantDefault(profile, model);
+    recordSelection("model_switched", {
+      provider: profile,
+      model,
+      variant: variantId,
+    });
     if (variantIds(currentModelCapabilities).length === 0) {
       appendLine("no variants available for this model");
     }
@@ -2407,7 +2471,10 @@ export async function run(args: string[]): Promise<void> {
     });
   }
 
-  function activateProvider(preset: ProviderPreset, models?: string[]): void {
+  async function activateProvider(
+    preset: ProviderPreset,
+    models?: string[],
+  ): Promise<void> {
     const existing = profileConfig(preset.id);
     const pcfg = materializeProviderConfig(preset, existing);
     (config.providers as Record<string, unknown>)[preset.id] = pcfg;
@@ -2420,18 +2487,14 @@ export async function run(args: string[]): Promise<void> {
       });
     }
     const chosen = modelByProvider.get(preset.id) ?? String(pcfg.model);
-    pcfg.model = chosen;
-    modelOverride = chosen;
-    provider = createProvider(config, preset.id, chosen);
-    runtime.switchModel(provider, chosen);
-    if (typeof session.appendEvent === "function") {
-      session.appendEvent({
-        type: "provider_selected",
-        provider: preset.id,
-        model: chosen,
-      });
-    }
-    refreshContextWindow();
+    if (!applyProviderModelLive(preset.id, chosen)) return;
+    await refreshContextWindow();
+    applyModelVariantDefault(preset.id, chosen);
+    recordSelection("provider_selected", {
+      provider: preset.id,
+      model: chosen,
+      variant: variantId,
+    });
     appendLine(`provider: ${preset.label} (${preset.id}) · model: ${chosen}`);
   }
 
@@ -2638,6 +2701,11 @@ export async function run(args: string[]): Promise<void> {
     variantId = active;
     runtime.setVariant(active);
     setVariantBorderColor(active);
+    recordSelection("variant_selected", {
+      provider: provider.id,
+      model: currentModelLabel(),
+      variant: active,
+    });
     const key = `${provider.id}/${currentModelLabel()}`;
     config.modelVariants[key] = active;
     try {
@@ -3056,7 +3124,7 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
-  function resumeSession(id: string): void {
+  async function resumeSession(id: string): Promise<void> {
     if (id === session.id) {
       appendLine(`already on session ${id}`);
       return;
@@ -3074,6 +3142,11 @@ export async function run(args: string[]): Promise<void> {
       appendLine(`could not resume session: ${id}`);
       return;
     }
+    const saved = sessionSelectionFromEvents(next.events);
+    const notice = providerSwitchNotice(
+      { provider: provider.id, model: currentModelLabel(), variant: variantId },
+      saved,
+    );
     const previous = session;
     session = next;
     previous.releaseLock?.();
@@ -3093,15 +3166,12 @@ export async function run(args: string[]): Promise<void> {
     runtime.restoreSessionState(next);
     syncGoalPanel();
     restoreTranscript(next);
+    await restoreSessionSelection();
     const title = sessionTitleFromEvents(next.events);
     appendLine(
       `resumed session ${session.id}: ${title} (${session.messages.length} messages)`,
     );
-    const notice = providerSwitchNotice(
-      { provider: provider.id, model: currentModelLabel() },
-      sessionSelectionFromEvents(next.events),
-    );
-    if (notice) appendLine(notice);
+    if (notice) appendLine(notice, theme.tokens.warning);
     updateStatus();
     tui.requestRender();
   }
@@ -3771,15 +3841,6 @@ export async function run(args: string[]): Promise<void> {
     } else if (e.type === "error") {
       appendLine(e.message, theme.tokens.error);
       tui.requestRender();
-    } else if (e.type === "model_switched") {
-      if (typeof session.appendEvent === "function") {
-        session.appendEvent({
-          type: "model_switched",
-          provider: e.provider,
-          model: e.model,
-        });
-      }
-      updateStatus();
     } else if (e.type === "tool_call") {
       thinkingText?.end();
       thinkingText = null;

@@ -5,7 +5,7 @@
 //             | input_queued | approval_request | question_request
 //             | question_resolved | workspace_pick_cancelled | sessions
 //             | session_changed | workspace_changed
-//             | model_changed | runtime_state | models
+//             | model_changed | runtime_state | models | notice
 //             | agents | agent_changed | attachment | attachment_removed
 //             | skills | mcp | directory | control | error
 //             | terminal_started | terminal_output | terminal_exited
@@ -3369,6 +3369,9 @@ function handleMessage(message) {
       currentMode = message.mode;
       currentVariant = message.variant ?? message.effort ?? "default";
       renderRuntimeState();
+      break;
+    case "notice":
+      showToast(message.message, "info");
       break;
     case "models":
       modelsCache = Array.isArray(message.models) ? message.models : [];

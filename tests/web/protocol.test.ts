@@ -107,6 +107,7 @@ async function start(
     setMode?: (mode: "plan" | "yolo") => void;
     setVariant?: (variant: string) => void;
     setEffort?: (effort: string) => void;
+    defaultVariant?: (provider: string, model: string) => string | undefined;
     refreshModels?: () => Promise<any[]>;
     skills?: () => any[];
     mcpStatus?: () => any[];
@@ -136,6 +137,7 @@ async function start(
     setMode: extras.setMode,
     setVariant: extras.setVariant,
     setEffort: extras.setEffort,
+    defaultVariant: extras.defaultVariant,
     refreshModels: extras.refreshModels,
     skills: extras.skills,
     mcpStatus: extras.mcpStatus,
@@ -4675,6 +4677,132 @@ test("controller changes and exits reach only attachments of that shell", async 
     first.close();
     second.close();
     other.close();
+    await server.close();
+  }
+});
+
+// Reason: spec (ticket 05) — resuming replays the Session's provider, model, and
+// variant from its events, and the browser learns the choice from the server.
+test("resuming a session restores its provider, model, and variant", async () => {
+  const storeRoot = mkdtempSync(join(tmpdir(), "web-restore-store-"));
+  const workspace = mkdtempSync(join(tmpdir(), "web-restore-ws-"));
+  const store = new JsonlSessionStore(storeRoot);
+  const saved = store.create(workspace, "fake", "saved-1");
+  saved.appendEvent?.({
+    type: "variant_selected",
+    provider: "other",
+    model: "other-model",
+    variant: "high",
+  });
+  saved.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "hi" }],
+  });
+  await saved.flush();
+
+  const built = buildRuntime([], { workspace });
+  const otherModels: WebModel[] = [
+    {
+      provider: "other",
+      model: "other-model",
+      variants: ["default", "low", "high"],
+    },
+  ];
+  const applied: string[] = [];
+  const server = await start(built, {
+    store,
+    models: [
+      {
+        provider: "fake",
+        model: "fake-model",
+        variants: ["default", "medium"],
+      },
+    ],
+    variant: "medium",
+    switchModel: () => ({
+      provider: "other",
+      model: "other-model",
+      models: otherModels,
+      variant: "default",
+    }),
+    setVariant: (variant) => applied.push(variant),
+  });
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    const hello = await client.waitFor("hello");
+    assert.equal(hello.variant, "medium");
+
+    client.send({ type: "resume_session", id: "saved-1" });
+    await client.waitForMatchingFrom(
+      0,
+      (m) => m.type === "model_changed" && m.model === "other-model",
+    );
+    const restored = await client.waitForMatchingFrom(
+      0,
+      (m) => m.type === "runtime_state" && m.variant === "high",
+    );
+    assert.equal(restored.effort, "high");
+    assert.deepEqual(applied, ["high"]);
+
+    const notice = await client.waitForMatchingFrom(
+      0,
+      (m) =>
+        m.type === "notice" &&
+        /session used other\/other-model/.test(m.message),
+    );
+    assert.match(notice.message, /Run \/model or \/provider/);
+  } finally {
+    client.close();
+    await server.close();
+  }
+});
+
+// Reason: spec (ticket 05) — a fresh Session starts at the per-model default,
+// and the restored choice is never kept as a browser-local copy.
+test("a new session applies the per-model default variant", async () => {
+  const storeRoot = mkdtempSync(join(tmpdir(), "web-default-store-"));
+  const workspace = mkdtempSync(join(tmpdir(), "web-default-ws-"));
+  const store = new JsonlSessionStore(storeRoot);
+  const built = buildRuntime([], {
+    workspace,
+    session: store.create(workspace, "fake", "old-1"),
+  });
+  const applied: string[] = [];
+  const server = await start(built, {
+    store,
+    models: [
+      {
+        provider: "fake",
+        model: "fake-model",
+        variants: ["default", "low", "high"],
+      },
+    ],
+    variant: "high",
+    defaultVariant: () => "low",
+    setVariant: (variant) => applied.push(variant),
+  });
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+
+    client.send({ type: "new_session" });
+    await client.waitForNext("session_changed");
+    const state = await client.waitForMatchingFrom(
+      0,
+      (m) => m.type === "runtime_state" && m.variant === "low",
+    );
+    assert.equal(state.effort, "low");
+    assert.deepEqual(applied, ["low"]);
+    assert.ok(
+      !client.messages.some(
+        (m) => m.type === "notice" && /session used/.test(m.message),
+      ),
+      "a fresh Session needs no restore notice",
+    );
+  } finally {
+    client.close();
     await server.close();
   }
 });
