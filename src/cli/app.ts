@@ -213,8 +213,14 @@ export async function run(args: string[]): Promise<void> {
       process.exitCode = 1;
       return;
     }
+    let resolved = fixture;
+    if (!existsSync(fixture)) {
+      const { resolveInstalledFixture } =
+        await import("../extensions/installed.js");
+      resolved = resolveInstalledFixture(fixture) ?? fixture;
+    }
     const { runExtensionTest } = await import("../extensions/harness.js");
-    const result = await runExtensionTest(fixture);
+    const result = await runExtensionTest(resolved);
     for (const line of result.output) process.stdout.write(`${line}\n`);
     if (!result.passed) process.exitCode = 1;
     return;
@@ -294,7 +300,7 @@ export async function run(args: string[]): Promise<void> {
     } else if (a === "--help") {
       process.stdout.write(
         "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH] [--serve [PORT]] [--share] [--no-qr] [--version] [--help]\n" +
-          "atom-lite extension <install|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]\n" +
+          "atom-lite extension <install|link|new|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]\n" +
           "atom-lite extension test <path>  run an extension fixture without a provider\n",
       );
       return;
@@ -2948,7 +2954,10 @@ export async function run(args: string[]): Promise<void> {
           const version = ext.version ? `v${ext.version}` : "-";
           const counts = `${ext.toolCount} tools / ${ext.commandCount} commands`;
           const error = ext.error ? `\t${ext.error}` : "";
-          return `${ext.id}\t${origin}\t${version}\t${ext.status}\t${counts}\t${ext.entryPath}${error}`;
+          const warning = ext.warnings?.length
+            ? `\twarning: ${ext.warnings.join("; ")}`
+            : "";
+          return `${ext.id}\t${origin}\t${version}\t${ext.status}\t${counts}\t${ext.entryPath}${error}${warning}`;
         })
         .join("\n");
     },

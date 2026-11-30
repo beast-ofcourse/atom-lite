@@ -8,7 +8,7 @@ if (args.includes("--version")) {
 } else if (args.includes("--help")) {
   process.stdout.write(
     "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--json] [--theme NAME] [--no-color] [-e PATH] [--version] [--help]\n" +
-      "atom-lite extension <install|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]\n" +
+      "atom-lite extension <install|link|new|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]\n" +
       "atom-lite extension test <path>  run an extension fixture without a provider\n",
   );
 } else {

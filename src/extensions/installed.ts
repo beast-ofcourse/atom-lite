@@ -21,7 +21,7 @@ import {
 } from "../config/schema.js";
 import { readUserConfig, updateUserConfig } from "../config/write.js";
 import { describeScopes, parseScopeManifest } from "./manifest.js";
-import { extensionSuffix } from "./discovery.js";
+import { discoverExtensions, extensionSuffix } from "./discovery.js";
 import { ExtensionStore } from "./store.js";
 
 export type InstallScope = "user" | "project";
@@ -161,17 +161,17 @@ export function installLocal(options: LocalInstallOptions): InstallResult {
   if (options.dryRun) return { plan, created: false, noop: false };
   if (findInstalled(plan.id)) return { plan, created: false, noop: true };
 
+  mkdirSync(dirname(plan.target), { recursive: true });
   rmSync(plan.target, { recursive: true, force: true });
-  mkdirSync(plan.target, { recursive: true });
 
   if (plan.kind === "directory") {
     try {
       symlinkSync(plan.source, plan.target, "dir");
     } catch {
-      rmSync(plan.target, { recursive: true, force: true });
       cpSync(plan.source, plan.target, { recursive: true });
     }
   } else {
+    mkdirSync(plan.target, { recursive: true });
     const entry = basename(plan.source);
     const entryPath = join(plan.target, entry);
     try {
@@ -230,6 +230,16 @@ export function removeInstalled(
     agentDir: defaultAgentDir(),
   }).archive();
   return declaration;
+}
+
+export function resolveInstalledFixture(id: string): string | undefined {
+  const found = findInstalled(id);
+  if (!found || found.declaration.id !== id) return undefined;
+  return discoverExtensions({
+    cwd: process.cwd(),
+    userDir: installedDir("user"),
+    installed: [found.declaration],
+  }).find((entry) => entry.id === id)?.entryPath;
 }
 
 export function setInstalledEnabled(id: string, enabled: boolean): boolean {

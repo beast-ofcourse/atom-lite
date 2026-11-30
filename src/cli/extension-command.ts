@@ -10,6 +10,7 @@ import {
   setInstalledEnabled,
 } from "../extensions/installed.js";
 import { ExtensionLoader } from "../extensions/loader.js";
+import { scaffoldExtension } from "../extensions/scaffold.js";
 import { isProjectTrusted, trustProject } from "../extensions/trust.js";
 import { dim, green, red } from "./panel.js";
 
@@ -21,16 +22,19 @@ interface CommandFlags {
   dryRun: boolean;
   yes: boolean;
   json: boolean;
+  lang?: string;
 }
 
 const HELP = [
-  "atom-lite extension <install|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]",
+  "atom-lite extension <install|link|new|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]",
   "  install <source>          install a local file or directory",
+  "  link <path>               symlink a local extension into the install dir",
+  "  new <name> --lang ts|lua  scaffold an entrypoint, manifest and fixture",
   "  remove|uninstall <id>     remove an installed extension",
   "  list [--json]             list installed extensions",
   "  doctor [--json]           extension diagnostics",
   "  enable|disable <id>       toggle an installed extension",
-  "  flags: -l/--local, --approve, --no-approve, --name ID, --dry-run, --yes, --json",
+  "  flags: -l/--local, --approve, --no-approve, --name ID, --dry-run, --yes, --json, --lang ts|lua",
   "atom-lite extension test <path>  run an extension fixture without a provider",
 ].join("\n");
 
@@ -72,6 +76,7 @@ function parseFlags(
     else if (arg === "--dry-run") flags.dryRun = true;
     else if (arg === "--yes") flags.yes = true;
     else if (arg === "--json") flags.json = true;
+    else if (arg === "--lang") flags.lang = args[++i];
     else if (arg.startsWith("-")) {
       error(`unknown option ${arg}`);
       return undefined;
@@ -144,20 +149,30 @@ function scopeLabel(scopes: string[], legacy: boolean): string {
   return legacy || scopes.length === 0 ? "legacy-unscoped" : scopes.join(", ");
 }
 
-async function install(args: string[]): Promise<void> {
+async function installFrom(
+  verb: "install" | "link",
+  args: string[],
+): Promise<void> {
   const parsed = parseFlags(args);
   if (!parsed) return;
   const { flags, positional } = parsed;
   const source = positional[0];
   if (!source) {
-    error("extension install requires a source");
+    error(
+      `extension ${verb} requires a ${verb === "link" ? "path" : "source"}`,
+    );
     return;
   }
-  progress(`Installing ${source}...`);
+  progress(`${verb === "link" ? "Linking" : "Installing"} ${source}...`);
   const scope = flags.local ? "project" : "user";
   let plan;
   try {
-    plan = planLocalInstall({ source, cwd: process.cwd(), scope, name: flags.name });
+    plan = planLocalInstall({
+      source,
+      cwd: process.cwd(),
+      scope,
+      name: flags.name,
+    });
   } catch (err) {
     error(err instanceof Error ? err.message : String(err));
     return;
@@ -173,18 +188,52 @@ async function install(args: string[]): Promise<void> {
     dryRun: flags.dryRun,
   });
   if (flags.dryRun) {
-    message(`Would install ${result.plan.id} (${result.plan.source})`);
+    message(`Would ${verb} ${result.plan.id} (${result.plan.source})`);
     message(`Target: ${join(installedDir(scope), result.plan.id)}`);
     message(`Scopes: ${scopeLabel(result.plan.scopes, result.plan.legacy)}`);
     return;
   }
   if (result.noop) {
-    success(`${result.plan.id} is already installed (${result.plan.source})`);
+    success(
+      `${result.plan.id} is already ${verb === "link" ? "linked" : "installed"} (${result.plan.source})`,
+    );
     return;
   }
   success(
-    `Installed ${result.plan.id} (${result.plan.source}) — ${scopeLabel(result.plan.scopes, result.plan.legacy)}`,
+    `${verb === "link" ? "Linked" : "Installed"} ${result.plan.id} (${result.plan.source}) — ${scopeLabel(result.plan.scopes, result.plan.legacy)}`,
   );
+}
+
+function install(args: string[]): Promise<void> {
+  return installFrom("install", args);
+}
+
+function link(args: string[]): Promise<void> {
+  return installFrom("link", args);
+}
+
+function scaffold(args: string[]): void {
+  const parsed = parseFlags(args);
+  if (!parsed) return;
+  const name = parsed.positional[0];
+  if (!name) {
+    error("extension new requires a name");
+    return;
+  }
+  const language = parsed.flags.lang ?? "ts";
+  if (language !== "ts" && language !== "lua") {
+    error(`unsupported language ${language}; use ts or lua`);
+    return;
+  }
+  let result;
+  try {
+    result = scaffoldExtension(name, language, process.cwd());
+  } catch (err) {
+    error(err instanceof Error ? err.message : String(err));
+    return;
+  }
+  success(`Created ${name} (${language}) at ${result.dir}`);
+  message(`Run: atom-lite extension test ${result.fixture}`);
 }
 
 function list(flags: CommandFlags): void {
@@ -257,7 +306,10 @@ export async function runExtensionCommand(args: string[]): Promise<void> {
     return;
   }
   if (subcommand === "install") return install(rest);
-  if (subcommand === "remove" || subcommand === "uninstall") return remove(rest);
+  if (subcommand === "link") return link(rest);
+  if (subcommand === "new") return scaffold(rest);
+  if (subcommand === "remove" || subcommand === "uninstall")
+    return remove(rest);
   if (subcommand === "list") {
     const parsed = parseFlags(rest);
     if (parsed) list(parsed.flags);

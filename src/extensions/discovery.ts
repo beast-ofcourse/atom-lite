@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseScopeManifest, type ScopeManifest } from "./manifest.js";
 import type { InstalledExtension } from "../config/schema.js";
+import { VERSION } from "../version.js";
 
 export type ExtensionSource = "cli" | "user" | "project" | "package";
 
@@ -26,6 +27,8 @@ export interface DiscoveredExtension {
   entryPath: string;
   manifest?: ExtensionManifest;
   errors: string[];
+  /** Non-fatal findings, such as an engine declaration mismatch. */
+  warnings?: string[];
   /** Project extensions are trusted only after an explicit project decision. */
   trusted: boolean;
   /** Set when the extension was discovered but must not be loaded. */
@@ -171,6 +174,53 @@ function parseManifest(raw: unknown): {
     },
     errors: [],
   };
+}
+
+function parseVersion(value: string): [number, number, number] | undefined {
+  const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(value.trim());
+  if (!match) return undefined;
+  return [Number(match[1] ?? 0), Number(match[2] ?? 0), Number(match[3] ?? 0)];
+}
+
+function compareVersions(
+  left: [number, number, number],
+  right: [number, number, number],
+): number {
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+  }
+  return 0;
+}
+
+function satisfiesEngine(constraint: string, version: string): boolean {
+  if (constraint.trim() === "*") return true;
+  const match = /^(>=|<=|>|<|\^|~|=)?\s*v?(\d+(?:\.\d+){0,2})/.exec(
+    constraint.trim(),
+  );
+  const current = parseVersion(version);
+  if (!match || !current) return false;
+  const operator = match[1] ?? "=";
+  const declared = parseVersion(match[2]);
+  if (!declared) return false;
+  const compared = compareVersions(current, declared);
+  if (operator === ">=") return compared >= 0;
+  if (operator === "<=") return compared <= 0;
+  if (operator === ">") return compared > 0;
+  if (operator === "<") return compared < 0;
+  if (operator === "^") return compared >= 0 && current[0] === declared[0];
+  if (operator === "~")
+    return (
+      compared >= 0 && current[0] === declared[0] && current[1] === declared[1]
+    );
+  return compared === 0;
+}
+
+function engineWarnings(manifest?: ExtensionManifest): string[] {
+  const declared = manifest?.engines?.["atom-lite"];
+  if (!declared || satisfiesEngine(declared, VERSION)) return [];
+  return [
+    `engine mismatch: requires atom-lite ${declared}, running ${VERSION}`,
+  ];
 }
 
 function candidate(
@@ -472,7 +522,10 @@ export function discoverExtensions(
     };
   });
 
-  return resolved;
+  return resolved.map((entry) => {
+    const warnings = engineWarnings(entry.manifest);
+    return warnings.length > 0 ? { ...entry, warnings } : entry;
+  });
 }
 
 export function formatExtensionDiscovery(
@@ -491,7 +544,10 @@ export function formatExtensionDiscovery(
       const label = manifestName
         ? `${manifestName} (${extension.id})`
         : extension.id;
-      return `${extension.source}\t${label}\t${extension.entryPath}\t${status}`;
+      const warning = extension.warnings?.length
+        ? `\twarning: ${extension.warnings.join("; ")}`
+        : "";
+      return `${extension.source}\t${label}\t${extension.entryPath}\t${status}${warning}`;
     })
     .join("\n");
 }

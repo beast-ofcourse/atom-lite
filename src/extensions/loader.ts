@@ -127,6 +127,7 @@ export interface ExtensionReport {
   entryPath: string;
   status: "loaded" | "error" | "skipped" | "discovered";
   error?: string;
+  warnings?: string[];
   trusted: boolean;
   toolCount: number;
   commandCount: number;
@@ -172,6 +173,7 @@ export interface ExtensionDiagnostic {
   entryPath: string;
   status: "loaded" | "error" | "skipped" | "discovered";
   error?: string;
+  warnings?: string[];
   stack?: string;
   toolCount: number;
   commandCount: number;
@@ -868,6 +870,7 @@ export class ExtensionLoader {
         entryPath: entry.entryPath,
         status: loaded?.status ?? (entry.skipReason ? "skipped" : "discovered"),
         error: loaded?.error ?? (entry.errors.join("; ") || entry.skipReason),
+        ...(entry.warnings?.length ? { warnings: entry.warnings } : {}),
         trusted: entry.trusted,
         toolCount: loaded?.registries.tools.size ?? 0,
         commandCount: loaded?.registries.commands.size ?? 0,
@@ -912,6 +915,7 @@ export class ExtensionLoader {
         entryPath: entry.entryPath,
         status: loaded?.status ?? (entry.skipReason ? "skipped" : "discovered"),
         error: error || undefined,
+        ...(entry.warnings?.length ? { warnings: entry.warnings } : {}),
         stack: loaded?.errorStack,
         toolCount: loaded?.registries.tools.size ?? 0,
         commandCount: loaded?.registries.commands.size ?? 0,
@@ -958,8 +962,11 @@ export class ExtensionLoader {
       const counts = loaded
         ? `${loaded.registries.tools.size} tools, ${loaded.registries.commands.size} commands, ${loaded.registries.handlers.size} event types${storeInfo ? `, ${storeInfo.entryCount} store entries v${storeInfo.version}` : ""}, ${snapshot?.spanCount ?? 0} spans, ${snapshot?.metricCount ?? 0} metrics, ${errorCount} errors`
         : "not loaded";
+      const warning = entry.warnings?.length
+        ? `\twarning: ${entry.warnings.join("; ")}`
+        : "";
       lines.push(
-        `${entry.id}\t${entry.source}${entry.origin ? `:${entry.origin}` : ""}\t${entry.manifest?.version ?? "-"}\t${status}\t${counts}\t${scopeModeForManifest(entry.manifest?.scopes)}\t${entry.entryPath}${error ? `\t${error}` : ""}`,
+        `${entry.id}\t${entry.source}${entry.origin ? `:${entry.origin}` : ""}\t${entry.manifest?.version ?? "-"}\t${status}\t${counts}\t${scopeModeForManifest(entry.manifest?.scopes)}\t${entry.entryPath}${error ? `\t${error}` : ""}${warning}`,
       );
     }
     const base = lines.join("\n") || "No extensions discovered.";
