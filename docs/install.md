@@ -25,6 +25,18 @@ atom-lite --provider ollama --model qwen2.5-coder:7b
 
 See [Providers](./providers.md) for setup.
 
+## Extensions
+
+Install an extension with one command after installing Atom-lite:
+
+```bash
+atom-lite extension install ./my-extension
+atom-lite extension list
+```
+
+Installs default to user scope; add `-l` for a project declaration. See
+[Extensions](./extensions.md#install) for sources, flags, pins, and trust.
+
 ## Verify
 
 ```bash
