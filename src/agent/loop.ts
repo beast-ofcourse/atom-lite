@@ -326,6 +326,10 @@ export class AgentRuntime {
     this.variantId = id;
   }
 
+  setVariants(variants: ModelVariant[]): void {
+    this.variants = variants;
+  }
+
   getVariant(): string {
     return this.variantId;
   }

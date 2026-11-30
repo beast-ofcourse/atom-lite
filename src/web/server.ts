@@ -56,6 +56,8 @@ import type { QuestionContext, QuestionOutcome } from "../runtime/questions.js";
 import type { GoalState } from "../runtime/goal.js";
 import { isAndroid, pickNativeDirectory } from "./native-picker.js";
 import {
+  clampVariant,
+  legacyEffortVariant,
   parseClientMessage,
   type ClientMessage,
   type DirectoryListing,
@@ -112,10 +114,14 @@ export interface WebServerOptions {
   ) => WebAgentSwitchResult | Promise<WebAgentSwitchResult>;
   /** Initial agent mode shown and switchable from the composer. */
   mode?: "plan" | "yolo";
-  /** Initial thinking effort shown and switchable from the composer. */
+  /** Initial selected variant, when the caller has a persisted choice. */
+  variant?: string;
+  /** Initial thinking effort shown, used as a variant fallback. */
   effort?: string;
   /** Apply a new plan/yolo mode to the live runtime. */
   setMode?: (mode: "plan" | "yolo") => void;
+  /** Apply a new variant to the live runtime. */
+  setVariant?: (variant: string) => void;
   /** Apply a new thinking effort to the live runtime. */
   setEffort?: (effort: string) => void;
   /** Fetch a live model list from every configured provider. */
@@ -881,12 +887,18 @@ export async function startWebServer(
   let providerName = options.providerName;
   let currentModel = options.model;
   let currentMode: "plan" | "yolo" = options.mode ?? "yolo";
-  let currentEffort = options.effort ?? "medium";
   let activeAgent = options.agent ?? options.runtime.getPersona()?.name ?? null;
   let models: WebModel[] =
     options.models && options.models.length > 0
       ? [...options.models]
       : [{ provider: providerName, model: currentModel }];
+  const currentWebModel = (): WebModel | undefined =>
+    models.find(
+      (item) => item.provider === providerName && item.model === currentModel,
+    );
+  let currentVariant =
+    clampVariant(currentWebModel(), options.variant ?? options.effort ?? "medium") ??
+    "default";
   const clients = new Set<WebSocket>();
   const pendingApprovals = new Map<string, PendingApproval>();
   const pendingQuestions = new Map<string, PendingQuestion>();
@@ -1533,8 +1545,24 @@ export async function startWebServer(
     broadcast({
       type: "runtime_state",
       mode: currentMode,
-      effort: currentEffort,
+      variant: currentVariant,
+      effort: currentVariant,
     });
+
+  const applyVariant = (variant: string): boolean => {
+    const apply = options.setVariant ?? options.setEffort;
+    if (!apply) return false;
+    apply(variant);
+    return true;
+  };
+
+  const revalidateVariant = (): void => {
+    const next = clampVariant(currentWebModel(), currentVariant) ?? "default";
+    if (next === currentVariant) return;
+    applyVariant(next);
+    currentVariant = next;
+    broadcastRuntimeState();
+  };
 
   const setRuntimeMode = (mode: "plan" | "yolo"): void => {
     if (mode === currentMode) return;
@@ -1544,12 +1572,13 @@ export async function startWebServer(
     broadcastRuntimeState();
   };
 
-  const setRuntimeEffort = (effort: string): void => {
-    const normalized = effort.trim().slice(0, 32);
-    if (!normalized || normalized === currentEffort) return;
-    if (!options.setEffort) throw new Error("effort switching is disabled");
-    options.setEffort(normalized);
-    currentEffort = normalized;
+  const setRuntimeVariant = (requested: string): void => {
+    const variant = requested.trim().slice(0, 32);
+    const next = clampVariant(currentWebModel(), variant);
+    if (next === undefined) throw new Error(`unknown variant: ${variant}`);
+    if (next === currentVariant) return;
+    if (!applyVariant(next)) throw new Error("variant switching is disabled");
+    currentVariant = next;
     broadcastRuntimeState();
   };
 
@@ -1630,6 +1659,7 @@ export async function startWebServer(
       if (next.length > 0) models = next;
     }
     broadcast({ type: "models", models });
+    revalidateVariant();
   };
 
   const switchModel = async (
@@ -1648,6 +1678,7 @@ export async function startWebServer(
       model: currentModel,
       models,
     });
+    revalidateVariant();
   };
 
   const agentList = (): WebAgent[] => {
@@ -2603,11 +2634,20 @@ export async function startWebServer(
         if (rejectWhileTurnRunning(client)) return;
         void switchWorkspace(message.path).catch((err) => fail(client, err));
         return;
+      case "set_variant":
+        if (!requireController(client)) return;
+        if (rejectWhileTurnRunning(client)) return;
+        try {
+          setRuntimeVariant(message.variant);
+        } catch (err) {
+          fail(client, err);
+        }
+        return;
       case "set_effort":
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;
         try {
-          setRuntimeEffort(message.effort);
+          setRuntimeVariant(legacyEffortVariant(message.effort));
         } catch (err) {
           fail(client, err);
         }
@@ -2793,7 +2833,8 @@ export async function startWebServer(
       workspace,
       models,
       mode: currentMode,
-      effort: currentEffort,
+      variant: currentVariant,
+      effort: currentVariant,
       agent: activeAgent,
       agents: agentList(),
       readOnly: controller !== ws,

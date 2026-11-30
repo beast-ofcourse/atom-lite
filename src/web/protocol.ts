@@ -14,6 +14,38 @@ export interface WebModel {
   model: string;
   /** Human label such as a provider name, when the server has one. */
   label?: string;
+  contextWindow?: number;
+  reasoning?: boolean;
+  /** Selectable variant ids, including the implicit `default`. */
+  variants?: string[];
+}
+
+const KNOWN_VARIANTS = new Set([
+  "default",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "thinking",
+]);
+
+/** Clamp a requested variant to the ids the current model actually accepts. */
+export function clampVariant(
+  model: WebModel | undefined,
+  variant: string,
+): string | undefined {
+  if (!KNOWN_VARIANTS.has(variant)) return undefined;
+  if (!model?.variants) return variant;
+  if (model.variants.includes(variant)) return variant;
+  return model.variants.includes("default") ? "default" : undefined;
+}
+
+/** Old effort mutations map through the same compatibility rule as config. */
+export function legacyEffortVariant(effort: string): string {
+  return effort === "off" ? "none" : effort;
 }
 
 /** One primary agent persona offered by the web surface. */
@@ -132,6 +164,7 @@ export type ClientMessage =
   | { type: "question_dismiss"; id: string }
   | { type: "browse_directory"; path?: string }
   | { type: "switch_workspace"; path: string }
+  | { type: "set_variant"; variant: string }
   | { type: "set_effort"; effort: string }
   | { type: "set_mode"; mode: "plan" | "yolo" }
   | { type: "set_goal"; statement: string }
@@ -193,6 +226,8 @@ export type ServerMessage =
       workspace: string;
       models: WebModel[];
       mode: "plan" | "yolo";
+      variant: string;
+      /** Compatibility alias for `variant`. */
       effort: string;
       agent: string | null;
       agents: WebAgent[];
@@ -265,7 +300,13 @@ export type ServerMessage =
       model: string;
       models: WebModel[];
     }
-  | { type: "runtime_state"; mode: "plan" | "yolo"; effort: string }
+  | {
+      type: "runtime_state";
+      mode: "plan" | "yolo";
+      variant: string;
+      /** Compatibility alias for `variant`. */
+      effort: string;
+    }
   | { type: "models"; models: WebModel[] }
   | {
       type: "agents";
@@ -467,6 +508,16 @@ export function parseClientMessage(raw: string): ClientParseResult {
         return { error: "switch_workspace path must be a non-empty string" };
       }
       return { message: { type: "switch_workspace", path: value.path } };
+    case "set_variant": {
+      if (typeof value.variant !== "string" || !value.variant.trim()) {
+        return { error: "set_variant needs a variant" };
+      }
+      const variant = value.variant.trim();
+      if (variant.length > 32) {
+        return { error: "set_variant needs a shorter variant" };
+      }
+      return { message: { type: "set_variant", variant } };
+    }
     case "set_effort":
       if (typeof value.effort !== "string" || !value.effort.trim()) {
         return { error: "set_effort needs a level" };
