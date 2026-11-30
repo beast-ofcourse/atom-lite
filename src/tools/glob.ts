@@ -15,7 +15,7 @@ const ArgsSchema = z
   })
   .strict();
 
-const DEFAULT_MAX = 1000;
+const MAX_RESULTS = 100;
 
 export const globTool: Tool = {
   definition: {
@@ -26,7 +26,7 @@ export const globTool: Tool = {
       properties: {
         pattern: { type: "string" },
         path: { type: "string" },
-        max_results: { type: "integer", minimum: 1 },
+        max_results: { type: "integer", minimum: 1, maximum: MAX_RESULTS },
       },
       required: ["pattern"],
       additionalProperties: false,
@@ -46,7 +46,7 @@ export const globTool: Tool = {
     const {
       pattern,
       path: searchPath,
-      max_results = DEFAULT_MAX,
+      max_results = MAX_RESULTS,
     } = parsed.data;
     const root = searchPath
       ? resolve(ctx.workspace, searchPath)
@@ -168,7 +168,7 @@ export const globTool: Tool = {
     const out = matches
       .map((m) => relative(ctx.workspace, resolve(root, m)))
       .sort()
-      .slice(0, max_results);
+      .slice(0, Math.min(max_results, MAX_RESULTS));
     return {
       toolCallId: call.id,
       name: "glob",

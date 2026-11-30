@@ -41,6 +41,20 @@ test("max_results caps the output", async () => {
   assert.equal(r.content.split("\n").filter((l) => l.trim()).length, 2);
 });
 
+test("defaults to 100 results and caps larger max_results", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "glob-"));
+  for (let i = 0; i < 105; i++) {
+    writeFileSync(join(ws, `f${String(i).padStart(3, "0")}.txt`), "");
+  }
+  const defaulted = await globTool.execute(call({ pattern: "*.txt" }), ctx(ws));
+  assert.equal(defaulted.content.split("\n").length, 100);
+  const capped = await globTool.execute(
+    call({ pattern: "*.txt", max_results: 105 }),
+    ctx(ws),
+  );
+  assert.equal(capped.content.split("\n").length, 100);
+});
+
 test("path scope and guards", async () => {
   const ws = mkdtempSync(join(tmpdir(), "glob-"));
   mkdirSync(join(ws, "sub"), { recursive: true });
