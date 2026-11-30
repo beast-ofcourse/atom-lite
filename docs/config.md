@@ -32,8 +32,9 @@ Low to high:
 4. Environment variables
 5. CLI and API overrides
 
-Objects (`providers`, `runtime`, `context`, `sessions`) merge key by key; a
-project config does not replace the whole section. Deliberate exceptions:
+Objects (`providers`, `runtime`, `context`, `sessions`, `extensions.installed`)
+merge key by key; a project config does not replace the whole section.
+Deliberate exceptions:
 **`runtime.mode`, `runtime.maxTokensPerSession`, `runtime.maxTokensPerTurn`,
 `runtime.agent`, and the whole `ui` section are read only from user config or the
 environment**, so a repository cannot silently relax safety settings, select an
@@ -357,7 +358,7 @@ keys are not inherited unless declared. Tools appear as `mcp__<server>__<tool>`.
 
 ## `extensions`
 
-User-owned trust settings for extensions.
+Extension trust settings and installed declarations.
 
 | Key               | Type     | Default | Description                                                    |
 | ----------------- | -------- | ------- | -------------------------------------------------------------- |
@@ -378,6 +379,14 @@ Each `installed` entry is keyed by extension id:
 | `enabled`     | boolean | `true`    | Disabled declarations are discovered but never loaded.   |
 | `pin`         | string  | optional  | Pinned version or ref for updateable sources.            |
 | `installKind` | string  | required  | `local`, `npm`, or `git`.                                 |
+
+The `installed` record is strict: an entry with an unknown key or a wrong type
+is ignored with a warning. One bad declaration does not drop the trust arrays.
+`trustedProjects` and `deniedProjects` are read only from user config.
+`installed` merges from project config first and user config second, so a user
+declaration with the same id wins. Manage these entries with
+`atom-lite extension install`, `remove`, `enable`, and `disable`; see
+[Extensions](./extensions.md#install).
 
 | Variable                | Effect                                                         |
 | ----------------------- | -------------------------------------------------------------- |

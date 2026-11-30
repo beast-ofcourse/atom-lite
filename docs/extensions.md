@@ -9,6 +9,117 @@ atom-lite -e ./my-extension
 
 Project-local extensions load only after the project is trusted. See [Safety](./safety.md).
 
+## Install
+
+`atom-lite extension install` copies or links an extension into a canonical
+directory and records a declaration in Atom-lite config. Pi settings files stay
+read-only inputs: installing an extension here does not make Pi load it.
+
+```bash
+atom-lite extension install ./my-extension
+atom-lite extension list
+atom-lite extension remove my-extension
+```
+
+Installs default to user scope. Add `-l` / `--local` for a project declaration.
+Files go to `<user config>/extensions/<id>` or
+`<workspace>/.atom-lite/extensions/<id>`. Declarations go to
+`extensions.installed` in user config or `<workspace>/.atom-lite/config.json`.
+See [Config](./config.md#extensions).
+
+### Sources
+
+Sources are auto-detected: an existing path is local, a bare `owner/name` is
+npm, and a URL is git. An explicit `npm:` or `git:` prefix always wins.
+
+| Form             | Example                                    | Result                                          |
+| ---------------- | ------------------------------------------ | ----------------------------------------------- |
+| `npm:<spec>`     | `npm:@scope/name@1.2.3`                    | npm package; an exact version is pinned.        |
+| bare npm name    | `owner/name`, `@scope/name`                | Same as `npm:` without the prefix.              |
+| `npm:file:<path>`| `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.      |
+| `git:<host/path>`| `git:github.com/owner/repo`                | git clone over HTTPS.                           |
+| git URL          | `https://host/o/r.git`, `git@host:o/r.git` | git clone over HTTPS, SSH, or `git://`.         |
+| git ref          | `...#v1.2.3`, `...@main`                   | `@` or `#` selects a ref. Tags and commit ids pin; branches do not. |
+| local path       | `./my-extension`, `/abs/ext/index.ts`      | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory. |
+
+A single-file install generates a minimal manifest. An existing `atom` or `pi`
+manifest is preserved. A git ref after `@` or `#` is validated; an invalid or
+missing source fails with a non-zero exit code. Installing the same source with
+the same id is a no-op. A different source for an existing id is rejected; use
+`--name` to choose another id.
+
+### Commands
+
+| Command                       | Behavior                                                     |
+| ----------------------------- | ------------------------------------------------------------ |
+| `install <source>`            | Install a local, npm, or git source.                          |
+| `link <path>`                 | Link a local source into the install directory.              |
+| `list [--json]`               | Show id, source, scope, enabled state, and pin.               |
+| `update <id\|source>\|--all`  | Update npm and git installs; respects pins.                  |
+| `enable <id>`, `disable <id>` | Toggle a declaration; the change takes effect on reload.     |
+| `doctor [--json]`             | Print extension diagnostics without a TTY.                   |
+| `remove <id\|source>`         | Remove the declaration and installed files. `uninstall` is an alias. |
+| `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and test fixture.           |
+| `test <path\|id>`             | Run a fixture, or the fixture of an installed id.             |
+
+`remove` accepts an id or the original source string. It removes only what
+Atom-lite created, archives the durable store, and leaves the original local
+source path untouched. Removing something that is not installed is a no-op with
+a message. A disabled extension keeps its store and is skipped by discovery.
+Update reports before and after versions or commits, says `<id> is already up
+to date` for a no-op, skips pinned installs, and keeps the previous install when
+a fetch fails. Offline updates are skipped with a warning.
+
+Install prints a dim progress line, then one success line naming the id, source,
+and scopes. Failures print to stderr and exit non-zero.
+
+### Flags
+
+| Flag                       | Behavior                                                        |
+| -------------------------- | --------------------------------------------------------------- |
+| `-l`, `--local`            | Write a project declaration instead of a user declaration.      |
+| `--name ID`                | Override the derived extension id.                              |
+| `--approve`                | Approve an untrusted project without a prompt.                  |
+| `--no-approve`             | Refuse to approve an untrusted project.                         |
+| `--yes`                    | Accept the interactive project trust prompt.                    |
+| `--dry-run`                | Print id, source, target, and scopes without writing.           |
+| `--allow-scripts`          | Allow npm install scripts and git dependency install scripts.   |
+| `--json`                   | Machine-readable `list` and `doctor` output.                    |
+| `--all`                    | Update all npm and git installs.                                |
+| `--lang ts\|lua`           | Language for `new`; defaults to `ts`.                           |
+| `-e SOURCE`, `--extension SOURCE` | Stage a one-run source; repeatable.                      |
+
+### Trust and safety
+
+Project declarations need the same trust decision as other project extensions.
+Interactive installs show the existing trust prompt with the extension's
+declared scopes; non-interactive installs require `--approve`. Global installs
+need no project trust decision. An extension with no `permissions` object is
+labelled `legacy-unscoped` at install, which grants every scope.
+
+npm install scripts are skipped by default. Pass `--allow-scripts` for a source
+you trust. All writes stay under the canonical install directories; ids cannot
+escape them. See [Trust](#trust) below.
+
+### One-run sources
+
+`-e` / `--extension` accepts an npm or git source as well as a path. One-run
+sources are staged into a user-specific cache and refreshed on start or reload
+for unpinned sources. An exact npm version or a pinned tag/commit skips the
+refresh. No declaration is written.
+
+```bash
+atom-lite -e npm:owner/name
+atom-lite -e git:github.com/owner/repo.git#v1.2.3
+```
+
+### Engine declarations
+
+An extension can declare `atom.engines["atom-lite"]` in its manifest. Atom-lite
+compares it with the running version and reports a mismatch as a warning in
+`/extensions` and doctor output. The extension still loads; a hard engine error
+is not enforced.
+
 ## Compatibility source
 
 Atom-lite does not pin a Pi release. It loads extension modules through `jiti`
@@ -33,8 +144,12 @@ Extensions are discovered from:
 - Atom-lite's own user and project directories.
 - Pi's discovery locations and `settings.json` / `package.json` `pi.extensions`
   manifests.
+- Installed declarations from `extensions.installed`, appended after the Atom-lite
+  directories.
 
-Project-local extensions require trust before loading.
+Project-local extensions require trust before loading. Disabled declarations are
+discovered but skipped before module loading. A declaration whose install
+directory is missing is reported with a reinstall hint.
 
 ## Trust
 
@@ -417,17 +532,22 @@ span results never appear in diagnostics.
 
 ## Diagnostics
 
-`/extensions` lists discovered extensions and load status. `/extensions doctor`
-prints per-extension load status, tool/command counts, store entry count and
-version, observability counts, and errors. `/extensions doctor --json` prints
-an array with, per extension, `id`, `source`, `status`, `error`, `stack`,
+`/extensions` lists discovered extensions and load status. `atom-lite extension
+doctor` prints the fuller diagnostic report outside a session;
+`/extensions doctor` is the in-session form. Both accept `--json`. The report
+covers installed extensions, marks disabled declarations as skipped, and prints
+per-extension load status, tool/command counts, store entry count and version,
+observability counts, errors, and `warning:` text for engine mismatches.
+
+`--json` prints an array with, per extension, `id`, `source`, `status`, `error`, `stack`,
 `toolCount`, `commandCount`, `eventCount`, `apis` — the matrix entries for API
 calls found in that extension's entry file — `store` (`entryCount` and
 `version`, never values), `scopeMode` / `scopes` (sandbox classification and
 declared scope list), and `lifecycleEvents`, the lifecycle records from that
 extension. It also reports `errorCount` and `lastError` for contained failures,
 plus `observability` with `spanCount`, `metricCount`, `errorCount`, and
-`lastError` for span failures.
+`lastError` for span failures. A non-empty `warnings` array holds engine
+mismatch findings.
 
 The JSON list contains only methods that exist in `ExtensionAPI`. Called Tier 3
 methods carry their `unsupported` matrix entry; containment errors include the
@@ -439,10 +559,12 @@ Run one fixture without a provider, network, or user configuration:
 
 ```bash
 atom-lite extension test ./extensions/my-extension.js
+atom-lite extension test my-installed-id
 ```
 
-The fixture loads through the normal extension loader with a fake provider,
-fake TUI, and fake session. Export a `test` function taking `ctx` to assert on the run:
+A path or an installed id is accepted. The fixture loads through the normal
+extension loader with a fake provider, fake TUI, and fake session. Export a
+`test` function taking `ctx` to assert on the run:
 
 ```js title="my-extension.js"
 export default (pi) => {

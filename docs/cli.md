@@ -7,8 +7,8 @@ atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID]
           [--list-sessions] [--search-sessions QUERY] [--no-tools] [--json]
           [--mode json] [-p] [--no-session] [--thinking LEVEL]
           [--tools NAMES] [--append-system-prompt FILE]
-          [--theme NAME] [--no-color] [--serve [PORT]] [--version] [--help]
-atom-lite extension test <path>
+          [--theme NAME] [--no-color] [-e SOURCE] [--serve [PORT]] [--version] [--help]
+atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]
 ```
 
 ## Flags
@@ -32,6 +32,7 @@ atom-lite extension test <path>
 | `--append-system-prompt FILE` | Append a file to the base system prompt. Repeatable.         |
 | `--theme NAME`                | `auto`, `dark`, `light`, or `ansi` for this run.             |
 | `--no-color`                  | Force the no-colour theme.                                   |
+| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable. |
 | `--serve [PORT]`              | Serve the browser UI on localhost.                           |
 | `--share`                     | With `--serve`, bind the UI on the LAN and print a QR code.  |
 | `--no-qr`                     | With `--share`, print the URL without a QR code.             |
@@ -41,12 +42,45 @@ atom-lite extension test <path>
 > **Note:** The implicit `default` variant is available through `/variants`,
 > not through `--thinking`. An unsupported level exits with an error.
 
-## Extension test
+## Extensions
 
-`atom-lite extension test <path>` runs an extension fixture with a fake
-provider, fake TUI, and fake session. It reads no provider config and makes no
-network calls. The fixture's `test` export asserts on `runTurn`,
-`tools`, `transcript`, `events`, and the API's registered state.
+`atom-lite extension` manages installed extensions. It dispatches before
+provider, session, and TUI setup, so these commands need no provider config.
+
+| Command                       | Behavior                                                     |
+| ----------------------------- | ------------------------------------------------------------ |
+| `install <source>`            | Install a local, npm, or git source.                          |
+| `link <path>`                 | Link a local source into the install directory.              |
+| `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and fixture.                |
+| `list [--json]`               | List declarations with id, source, scope, state, and pin.     |
+| `update <id\|source>\|--all`  | Update npm/git installs.                                     |
+| `enable <id>`, `disable <id>` | Toggle a declaration; the change takes effect on reload.     |
+| `doctor [--json]`             | Print extension diagnostics.                                 |
+| `remove <id\|source>`         | Remove a declaration and its installed files. `uninstall` is an alias. |
+| `test <path\|id>`             | Run an extension fixture.                                    |
+
+| Flag                            | Behavior                                                    |
+| ------------------------------- | ----------------------------------------------------------- |
+| `-l`, `--local`                 | Project scope instead of user scope.                        |
+| `--name ID`                     | Override the derived id.                                    |
+| `--approve`                     | Approve an untrusted project without a prompt.              |
+| `--no-approve`                  | Refuse to approve an untrusted project.                     |
+| `--yes`                         | Accept the interactive project trust prompt.                |
+| `--dry-run`                     | Print id, source, target, and scopes without writing.       |
+| `--allow-scripts`               | Allow npm install scripts and git dependency install scripts. |
+| `--all`                         | Update every npm/git install.                               |
+| `--lang ts\|lua`                | Scaffold language for `new`; defaults to `ts`.              |
+| `--json`                        | Machine-readable `list` and `doctor` output.                |
+| `-e SOURCE`, `--extension SOURCE` | Stage a one-run source for `doctor`; repeatable.          |
+| `--help`                        | Print extension usage.                                      |
+
+Source forms, pins, trust rules, the one-run cache, and install directories are
+described in [Extensions](./extensions.md#install).
+
+`atom-lite extension test <path|id>` runs a fixture with a fake provider, fake
+TUI, and fake session. It reads no provider config and makes no network calls.
+The fixture's `test` export asserts on `runTurn`, `tools`, `transcript`,
+`events`, and the API's registered state.
 
 The command prints `PASS` with the assertion count on success. A failed
 assertion, a thrown fixture, or an extension error the fixture does not claim
