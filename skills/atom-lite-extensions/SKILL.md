@@ -175,34 +175,34 @@ config. `-l` / `--local` writes a project declaration under
 Sources auto-detect: an existing path is local, a bare `owner/name` is npm, and
 a URL is git. An explicit prefix wins.
 
-| Form          | Example                              | Result                                       |
-| ------------- | ------------------------------------ | -------------------------------------------- |
-| `npm:<spec>`  | `npm:@scope/name@1.2.3`              | npm package; an exact version is pinned.     |
-| bare npm name | `owner/name`                         | Same as `npm:` without the prefix.           |
-| `npm:file:<path>` | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball. |
-| `git:<path>`  | `git:github.com/owner/repo`          | git clone; `...@ref` or `...#ref` selects a ref. |
-| local path    | `./my-extension`, `/abs/ext/index.ts`| Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory. |
+| Form              | Example                                      | Result                                                        |
+| ----------------- | -------------------------------------------- | ------------------------------------------------------------- |
+| `npm:<spec>`      | `npm:@scope/name@1.2.3`                      | npm package; an exact version is pinned.                      |
+| bare npm name     | `owner/name`                                 | Same as `npm:` without the prefix.                            |
+| `npm:file:<path>` | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.                      |
+| `git:<path>`      | `git:github.com/owner/repo`                  | git clone; `...@ref` or `...#ref` selects a ref.              |
+| local path        | `./my-extension`, `/abs/ext/index.ts`        | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory. |
 
 Tags and commit ids pin a git source; branches do not. A single-file install
 generates a minimal manifest, and existing `atom` or `pi` manifests are
 preserved. Installing the same source with the same id is a no-op; a conflicting
 source needs `--name` to choose another id.
 
-| Command                       | Behavior                                              |
-| ----------------------------- | ----------------------------------------------------- |
+| Command                       | Behavior                                               |
+| ----------------------------- | ------------------------------------------------------ |
 | `install <source>`            | Install a local, npm, or git source.                   |
-| `link <path>`                 | Link a local source into the install directory.       |
+| `link <path>`                 | Link a local source into the install directory.        |
 | `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and test fixture.    |
-| `list [--json]`               | Show id, source, scope, enabled state, and pin.       |
-| `update <id\|source>\|--all`  | Update npm/git installs; respect pins.                |
-| `enable <id>`, `disable <id>` | Toggle a declaration; effective on reload.            |
-| `doctor [--json]`             | Extension diagnostics outside a session.              |
-| `remove <id\|source>`         | Remove declaration and files; `uninstall` is an alias.|
-| `test <path\|id>`             | Run a fixture, including an installed id.             |
+| `list [--json]`               | Show id, source, scope, enabled state, and pin.        |
+| `update <id\|source>\|--all`  | Update npm/git installs; respect pins.                 |
+| `enable <id>`, `disable <id>` | Toggle a declaration; effective on reload.             |
+| `doctor [--json]`             | Extension diagnostics outside a session.               |
+| `remove <id\|source>`         | Remove declaration and files; `uninstall` is an alias. |
+| `test <path\|id>`             | Run a fixture, including an installed id.              |
 
-Flags: `-l` / `--local`, `--name ID`, `--approve`, `--no-approve`, `--yes`,
-`--dry-run`, `--allow-scripts`, `--json`, `--all`, `--lang ts|lua`, and
-`-e SOURCE` / `--extension SOURCE`.
+Flags: `-l` / `--local`, `--name ID`, `--approve`, `--yes`, `--dry-run`,
+`--allow-scripts`, `--json`, `--all`, and `--lang ts|lua`. One-run sources use
+the global `-e SOURCE` / `--extension SOURCE` flag.
 
 Project declarations need project trust. Interactive installs show the declared
 scopes in the existing trust prompt; non-interactive installs need `--approve`.

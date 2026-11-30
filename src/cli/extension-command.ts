@@ -1,14 +1,15 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { defaultAgentDir, userConfigDir } from "../config/paths.js";
 import { MISSING_INSTALL_HINT } from "../extensions/discovery.js";
 import {
+  classifySource,
   findInstalled,
+  healMissingInstalls,
   installGit,
   installLocal,
   installNpm,
   installedDir,
-  isGitSourceLike,
-  isNpmSourceLike,
   planGitInstall,
   planLocalInstall,
   planNpmInstall,
@@ -17,6 +18,9 @@ import {
   setInstalledEnabled,
   updateGit,
   updateNpm,
+  type GitInstallPlan,
+  type InstallPlan,
+  type NpmInstallPlan,
 } from "../extensions/installed.js";
 import { ExtensionLoader } from "../extensions/loader.js";
 import { scaffoldExtension } from "../extensions/scaffold.js";
@@ -26,7 +30,6 @@ import { dim, green, red, yellow } from "./panel.js";
 interface CommandFlags {
   local: boolean;
   approve: boolean;
-  noApprove: boolean;
   name?: string;
   dryRun: boolean;
   yes: boolean;
@@ -34,8 +37,9 @@ interface CommandFlags {
   lang?: string;
   allowScripts: boolean;
   all: boolean;
-  oneRun: string[];
 }
+
+type SourcePlan = InstallPlan | NpmInstallPlan | GitInstallPlan;
 
 const HELP = [
   "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]",
@@ -47,7 +51,7 @@ const HELP = [
   "  update <id|source>|--all  update installed extensions",
   "  doctor [--json]           extension diagnostics",
   "  enable|disable <id>       toggle an installed extension",
-  "  flags: -l/--local, --approve, --no-approve, --name ID, --dry-run, --yes, --json, --lang ts|lua, --allow-scripts, --all, -e SOURCE",
+  "  flags: -l/--local, --approve, --name ID, --dry-run, --yes, --json, --lang ts|lua, --allow-scripts, --all",
   "atom-lite extension test <path>  run an extension fixture without a provider",
 ].join("\n");
 
@@ -74,20 +78,17 @@ function parseFlags(
   const flags: CommandFlags = {
     local: false,
     approve: false,
-    noApprove: false,
     dryRun: false,
     yes: false,
     json: false,
     allowScripts: false,
     all: false,
-    oneRun: [],
   };
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "-l" || arg === "--local") flags.local = true;
     else if (arg === "--approve") flags.approve = true;
-    else if (arg === "--no-approve") flags.noApprove = true;
     else if (arg === "--name") flags.name = args[++i];
     else if (arg === "--dry-run") flags.dryRun = true;
     else if (arg === "--yes") flags.yes = true;
@@ -95,10 +96,6 @@ function parseFlags(
     else if (arg === "--lang") flags.lang = args[++i];
     else if (arg === "--allow-scripts") flags.allowScripts = true;
     else if (arg === "--all") flags.all = true;
-    else if (arg === "-e" || arg === "--extension") {
-      const value = args[++i];
-      if (value) flags.oneRun.push(value);
-    }
     else if (arg.startsWith("-")) {
       error(`unknown option ${arg}`);
       return undefined;
@@ -147,10 +144,6 @@ async function authorizeProject(
   flags: CommandFlags,
 ): Promise<boolean> {
   if (isProjectTrusted(process.cwd())) return true;
-  if (flags.noApprove) {
-    error("project is not trusted; pass --approve to allow project changes");
-    return false;
-  }
   if (flags.approve || (flags.yes && process.stdin.isTTY)) {
     trustProject(process.cwd());
     return true;
@@ -171,6 +164,15 @@ function scopeLabel(scopes: string[], legacy: boolean): string {
   return legacy || scopes.length === 0 ? "legacy-unscoped" : scopes.join(", ");
 }
 
+function dryRun(verb: "install" | "link", plan: SourcePlan): void {
+  message(`Would ${verb} ${plan.id} (${plan.source})`);
+  message(`Target: ${plan.target}`);
+  message(`Entrypoints: ${plan.entrypoints.join(", ") || "(none)"}`);
+  message(`Manifest: ${JSON.stringify(plan.manifest)}`);
+  if ("git" in plan) message(`Git ref: ${plan.git.ref ?? "default branch"}`);
+  message(`Scopes: ${scopeLabel(plan.scopes, plan.legacy)}`);
+}
+
 async function installFrom(
   verb: "install" | "link",
   args: string[],
@@ -185,22 +187,28 @@ async function installFrom(
     );
     return;
   }
+  if (verb === "link" && classifySource(source, process.cwd()) !== "local") {
+    error("extension link accepts only a local path");
+    return;
+  }
   progress(`${verb === "link" ? "Linking" : "Installing"} ${source}...`);
   const scope = flags.local ? "project" : "user";
-  const npmSource = isNpmSourceLike(source, process.cwd());
 
-  if (npmSource) {
+  if (classifySource(source, process.cwd()) === "npm") {
     let plan;
     try {
-      plan = planNpmInstall({ source, cwd: process.cwd(), scope, name: flags.name });
+      plan = planNpmInstall({
+        source,
+        cwd: process.cwd(),
+        scope,
+        name: flags.name,
+      });
     } catch (err) {
       error(err instanceof Error ? err.message : String(err));
       return;
     }
     if (flags.dryRun) {
-      message(`Would install ${plan.id} (${plan.source})`);
-      message(`Target: ${join(installedDir(scope), plan.id)}`);
-      message(`Scopes: ${scopeLabel(plan.scopes, plan.legacy)}`);
+      dryRun(verb, plan);
       return;
     }
     if (scope === "project" && !(await authorizeProject(plan.scopes, flags))) {
@@ -221,7 +229,7 @@ async function installFrom(
     return;
   }
 
-  if (isGitSourceLike(source)) {
+  if (classifySource(source, process.cwd()) === "git") {
     let plan;
     try {
       plan = planGitInstall({ source, scope, name: flags.name });
@@ -230,10 +238,7 @@ async function installFrom(
       return;
     }
     if (flags.dryRun) {
-      message(`Would install ${plan.id} (${plan.source})`);
-      message(`Target: ${plan.target}`);
-      message(`Git ref: ${plan.git.ref ?? "default branch"}`);
-      message(`Scopes: ${scopeLabel(plan.scopes, plan.legacy)}`);
+      dryRun(verb, plan);
       return;
     }
     if (scope === "project" && !(await authorizeProject(plan.scopes, flags))) {
@@ -266,22 +271,19 @@ async function installFrom(
     error(err instanceof Error ? err.message : String(err));
     return;
   }
-  if (!flags.dryRun && scope === "project") {
-    if (!(await authorizeProject(plan.scopes, flags))) return;
+  if (flags.dryRun) {
+    dryRun(verb, plan);
+    return;
+  }
+  if (scope === "project" && !(await authorizeProject(plan.scopes, flags))) {
+    return;
   }
   const result = installLocal({
     source,
     cwd: process.cwd(),
     scope,
     name: flags.name,
-    dryRun: flags.dryRun,
   });
-  if (flags.dryRun) {
-    message(`Would ${verb} ${result.plan.id} (${result.plan.source})`);
-    message(`Target: ${join(installedDir(scope), result.plan.id)}`);
-    message(`Scopes: ${scopeLabel(result.plan.scopes, result.plan.legacy)}`);
-    return;
-  }
   if (result.noop) {
     success(
       `${result.plan.id} is already ${verb === "link" ? "linked" : "installed"} (${result.plan.source})`,
@@ -291,14 +293,6 @@ async function installFrom(
   success(
     `${verb === "link" ? "Linked" : "Installed"} ${result.plan.id} (${result.plan.source}) — ${scopeLabel(result.plan.scopes, result.plan.legacy)}`,
   );
-}
-
-function install(args: string[]): Promise<void> {
-  return installFrom("install", args);
-}
-
-function link(args: string[]): Promise<void> {
-  return installFrom("link", args);
 }
 
 function scaffold(args: string[]): void {
@@ -390,14 +384,24 @@ async function update(args: string[]): Promise<void> {
         );
       }
     } catch (err) {
+      const missing = !existsSync(
+        join(installedDir(declaration.scope), declaration.id),
+      );
       error(
-        `update failed for ${declaration.id} (${declaration.source}); ${MISSING_INSTALL_HINT}: ${err instanceof Error ? err.message : String(err)}`,
+        `update failed for ${declaration.id} (${declaration.source})${missing ? `; ${MISSING_INSTALL_HINT}` : ""}; remove or repin it: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
 }
 
 function list(flags: CommandFlags): void {
+  healMissingInstalls((err) => {
+    process.stderr.write(
+      yellow(
+        `atom-lite: could not repair a missing install: ${err instanceof Error ? err.message : String(err)}\n`,
+      ),
+    );
+  });
   const declarations = readDeclarations();
   if (flags.json) {
     message(JSON.stringify(declarations, null, 2));
@@ -450,24 +454,22 @@ function toggle(subcommand: string, args: string[]): void {
   success(`${subcommand === "enable" ? "Enabled" : "Disabled"} ${id}`);
 }
 
-async function doctor(json: boolean, flags: CommandFlags): Promise<void> {
-  const cliPaths: string[] = [];
-  const oneRunNpmSources: string[] = [];
-  const oneRunGitSources: string[] = [];
-  for (const source of flags.oneRun) {
-    if (isNpmSourceLike(source, process.cwd())) oneRunNpmSources.push(source);
-    else if (isGitSourceLike(source)) oneRunGitSources.push(source);
-    else cliPaths.push(source);
-  }
+async function doctor(json: boolean): Promise<void> {
   const loader = new ExtensionLoader({
-    cliPaths,
-    oneRunNpmSources,
-    oneRunGitSources,
     cwd: process.cwd(),
     agentDir: defaultAgentDir(),
     userDir: join(userConfigDir(), "extensions"),
   });
-  await loader.loadAll().catch(() => {});
+  try {
+    await loader.loadAll();
+  } catch (err) {
+    process.stderr.write(
+      red(
+        `atom-lite: extension load failed: ${err instanceof Error ? err.message : String(err)}\n`,
+      ),
+    );
+    process.exitCode = 1;
+  }
   message(json ? loader.doctorJson() : loader.doctor());
 }
 
@@ -477,11 +479,12 @@ export async function runExtensionCommand(args: string[]): Promise<void> {
     message(HELP);
     return;
   }
-  if (subcommand === "install") return install(rest);
-  if (subcommand === "link") return link(rest);
+  if (subcommand === "install") return installFrom("install", rest);
+  if (subcommand === "link") return installFrom("link", rest);
   if (subcommand === "new") return scaffold(rest);
   if (subcommand === "update") return update(rest);
-  if (subcommand === "remove" || subcommand === "uninstall") return remove(rest);
+  if (subcommand === "remove" || subcommand === "uninstall")
+    return remove(rest);
   if (subcommand === "list") {
     const parsed = parseFlags(rest);
     if (parsed) list(parsed.flags);
@@ -491,7 +494,7 @@ export async function runExtensionCommand(args: string[]): Promise<void> {
     return toggle(subcommand, rest);
   if (subcommand === "doctor") {
     const parsed = parseFlags(rest);
-    if (parsed) await doctor(parsed.flags.json, parsed.flags);
+    if (parsed) await doctor(parsed.flags.json);
     return;
   }
   error(`unknown extension subcommand ${subcommand}`);

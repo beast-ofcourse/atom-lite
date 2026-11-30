@@ -47,7 +47,11 @@ import type {
   ExtensionModuleRuntime,
   ModuleRuntimeOverrides,
 } from "./module-runtime.js";
-import { resolveOneRunGit, resolveOneRunNpm } from "./installed.js";
+import {
+  healMissingInstalls,
+  resolveOneRunGit,
+  resolveOneRunNpm,
+} from "./installed.js";
 
 export interface ExtensionLoaderOptions {
   cliPaths?: string[];
@@ -272,6 +276,11 @@ export class ExtensionLoader {
 
   discover(): DiscoveredExtension[] {
     const cwd = this.workspace();
+    if (!this.options.installedDeclarations) {
+      healMissingInstalls((error) =>
+        this.reportTopLevelError(error, "missing install repair"),
+      );
+    }
     const decisions = this.decisions();
     const cliPaths = [...(this.options.cliPaths ?? [])];
     for (const source of this.options.oneRunNpmSources ?? []) {

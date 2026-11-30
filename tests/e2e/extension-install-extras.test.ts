@@ -19,6 +19,21 @@ import {
   formatExtensionDiscovery,
 } from "../../dist/extensions/discovery.js";
 
+interface Declaration {
+  id: string;
+  source: string;
+  scope: string;
+  enabled: boolean;
+  installKind?: string;
+}
+
+interface DoctorRecord {
+  id: string;
+  status?: string;
+  error?: string;
+  warnings?: string[];
+}
+
 interface Env {
   root: string;
   home: string;
@@ -89,11 +104,11 @@ function setup(): Env {
   };
 }
 
-function declarations(env: Env): Record<string, any> {
-  return (
-    JSON.parse(readFileSync(env.userConfigPath, "utf8")).extensions
-      ?.installed ?? {}
-  );
+function declarations(env: Env): Record<string, Declaration> {
+  const config = JSON.parse(readFileSync(env.userConfigPath, "utf8")) as {
+    extensions?: { installed?: Record<string, Declaration> };
+  };
+  return config.extensions?.installed ?? {};
 }
 
 test("link creates a symlink and a declaration reusing remove", () => {
@@ -294,8 +309,8 @@ test("an engine mismatch warns in discovery and doctor without failing", () => {
 
     const json = env.cli(["extension", "doctor", "--json"]);
     assert.equal(json.status, 0, json.stdout + json.stderr);
-    const record = JSON.parse(json.stdout).find(
-      (entry: any) => entry.id === "old-engine",
+    const record = (JSON.parse(json.stdout) as DoctorRecord[]).find(
+      (entry) => entry.id === "old-engine",
     );
     assert.ok(record);
     assert.equal(record.status, "loaded");

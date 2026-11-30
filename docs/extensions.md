@@ -32,15 +32,15 @@ See [Config](./config.md#extensions).
 Sources are auto-detected: an existing path is local, a bare `owner/name` is
 npm, and a URL is git. An explicit `npm:` or `git:` prefix always wins.
 
-| Form             | Example                                    | Result                                          |
-| ---------------- | ------------------------------------------ | ----------------------------------------------- |
-| `npm:<spec>`     | `npm:@scope/name@1.2.3`                    | npm package; an exact version is pinned.        |
-| bare npm name    | `owner/name`, `@scope/name`                | Same as `npm:` without the prefix.              |
-| `npm:file:<path>`| `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.      |
-| `git:<host/path>`| `git:github.com/owner/repo`                | git clone over HTTPS.                           |
-| git URL          | `https://host/o/r.git`, `git@host:o/r.git` | git clone over HTTPS, SSH, or `git://`.         |
-| git ref          | `...#v1.2.3`, `...@main`                   | `@` or `#` selects a ref. Tags and commit ids pin; branches do not. |
-| local path       | `./my-extension`, `/abs/ext/index.ts`      | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory. |
+| Form              | Example                                      | Result                                                              |
+| ----------------- | -------------------------------------------- | ------------------------------------------------------------------- |
+| `npm:<spec>`      | `npm:@scope/name@1.2.3`                      | npm package; an exact version is pinned.                            |
+| bare npm name     | `owner/name`, `@scope/name`                  | Same as `npm:` without the prefix.                                  |
+| `npm:file:<path>` | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.                            |
+| `git:<host/path>` | `git:github.com/owner/repo`                  | git clone over HTTPS.                                               |
+| git URL           | `https://host/o/r.git`, `git@host:o/r.git`   | git clone over HTTPS, SSH, or `git://`.                             |
+| git ref           | `...#v1.2.3`, `...@main`                     | `@` or `#` selects a ref. Tags and commit ids pin; branches do not. |
+| local path        | `./my-extension`, `/abs/ext/index.ts`        | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory.       |
 
 A single-file install generates a minimal manifest. An existing `atom` or `pi`
 manifest is preserved. A git ref after `@` or `#` is validated; an invalid or
@@ -50,17 +50,17 @@ the same id is a no-op. A different source for an existing id is rejected; use
 
 ### Commands
 
-| Command                       | Behavior                                                     |
-| ----------------------------- | ------------------------------------------------------------ |
-| `install <source>`            | Install a local, npm, or git source.                          |
-| `link <path>`                 | Link a local source into the install directory.              |
-| `list [--json]`               | Show id, source, scope, enabled state, and pin.               |
-| `update <id\|source>\|--all`  | Update npm and git installs; respects pins.                  |
-| `enable <id>`, `disable <id>` | Toggle a declaration; the change takes effect on reload.     |
-| `doctor [--json]`             | Print extension diagnostics without a TTY.                   |
+| Command                       | Behavior                                                             |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `install <source>`            | Install a local, npm, or git source.                                 |
+| `link <path>`                 | Link a local source into the install directory.                      |
+| `list [--json]`               | Show id, source, scope, enabled state, and pin.                      |
+| `update <id\|source>\|--all`  | Update npm and git installs; respects pins.                          |
+| `enable <id>`, `disable <id>` | Toggle a declaration; the change takes effect on reload.             |
+| `doctor [--json]`             | Print extension diagnostics without a TTY.                           |
 | `remove <id\|source>`         | Remove the declaration and installed files. `uninstall` is an alias. |
-| `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and test fixture.           |
-| `test <path\|id>`             | Run a fixture, or the fixture of an installed id.             |
+| `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and test fixture.                  |
+| `test <path\|id>`             | Run a fixture, or the fixture of an installed id.                    |
 
 `remove` accepts an id or the original source string. It removes only what
 Atom-lite created, archives the durable store, and leaves the original local
@@ -75,19 +75,20 @@ and scopes. Failures print to stderr and exit non-zero.
 
 ### Flags
 
-| Flag                       | Behavior                                                        |
-| -------------------------- | --------------------------------------------------------------- |
-| `-l`, `--local`            | Write a project declaration instead of a user declaration.      |
-| `--name ID`                | Override the derived extension id.                              |
-| `--approve`                | Approve an untrusted project without a prompt.                  |
-| `--no-approve`             | Refuse to approve an untrusted project.                         |
-| `--yes`                    | Accept the interactive project trust prompt.                    |
-| `--dry-run`                | Print id, source, target, and scopes without writing.           |
-| `--allow-scripts`          | Allow npm install scripts and git dependency install scripts.   |
-| `--json`                   | Machine-readable `list` and `doctor` output.                    |
-| `--all`                    | Update all npm and git installs.                                |
-| `--lang ts\|lua`           | Language for `new`; defaults to `ts`.                           |
-| `-e SOURCE`, `--extension SOURCE` | Stage a one-run source; repeatable.                      |
+| Flag              | Behavior                                                                     |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `-l`, `--local`   | Write a project declaration instead of a user declaration.                   |
+| `--name ID`       | Override the derived extension id.                                           |
+| `--approve`       | Approve an untrusted project without a prompt.                               |
+| `--yes`           | Accept the interactive project trust prompt.                                 |
+| `--dry-run`       | Print id, source, target, entrypoints, manifest, and scopes without writing. |
+| `--allow-scripts` | Allow npm install scripts and git dependency install scripts.                |
+| `--json`          | Machine-readable `list` and `doctor` output.                                 |
+| `--all`           | Update all npm and git installs.                                             |
+| `--lang ts\|lua`  | Language for `new`; defaults to `ts`.                                        |
+
+One-run sources use the global `-e` / `--extension` flag described in
+[One-run sources](#one-run-sources), not an `extension` subcommand flag.
 
 ### Trust and safety
 

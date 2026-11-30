@@ -6,12 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
-## Unreleased
-
-### Added
-
-- `extensions`: an `atom-lite extension` command family for install, link, new, list, update, enable, disable, doctor, remove/uninstall, and test, with local, npm, git, and one-run sources, pins, project trust gating, and installed declarations in config.
-
 ## v0.19.7 — 2026-11-30
 
 ### Added

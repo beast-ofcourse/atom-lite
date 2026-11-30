@@ -13,31 +13,31 @@ atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disabl
 
 ## Flags
 
-| Flag                          | Behavior                                                     |
-| ----------------------------- | ------------------------------------------------------------ |
-| `task`                        | One-shot task; the agent runs it and exits.                  |
-| `--provider NAME`             | Select a provider profile.                                   |
-| `--model MODEL`               | Override the model for this run.                             |
-| `--continue`                  | Resume the most recent session in this workspace.            |
-| `--session ID`                | Resume a specific session.                                   |
-| `--list-sessions`             | Print the session index and exit.                            |
-| `--search-sessions QUERY`     | Print matching sessions with snippets and exit.              |
-| `--no-tools`                  | Disable all tools; model-only chat.                          |
-| `--json`                      | Non-interactive JSON output as one object.                   |
-| `--mode json`                 | Non-interactive NDJSON event stream, then a `result` record. |
-| `-p`                          | Print mode marker; forces non-interactive behavior.          |
-| `--no-session`                | Use an ephemeral session and write no session log.           |
-| `--thinking LEVEL`            | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
-| `--tools NAMES`               | Comma-separated allowlist of model-visible tool names.       |
-| `--append-system-prompt FILE` | Append a file to the base system prompt. Repeatable.         |
-| `--theme NAME`                | `auto`, `dark`, `light`, or `ansi` for this run.             |
-| `--no-color`                  | Force the no-colour theme.                                   |
-| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable. |
-| `--serve [PORT]`              | Serve the browser UI on localhost.                           |
-| `--share`                     | With `--serve`, bind the UI on the LAN and print a QR code.  |
-| `--no-qr`                     | With `--share`, print the URL without a QR code.             |
-| `--version`                   | Print the version.                                           |
-| `--help`                      | Print usage.                                                 |
+| Flag                              | Behavior                                                              |
+| --------------------------------- | --------------------------------------------------------------------- |
+| `task`                            | One-shot task; the agent runs it and exits.                           |
+| `--provider NAME`                 | Select a provider profile.                                            |
+| `--model MODEL`                   | Override the model for this run.                                      |
+| `--continue`                      | Resume the most recent session in this workspace.                     |
+| `--session ID`                    | Resume a specific session.                                            |
+| `--list-sessions`                 | Print the session index and exit.                                     |
+| `--search-sessions QUERY`         | Print matching sessions with snippets and exit.                       |
+| `--no-tools`                      | Disable all tools; model-only chat.                                   |
+| `--json`                          | Non-interactive JSON output as one object.                            |
+| `--mode json`                     | Non-interactive NDJSON event stream, then a `result` record.          |
+| `-p`                              | Print mode marker; forces non-interactive behavior.                   |
+| `--no-session`                    | Use an ephemeral session and write no session log.                    |
+| `--thinking LEVEL`                | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
+| `--tools NAMES`                   | Comma-separated allowlist of model-visible tool names.                |
+| `--append-system-prompt FILE`     | Append a file to the base system prompt. Repeatable.                  |
+| `--theme NAME`                    | `auto`, `dark`, `light`, or `ansi` for this run.                      |
+| `--no-color`                      | Force the no-colour theme.                                            |
+| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable.     |
+| `--serve [PORT]`                  | Serve the browser UI on localhost.                                    |
+| `--share`                         | With `--serve`, bind the UI on the LAN and print a QR code.           |
+| `--no-qr`                         | With `--share`, print the URL without a QR code.                      |
+| `--version`                       | Print the version.                                                    |
+| `--help`                          | Print usage.                                                          |
 
 > **Note:** The implicit `default` variant is available through `/variants`,
 > not through `--thinking`. An unsupported level exits with an error.
@@ -47,32 +47,30 @@ atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disabl
 `atom-lite extension` manages installed extensions. It dispatches before
 provider, session, and TUI setup, so these commands need no provider config.
 
-| Command                       | Behavior                                                     |
-| ----------------------------- | ------------------------------------------------------------ |
-| `install <source>`            | Install a local, npm, or git source.                          |
-| `link <path>`                 | Link a local source into the install directory.              |
-| `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and fixture.                |
-| `list [--json]`               | List declarations with id, source, scope, state, and pin.     |
-| `update <id\|source>\|--all`  | Update npm/git installs.                                     |
-| `enable <id>`, `disable <id>` | Toggle a declaration; the change takes effect on reload.     |
-| `doctor [--json]`             | Print extension diagnostics.                                 |
+| Command                       | Behavior                                                               |
+| ----------------------------- | ---------------------------------------------------------------------- |
+| `install <source>`            | Install a local, npm, or git source.                                   |
+| `link <path>`                 | Link a local source into the install directory.                        |
+| `new <name> --lang ts\|lua`   | Scaffold an entrypoint, manifest, and fixture.                         |
+| `list [--json]`               | List declarations with id, source, scope, state, and pin.              |
+| `update <id\|source>\|--all`  | Update npm/git installs.                                               |
+| `enable <id>`, `disable <id>` | Toggle a declaration; the change takes effect on reload.               |
+| `doctor [--json]`             | Print extension diagnostics.                                           |
 | `remove <id\|source>`         | Remove a declaration and its installed files. `uninstall` is an alias. |
-| `test <path\|id>`             | Run an extension fixture.                                    |
+| `test <path\|id>`             | Run an extension fixture.                                              |
 
-| Flag                            | Behavior                                                    |
-| ------------------------------- | ----------------------------------------------------------- |
-| `-l`, `--local`                 | Project scope instead of user scope.                        |
-| `--name ID`                     | Override the derived id.                                    |
-| `--approve`                     | Approve an untrusted project without a prompt.              |
-| `--no-approve`                  | Refuse to approve an untrusted project.                     |
-| `--yes`                         | Accept the interactive project trust prompt.                |
-| `--dry-run`                     | Print id, source, target, and scopes without writing.       |
-| `--allow-scripts`               | Allow npm install scripts and git dependency install scripts. |
-| `--all`                         | Update every npm/git install.                               |
-| `--lang ts\|lua`                | Scaffold language for `new`; defaults to `ts`.              |
-| `--json`                        | Machine-readable `list` and `doctor` output.                |
-| `-e SOURCE`, `--extension SOURCE` | Stage a one-run source for `doctor`; repeatable.          |
-| `--help`                        | Print extension usage.                                      |
+| Flag              | Behavior                                                                     |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `-l`, `--local`   | Project scope instead of user scope.                                         |
+| `--name ID`       | Override the derived id.                                                     |
+| `--approve`       | Approve an untrusted project without a prompt.                               |
+| `--yes`           | Accept the interactive project trust prompt.                                 |
+| `--dry-run`       | Print id, source, target, entrypoints, manifest, and scopes without writing. |
+| `--allow-scripts` | Allow npm install scripts and git dependency install scripts.                |
+| `--all`           | Update every npm/git install.                                                |
+| `--lang ts\|lua`  | Scaffold language for `new`; defaults to `ts`.                               |
+| `--json`          | Machine-readable `list` and `doctor` output.                                 |
+| `--help`          | Print extension usage.                                                       |
 
 Source forms, pins, trust rules, the one-run cache, and install directories are
 described in [Extensions](./extensions.md#install).

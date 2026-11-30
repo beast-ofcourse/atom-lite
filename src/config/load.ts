@@ -9,6 +9,7 @@ import {
 import type { ZodType } from "zod";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { defaultUserConfigPath } from "./paths.js";
+import { isObject } from "./object.js";
 
 type Warning = (message: string) => void;
 
@@ -149,10 +150,6 @@ function sanitizeProviders(
     else warn(`provider "${name}": ${formatIssues(parsed.error)}; ignored`);
   }
   return providers;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function installedRecord(value: unknown): Record<string, unknown> {
