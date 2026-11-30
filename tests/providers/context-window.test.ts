@@ -11,6 +11,7 @@ import {
 } from "../../dist/providers/context-window.js";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
 import { GeminiAdapter } from "../../dist/providers/gemini.js";
+import { OllamaAdapter } from "../../dist/providers/ollama.js";
 
 async function withServer(
   handler: (req: any, res: any) => void,
@@ -102,6 +103,42 @@ test("OpenAI-compatible adapter resolves the window from /models metadata", asyn
       });
       const info = await adapter.getModelInfo();
       assert.equal(info?.contextWindow, 256_000);
+    },
+  );
+});
+
+test("OpenAI-compatible probe leaves an unpublished window unknown", async () => {
+  await withServer(
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "gpt-5" }] }));
+    },
+    async (baseUrl) => {
+      const adapter = new OpenAICompatibleAdapter({
+        id: "test",
+        baseUrl,
+        model: "gpt-5",
+      });
+      const info = await adapter.getModelInfo();
+      assert.equal(info?.contextWindow, undefined);
+    },
+  );
+});
+
+test("Ollama probe leaves an unpublished window unknown", async () => {
+  await withServer(
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ model_info: {} }));
+    },
+    async (baseUrl) => {
+      const adapter = new OllamaAdapter({
+        id: "local",
+        baseUrl,
+        model: "llama-3.1",
+      });
+      const info = await adapter.getModelInfo();
+      assert.equal(info?.contextWindow, undefined);
     },
   );
 });

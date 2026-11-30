@@ -97,6 +97,12 @@ writeFileSync(
         apiKey: "e2e-key",
       },
     },
+    modelOverrides: {
+      "stub/e2e-model": {
+        reasoning: true,
+        reasoningOptions: [{ type: "effort", values: ["low", "high"] }],
+      },
+    },
   }),
 );
 
@@ -252,6 +258,16 @@ test("the real binary serves a turn with a tool approval over the web protocol",
     ),
     "the real serve callbacks do not touch TUI-only state",
   );
+
+  client.send({ type: "set_variant", variant: "high" });
+  const runtime = await client.waitForMatching(
+    (message) => message.type === "runtime_state" && message.variant === "high",
+  );
+  assert.equal(runtime.effort, "high");
+  const savedConfig = JSON.parse(
+    readFileSync(join(userConfigDir, "config.json"), "utf8"),
+  );
+  assert.equal(savedConfig.modelVariants["stub/e2e-model"], "high");
 
   client.send({ type: "input", text: "read the outside file" });
   const approval = await client.waitFor("approval_request");

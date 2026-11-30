@@ -11,7 +11,6 @@ import {
   contextWindowFromModelEntry,
   supportsVisionFromModelEntry,
   knownVisionModel,
-  knownContextWindow,
 } from "./context-window.js";
 import { isRetryableStatus, retryDelayMs, delay } from "./retry.js";
 import { resolveFinishReason } from "./finish-reason.js";
@@ -137,9 +136,6 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       } catch {
         // ignore; keep whatever we have
       }
-    }
-    if (contextWindow === undefined) {
-      contextWindow = knownContextWindow(this.model);
     }
     return {
       id: this.model,
