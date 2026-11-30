@@ -315,7 +315,8 @@ Keyboard shortcut overrides. All fields are nullable; set a field to `null` to d
 | `scrollUp`         | string or null | `"ctrl+up"`   | Scroll up.                                      |
 | `scrollDown`       | string or null | `"ctrl+down"` | Scroll down.                                    |
 | `toggleThinking`   | string or null | `"ctrl+t"`    | Toggle thinking display.                        |
-| `cycleThinking`    | string or null | `null`        | Cycle to the next variant of the current model. |
+| `cycleVariant`     | string or null | `null`        | Cycle to the next variant of the current model. |
+| `cycleThinking`    | string or null | `null`        | Legacy alias for `cycleVariant`.                |
 | `toggleGoalPanel`  | string or null | `"ctrl+j"`    | Toggle the todo sidebar.                        |
 | `inputHistoryUp`   | string or null | `"up"`        | Previous input history.                         |
 | `inputHistoryDown` | string or null | `"down"`      | Next input history.                             |
