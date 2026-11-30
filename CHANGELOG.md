@@ -6,6 +6,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v0.19.7 — 2026-11-30
+
+### Added
+
+- `web`: guarded media streaming and Office asset routes with token-gated access and realpath containment.
+- `web`: file previews dispatched by kind, including Office documents, spreadsheets, and slides.
+- `web`: workspace tree toggles, drag-and-drop moves, dock animation, and full preview controls.
+- `web`: persistent terminal shells that survive tab and socket detach, with a Ghostty-based terminal pane and lazy engine loading.
+- `web`: terminal tab actions, composer hooks, and a pipe-shell fallback when node-pty is unavailable.
+- `providers`: a typed models.dev catalog with a bundled snapshot and live provider fallback for context windows and reasoning support.
+- `agent`: selected model variants route through provider requests, with OpenCode-style effort, toggle, and budget variants.
+- `cli`: a variant picker, `/variants` command, truthful model facts, and a cycle keybinding in the TUI.
+- `web`: resolved model facts, validated variant control, and a `/variants` command in the composer.
+- `sessions`: restore provider, model, and variant when reopening a session.
+- `config`: per-model variant defaults persist in user config.
+- `web`: `ctrl/cmd+l` focuses the composer, with `alt+l` as a fallback.
+
+### Changed
+
+- `web`: the workbench maximum width increased to 900px.
+- `providers`: live probes leave unpublished context windows unknown instead of guessing.
+- `docs`: the web guide documents persistent terminals, preview controls, guarded previews, and model capability variants.
+
+### Fixed
+
+- `web`: workbench preview review findings across media streaming, previews, drag, and design.
+- `web`: terminal parity review findings across attachment ownership, notifications, output caps, and focus restoration.
+- `model-capabilities`: review findings across documentation, casts, restore errors, variant wire parameters, and turn guards.
+- `web`: variant choices persist and `/variants` handles aliases and target selection.
+- `web`: the context meter and model list reflect resolved reasoning state.
+
+### Performance
+
+- `web`: the PDF engine and worker load only when a PDF tab opens, so ordinary sessions do not pay for the asset.
+
 ## v0.19.6 — 2026-11-27
 
 ### Added
