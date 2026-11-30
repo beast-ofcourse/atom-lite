@@ -12,13 +12,27 @@ if (args.includes("--version")) {
       "atom-lite extension test <path>  run an extension fixture without a provider\n",
   );
 } else {
-  try {
-    const { run } = await import("./app.js");
-    await run(args);
-  } catch (err) {
-    process.stderr.write(
-      `atom-lite: ${err instanceof Error ? err.message : String(err)}\n`,
-    );
-    process.exit(1);
+  const wantsSessionList = args.some(
+    (arg) => arg === "--list-sessions" || arg === "--search-sessions",
+  );
+  let listed = false;
+  if (wantsSessionList) {
+    const sessionList = await import("./session-list.js");
+    const request = sessionList.detectSessionListRequest(args);
+    if (request) {
+      sessionList.runSessionListRequest(request);
+      listed = true;
+    }
+  }
+  if (!listed) {
+    try {
+      const { run } = await import("./app.js");
+      await run(args);
+    } catch (err) {
+      process.stderr.write(
+        `atom-lite: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+      process.exit(1);
+    }
   }
 }

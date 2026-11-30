@@ -91,6 +91,26 @@ test("stdin one-shot: piped task text is used as the prompt", () => {
   assert.ok(parsed.sessionId);
 });
 
+test("a one-shot run leaves a complete session log behind its exit", () => {
+  const { status, stdout } = cli(["--json", "hello"]);
+  assert.equal(status, 0);
+  const parsed = JSON.parse(stdout.trim().split("\n").pop() ?? "{}");
+
+  const listed = cli(["--list-sessions"]);
+  const row = listed.stdout
+    .split("\n")
+    .find((line) => line.startsWith(parsed.sessionId));
+  assert.ok(row, "the finished session appears in the listing");
+  const messages = Number(row.split("\t")[4]);
+  assert.ok(
+    messages >= 2,
+    `expected the turn to be persisted, got ${messages}`,
+  );
+
+  const searched = cli(["--search-sessions", "No provider configured"]);
+  assert.match(searched.stdout, new RegExp(parsed.sessionId));
+});
+
 test("--no-tools skips tool registration entirely", () => {
   const { stdout } = cli(["--json", "--no-tools", "hello"]);
   const parsed = JSON.parse(stdout.trim().split("\n").pop() ?? "{}");

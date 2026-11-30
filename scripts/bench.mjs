@@ -176,6 +176,52 @@ const startup = await bench(
 );
 record("startup (--version)", startup, "ms", 300);
 
+// A real user invocation: spawn the CLI, note when the first byte of output
+// arrives, and when the process actually exits. Time to first output covers
+// the import graph; total wall covers the exit path after the work is done.
+const runCli = (args, stdinText) =>
+  new Promise((resolve) => {
+    const started = performance.now();
+    const child = spawn(
+      process.execPath,
+      [join(ROOT, "dist/cli/main.js"), ...args],
+      {
+        cwd: ROOT,
+        stdio: ["pipe", "pipe", "ignore"],
+        env: process.env,
+      },
+    );
+    let firstOutput = 0;
+    child.stdout.on("data", () => {
+      if (!firstOutput) firstOutput = performance.now() - started;
+    });
+    child.on("close", () => {
+      const total = performance.now() - started;
+      resolve({ firstOutput: firstOutput || total, total });
+    });
+    child.stdin.end(stdinText ?? "");
+  });
+
+const startupRuns = Math.min(RUNS, 5);
+const listSessions = await bench(
+  async () => (await runCli(["--list-sessions"])).total,
+  startupRuns,
+);
+record("startup (--list-sessions)", listSessions, "ms", 900);
+
+const oneShotArgs = ["--provider", "fake", "--no-session", "--json"];
+const oneShotFirst = await bench(
+  async () => (await runCli(oneShotArgs, "hi")).firstOutput,
+  startupRuns,
+);
+record("startup (one-shot, first output)", oneShotFirst, "ms", 1000);
+
+const oneShotTotal = await bench(
+  async () => (await runCli(oneShotArgs, "hi")).total,
+  startupRuns,
+);
+record("startup (one-shot, total)", oneShotTotal, "ms", 2500);
+
 // --- frame build -----------------------------------------------------------
 const oneK = new Container();
 for (let i = 0; i < 1000; i++) oneK.addChild(new Text(`line ${i}`));

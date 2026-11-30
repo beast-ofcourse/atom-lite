@@ -1,5 +1,5 @@
 import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
-import { providers as bundledProviders } from "@opencode-ai/models/snapshot";
+import { createRequire } from "node:module";
 import type { ModelInfo, ModelVariant, ThinkingLevelMap } from "../types.js";
 import {
   contextWindowFromModelEntry,
@@ -35,6 +35,21 @@ const SEED: Record<string, CatalogEntry[]> = seed as Record<
 
 let overlay: Record<string, CatalogEntry[]> = {};
 let remoteProviders: ProviderMap | undefined;
+
+// The bundled snapshot is a large generated catalog. Parse it on the first
+// lookup that needs it instead of on import, so a boot that never resolves a
+// model from the snapshot does not pay for it.
+const requireFromHere = createRequire(import.meta.url);
+let bundled: ProviderMap | undefined;
+
+function bundledProviders(): ProviderMap {
+  bundled ??= (
+    requireFromHere("@opencode-ai/models/snapshot") as {
+      providers: ProviderMap;
+    }
+  ).providers;
+  return bundled;
+}
 
 export function setRemoteOverlay(
   entries: Record<string, CatalogEntry[]>,
@@ -108,7 +123,7 @@ export function catalogLookup(
   return (
     legacyLookup(overlay, provider, model) ??
     fromSdkCatalog(remoteProviders, provider, model) ??
-    fromSdkCatalog(bundledProviders, provider, model) ??
+    fromSdkCatalog(bundledProviders(), provider, model) ??
     legacyLookup(SEED, provider, model)
   );
 }
@@ -127,7 +142,8 @@ function fromThinkingLevelMap(map?: ThinkingLevelMap): ReasoningOption[] {
 function toggleEffort(options: ReasoningOption[]): string {
   const effort = options.find((option) => option.type === "effort");
   const published = effort?.values?.find(
-    (value) => value !== null && value !== DEFAULT_VARIANT_ID && value !== "none",
+    (value) =>
+      value !== null && value !== DEFAULT_VARIANT_ID && value !== "none",
   );
   return published ?? "low";
 }

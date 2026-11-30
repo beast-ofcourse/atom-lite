@@ -78,6 +78,11 @@ import {
   variantStatus,
 } from "./variant-controls.js";
 import { startRemoteCatalogRefresh } from "../providers/remote-catalog.js";
+import {
+  detectSessionListRequest,
+  runSessionListRequest,
+} from "./session-list.js";
+import { exitHeadless } from "./headless-exit.js";
 import type { WebModel } from "../web/protocol.js";
 import { getUsageBreakdown } from "../usage/ledger.js";
 import {
@@ -117,7 +122,6 @@ import {
 } from "../extensions/trust.js";
 import { ProjectTrustPrompt } from "./trust-prompt.js";
 import {
-  formatSessionList,
   formatSessionSearch,
   searchSessions,
   sessionTitleFromEvents,
@@ -227,6 +231,11 @@ export async function run(args: string[]): Promise<void> {
   }
 
   installEditorKeybindings();
+  const sessionListRequest = detectSessionListRequest(args);
+  if (sessionListRequest) {
+    runSessionListRequest(sessionListRequest);
+    return;
+  }
   let providerOverride: string | undefined;
   let modelOverride: string | undefined;
   let jsonMode = false;
@@ -240,8 +249,6 @@ export async function run(args: string[]): Promise<void> {
   let sessionOverride: string | undefined;
   let themeOverride: string | undefined;
   let noColor = false;
-  let listSessions = false;
-  let searchSessionsQuery: string | undefined;
   let serveMode = false;
   let servePort: number | undefined;
   let shareMode = false;
@@ -287,8 +294,6 @@ export async function run(args: string[]): Promise<void> {
     else if (a === "--version") showVersion = true;
     else if (a === "--continue") positional.push("__continue__");
     else if (a === "--session") sessionOverride = args[++i];
-    else if (a === "--list-sessions") listSessions = true;
-    else if (a === "--search-sessions") searchSessionsQuery = args[++i] ?? "";
     else if (a === "--theme") themeOverride = args[++i];
     else if (a === "--no-color") noColor = true;
     else if (a === "--no-tools") positional.push("__notools__");
@@ -321,24 +326,6 @@ export async function run(args: string[]): Promise<void> {
   if (showVersion) {
     const { VERSION } = await import("../version.js");
     process.stdout.write(VERSION + "\n");
-    return;
-  }
-
-  if (listSessions || searchSessionsQuery !== undefined) {
-    const store = new JsonlSessionStore();
-    if (listSessions) {
-      process.stdout.write(`${formatSessionList(store.list())}\n`);
-    }
-    if (searchSessionsQuery !== undefined) {
-      const query = searchSessionsQuery.trim();
-      if (!query) {
-        process.stderr.write("atom-lite: --search-sessions requires a query\n");
-        process.exitCode = 1;
-        return;
-      }
-      const matches = searchSessions(store.list(), query);
-      process.stdout.write(`${formatSessionSearch(matches)}\n`);
-    }
     return;
   }
 
@@ -1196,6 +1183,11 @@ export async function run(args: string[]): Promise<void> {
       await extensionLoader.notifySessionEnd();
       await mcpManager.close().catch(() => {});
       process.off("SIGINT", onSigint);
+    }
+    // A running background job keeps the process alive on purpose; otherwise
+    // exit now instead of waiting for the catalog socket to go idle.
+    if (!backgroundTasks.list().some((task) => task.status === "running")) {
+      await exitHeadless();
     }
     return;
   }

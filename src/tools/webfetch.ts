@@ -8,8 +8,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { DomUtils, parseDocument, Parser } from "htmlparser2";
-import TurndownService from "turndown";
 import { userCacheDir } from "../config/paths.js";
 import { resolveToolPermission } from "../agents/permissions.js";
 import { createBoundedCache } from "./web-cache.js";
@@ -63,11 +63,31 @@ const VOID_TAGS = new Set([
   "wbr",
 ]);
 
-const turndown = new TurndownService({
-  headingStyle: "atx",
-  codeBlockStyle: "fenced",
-});
-turndown.remove(["script", "style", "meta", "link", "noscript"]);
+// Turndown drags in a DOM implementation used only for HTML-to-markdown
+// conversion. Load it on the first conversion so plain fetches and every
+// startup that never fetches a page skip it.
+const requireFromHere = createRequire(import.meta.url);
+
+interface MarkdownConverter {
+  turndown(html: string): string;
+}
+
+let turndownService: MarkdownConverter | undefined;
+
+function markdownConverter(): MarkdownConverter {
+  if (turndownService) return turndownService;
+  const Turndown = requireFromHere("turndown") as new (options: {
+    headingStyle: "atx";
+    codeBlockStyle: "fenced";
+  }) => MarkdownConverter & { remove(tags: string[]): void };
+  const service = new Turndown({
+    headingStyle: "atx",
+    codeBlockStyle: "fenced",
+  });
+  service.remove(["script", "style", "meta", "link", "noscript"]);
+  turndownService = service;
+  return service;
+}
 
 interface CacheEntry {
   content: string;
@@ -260,7 +280,7 @@ function convertBody(
   const selected = extractMainHtml(text, extract) ?? text;
   if (format === "markdown") {
     try {
-      return turndown.turndown(selected);
+      return markdownConverter().turndown(selected);
     } catch {
       return stripHtml(selected);
     }

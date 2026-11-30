@@ -1,5 +1,7 @@
-import { Effect } from "effect";
-import { CodeMode, Tool as CodeModeTool } from "../codemode/index.js";
+import type {
+  CodeMode as CodeModeModuleType,
+  Tool as CodeModeTool,
+} from "../codemode/index.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 
@@ -9,59 +11,114 @@ export interface CodeModeLimits {
   maxOutputBytes?: number;
 }
 
+type CodeModeModule = typeof import("../codemode/index.js") &
+  Pick<typeof import("effect"), "Effect">;
+
+// Code Mode pulls in the Effect runtime and its schema machinery. Loading it on
+// first execution keeps that cost off every startup for the common case where
+// the model never calls `execute`.
+let codeModeModule: Promise<CodeModeModule> | undefined;
+
+function loadCodeMode(): Promise<CodeModeModule> {
+  codeModeModule ??= Promise.all([
+    import("../codemode/index.js"),
+    import("effect"),
+  ]).then(([codeMode, effect]) => ({ ...codeMode, Effect: effect.Effect }));
+  return codeModeModule;
+}
+
 export function createCodeModeTool(
   runtime: AgentRuntime,
-  baseTools: readonly { definition: { name: string; description: string; parameters: Record<string, unknown> } }[],
+  baseTools: readonly {
+    definition: {
+      name: string;
+      description: string;
+      parameters: Record<string, unknown>;
+    };
+  }[],
   limits: CodeModeLimits = {},
 ): Tool {
-  const atomTools = baseTools.filter((tool) => tool.definition.name !== "execute");
-
-  const tools: Record<string, unknown> = {};
-  for (const atomTool of atomTools) {
-    const name = atomTool.definition.name;
-    const codeModeTool = CodeModeTool.make({
-      description: atomTool.definition.description,
-      input: atomTool.definition.parameters as CodeModeTool.JsonSchema,
-      output: {} as CodeModeTool.JsonSchema,
-      execute: (input: unknown, context: { key: string }) =>
-        Effect.promise(async () => {
-          const atomContext = runtime.getCodeModeContext();
-          if (!atomContext) {
-            throw new Error("Code Mode has no active turn context.");
-          }
-          return runtime.runToolForCodeMode(name, input, context, atomContext);
-        }),
-    });
-
-    // Tool names using dots or MCP's `__` separator become nested namespaces,
-    // so `mcp__server__tool` is callable as `tools.mcp.server.tool(...)`.
-    const segments = name.split(/\.|__/).filter(Boolean);
-    let current: Record<string, unknown> = tools;
-    for (let i = 0; i < segments.length - 1; i++) {
-      const segment = segments[i];
-      if (
-        typeof current[segment] !== "object" ||
-        current[segment] === null ||
-        Array.isArray(current[segment])
-      ) {
-        current[segment] = {};
-      }
-      current = current[segment] as Record<string, unknown>;
-    }
-    current[segments[segments.length - 1]] = codeModeTool;
-  }
-
+  const atomTools = baseTools.filter(
+    (tool) => tool.definition.name !== "execute",
+  );
+  const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
   const resolvedLimits = {
     timeoutMs: limits.timeoutMs ?? 30000,
     maxToolCalls: limits.maxToolCalls ?? 100,
     maxOutputBytes: limits.maxOutputBytes ?? 100000,
   };
 
-  const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
+  let prepared:
+    | Promise<{ mod: CodeModeModule; tools: Record<string, unknown> }>
+    | undefined;
+
+  function buildTools(mod: CodeModeModule): Record<string, unknown> {
+    const tools: Record<string, unknown> = {};
+    for (const atomTool of atomTools) {
+      const name = atomTool.definition.name;
+      const codeModeTool = mod.Tool.make({
+        description: atomTool.definition.description,
+        input: atomTool.definition.parameters as CodeModeTool.JsonSchema,
+        output: {} as CodeModeTool.JsonSchema,
+        execute: (input: unknown, context: { key: string }) =>
+          mod.Effect.promise(async () => {
+            const atomContext = runtime.getCodeModeContext();
+            if (!atomContext) {
+              throw new Error("Code Mode has no active turn context.");
+            }
+            return runtime.runToolForCodeMode(
+              name,
+              input,
+              context,
+              atomContext,
+            );
+          }),
+      });
+
+      // Tool names using dots or MCP's `__` separator become nested namespaces,
+      // so `mcp__server__tool` is callable as `tools.mcp.server.tool(...)`.
+      const segments = name.split(/\.|__/).filter(Boolean);
+      let current: Record<string, unknown> = tools;
+      for (let i = 0; i < segments.length - 1; i++) {
+        const segment = segments[i];
+        if (
+          typeof current[segment] !== "object" ||
+          current[segment] === null ||
+          Array.isArray(current[segment])
+        ) {
+          current[segment] = {};
+        }
+        current = current[segment] as Record<string, unknown>;
+      }
+      current[segments[segments.length - 1]] = codeModeTool;
+    }
+    return tools;
+  }
+
+  async function prepare(): Promise<{
+    mod: CodeModeModule;
+    tools: Record<string, unknown>;
+  }> {
+    prepared ??= loadCodeMode().then((mod) => ({
+      mod,
+      tools: buildTools(mod),
+    }));
+    try {
+      return await prepared;
+    } catch (error) {
+      prepared = undefined;
+      throw error;
+    }
+  }
 
   const runCode = async (code: string, signal?: AbortSignal) => {
-    const result = await Effect.runPromise(
-      CodeMode.execute({ code, tools: tools as never, limits: resolvedLimits }),
+    const { mod, tools } = await prepare();
+    const result = await mod.Effect.runPromise(
+      mod.CodeMode.execute({
+        code,
+        tools: tools as never,
+        limits: resolvedLimits,
+      }),
       signal ? { signal } : undefined,
     );
     return result.ok === true
@@ -125,8 +182,9 @@ export function createCodeModeTool(
           }),
         };
       }
-      const result = await Effect.runPromise(
-        CodeMode.execute({
+      const { mod, tools } = await prepare();
+      const result = await mod.Effect.runPromise(
+        mod.CodeMode.execute({
           code,
           tools: tools as never,
           limits: resolvedLimits,
