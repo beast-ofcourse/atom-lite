@@ -307,6 +307,7 @@ export type ServerMessage =
       /** Compatibility alias for `variant`. */
       effort: string;
     }
+  | { type: "notice"; message: string }
   | { type: "models"; models: WebModel[] }
   | {
       type: "agents";

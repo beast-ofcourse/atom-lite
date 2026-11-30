@@ -43,6 +43,12 @@ import {
 import type { SessionEvent } from "../sessions/events.js";
 import { contentPartsText } from "../sessions/events.js";
 import {
+  providerSwitchNotice,
+  sessionSelectionFromEvents,
+  type SessionSelection,
+} from "../sessions/history.js";
+import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
+import {
   checkApproval,
   type ApprovalContext,
   type ApprovalDecision,
@@ -76,7 +82,8 @@ import {
 } from "./protocol.js";
 
 export type WebModelSwitchResult =
-  { provider: string; model: string; models?: WebModel[] } | { error: string };
+  | { provider: string; model: string; models?: WebModel[]; variant?: string }
+  | { error: string };
 
 export type WebAgentSwitchResult =
   { agent: string; agents: WebAgent[] } | { error: string };
@@ -124,6 +131,8 @@ export interface WebServerOptions {
   setVariant?: (variant: string) => void;
   /** Apply a new thinking effort to the live runtime. */
   setEffort?: (effort: string) => void;
+  /** Per-model default variant for a freshly started Session. */
+  defaultVariant?: (provider: string, model: string) => string | undefined;
   /** Fetch a live model list from every configured provider. */
   refreshModels?: () => Promise<WebModel[]>;
   /** Skills available to the runtime, for the /skills overlay. */
@@ -897,8 +906,10 @@ export async function startWebServer(
       (item) => item.provider === providerName && item.model === currentModel,
     );
   let currentVariant =
-    clampVariant(currentWebModel(), options.variant ?? options.effort ?? "medium") ??
-    "default";
+    clampVariant(
+      currentWebModel(),
+      options.variant ?? options.effort ?? "medium",
+    ) ?? DEFAULT_VARIANT_ID;
   const clients = new Set<WebSocket>();
   const pendingApprovals = new Map<string, PendingApproval>();
   const pendingQuestions = new Map<string, PendingQuestion>();
@@ -1497,6 +1508,7 @@ export async function startWebServer(
         history: historyOf(session),
         goal: goalOf(session),
       });
+      applyDefaultVariant();
       await retireSession(previous);
       options.store.deleteSession(id);
     } else {
@@ -1537,6 +1549,7 @@ export async function startWebServer(
       history: historyOf(session),
       goal: goalOf(session),
     });
+    applyDefaultVariant();
     broadcast({ type: "sessions", sessions: listSessions() });
     await retireSession(previous);
   };
@@ -1556,8 +1569,24 @@ export async function startWebServer(
     return true;
   };
 
+  const currentSelection = (): SessionSelection => ({
+    provider: providerName,
+    model: currentModel,
+    variant: currentVariant,
+  });
+
+  const recordVariantSelection = (variant: string): void => {
+    session.appendEvent?.({
+      type: "variant_selected",
+      provider: providerName,
+      model: currentModel,
+      variant,
+    });
+  };
+
   const revalidateVariant = (): void => {
-    const next = clampVariant(currentWebModel(), currentVariant) ?? "default";
+    const next =
+      clampVariant(currentWebModel(), currentVariant) ?? DEFAULT_VARIANT_ID;
     if (next === currentVariant) return;
     applyVariant(next);
     currentVariant = next;
@@ -1579,6 +1608,7 @@ export async function startWebServer(
     if (next === currentVariant) return;
     if (!applyVariant(next)) throw new Error("variant switching is disabled");
     currentVariant = next;
+    recordVariantSelection(next);
     broadcastRuntimeState();
   };
 
@@ -1678,7 +1708,67 @@ export async function startWebServer(
       model: currentModel,
       models,
     });
-    revalidateVariant();
+    if (result.variant) {
+      const next =
+        clampVariant(currentWebModel(), result.variant) ?? DEFAULT_VARIANT_ID;
+      if (next !== currentVariant) {
+        currentVariant = next;
+        broadcastRuntimeState();
+      }
+    } else {
+      revalidateVariant();
+    }
+    session.appendEvent?.({
+      type: "model_switched",
+      provider: providerName,
+      model: currentModel,
+      variant: currentVariant,
+    });
+  };
+
+  const applyDefaultVariant = (): void => {
+    const requested = options.defaultVariant?.(providerName, currentModel);
+    const next =
+      (requested && clampVariant(currentWebModel(), requested)) ??
+      DEFAULT_VARIANT_ID;
+    if (next !== currentVariant) {
+      if (applyVariant(next)) currentVariant = next;
+      broadcastRuntimeState();
+    }
+    session.appendEvent?.({
+      type: "provider_selected",
+      provider: providerName,
+      model: currentModel,
+      variant: currentVariant,
+    });
+  };
+
+  const restoreSessionSelection = async (
+    saved: SessionSelection,
+  ): Promise<void> => {
+    const notice = providerSwitchNotice(currentSelection(), saved);
+    if (
+      saved.provider &&
+      saved.model &&
+      (saved.provider !== providerName || saved.model !== currentModel)
+    ) {
+      try {
+        await switchModel(saved.provider, saved.model);
+      } catch {
+        // The notice still reports the selection this Session wanted.
+      }
+    }
+    if (saved.variant) {
+      const next = clampVariant(currentWebModel(), saved.variant);
+      if (next !== undefined && next !== currentVariant) {
+        if (applyVariant(next)) {
+          currentVariant = next;
+          recordVariantSelection(next);
+          broadcastRuntimeState();
+        }
+      }
+    }
+    if (notice) broadcast({ type: "notice", message: notice });
   };
 
   const agentList = (): WebAgent[] => {
@@ -1850,7 +1940,7 @@ export async function startWebServer(
    * the new session, never on the outgoing one. The old log is flushed in the
    * background; every turn already flushed before turn_end.
    */
-  const switchSession = (next: Session): void => {
+  const switchSession = (next: Session, fresh = false): void => {
     if (next.id === session.id) {
       // Re-opening the active session would drop the lock the server already
       // holds; ignore the no-op switch.
@@ -1872,6 +1962,18 @@ export async function startWebServer(
       goal: goalOf(session),
     });
     broadcast({ type: "sessions", sessions: listSessions() });
+    if (fresh) {
+      applyDefaultVariant();
+    } else {
+      void restoreSessionSelection(
+        sessionSelectionFromEvents(next.events),
+      ).catch((err) => {
+        broadcast({
+          type: "error",
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
     retireSessionQuietly(previous);
   };
 
@@ -2413,6 +2515,7 @@ export async function startWebServer(
   const switchSessionIfIdle = (
     client: WebSocket,
     pick: () => { session: Session } | { error: string },
+    fresh = false,
   ): void => {
     if (!requireController(client)) return;
     if (rejectWhileTurnRunning(client)) return;
@@ -2421,7 +2524,7 @@ export async function startWebServer(
       sendTo(client, { type: "error", message: result.error });
       return;
     }
-    switchSession(result.session);
+    switchSession(result.session, fresh);
   };
 
   const handleBinaryFrame = (
@@ -2553,7 +2656,7 @@ export async function startWebServer(
         sendTo(client, { type: "sessions", sessions: listSessions() });
         return;
       case "new_session":
-        switchSessionIfIdle(client, () => ({ session: newSession() }));
+        switchSessionIfIdle(client, () => ({ session: newSession() }), true);
         return;
       case "resume_session":
         switchSessionIfIdle(client, () => resumeSession(message.id));

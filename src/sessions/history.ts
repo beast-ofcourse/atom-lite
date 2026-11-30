@@ -57,26 +57,35 @@ export function sessionWorkspaceFromEvents(
 export interface SessionSelection {
   provider?: string;
   model?: string;
+  variant?: string;
 }
 
-/** Provider/model last selected inside a session, newest event wins. */
+const SELECTION_EVENT_TYPES = new Set([
+  "provider_selected",
+  "model_switched",
+  "variant_selected",
+]);
+
+/** Provider/model/variant last selected inside a session, newest event wins. */
 export function sessionSelectionFromEvents(
   events: SessionEvent[],
 ): SessionSelection {
   let provider: string | undefined;
   let model: string | undefined;
+  let variant: string | undefined;
   for (const event of events) {
     if (event.type === "session_started") {
       provider = typeof event.provider === "string" ? event.provider : provider;
-    } else if (
-      event.type === "provider_selected" ||
-      event.type === "model_switched"
-    ) {
-      provider = typeof event.provider === "string" ? event.provider : provider;
-      model = typeof event.model === "string" ? event.model : model;
+      continue;
     }
+    if (!SELECTION_EVENT_TYPES.has(event.type)) continue;
+    if (typeof event.provider === "string") provider = event.provider;
+    if (typeof event.model === "string") model = event.model;
+    if (typeof event.variant === "string") variant = event.variant;
   }
-  return { provider, model };
+  return variant === undefined
+    ? { provider, model }
+    : { provider, model, variant };
 }
 
 /**
@@ -103,6 +112,9 @@ export function providerSwitchNotice(
   }
   if (saved.model && current.model && saved.model !== current.model) {
     return `this session used ${savedLabel}; current model is ${currentLabel}. Run /model to switch.`;
+  }
+  if (saved.variant && current.variant && saved.variant !== current.variant) {
+    return `this session used variant ${saved.variant}; current variant is ${current.variant}. Run /variants to switch.`;
   }
   return undefined;
 }
