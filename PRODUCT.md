@@ -76,6 +76,11 @@ than a lock-in.
 - **Provider-agnostic:** OpenAI-compatible adapter, native Ollama adapter,
   Gemini adapter, and a fake adapter for tests; provider profiles combine
   endpoint, model, auth source, and options.
+- **Model capabilities:** one resolved object per profile and model — context
+  window, output limit, reasoning support, and exact variants — from the
+  models.dev catalog with an offline snapshot, live provider metadata, and
+  explicit overrides. Both surfaces show the same window and variant list; an
+  unknown window renders as `?` rather than a fabricated number.
 - **Safety boundaries:** file tools resolve against the workspace and reject
   escapes; hash guards reject stale `write`/`edit`; shell approval modes and
   process-tree termination are enforced by the runtime.
@@ -93,8 +98,8 @@ than a lock-in.
   blocks, tool cards with live output and final result/diff, approval dialogs
   (approve / deny / trust-session), session list/resume/new/rename/delete over
   the same JSONL logs, multiple tabs with one controller, mid-turn input queued
-  into the steering queue, reconnect with active-turn replay, a live provider
-  model overlay, effort and plan/yolo switching in the composer, native file
+  into the steering queue, reconnect with active-turn replay, model facts and
+  variant selection in the composer, plan/yolo switching, native file
   attachments, skills and MCP overlays, a workspace explorer, slash commands and
   a command palette, and System/Light/Dark theming. Explicit opt-in share mode
   binds that surface on the LAN and prints a QR code for phone access.

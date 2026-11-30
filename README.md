@@ -59,6 +59,7 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 - **Autonomy modes.** `plan` for read-only work, `yolo` for all tools. Toggle with Tab.
 - **Goal continuity.** A durable statement, success criteria, and a pause gate that survives compaction and session resume.
 - **Local-first providers.** Ollama, Gemini, and any OpenAI-compatible endpoint, including local servers.
+- **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `?`.
 - **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the session task ledger in a resizable side panel and selectable agent profiles. `--serve --share` binds on the LAN and prints a QR code for phone access.
 
 The runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely. The model chooses the next step.
