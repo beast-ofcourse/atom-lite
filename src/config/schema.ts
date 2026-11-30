@@ -241,6 +241,7 @@ export const KeybindingsConfigSchema = z
     scrollUp: z.string().nullable().default("ctrl+up"),
     scrollDown: z.string().nullable().default("ctrl+down"),
     toggleThinking: z.string().nullable().default("ctrl+t"),
+    cycleVariant: z.string().nullable().default(null),
     cycleThinking: z.string().nullable().default(null),
     toggleGoalPanel: z.string().nullable().default("ctrl+j"),
     inputHistoryUp: z.string().nullable().default("up"),

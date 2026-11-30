@@ -5,7 +5,7 @@ import { darkTheme, type Theme } from "./theme.js";
 export interface StatusLineParts {
   left: string;
   tokens?: string;
-  effort: string;
+  variant?: string;
   /** Current agent mode, rendered as "mode:<value>" in the top row. */
   mode?: string;
   /** Active persona name, rendered as "agent:<value>" in the top row. */
@@ -19,8 +19,8 @@ export interface StatusLineParts {
 }
 
 /**
- * Lay out the top status row: provider/model on the left and effort hard
- * against the right edge. Context tokens get their own row underneath.
+ * Lay out the top status row: provider/model on the left and the active variant
+ * hard against the right edge. Context tokens get their own row underneath.
  */
 export function formatStatusLine(
   left: string,
@@ -35,9 +35,9 @@ export function formatStatusLine(
   return `${left}${" ".repeat(free)}${right}`;
 }
 
-/** Two-row status bar: provider/model + effort, then context tokens. */
+/** Two-row status bar: provider/model + variant, then context tokens. */
 export class StatusLine implements Component {
-  private parts: StatusLineParts = { left: "", tokens: "", effort: "" };
+  private parts: StatusLineParts = { left: "", tokens: "" };
   private theme: Theme;
 
   constructor(theme: Theme = darkTheme) {
@@ -76,7 +76,7 @@ export class StatusLine implements Component {
       modePart,
       todoPart,
       this.parts.activity,
-      tokens.dim(this.parts.effort),
+      this.parts.variant ? tokens.dim(this.parts.variant) : "",
     ]
       .filter(Boolean)
       .join("  ");

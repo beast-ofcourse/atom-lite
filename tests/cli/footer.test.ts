@@ -52,6 +52,26 @@ test("footer does not invent a zero window for unknown context", () => {
   assert.ok(!plain[0].includes("0"));
 });
 
+test("footer shows the active variant for a reasoning model", () => {
+  const rows = render(
+    { model: "p/m", reasoning: true, variant: "high", autoCompact: true },
+    80,
+  );
+  const plain = rows.map(stripTerminalSequences);
+  assert.ok(plain[0].includes("p/m • high"));
+});
+
+test("footer shows no reasoning claim for a non-reasoning model", () => {
+  const rows = render(
+    { model: "p/m", reasoning: false, variant: "none", autoCompact: true },
+    80,
+  );
+  const plain = rows.map(stripTerminalSequences);
+  assert.ok(plain[0].includes("p/m"));
+  assert.ok(!plain[0].includes("thinking"));
+  assert.ok(!plain[0].includes("•"));
+});
+
 test("footer omits path and model when not supplied", () => {
   const rows = render(
     { used: 100, window: 200000, percent: 0.05, autoCompact: true },
