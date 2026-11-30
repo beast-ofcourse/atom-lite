@@ -2846,6 +2846,15 @@ const COMMANDS = [
     },
   },
   {
+    name: "variants",
+    aliases: ["variant"],
+    description: "Change the model's reasoning variant",
+    run(args) {
+      if (args) setVariant(args.toLowerCase());
+      else openEffortMenu();
+    },
+  },
+  {
     name: "mode",
     description: "Set mode: plan or yolo",
     run(args) {

@@ -1055,6 +1055,7 @@ export async function run(args: string[]): Promise<void> {
       setVariant: (variant) => {
         variantId = variant;
         runtime.setVariant(variant);
+        persistVariantChoice(variant);
       },
       defaultVariant: (profile, model) =>
         config.modelVariants?.[`${profile}/${model}`] ?? DEFAULT_VARIANT_ID,
@@ -2689,6 +2690,25 @@ export async function run(args: string[]): Promise<void> {
     picker.setStatus("applies to the next turn");
   }
 
+  function persistVariantChoice(variant: string): void {
+    const key = `${provider.id}/${currentModelLabel()}`;
+    config.modelVariants[key] = variant;
+    try {
+      saveModelVariant(key, variant, {
+        ephemeral: extensionProviderNames.has(provider.id),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (serveMode) {
+        process.stderr.write(
+          `atom-lite: could not persist variant choice: ${message}\n`,
+        );
+      } else {
+        appendLine(`warning: could not persist variant choice: ${message}`);
+      }
+    }
+  }
+
   function setVariantTarget(requested: string): void {
     const active = clampVariant(
       currentModelCapabilities,
@@ -2706,17 +2726,7 @@ export async function run(args: string[]): Promise<void> {
       model: currentModelLabel(),
       variant: active,
     });
-    const key = `${provider.id}/${currentModelLabel()}`;
-    config.modelVariants[key] = active;
-    try {
-      saveModelVariant(key, active, {
-        ephemeral: extensionProviderNames.has(provider.id),
-      });
-    } catch (err) {
-      appendLine(
-        `warning: could not persist variant choice: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
+    persistVariantChoice(active);
     updateStatus();
     appendLine(`variant: ${active}`);
   }
