@@ -198,6 +198,12 @@ export async function closeInteractiveSession(
 export async function run(args: string[]): Promise<void> {
   // Harness subcommand: dispatch before any provider, session store or TUI is
   // created so a fixture test needs no network or user configuration.
+  if (args[0] === "extension" && args[1] !== "test") {
+    const { runExtensionCommand } = await import("./extension-command.js");
+    await runExtensionCommand(args.slice(1));
+    return;
+  }
+
   if (args[0] === "extension" && args[1] === "test") {
     const fixture = args[2];
     if (!fixture) {
@@ -288,6 +294,7 @@ export async function run(args: string[]): Promise<void> {
     } else if (a === "--help") {
       process.stdout.write(
         "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH] [--serve [PORT]] [--share] [--no-qr] [--version] [--help]\n" +
+          "atom-lite extension <install|remove|uninstall|list|enable|disable|doctor|test> [source|id] [flags]\n" +
           "atom-lite extension test <path>  run an extension fixture without a provider\n",
       );
       return;

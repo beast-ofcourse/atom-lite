@@ -1,6 +1,11 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigSchema, ProviderConfigSchema, type Config } from "./schema.js";
+import {
+  ConfigSchema,
+  InstalledExtensionSchema,
+  ProviderConfigSchema,
+  type Config,
+} from "./schema.js";
 import type { ZodType } from "zod";
 import { DEFAULT_CONFIG } from "./defaults.js";
 import { defaultUserConfigPath } from "./paths.js";
@@ -146,6 +151,42 @@ function sanitizeProviders(
   return providers;
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function installedRecord(value: unknown): Record<string, unknown> {
+  return isObject(value) ? { ...value } : {};
+}
+
+function sanitizeExtensions(
+  raw: Record<string, unknown>,
+  warn: Warning,
+): Record<string, unknown> {
+  const stringArray = (key: string): string[] => {
+    const value = raw[key];
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry): entry is string => {
+      if (typeof entry === "string") return true;
+      warn(`config.extensions.${key}: non-string entry ignored`);
+      return false;
+    });
+  };
+  const installed: Record<string, unknown> = {};
+  for (const [id, declaration] of Object.entries(
+    installedRecord(raw.installed),
+  )) {
+    const parsed = InstalledExtensionSchema.safeParse(declaration);
+    if (parsed.success) installed[id] = parsed.data;
+    else warn(`installed extension "${id}": invalid declaration; ignored`);
+  }
+  return {
+    trustedProjects: stringArray("trustedProjects"),
+    deniedProjects: stringArray("deniedProjects"),
+    installed,
+  };
+}
+
 function recoverConfig(
   raw: Record<string, unknown>,
   warn: Warning,
@@ -155,7 +196,11 @@ function recoverConfig(
   for (const [key, schema] of Object.entries(shape)) {
     if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
     const value =
-      key === "providers" ? sanitizeProviders(raw[key], warn) : raw[key];
+      key === "providers"
+        ? sanitizeProviders(raw[key], warn)
+        : key === "extensions"
+          ? sanitizeExtensions(isObject(raw[key]) ? raw[key] : {}, warn)
+          : raw[key];
     const parsed = schema.safeParse(value);
     if (parsed.success) recovered[key] = parsed.data;
     else warn(`config.${key}: ${formatIssues(parsed.error)}; using defaults`);
@@ -299,17 +344,31 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ...DEFAULT_CONFIG.keybindings,
       ...((userRaw.keybindings as object) ?? {}),
     },
-    // Extensions trust is user-owned.
-    extensions: {
-      trustedProjects: [
-        ...((userRaw.extensions as { trustedProjects?: string[] })
-          ?.trustedProjects ?? []),
-      ],
-      deniedProjects: [
-        ...((userRaw.extensions as { deniedProjects?: string[] })
-          ?.deniedProjects ?? []),
-      ],
-    },
+    // Trust decisions stay user-owned; installed declarations are readable
+    // from project config so -l declarations survive a reload. Each
+    // declaration is validated independently, so one bad entry cannot drop
+    // the trust arrays.
+    extensions: sanitizeExtensions(
+      {
+        trustedProjects: (
+          userRaw.extensions as Record<string, unknown> | undefined
+        )?.trustedProjects,
+        deniedProjects: (
+          userRaw.extensions as Record<string, unknown> | undefined
+        )?.deniedProjects,
+        installed: {
+          ...installedRecord(
+            (projectRaw.extensions as Record<string, unknown> | undefined)
+              ?.installed,
+          ),
+          ...installedRecord(
+            (userRaw.extensions as Record<string, unknown> | undefined)
+              ?.installed,
+          ),
+        },
+      },
+      warn,
+    ),
     // MCP servers are user-owned: opening a repository must never launch a
     // process. Project entries are dropped above with a warning.
     mcpServers: {
