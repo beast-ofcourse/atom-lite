@@ -10,6 +10,7 @@ import {
   type DiscoveredExtension,
 } from "./discovery.js";
 import { loadConfig } from "../config/load.js";
+import type { InstalledExtension } from "../config/schema.js";
 import { defaultAgentDir, userConfigDir } from "../config/paths.js";
 import {
   createExtensionAPI,
@@ -61,6 +62,7 @@ export interface ExtensionLoaderOptions {
   packageRoots?: string[];
   trustedProjects?: string[];
   deniedProjects?: string[];
+  installedDeclarations?: InstalledExtension[];
   onLifecycleEvent?: (event: ExtensionLifecycleEvent) => void;
   /** Maximum time a single extension callback may run before it is timed out. */
   handlerTimeoutMs?: number;
@@ -242,7 +244,11 @@ export class ExtensionLoader {
     );
   }
 
-  private decisions(): { trusted: string[]; denied: string[] } {
+  private decisions(): {
+    trusted: string[];
+    denied: string[];
+    installed: InstalledExtension[];
+  } {
     const config = loadConfig();
     return {
       trusted:
@@ -251,6 +257,9 @@ export class ExtensionLoader {
         [],
       denied:
         this.options.deniedProjects ?? config.extensions?.deniedProjects ?? [],
+      installed:
+        this.options.installedDeclarations ??
+        Object.values(config.extensions?.installed ?? {}),
     };
   }
 
@@ -266,6 +275,7 @@ export class ExtensionLoader {
       packageRoots: this.options.packageRoots,
       trustedProjects: decisions.trusted,
       deniedProjects: decisions.denied,
+      installed: decisions.installed,
     });
     this.discovered = discovered;
     return discovered;

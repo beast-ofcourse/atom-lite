@@ -57,7 +57,7 @@ agent persona, or change your colours and editor behaviour.
 | `ui`                  | object | see below      | Theme and editor preferences. User config only.           |
 | `keybindings`         | object | see below      | Keyboard shortcut overrides.                              |
 | `mcpServers`          | object | `{}`           | Stdio MCP server definitions. User config only.           |
-| `extensions`          | object | see below      | Extension trust settings. User config only.               |
+| `extensions`          | object | see below      | Extension trust settings and installed declarations.      |
 
 ## `providers.<name>`
 
@@ -361,11 +361,23 @@ User-owned trust settings for extensions.
 
 | Key               | Type     | Default | Description                                                    |
 | ----------------- | -------- | ------- | -------------------------------------------------------------- |
-| `trustedProjects` | string[] | `[]`    | Absolute project paths whose local extensions may load.        |
-| `deniedProjects`  | string[] | `[]`    | Absolute project paths whose local extensions must never load. |
+| `trustedProjects` | string[] | `[]`    | Absolute project paths whose local extensions may load. User config only. |
+| `deniedProjects`  | string[] | `[]`    | Absolute project paths whose local extensions must never load. User config only. |
+| `installed`       | object   | `{}`    | Installed extension declarations, readable from user and project config. |
 
 Project-local extensions are discovered but disabled until their project is
 listed here. User, global, and CLI extensions load without this setting.
+
+Each `installed` entry is keyed by extension id:
+
+| Key           | Type    | Default   | Description                                              |
+| ------------- | ------- | --------- | -------------------------------------------------------- |
+| `id`          | string  | required  | Extension id, also the installed directory name.         |
+| `source`      | string  | required  | Original source; the resolved path for local installs.   |
+| `scope`       | string  | required  | `user` or `project`.                                      |
+| `enabled`     | boolean | `true`    | Disabled declarations are discovered but never loaded.   |
+| `pin`         | string  | optional  | Pinned version or ref for updateable sources.            |
+| `installKind` | string  | required  | `local`, `npm`, or `git`.                                 |
 
 | Variable                | Effect                                                         |
 | ----------------------- | -------------------------------------------------------------- |

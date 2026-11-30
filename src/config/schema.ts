@@ -269,10 +269,26 @@ export const McpServersConfigSchema = z
   .record(z.string(), McpServerConfigSchema)
   .default({});
 
+export const InstalledExtensionSchema = z
+  .object({
+    id: z.string().min(1),
+    source: z.string().min(1),
+    scope: z.enum(["user", "project"]),
+    enabled: z.boolean().default(true),
+    pin: z.string().optional(),
+    installKind: z.enum(["local", "npm", "git"]),
+  })
+  .strict();
+
+export const InstalledExtensionsSchema = z
+  .record(z.string(), InstalledExtensionSchema)
+  .default({});
+
 export const ExtensionsConfigSchema = z
   .object({
     trustedProjects: z.array(z.string()).default([]),
     deniedProjects: z.array(z.string()).default([]),
+    installed: InstalledExtensionsSchema,
   })
   .strict();
 
@@ -317,4 +333,5 @@ export const ConfigSchema = z
   .strict();
 
 export type Config = z.infer<typeof ConfigSchema>;
+export type InstalledExtension = z.infer<typeof InstalledExtensionSchema>;
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;

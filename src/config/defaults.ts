@@ -81,5 +81,6 @@ export const DEFAULT_CONFIG = {
   extensions: {
     trustedProjects: [] as string[],
     deniedProjects: [] as string[],
+    installed: {} as Record<string, unknown>,
   },
 };

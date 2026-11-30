@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseScopeManifest, type ScopeManifest } from "./manifest.js";
+import type { InstalledExtension } from "../config/schema.js";
 
 export type ExtensionSource = "cli" | "user" | "project" | "package";
 
@@ -44,6 +45,8 @@ export interface DiscoverExtensionsOptions {
   agentDir?: string;
   trustedProjects?: string[];
   deniedProjects?: string[];
+  /** Installed declarations are an authoritative discovery source. */
+  installed?: InstalledExtension[];
 }
 
 import type { JsonValue } from "../types.js";
@@ -396,6 +399,40 @@ export function discoverExtensions(
     out.push(...discoverDirectory("package", "package", root));
   }
 
+  if (options.installed && options.installed.length > 0) {
+    const installedRoots = new Set<string>();
+    const additions: DiscoveredExtension[] = [];
+    for (const declaration of options.installed) {
+      const dir =
+        declaration.scope === "project"
+          ? join(cwd ?? process.cwd(), ".atom-lite", "extensions")
+          : options.userDir;
+      if (!dir) continue;
+      const target = resolve(dir, declaration.id);
+      if (dirname(target) !== resolve(dir)) continue;
+      installedRoots.add(target);
+      const source: ExtensionSource =
+        declaration.scope === "project" ? "project" : "user";
+      for (const found of discoverPath(
+        source,
+        `installed:${declaration.id}`,
+        target,
+      )) {
+        additions.push({
+          ...found,
+          id: declaration.id,
+          ...(declaration.enabled ? {} : { skipReason: "disabled" }),
+        });
+      }
+    }
+    if (installedRoots.size > 0) {
+      const kept = out.filter(
+        (entry) => !installedRoots.has(resolve(entry.rootPath)),
+      );
+      out.splice(0, out.length, ...kept, ...additions);
+    }
+  }
+
   const seen = new Set<string>();
   const deduped = out.filter((entry) => {
     const key = resolve(entry.entryPath);
@@ -414,6 +451,7 @@ export function discoverExtensions(
   );
 
   const resolved = uniqueIds(deduped).map((entry) => {
+    if (entry.skipReason === "disabled") return entry;
     if (entry.source !== "project") {
       return { ...entry, trusted: true };
     }
