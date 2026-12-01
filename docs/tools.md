@@ -72,7 +72,11 @@ In plan mode `execute` is admitted, but every inner tool call is still gated by 
 
 ### Surface mode
 
-`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed. Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.
+`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
+
+### Tool paths
+
+Tool paths resolve identically regardless of registration order. Dots and double-underscore separators both produce the documented namespace path (`mcp__server__tool` and `mcp.server.tool` are `tools.mcp.server.tool`); a tool and a deeper path sharing its prefix are both callable. The canonical path is the tool name split on `.` and `__`, empty segments dropped, rejoined with `.`. Before a script runs, every `tools.<path>` it references is checked against the inventory; an unknown path fails with the runtime's `UnknownTool` diagnostic naming the path and suggesting a real one, before any inner tool executes (no side effects). Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.
 
 ## Scheduling
 

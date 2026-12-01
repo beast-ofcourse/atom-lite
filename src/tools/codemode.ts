@@ -49,6 +49,11 @@ interface AtomToolShape {
   };
 }
 
+// Dots and `__` are namespace separators; canonical path is order-independent.
+function canonicalToolKey(name: string): string {
+  return name.split(/\.|__/).filter(Boolean).join(".");
+}
+
 /** Extension tools require echoing a definition hash on direct calls; scripts never see or must send it. */
 function sanitizeParameters(
   schema: Record<string, unknown>,
@@ -144,9 +149,21 @@ export function createCodeModeTool(
   // a detached job is never cancelled by turn cancellation.
   let activeRun: { atomContext: ToolContext | null; parentCallId: string } | undefined;
 
+  // Canonical paths; sorted so registration order cannot shadow. A tool and
+  // a deeper path sharing its prefix coexist (vendored trie keeps both).
+  const knownPaths: readonly string[] = [...atomTools]
+    .map((tool) => canonicalToolKey(tool.definition.name))
+    .filter(Boolean)
+    .sort();
+
   function buildTools(mod: CodeModeModule): Record<string, unknown> {
     const tools: Record<string, unknown> = {};
-    for (const atomTool of atomTools) {
+    const ordered = [...atomTools].sort((a, b) =>
+      canonicalToolKey(a.definition.name).localeCompare(
+        canonicalToolKey(b.definition.name),
+      ),
+    );
+    for (const atomTool of ordered) {
       const name = atomTool.definition.name;
       const codeModeTool = mod.Tool.make({
         description: atomTool.definition.description,
@@ -170,22 +187,9 @@ export function createCodeModeTool(
           }),
       });
 
-      // Tool names using dots or MCP's `__` separator become nested namespaces,
-      // so `mcp__server__tool` is callable as `tools.mcp.server.tool(...)`.
-      const segments = name.split(/\.|__/).filter(Boolean);
-      let current: Record<string, unknown> = tools;
-      for (let i = 0; i < segments.length - 1; i++) {
-        const segment = segments[i];
-        if (
-          typeof current[segment] !== "object" ||
-          current[segment] === null ||
-          Array.isArray(current[segment])
-        ) {
-          current[segment] = {};
-        }
-        current = current[segment] as Record<string, unknown>;
-      }
-      current[segments[segments.length - 1]] = codeModeTool;
+      // Flat canonical key; vendored trie splits on `.` and keeps
+      // tool + namespace at one node in any registration order.
+      tools[canonicalToolKey(name)] = codeModeTool;
     }
     return tools;
   }
@@ -216,6 +220,33 @@ export function createCodeModeTool(
     };
   }
 
+  function preScan(mod: CodeModeModule, code: string): CmDiagnostic | undefined {
+    const scanned = mod.CodeMode.scanTools(code) as
+      | { _tag: "Success"; success: readonly string[] }
+      | { _tag: "Failure"; failure: CmDiagnostic };
+    if (scanned._tag === "Failure") return scanned.failure;
+    const known = new Set(knownPaths);
+    for (const ref of scanned.success) {
+      if (known.has(ref)) continue;
+      const suggestionPath =
+        knownPaths.find(
+          (k) =>
+            k.split(".")[0].toLowerCase() === ref.split(".")[0].toLowerCase(),
+        ) ?? knownPaths[0];
+      const suggestion = suggestionPath
+        ? mod.CodeMode.toolExpression(suggestionPath)
+        : undefined;
+      return {
+        kind: "UnknownTool",
+        message:
+          `Unknown tool '${ref}'.` +
+          (suggestion ? ` Did you mean ${suggestion}?` : ""),
+        suggestions: suggestion ? [suggestion] : [],
+      };
+    }
+    return undefined;
+  }
+
   // The script's lifetime is its own; no wall-clock kill, no restart replay.
   const runScript = async (
     code: string,
@@ -224,6 +255,19 @@ export function createCodeModeTool(
     baseContext: ToolContext | null,
   ): Promise<ScriptRun> => {
     const { mod, tools } = await prepare();
+    // Static pre-check: every referenced tool path must resolve before any
+    // inner tool runs, so an unknown path fails with no side effects.
+    const preError = preScan(mod, code);
+    if (preError) {
+      return {
+        content: formatCodeModeResult(
+          { ok: false, error: preError, toolCalls: [] },
+          maxOutputBytes,
+        ),
+        isError: true,
+        details: { toolCalls: [], truncated: false, warnings: undefined },
+      };
+    }
     const atomContext = baseContext
       ? { ...baseContext, signal: signal ?? baseContext.signal }
       : null;
