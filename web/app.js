@@ -24,6 +24,7 @@
 //   plus the existing tokenized /image and /vendor asset routes.
 
 import { buildDiffModel } from "./diff.js";
+import { isTypeToFocusKey } from "./dom.js";
 import { createPacedText } from "./stream-text.js";
 import { createWorkbench } from "./workbench.js";
 import { registerFiles } from "./files.js";
@@ -4280,6 +4281,21 @@ document.addEventListener("keydown", (event) => {
   if (focusComposer && questionModal.hidden && !modalOpen) {
     event.preventDefault();
     inputEl.focus();
+    return;
+  }
+
+  if (
+    isTypeToFocusKey(event) &&
+    !readOnly &&
+    questionModal.hidden &&
+    !modalOpen
+  ) {
+    event.preventDefault();
+    const start = inputEl.selectionStart ?? inputEl.value.length;
+    const end = inputEl.selectionEnd ?? start;
+    inputEl.focus({ preventScroll: true });
+    inputEl.setRangeText(event.key, start, end, "end");
+    inputEl.dispatchEvent(new Event("input", { bubbles: true }));
     return;
   }
 

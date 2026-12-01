@@ -15,6 +15,34 @@ export function icon(name, className = "icon") {
   return svg;
 }
 
+export function isEditableTarget(target) {
+  if (!target || typeof target !== "object") return false;
+  if (target.isContentEditable) return true;
+  const tag =
+    typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (typeof target.closest !== "function") return false;
+  return target.closest("input, textarea, select") !== null;
+}
+
+export function isTypeToFocusKey(event) {
+  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.ctrlKey || event.metaKey || event.altKey) return false;
+  if (typeof event.key !== "string" || event.key.length !== 1) return false;
+  if (isEditableTarget(event.target)) return false;
+  const target = event.target;
+  if (
+    event.key === " " &&
+    typeof target?.closest === "function" &&
+    target.closest(
+      "button, a, summary, [role='button'], [role='tab'], [role='menuitem']",
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function drawIcon(paths) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "icon");
