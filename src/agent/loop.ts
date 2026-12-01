@@ -446,9 +446,32 @@ export class AgentRuntime {
       name,
       input: call.arguments,
     };
-    await this.extensionDispatch?.("tool_call", payload);
+    const dispatchResults = await this.extensionDispatch?.(
+      "tool_call",
+      payload,
+    );
+    // In-place payload mutation and returned `input` both rewrite the inner call.
     if (payload.input && payload.input !== call.arguments) {
       call.arguments = payload.input as Record<string, unknown>;
+    }
+    // An extension's block decision applies inside scripts too; the tool
+    // never runs and the script fails with the block reason.
+    let blocked = false;
+    let blockReason = "blocked by extension";
+    for (const r of dispatchResults ?? []) {
+      if (r && typeof r === "object") {
+        const decision = r as { block?: unknown; input?: unknown };
+        if (decision.block) {
+          blocked = true;
+          if (typeof decision.block === "string") blockReason = decision.block;
+        }
+        if (decision.input) {
+          call.arguments = decision.input as Record<string, unknown>;
+        }
+      }
+    }
+    if (blocked) {
+      throw new Error(blockReason);
     }
     const results = await executeToolBatch(
       [call],

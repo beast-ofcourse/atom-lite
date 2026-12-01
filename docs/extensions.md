@@ -457,6 +457,8 @@ marks which methods have an effect.
 - `on(event, handler)` → unsubscribe fn
 - `off(event, handler)`
 
+On `tool_call`, a handler may return `{ input }` to rewrite arguments, `{ block: true }` (or `{ block: "reason" }`) to block, or `{ terminate: true }`. Blocking covers every call source: a blocked tool never runs, and a Code Mode `execute` script calling it fails with the block reason. Input rewriting applies to script inner calls too.
+
 Every dispatch is awaited. A handler settles before the turn advances. For
 each extension, `extension_load` fires before `extension_activate`.
 `extension_error`, `extension_load`, and `extension_activate` reach sibling
