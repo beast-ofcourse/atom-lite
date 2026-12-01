@@ -6,6 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v0.19.9 — 2026-12-01
+
+### Added
+
+- `tui`: Shift+Left / Shift+Right / Shift+Up / Shift+Down select text in the prompt; typing or pasting replaces the selection, Backspace/Delete remove it, plain arrows collapse it, and ctrl+c copies it. Selection is disabled while autocomplete is open.
+- `tui`: Shift+Tab rewrites the current draft in place via a hidden prompt-engineer model; `promptRewrite.provider` / `promptRewrite.model` configure it (default `kilo` / `kilo-auto/free`); nothing auto-submits and editor undo restores the draft.
+- `web`: typing a printable character while focus is outside any input, text area, select, or editable region focuses the composer and inserts it; modals, pending approval, and read-only views are exempt.
+- `codemode`: `runtime.codeMode.mode` `direct` (default) or `execute`; execute is catalog-first, offering `execute`, `question`, `task`, `todo`, `goal`, with a TypeScript-signature catalog and `search` for hidden tools.
+- `codemode`: `fetch` global for raw HTTP (streaming `Response`, `text`/`json`/`bytes`/`arrayBuffer`/`body`, manual redirects, `file:` and credential URLs refused, 30s cap, 20-redirect limit) alongside `webfetch`.
+- `codemode`: images produced by inner tools are returned with the `execute` result; unknown tool paths suggest real ones; catalog paths support nested namespaces (`mcp__server__tool`, `mcp.server.tool`).
+- `codemode`: `timeoutMs` is a foreground wait; longer scripts detach as a `codemode` job returning a task id; `background: true` returns immediately; per-call `timeout` overrides; cancellation records; jobs left running at process stop are reported `lost` and never replayed.
+- `codemode`: plan mode admits `execute`; read-only inner calls run while mutating calls are refused per tool.
+- `codemode`: `mcp.codemode` (default `true`) exposes MCP tools to Code Mode; notices for truncation/degraded cases.
+- `codemode`: `NOTICE`, `docs/codemode`.
+- `providers`: typed models.dev catalog with bundled snapshot and live provider fallback; custom model profiles resolve variants; model variants/effort clamped.
+- `cli`: ordered session listing, sessions flushed before exit, headless exit handling.
+
+### Changed
+
+- `tui`: ATOM-LITE wordmark replaced with a 3-line top-left atom symbol; the symbol is no longer pinned and scrolls with the transcript.
+- `codemode`: `runtime.codeMode.timeoutMs` default 30000 → 120000; `maxToolCalls` default 100 → 500; honest script results.
+- `docs`: Code Mode, CLI keybindings, config, tools, extensions, providers updated.
+- `perf`: lazy-parse bundled model snapshot; faster CLI start.
+
+### Fixed
+
+- `providers`: resolve variants for custom model profiles.
+- `cli`: keep listing order; flush sessions before exit.
+- `codemode`: deterministic tool paths; normalized scanned paths; skip search alias; inner-call block; honest results.
+- `extensions`: Code Mode inner calls honor extension blocks, persona rules, and plan-mode gating.
+
 ## v0.19.8 — 2026-11-30
 
 ### Added
