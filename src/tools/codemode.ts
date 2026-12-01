@@ -247,6 +247,8 @@ export function createCodeModeTool(
   );
 
   return {
+    // Admitted in plan mode; every inner call is still gated per-tool.
+    annotations: { readOnlyHint: true },
     definition: {
       name: "execute",
       description:

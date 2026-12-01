@@ -58,6 +58,10 @@ Available tools are exposed as `tools.<name>(...)`. Limits are configured under 
 
 The result text is honest about what happened: the final value as JSON; on failure `Code Mode failed (<kind>): <message>` plus any `Suggestions:`; a `Warnings:` section for unhandled rejections and other runtime warnings; a `[output truncated; byte limit <n>]` notice when output exceeds `maxOutputBytes` (the runtime also truncates the value in-band and names the byte limit); then any `console` logs. A clean script with no warnings or logs returns exactly the final value. The structured result keeps the admitted `toolCalls` list, the `truncated` flag, and `warnings`.
 
+### Plan mode
+
+In plan mode `execute` is admitted, but every inner tool call is still gated by the same per-tool rules as direct calls: read-only tools (reads, searches, and `todo`) run, while a mutating call (`write`, `edit`, `bash`, or any tool not marked read-only) is refused with the plan-mode explanation naming the blocked tool and how to switch modes, which fails the script. A read-only script succeeds. Yolo mode is unchanged. Plan-mode behavior applies per inner call, not to `execute` as a whole.
+
 ### Surface mode
 
 `runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed. Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.
