@@ -430,22 +430,65 @@ export class AgentRuntime {
     input: unknown,
     _cmContext: { key: string },
     atomContext: ToolContext,
+    parentCallId?: string,
   ): Promise<unknown> {
     const tool = this.toolMap.get(name);
     if (!tool) {
       throw new Error(`TOOL_NOT_FOUND: ${name}`);
     }
+    // Inner ids namespaced under the parent `execute` call; can never
+    // collide with direct-call ids.
+    const innerId = parentCallId
+      ? `${parentCallId}::inner::${_cmContext.key}`
+      : _cmContext.key;
     const call = {
-      id: _cmContext.key,
+      id: innerId,
       name,
       arguments: (input ?? {}) as Record<string, unknown>,
     };
+    // Arguments exactly as the model supplied them (before any rewriting).
+    const modelArgs = { ...call.arguments };
     const payload = {
       type: "tool_call",
       toolCallId: call.id,
       name,
       input: call.arguments,
     };
+    const emitInnerStart = async () => {
+      this.onEvent?.({
+        type: "tool_call",
+        id: innerId,
+        name,
+        args: { ...modelArgs },
+      });
+      await this.extensionDispatch?.("tool_execution_start", {
+        type: "tool_execution_start",
+        toolCallId: innerId,
+        name,
+        args: { ...modelArgs },
+      });
+    };
+    const emitInnerEnd = async (
+      result: { content: string; isError?: boolean; details?: unknown },
+      isError: boolean,
+    ) => {
+      this.onEvent?.({
+        type: "tool_result",
+        toolCallId: innerId,
+        name,
+        content: result.content,
+        isError,
+        details: result.details,
+      });
+      await this.extensionDispatch?.("tool_execution_end", {
+        type: "tool_execution_end",
+        toolCallId: innerId,
+        name,
+        result,
+        isError,
+      });
+    };
+    await emitInnerStart();
     const dispatchResults = await this.extensionDispatch?.(
       "tool_call",
       payload,
@@ -471,6 +514,7 @@ export class AgentRuntime {
       }
     }
     if (blocked) {
+      await emitInnerEnd({ content: blockReason, isError: true }, true);
       throw new Error(blockReason);
     }
     const results = await executeToolBatch(
@@ -496,6 +540,14 @@ export class AgentRuntime {
     await this.extensionDispatch?.("tool_result", resultPayload);
     result.content = resultPayload.content ?? result.content;
     result.isError = resultPayload.isError ?? result.isError;
+    await emitInnerEnd(
+      {
+        content: result.content,
+        isError: result.isError,
+        details: result.details,
+      },
+      result.isError === true,
+    );
     if (result.isError) {
       throw new Error(result.content);
     }

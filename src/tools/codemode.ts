@@ -183,6 +183,7 @@ export function createCodeModeTool(
               input,
               context,
               atomContext,
+              activeRun?.parentCallId,
             );
           }),
       });

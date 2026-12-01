@@ -459,6 +459,8 @@ marks which methods have an effect.
 
 On `tool_call`, a handler may return `{ input }` to rewrite arguments, `{ block: true }` (or `{ block: "reason" }`) to block, or `{ terminate: true }`. Blocking covers every call source: a blocked tool never runs, and a Code Mode `execute` script calling it fails with the block reason. Input rewriting applies to script inner calls too.
 
+**Code Mode inner calls.** While a Code Mode `execute` script runs, each inner tool call emits `tool_call` then `tool_result`, plus `tool_execution_start` then `tool_execution_end`, with the same payloads as a direct call; no new event type. Inner events carry the tool name and the arguments the model supplied. Inner event ids are namespaced under the parent `execute` call as `<executeCallId>::inner::<key>`, so they cannot collide with direct-call ids; a script with no inner calls emits no extra events. The session still records a single `execute` tool message.
+
 Every dispatch is awaited. A handler settles before the turn advances. For
 each extension, `extension_load` fires before `extension_activate`.
 `extension_error`, `extension_load`, and `extension_activate` reach sibling
