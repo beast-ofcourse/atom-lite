@@ -231,8 +231,10 @@ export function createCodeModeTool(
       | { _tag: "Failure"; failure: CmDiagnostic };
     if (scanned._tag === "Failure") return scanned.failure;
     const known = new Set(knownPaths);
-    for (const ref of scanned.success) {
-      if (known.has(ref)) continue;
+    for (const raw of scanned.success) {
+      const ref = canonicalToolKey(raw);
+      // `search` (or `tools.search`) discovers tools; not an inventory path.
+      if (ref === "search" || known.has(ref)) continue;
       const suggestionPath =
         knownPaths.find(
           (k) =>
