@@ -43,11 +43,7 @@ function deleteOutputFile(outputPath: string | undefined): void {
 }
 
 export type BackgroundTaskStatus =
-  | "running"
-  | "completed"
-  | "failed"
-  | "cancelled"
-  | "timed_out";
+  "running" | "completed" | "failed" | "cancelled" | "timed_out" | "lost";
 
 export type JobKind = "shell" | "subagent" | "image" | "codemode";
 
@@ -253,6 +249,15 @@ export class BackgroundTaskManager {
         kind: record.type,
         id: record.id,
       };
+      // Code Mode has no resume path: a job running when the process
+      // stopped is reported as lost, its record intact, never replayed.
+      if (record.type === "codemode") {
+        record.status = "lost";
+        record.error = "PROCESS_LOST_ON_RESTART";
+        store.save(record);
+        this.recordRestored(record);
+        continue;
+      }
       const recoverer = this.recoverers.get(descriptor.kind);
       if (!recoverer) {
         record.status = "cancelled";
@@ -408,8 +413,7 @@ export class BackgroundTaskManager {
     const task: InternalTask = {
       id,
       type: input.kind,
-      command:
-        input.command ?? input.title ?? input.description ?? input.kind,
+      command: input.command ?? input.title ?? input.description ?? input.kind,
       title: input.title,
       status: "running",
       output: "",
@@ -423,9 +427,7 @@ export class BackgroundTaskManager {
       agent: input.agent,
       description: input.description,
       metadata: input.metadata,
-      recovery: input.recovery
-        ? { ...input.recovery, id }
-        : undefined,
+      recovery: input.recovery ? { ...input.recovery, id } : undefined,
       child: null,
       timer: null,
       waiters: [],
@@ -440,13 +442,17 @@ export class BackgroundTaskManager {
       active = false;
       input.cancel?.();
     };
-    task.timer = setTimeout(() => {
-      if (!active) return;
-      active = false;
-      input.cancel?.();
-      this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
-    }, DEFAULT_TIMEOUT_MS);
-    task.timer.unref();
+    // Code Mode jobs have no wall-clock kill; they run until the script
+    // ends, are cancelled, or the process stops.
+    if (input.kind !== "codemode") {
+      task.timer = setTimeout(() => {
+        if (!active) return;
+        active = false;
+        input.cancel?.();
+        this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+      }, DEFAULT_TIMEOUT_MS);
+      task.timer.unref();
+    }
 
     Promise.resolve()
       .then(input.run)
@@ -460,8 +466,7 @@ export class BackgroundTaskManager {
         (err) => {
           if (!active) return;
           active = false;
-          const message =
-            err instanceof Error ? err.message : String(err);
+          const message = err instanceof Error ? err.message : String(err);
           this.recordOutput(task, `JOB_FAILED: ${message}`, outputPath);
           this.settle(task, "failed", null, null, "JOB_FAILED");
         },
@@ -505,13 +510,13 @@ export class BackgroundTaskManager {
     this.armTimeout(task, descriptor);
   }
 
-  private armTimeout(
-    task: InternalTask,
-    descriptor: SupervisedProcess,
-  ): void {
+  private armTimeout(task: InternalTask, descriptor: SupervisedProcess): void {
     task.timer = setTimeout(() => {
       terminateSupervised(descriptor, "SIGTERM");
-      setTimeout(() => terminateSupervised(descriptor, "SIGKILL"), 1000).unref();
+      setTimeout(
+        () => terminateSupervised(descriptor, "SIGKILL"),
+        1000,
+      ).unref();
       this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
     }, DEFAULT_TIMEOUT_MS);
     task.timer.unref();
@@ -739,7 +744,8 @@ export class BackgroundTaskManager {
   ): Promise<WaitOutcome | undefined> {
     const t = this.tasks.get(id);
     if (!t) return undefined;
-    if (t.status !== "running") return { task: this.snapshot(t), timedOut: false };
+    if (t.status !== "running")
+      return { task: this.snapshot(t), timedOut: false };
     if (signal?.aborted) return { task: this.get(id), timedOut: false };
 
     return new Promise<WaitOutcome>((resolve) => {
@@ -757,7 +763,8 @@ export class BackgroundTaskManager {
         () => finish({ task: this.get(id), timedOut: true }),
         Math.max(0, timeoutMs),
       );
-      const waiter = (task: BackgroundTask) => finish({ task, timedOut: false });
+      const waiter = (task: BackgroundTask) =>
+        finish({ task, timedOut: false });
       const onAbort = () => finish({ task: this.get(id), timedOut: false });
       if (signal) {
         signal.addEventListener("abort", onAbort, { once: true });

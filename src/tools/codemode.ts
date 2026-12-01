@@ -1,15 +1,32 @@
 import type { Tool as CodeModeTool } from "../codemode/index.js";
+import type {
+  Result as CodeModeResult,
+  Diagnostic as CodeModeDiagnostic,
+} from "../codemode/codemode/codemode.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
+import {
+  renderCatalog,
+  catalogCacheKey,
+  type CatalogToolInput,
+} from "../codemode/catalog.js";
+import { hiddenTools, type CodeModeSurface } from "../codemode/selection.js";
+import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
 
 export interface CodeModeLimits {
   timeoutMs?: number;
   maxToolCalls?: number;
   maxOutputBytes?: number;
+  /** Catalog-first surface (`execute` + session tools) vs `direct`. Default `direct`. */
+  mode?: CodeModeSurface;
 }
 
 type CodeModeModule = typeof import("../codemode/index.js") &
   Pick<typeof import("effect"), "Effect">;
+
+type CmDiagnostic = CodeModeDiagnostic;
+
+type CmResult = CodeModeResult;
 
 // Code Mode pulls in the Effect runtime and its schema machinery. Loading it on
 // first execution keeps that cost off every startup for the common case where
@@ -24,42 +41,141 @@ function loadCodeMode(): Promise<CodeModeModule> {
   return codeModeModule;
 }
 
+interface AtomToolShape {
+  definition: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+// Dots and `__` are namespace separators; canonical path is order-independent.
+function canonicalToolKey(name: string): string {
+  return name.split(/\.|__/).filter(Boolean).join(".");
+}
+
+/** Extension tools require echoing a definition hash on direct calls; scripts never see or must send it. */
+function sanitizeParameters(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!schema || typeof schema !== "object") return schema;
+  const copy: Record<string, unknown> = { ...schema };
+  if (
+    copy.properties &&
+    typeof copy.properties === "object" &&
+    !Array.isArray(copy.properties)
+  ) {
+    const props = { ...(copy.properties as Record<string, unknown>) };
+    delete props[TOOL_HASH_PARAM];
+    copy.properties = props;
+  }
+  if (Array.isArray(copy.required)) {
+    copy.required = copy.required.filter((key) => key !== TOOL_HASH_PARAM);
+  }
+  return copy;
+}
+
+function renderDiagnostic(diagnostic: CmDiagnostic): string {
+  const suggestions = diagnostic.suggestions ?? [];
+  const base = `[${diagnostic.kind}] ${diagnostic.message}`;
+  if (suggestions.length === 0) return base;
+  return `${base}\nSuggestions:\n${suggestions.map((s) => `- ${s}`).join("\n")}`;
+}
+
+/** Honest rendering: failure message + suggestions, readable warnings, truncation notice, logs. */
+export function formatCodeModeResult(
+  result: CmResult,
+  maxOutputBytes: number,
+): string {
+  const parts: string[] = [];
+
+  if (result.ok === true) {
+    const rendered = JSON.stringify(result.value);
+    if (rendered !== undefined) parts.push(rendered);
+  } else {
+    const error = result.error ?? {
+      kind: "ExecutionFailure",
+      message: "Unknown error",
+    };
+    parts.push(`Code Mode failed (${error.kind}): ${error.message}`);
+    const suggestions = error.suggestions ?? [];
+    if (suggestions.length > 0) {
+      parts.push(
+        `Suggestions:\n${suggestions.map((s) => `- ${s}`).join("\n")}`,
+      );
+    }
+  }
+
+  const warnings = (result.ok === true ? result.warnings : undefined) ?? [];
+  if (warnings.length > 0) {
+    parts.push(
+      `Warnings:\n${warnings.map((w) => `- ${renderDiagnostic(w)}`).join("\n")}`,
+    );
+  }
+
+  if (result.truncated === true) {
+    parts.push(`[output truncated; byte limit ${maxOutputBytes}]`);
+  }
+
+  const logs = Array.isArray(result.logs) ? result.logs.join("\n") : "";
+  if (logs) parts.push(logs);
+
+  return parts.filter(Boolean).join("\n\n");
+}
+
 export function createCodeModeTool(
   runtime: AgentRuntime,
-  baseTools: readonly {
-    definition: {
-      name: string;
-      description: string;
-      parameters: Record<string, unknown>;
-    };
-  }[],
+  baseTools: readonly AtomToolShape[],
   limits: CodeModeLimits = {},
 ): Tool {
   const atomTools = baseTools.filter(
     (tool) => tool.definition.name !== "execute",
   );
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
-  const resolvedLimits = {
-    timeoutMs: limits.timeoutMs ?? 30000,
+  const mode: CodeModeSurface = limits.mode ?? "direct";
+  // `timeoutMs` is the foreground wait budget; it never kills a script.
+  const waitMs = limits.timeoutMs ?? 30000;
+  const codeModeLimits = {
     maxToolCalls: limits.maxToolCalls ?? 100,
     maxOutputBytes: limits.maxOutputBytes ?? 100000,
   };
+  const maxOutputBytes = codeModeLimits.maxOutputBytes;
 
   let prepared:
     | Promise<{ mod: CodeModeModule; tools: Record<string, unknown> }>
     | undefined;
 
+  // Per-run context: inner calls use the job's signal, not the turn's;
+  // a detached job is never cancelled by turn cancellation.
+  let activeRun:
+    { atomContext: ToolContext | null; parentCallId: string } | undefined;
+
+  // Canonical paths; sorted so registration order cannot shadow. A tool and
+  // a deeper path sharing its prefix coexist (vendored trie keeps both).
+  const knownPaths: readonly string[] = [...atomTools]
+    .map((tool) => canonicalToolKey(tool.definition.name))
+    .filter(Boolean)
+    .sort();
+
   function buildTools(mod: CodeModeModule): Record<string, unknown> {
     const tools: Record<string, unknown> = {};
-    for (const atomTool of atomTools) {
+    const ordered = [...atomTools].sort((a, b) =>
+      canonicalToolKey(a.definition.name).localeCompare(
+        canonicalToolKey(b.definition.name),
+      ),
+    );
+    for (const atomTool of ordered) {
       const name = atomTool.definition.name;
       const codeModeTool = mod.Tool.make({
         description: atomTool.definition.description,
-        input: atomTool.definition.parameters as CodeModeTool.JsonSchema,
+        input: sanitizeParameters(
+          atomTool.definition.parameters,
+        ) as CodeModeTool.JsonSchema,
         output: {} as CodeModeTool.JsonSchema,
         execute: (input: unknown, context: { key: string }) =>
           mod.Effect.promise(async () => {
-            const atomContext = runtime.getCodeModeContext();
+            const atomContext =
+              activeRun?.atomContext ?? runtime.getCodeModeContext();
             if (!atomContext) {
               throw new Error("Code Mode has no active turn context.");
             }
@@ -68,26 +184,14 @@ export function createCodeModeTool(
               input,
               context,
               atomContext,
+              activeRun?.parentCallId,
             );
           }),
       });
 
-      // Tool names using dots or MCP's `__` separator become nested namespaces,
-      // so `mcp__server__tool` is callable as `tools.mcp.server.tool(...)`.
-      const segments = name.split(/\.|__/).filter(Boolean);
-      let current: Record<string, unknown> = tools;
-      for (let i = 0; i < segments.length - 1; i++) {
-        const segment = segments[i];
-        if (
-          typeof current[segment] !== "object" ||
-          current[segment] === null ||
-          Array.isArray(current[segment])
-        ) {
-          current[segment] = {};
-        }
-        current = current[segment] as Record<string, unknown>;
-      }
-      current[segments[segments.length - 1]] = codeModeTool;
+      // Flat canonical key; vendored trie splits on `.` and keeps
+      // tool + namespace at one node in any registration order.
+      tools[canonicalToolKey(name)] = codeModeTool;
     }
     return tools;
   }
@@ -108,26 +212,124 @@ export function createCodeModeTool(
     }
   }
 
-  const runCode = async (code: string, signal?: AbortSignal) => {
+  interface ScriptRun {
+    content: string;
+    isError: boolean;
+    details: {
+      toolCalls: CmResult["toolCalls"];
+      truncated: boolean | undefined;
+      warnings: readonly CmDiagnostic[] | undefined;
+    };
+  }
+
+  function preScan(
+    mod: CodeModeModule,
+    code: string,
+  ): CmDiagnostic | undefined {
+    const scanned = mod.CodeMode.scanTools(code) as
+      | { _tag: "Success"; success: readonly string[] }
+      | { _tag: "Failure"; failure: CmDiagnostic };
+    if (scanned._tag === "Failure") return scanned.failure;
+    const known = new Set(knownPaths);
+    for (const raw of scanned.success) {
+      const ref = canonicalToolKey(raw);
+      // `search` (or `tools.search`) discovers tools; not an inventory path.
+      if (ref === "search" || known.has(ref)) continue;
+      const suggestionPath =
+        knownPaths.find(
+          (k) =>
+            k.split(".")[0].toLowerCase() === ref.split(".")[0].toLowerCase(),
+        ) ?? knownPaths[0];
+      const suggestion = suggestionPath
+        ? mod.CodeMode.toolExpression(suggestionPath)
+        : undefined;
+      return {
+        kind: "UnknownTool",
+        message:
+          `Unknown tool '${ref}'.` +
+          (suggestion ? ` Did you mean ${suggestion}?` : ""),
+        suggestions: suggestion ? [suggestion] : [],
+      };
+    }
+    return undefined;
+  }
+
+  // The script's lifetime is its own; no wall-clock kill, no restart replay.
+  const runScript = async (
+    code: string,
+    signal: AbortSignal | undefined,
+    parentCallId: string,
+    baseContext: ToolContext | null,
+  ): Promise<ScriptRun> => {
     const { mod, tools } = await prepare();
-    const result = await mod.Effect.runPromise(
-      mod.CodeMode.execute({
-        code,
-        tools: tools as never,
-        limits: resolvedLimits,
-      }),
-      signal ? { signal } : undefined,
-    );
-    return result.ok === true
-      ? JSON.stringify(result.value)
-      : `Code Mode failed (${result.error.kind}): ${result.error.message}`;
+    // Static pre-check: every referenced tool path must resolve before any
+    // inner tool runs, so an unknown path fails with no side effects.
+    const preError = preScan(mod, code);
+    if (preError) {
+      return {
+        content: formatCodeModeResult(
+          { ok: false, error: preError, toolCalls: [] },
+          maxOutputBytes,
+        ),
+        isError: true,
+        details: { toolCalls: [], truncated: false, warnings: undefined },
+      };
+    }
+    const atomContext = baseContext
+      ? { ...baseContext, signal: signal ?? baseContext.signal }
+      : null;
+    const previousRun = activeRun;
+    activeRun = { atomContext, parentCallId };
+    try {
+      const result = await mod.Effect.runPromise(
+        mod.CodeMode.execute({
+          code,
+          tools: tools as never,
+          limits: codeModeLimits,
+        }),
+        signal ? { signal } : undefined,
+      );
+      return {
+        content: formatCodeModeResult(result, maxOutputBytes),
+        isError: result.ok !== true,
+        details: {
+          toolCalls: result.toolCalls,
+          truncated: result.truncated,
+          warnings: result.ok === true ? result.warnings : undefined,
+        },
+      };
+    } finally {
+      activeRun = previousRun;
+    }
   };
 
-  runtime.registerJobRecovery("codemode", async (descriptor) =>
-    runCode(String(descriptor.params?.code ?? "")),
-  );
+  // Catalog-first surface: render hidden-tool signatures into the system prompt.
+  let catalogMemo: { key: string; text: string } | undefined;
+  function applyCatalog(): void {
+    if (mode !== "execute") {
+      catalogMemo = undefined;
+      runtime.setCodeModeCatalog(null);
+      return;
+    }
+    const hidden = hiddenTools(atomTools, mode);
+    const catalogTools: CatalogToolInput[] = hidden.map((tool) => ({
+      name: tool.definition.name,
+      description: tool.definition.description ?? "",
+      parameters: sanitizeParameters(tool.definition.parameters ?? {}),
+    }));
+    const key = catalogCacheKey(catalogTools);
+    if (catalogMemo?.key !== key) {
+      catalogMemo = { key, text: renderCatalog(catalogTools) };
+    }
+    runtime.setCodeModeCatalog(
+      `Catalog-first Code Mode is active: only \`execute\`, \`question\`, \`task\`, \`todo\`, and \`goal\` are offered directly; every tool below is callable only from a Code Mode script.\n\n${catalogMemo.text}`,
+    );
+  }
+  applyCatalog();
 
   return {
+    // Admitted in plan mode; every inner call is still gated per-tool.
+    annotations: { readOnlyHint: true },
     definition: {
       name: "execute",
       description:
@@ -141,14 +343,29 @@ export function createCodeModeTool(
         properties: {
           code: { type: "string" },
           background: { type: "boolean" },
+          timeout: {
+            type: "number",
+            description:
+              "Foreground wait budget in ms; overrides the configured wait. The script is not killed; it detaches as a job.",
+          },
         },
         required: ["code"],
         additionalProperties: false,
       },
     },
     async execute(call, ctx): Promise<ToolResult> {
-      const args = call.arguments as { code?: unknown; background?: unknown };
+      const baseContext = runtime.getCodeModeContext();
+      const args = call.arguments as {
+        code?: unknown;
+        background?: unknown;
+        timeout?: unknown;
+      };
       const code = String(args.code ?? "");
+      const budgetMs =
+        typeof args.timeout === "number" && Number.isFinite(args.timeout)
+          ? Math.max(0, args.timeout)
+          : waitMs;
+
       if (args.background === true) {
         if (!ctx.backgroundTasks) {
           return {
@@ -165,7 +382,9 @@ export function createCodeModeTool(
           command: "Code Mode script",
           recovery: { kind: "codemode", id: "pending", params: { code } },
           cancel: () => controller.abort(),
-          run: () => runCode(code, controller.signal),
+          run: async () =>
+            (await runScript(code, controller.signal, call.id, baseContext))
+              .content,
         });
         return {
           toolCallId: call.id,
@@ -179,31 +398,97 @@ export function createCodeModeTool(
           }),
         };
       }
-      const { mod, tools } = await prepare();
-      const result = await mod.Effect.runPromise(
-        mod.CodeMode.execute({
-          code,
-          tools: tools as never,
-          limits: resolvedLimits,
-        }),
-        { signal: ctx.signal },
-      );
-      const output =
-        result.ok === true
-          ? JSON.stringify(result.value)
-          : `Code Mode failed (${result.error.kind}): ${result.error.message}`;
-      const logs = Array.isArray(result.logs) ? result.logs.join("\n") : "";
-      return {
-        toolCallId: call.id,
-        name: "execute",
-        content: [output, logs].filter(Boolean).join("\n\n"),
-        isError: result.ok !== true,
-        details: {
-          toolCalls: result.toolCalls,
-          truncated: result.truncated,
-          warnings: (result as any).warnings,
+
+      const backgroundTasks = ctx.backgroundTasks;
+      // No task manager: run to completion; only turn cancellation stops it.
+      if (!backgroundTasks) {
+        const run = await runScript(code, ctx.signal, call.id, baseContext);
+        return {
+          toolCallId: call.id,
+          name: "execute",
+          content: run.content,
+          isError: run.isError,
+          details: run.details,
+        };
+      }
+
+      // Foreground wait with detach: never interrupts an inner tool call.
+      const controller = new AbortController();
+      let captured: ScriptRun | undefined;
+      const job = backgroundTasks.startJob({
+        kind: "codemode",
+        title: "Code Mode script",
+        command: "Code Mode script",
+        recovery: { kind: "codemode", id: "pending", params: { code } },
+        cancel: () => controller.abort(),
+        run: async () => {
+          const run = await runScript(
+            code,
+            controller.signal,
+            call.id,
+            baseContext,
+          );
+          captured = run;
+          return run.content;
         },
+      });
+
+      let detached = false;
+      const onAbort = () => {
+        if (detached) return;
+        controller.abort();
+        backgroundTasks.cancel(job.id);
       };
+      if (ctx.signal.aborted) onAbort();
+      else ctx.signal.addEventListener("abort", onAbort, { once: true });
+
+      try {
+        const outcome = await backgroundTasks.waitDetailed(job.id, budgetMs);
+        if (outcome?.timedOut) {
+          // Script keeps running as a job; result arrives later.
+          detached = true;
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: JSON.stringify({
+              task_id: job.id,
+              status: "running",
+              outputPath: job.outputPath,
+              notice:
+                "Code Mode script exceeded its foreground wait; it keeps running in the background. You will be notified when it finishes; do not poll.",
+            }),
+          };
+        }
+        if (ctx.signal.aborted) {
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: "USER_CANCELLED",
+            isError: true,
+          };
+        }
+        if (captured) {
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: captured.content,
+            isError: captured.isError,
+            details: captured.details,
+          };
+        }
+        const task = outcome?.task;
+        return {
+          toolCallId: call.id,
+          name: "execute",
+          content:
+            task?.output ||
+            task?.error ||
+            "Code Mode failed (ExecutionFailure): Unknown error",
+          isError: true,
+        };
+      } finally {
+        ctx.signal.removeEventListener("abort", onAbort);
+      }
     },
   };
 }

@@ -6,15 +6,14 @@ import type {
   TurnTiming,
 } from "./types.js";
 import { DEFAULT_LIMITS } from "../types.js";
-import type {
-  Message,
-  AgentLimits,
-  ModelVariant,
-  ToolCall,
-} from "../types.js";
+import type { Message, AgentLimits, ModelVariant, ToolCall } from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
 import type { Tool, ToolContext } from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
+import {
+  selectProviderTools,
+  type CodeModeSurface,
+} from "../codemode/selection.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
@@ -199,6 +198,7 @@ export class AgentRuntime {
     } else {
       this.tools = [...baseTools];
       this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
+      this.contextManager.setPromptSuffix(null);
     }
     this.refreshToolTokenOverhead();
     this.limits = { ...DEFAULT_LIMITS, ...(options.limits ?? {}) };
@@ -400,6 +400,23 @@ export class AgentRuntime {
     this.steeringQueue = queue;
   }
 
+  /** Code Mode catalog block appended to the system prompt (null clears it). */
+  setCodeModeCatalog(text: string | null): void {
+    this.contextManager.setPromptSuffix(text);
+  }
+
+  /** Tools offered to the model directly; hidden tools stay callable from Code Mode scripts. */
+  providerTools(): AgentRuntimeOptions["tools"] {
+    return selectProviderTools(this.tools, this.codeModeSurface());
+  }
+
+  codeModeSurface(): CodeModeSurface {
+    return this.codeModeOptionsValue?.enabled !== false &&
+      this.codeModeOptionsValue?.mode === "execute"
+      ? "execute"
+      : "direct";
+  }
+
   getCodeModeContext(): ToolContext | null {
     return this.codeModeContext;
   }
@@ -413,25 +430,92 @@ export class AgentRuntime {
     input: unknown,
     _cmContext: { key: string },
     atomContext: ToolContext,
+    parentCallId?: string,
   ): Promise<unknown> {
     const tool = this.toolMap.get(name);
     if (!tool) {
       throw new Error(`TOOL_NOT_FOUND: ${name}`);
     }
+    // Inner ids namespaced under the parent `execute` call; can never
+    // collide with direct-call ids.
+    const innerId = parentCallId
+      ? `${parentCallId}::inner::${_cmContext.key}`
+      : _cmContext.key;
     const call = {
-      id: _cmContext.key,
+      id: innerId,
       name,
       arguments: (input ?? {}) as Record<string, unknown>,
     };
+    // Arguments exactly as the model supplied them (before any rewriting).
+    const modelArgs = { ...call.arguments };
     const payload = {
       type: "tool_call",
       toolCallId: call.id,
       name,
       input: call.arguments,
     };
-    await this.extensionDispatch?.("tool_call", payload);
+    const emitInnerStart = async () => {
+      this.onEvent?.({
+        type: "tool_call",
+        id: innerId,
+        name,
+        args: { ...modelArgs },
+      });
+      await this.extensionDispatch?.("tool_execution_start", {
+        type: "tool_execution_start",
+        toolCallId: innerId,
+        name,
+        args: { ...modelArgs },
+      });
+    };
+    const emitInnerEnd = async (
+      result: { content: string; isError?: boolean; details?: unknown },
+      isError: boolean,
+    ) => {
+      this.onEvent?.({
+        type: "tool_result",
+        toolCallId: innerId,
+        name,
+        content: result.content,
+        isError,
+        details: result.details,
+      });
+      await this.extensionDispatch?.("tool_execution_end", {
+        type: "tool_execution_end",
+        toolCallId: innerId,
+        name,
+        result,
+        isError,
+      });
+    };
+    await emitInnerStart();
+    const dispatchResults = await this.extensionDispatch?.(
+      "tool_call",
+      payload,
+    );
+    // In-place payload mutation and returned `input` both rewrite the inner call.
     if (payload.input && payload.input !== call.arguments) {
       call.arguments = payload.input as Record<string, unknown>;
+    }
+    // An extension's block decision applies inside scripts too; the tool
+    // never runs and the script fails with the block reason.
+    let blocked = false;
+    let blockReason = "blocked by extension";
+    for (const r of dispatchResults ?? []) {
+      if (r && typeof r === "object") {
+        const decision = r as { block?: unknown; input?: unknown };
+        if (decision.block) {
+          blocked = true;
+          if (typeof decision.block === "string") blockReason = decision.block;
+        }
+        if (decision.input) {
+          call.arguments = decision.input as Record<string, unknown>;
+        }
+      }
+    }
+    if (blocked) {
+      await emitInnerEnd({ content: blockReason, isError: true }, true);
+      throw new Error(blockReason);
     }
     const results = await executeToolBatch(
       [call],
@@ -456,6 +540,14 @@ export class AgentRuntime {
     await this.extensionDispatch?.("tool_result", resultPayload);
     result.content = resultPayload.content ?? result.content;
     result.isError = resultPayload.isError ?? result.isError;
+    await emitInnerEnd(
+      {
+        content: result.content,
+        isError: result.isError,
+        details: result.details,
+      },
+      result.isError === true,
+    );
     if (result.isError) {
       throw new Error(result.content);
     }
@@ -559,6 +651,7 @@ export class AgentRuntime {
     } else {
       this.tools = [...baseTools];
       this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
+      this.setCodeModeCatalog(null);
     }
     this.refreshToolTokenOverhead();
   }
@@ -1105,8 +1198,9 @@ export class AgentRuntime {
         await this.extensionDispatch?.("before_provider_request", {
           type: "before_provider_request",
           messages,
-          tools: this.tools.map((t) => t.definition),
+          tools: this.providerTools().map((t) => t.definition),
         });
+        const providerTools = this.providerTools();
         let modelError: unknown;
         modelCalls += 1;
         const requestStartedAt = Date.now();
@@ -1116,7 +1210,7 @@ export class AgentRuntime {
             provider: this.provider,
             model: this.model,
             messages,
-            tools: this.tools.map((t) => t.definition),
+            tools: providerTools.map((t) => t.definition),
             effort: this.effort,
             reasoning: this.reasoning,
             variant: this.currentVariant(),
@@ -1636,7 +1730,9 @@ export class AgentRuntime {
     this.lastBuiltMessages = messages;
 
     const tools = options?.tools ?? [];
-    const toolDefs = tools.map((tool) => tool.definition);
+    const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
+      (tool) => tool.definition,
+    );
 
     let streamedText = "";
     let finalText = "";

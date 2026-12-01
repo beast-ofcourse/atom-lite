@@ -54,6 +54,30 @@ The result is capped by the smaller of `web.fetch.maxOutputChars` and `runtime.m
 
 Available tools are exposed as `tools.<name>(...)`. Limits are configured under `runtime.codeMode`: `enabled`, `timeoutMs`, `maxToolCalls`, and `maxOutputBytes`. Set `"background": true` to return a task id immediately and run the script as a `codemode` job; completion notifies the session like any other background job.
 
+### Job lifetime and restart
+
+A Code Mode job has a lifetime of its own, derived from neither the foreground wait nor the turn that started it. It runs until the script ends, is cancelled, or the process stops; there is no wall-clock kill. Cancelling a job stops the script and records the cancellation. A job that was running when the process stopped is reported as `lost` on the next start, with its task record intact, and is never replayed; no Code Mode work is re-executed on startup. The `task` tool can still inspect it and read whatever output was captured. Lost is a real status, not a throw.
+
+### Foreground wait and detach
+
+A foreground `execute` waits for the script up to a budget instead of killing it. The configured wait is `runtime.codeMode.timeoutMs` (default `30000` ms); an optional per-call `timeout` (ms) overrides it. `background: true` still returns a task id immediately. A script that outlives the wait keeps running as a job; the call returns its task id and the result arrives later with the same text a foreground run would have produced. The wait never interrupts an inner tool call. Cancelling a turn cancels a script that is still being waited on; a script that has already detached is not cancelled.
+
+### Result format
+
+The result text is honest about what happened: the final value as JSON; on failure `Code Mode failed (<kind>): <message>` plus any `Suggestions:`; a `Warnings:` section for unhandled rejections and other runtime warnings; a `[output truncated; byte limit <n>]` notice when output exceeds `maxOutputBytes` (the runtime also truncates the value in-band and names the byte limit); then any `console` logs. A clean script with no warnings or logs returns exactly the final value. The structured result keeps the admitted `toolCalls` list, the `truncated` flag, and `warnings`.
+
+### Plan mode
+
+In plan mode `execute` is admitted, but every inner tool call is still gated by the same per-tool rules as direct calls: read-only tools (reads, searches, and `todo`) run, while a mutating call (`write`, `edit`, `bash`, or any tool not marked read-only) is refused with the plan-mode explanation naming the blocked tool and how to switch modes, which fails the script. A read-only script succeeds. Yolo mode is unchanged. Plan-mode behavior applies per inner call, not to `execute` as a whole.
+
+### Surface mode
+
+`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
+
+### Tool paths
+
+Tool paths resolve identically regardless of registration order. Dots and double-underscore separators both produce the documented namespace path (`mcp__server__tool` and `mcp.server.tool` are `tools.mcp.server.tool`); a tool and a deeper path sharing its prefix are both callable. The canonical path is the tool name split on `.` and `__`, empty segments dropped, rejoined with `.`. Before a script runs, every `tools.<path>` it references is checked against the inventory; an unknown path fails with the runtime's `UnknownTool` diagnostic naming the path and suggesting a real one, before any inner tool executes (no side effects). Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.
+
 ## Scheduling
 
 A tool-call batch runs with at most `runtime.maxParallelToolCalls` (default `10`) concurrent calls. Per-file read/write locks prevent conflicting edits. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier.
@@ -70,14 +94,14 @@ Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When ou
 
 Use `task` to inspect or control tracked work:
 
-| Action   | Arguments            | Behavior                                                        |
-| -------- | -------------------- | --------------------------------------------------------------- |
-| `status` | `id`                 | Return the live record.                                         |
-| `output` | `id`                 | Return the live record, including collected output.             |
-| `wait`   | `id`, `timeoutMs`?   | Block until the task ends or the deadline; reports `timed_out`. |
-| `cancel` | `id`                 | Stop the process and report `cancelled` immediately.            |
-| `list`   | none                 | Enumerate all tracked tasks.                                    |
-| `start`  | `kind`, `params`?    | Launch a produced job; returns a task id and `outputPath`.      |
+| Action   | Arguments          | Behavior                                                        |
+| -------- | ------------------ | --------------------------------------------------------------- |
+| `status` | `id`               | Return the live record.                                         |
+| `output` | `id`               | Return the live record, including collected output.             |
+| `wait`   | `id`, `timeoutMs`? | Block until the task ends or the deadline; reports `timed_out`. |
+| `cancel` | `id`               | Stop the process and report `cancelled` immediately.            |
+| `list`   | none               | Enumerate all tracked tasks.                                    |
+| `start`  | `kind`, `params`?  | Launch a produced job; returns a task id and `outputPath`.      |
 
 `kind` is `subagent`, `image`, or `codemode`. Shell jobs start through `bash` with `background:true`. `subagent` delegates `params.prompt` to a child agent turn. `image` runs `params.command` and reports `params.path`. An unknown kind without a registered producer returns `NO_PRODUCER_FOR_<kind>`.
 

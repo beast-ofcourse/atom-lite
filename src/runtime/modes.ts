@@ -12,6 +12,8 @@ export const PLAN_READONLY_TOOLS = new Set([
   "task",
   "todo",
   "question",
+  // Code Mode `execute` is admitted; every inner call is gated per-tool.
+  "execute",
   "lsp_diagnostics",
   "lsp_definition",
   "lsp_references",
