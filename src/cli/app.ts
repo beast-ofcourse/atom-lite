@@ -159,6 +159,7 @@ import {
   createMcpTools,
 } from "../mcp/index.js";
 import { createProvider } from "../providers/factory.js";
+import { rewritePrompt } from "../prompt-rewrite.js";
 import { setHeader } from "../providers/http-headers.js";
 import {
   availableProviderNames,
@@ -1604,6 +1605,7 @@ export async function run(args: string[]): Promise<void> {
   const currentTurnTiming = ():
     import("../agent/types.js").TurnTiming | undefined => turnTimingRef.current;
   let shellMode = false;
+  let rewriteInFlight = false;
   const messageQueue: Array<{ text: string; submittedAt: number }> = [];
   const steeringQueue: string[] = [];
   runtime.setSteeringQueue(steeringQueue);
@@ -3794,6 +3796,54 @@ export async function run(args: string[]): Promise<void> {
       runtime.setMode(currentMode);
       updateStatus();
       tui.requestRender();
+      return { consume: true };
+    }
+    // Shift+Tab rewrites the current draft via a hidden prompt-engineer model.
+    if (
+      matchesKey(data, Key.shift("tab")) &&
+      !uiModalOpen &&
+      !shellMode &&
+      !rewriteInFlight
+    ) {
+      const draft = input.getText();
+      if (draft.trim().length > 0) {
+        rewriteInFlight = true;
+        activity.start("rewriting");
+        updateStatus();
+        void (async () => {
+          try {
+            const cfg = config;
+            const profile = cfg.promptRewrite.provider;
+            const model = cfg.promptRewrite.model;
+            if (
+              !cfg.providers ||
+              !(cfg.providers as Record<string, unknown>)[profile]
+            ) {
+              tui.flash(
+                `prompt rewrite failed: provider profile "${profile}" not found`,
+                4000,
+              );
+              return;
+            }
+            const hiddenProvider = createProvider(cfg, profile, model);
+            const rewritten = await rewritePrompt(draft, hiddenProvider, model);
+            if (input.getText() !== draft) return;
+            if (rewritten.trim() === draft.trim()) return;
+            input.setText(rewritten);
+            tui.requestRender();
+          } catch (e) {
+            tui.flash(
+              `prompt rewrite failed: ${e instanceof Error ? e.message : String(e)}`,
+              4000,
+            );
+          } finally {
+            rewriteInFlight = false;
+            activity.stop();
+            updateStatus();
+            tui.requestRender();
+          }
+        })();
+      }
       return { consume: true };
     }
     // Escape cancels the active turn, or exits shell mode.

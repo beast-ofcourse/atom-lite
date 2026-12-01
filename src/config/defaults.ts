@@ -25,6 +25,10 @@ export const DEFAULT_CONFIG = {
       maxOutputBytes: 100000,
     },
   },
+  promptRewrite: {
+    provider: "kilo",
+    model: "kilo-auto/free",
+  },
   context: {
     maxInputTokens: null as number | null,
     reserveOutputTokens: 4096,

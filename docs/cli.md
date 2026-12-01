@@ -89,18 +89,19 @@ with `ctx.diagnostic()` prints `FAIL`/`ERROR` and sets exit code 1. See
 
 The prompt accepts plain tasks and slash commands. `/help` lists every command grouped by category; `ctrl+p` opens the fuzzy command palette.
 
-| Key      | Action                                                |
-| -------- | ----------------------------------------------------- |
-| `Tab`    | Toggle `plan` / `yolo` mode.                          |
-| `Escape` | Cancel the active turn, or exit shell mode.           |
-| `ctrl+p` | Command palette.                                      |
-| `ctrl+o` | Toggle tool output expansion.                         |
-| `ctrl+b` | Jump to the transcript bottom.                        |
-| `ctrl+n` | New session.                                          |
-| `ctrl+f` | Search sessions.                                      |
-| `ctrl+t` | Toggle thinking display.                              |
-| `ctrl+j` | Toggle the todo sidebar.                              |
-| unset    | `cycleVariant` cycles model variants when configured. |
+| Key         | Action                                                                                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Tab`       | Toggle `plan` / `yolo` mode.                                                                                                                                                                                                                     |
+| `Shift+Tab` | Rewrite the current draft prompt in place via a hidden prompt-engineer model (`promptRewrite` config). Shows a `rewriting prompt…` indicator while running; failures appear as a top-right transient notification and leave the draft unchanged. |
+| `Escape`    | Cancel the active turn, or exit shell mode.                                                                                                                                                                                                      |
+| `ctrl+p`    | Command palette.                                                                                                                                                                                                                                 |
+| `ctrl+o`    | Toggle tool output expansion.                                                                                                                                                                                                                    |
+| `ctrl+b`    | Jump to the transcript bottom.                                                                                                                                                                                                                   |
+| `ctrl+n`    | New session.                                                                                                                                                                                                                                     |
+| `ctrl+f`    | Search sessions.                                                                                                                                                                                                                                 |
+| `ctrl+t`    | Toggle thinking display.                                                                                                                                                                                                                         |
+| `ctrl+j`    | Toggle the todo sidebar.                                                                                                                                                                                                                         |
+| unset       | `cycleVariant` cycles model variants when configured.                                                                                                                                                                                            |
 
 Mouse wheel scrolling and click-to-focus work in interactive terminals. Set `ui.mouse` to `false` to disable them. All shortcuts are overridable in [Config](./config.md#keybindings).
 

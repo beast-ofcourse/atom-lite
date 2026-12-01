@@ -155,6 +155,15 @@ variant selection.
 | `maxToolCalls`   | nonnegative integer       | `500`      | Maximum tool calls per run.                                                                                                                                                                                   |
 | `maxOutputBytes` | positive integer          | `100000`   | Maximum retained output bytes.                                                                                                                                                                                |
 
+## `promptRewrite`
+
+| Key        | Type   | Default            | Description                                                                                       |
+| ---------- | ------ | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `provider` | string | `"kilo"`           | Provider profile used by the hidden model that rewrites the main input on `Shift+Tab`.            |
+| `model`    | string | `"kilo-auto/free"` | Model used for the hidden rewrite. Defaults to Kilo free (no key; anonymous use is rate-limited). |
+
+The rewrite sends the current input draft to this provider profile and replaces the input text in place. It does not send conversation history, read files, or run tools. Set `provider` to a local or self-hosted profile to keep drafts off third-party endpoints.
+
 ## `context`
 
 | Key                          | Type                                     | Default   | Description                                                                                                                                                                          |
@@ -338,18 +347,18 @@ without Kitty keyboard-protocol support use the legacy defaults `ctrl+w` /
 User-owned only. Project config entries are ignored with a warning. Each entry
 declares a stdio MCP server.
 
-| Key                | Type     | Default     | Description                                                  |
-| ------------------ | -------- | ----------- | ------------------------------------------------------------ |
-| `command`          | string   | required    | Executable to launch.                                        |
-| `args`             | string[] | `[]`        | Arguments passed to the command.                             |
-| `env`              | object   | `{}`        | Environment variables added to the minimal inherited set.    |
-| `cwd`              | string   | process cwd | Working directory for the server.                            |
-| `enabled`          | boolean  | `true`      | Whether the server may be connected.                         |
-| `disable`          | boolean  | unset       | Opt out. `true` disables the server and overrides `enabled`. |
-| `disabled`         | boolean  | unset       | Legacy spelling of `disable`; accepted for compatibility.    |
-| `requiresApproval` | boolean  | `false`     | Route every tool call through approval.                      |
-| `startupTimeoutMs` | number   | `10000`     | Handshake timeout.                                           |
-| `callTimeoutMs`    | number   | `60000`     | Per-call timeout.                                            |
+| Key                | Type     | Default     | Description                                                                                                                      |
+| ------------------ | -------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `command`          | string   | required    | Executable to launch.                                                                                                            |
+| `args`             | string[] | `[]`        | Arguments passed to the command.                                                                                                 |
+| `env`              | object   | `{}`        | Environment variables added to the minimal inherited set.                                                                        |
+| `cwd`              | string   | process cwd | Working directory for the server.                                                                                                |
+| `enabled`          | boolean  | `true`      | Whether the server may be connected.                                                                                             |
+| `disable`          | boolean  | unset       | Opt out. `true` disables the server and overrides `enabled`.                                                                     |
+| `disabled`         | boolean  | unset       | Legacy spelling of `disable`; accepted for compatibility.                                                                        |
+| `requiresApproval` | boolean  | `false`     | Route every tool call through approval.                                                                                          |
+| `startupTimeoutMs` | number   | `10000`     | Handshake timeout.                                                                                                               |
+| `callTimeoutMs`    | number   | `60000`     | Per-call timeout.                                                                                                                |
 | `codemode`         | boolean  | `true`      | When true, the server's tools default into Code Mode (catalog) instead of the direct tool list. Set `false` to keep them direct. |
 
 `disable` and `disabled` are aliases. When present, either one overrides `enabled`; use one spelling only. `/mcp` writes `disable` and removes `disabled` from the entry when you toggle a server.

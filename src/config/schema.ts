@@ -295,6 +295,15 @@ export const ExtensionsConfigSchema = z
   })
   .strict();
 
+export const PromptRewriteConfigSchema = z
+  .object({
+    /** Provider profile name performing the hidden prompt rewrite. */
+    provider: z.string().min(1).default("kilo"),
+    /** Model id used for the hidden prompt rewrite. */
+    model: z.string().min(1).default("kilo-auto/free"),
+  })
+  .strict();
+
 export const ConfigSchema = z
   .object({
     defaultProvider: z.string().default("openai-compatible"),
@@ -324,6 +333,7 @@ export const ConfigSchema = z
       .default({}),
     runtime: RuntimeConfigSchema.prefault({}),
     context: ContextConfigSchema.prefault({}),
+    promptRewrite: PromptRewriteConfigSchema.prefault({}),
     web: WebConfigSchema.prefault({}),
     sessions: SessionsConfigSchema.prefault({}),
     usage: UsageConfigSchema.prefault({}),

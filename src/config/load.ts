@@ -302,6 +302,11 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
         ...projectRepoMap,
       },
     },
+    promptRewrite: {
+      ...DEFAULT_CONFIG.promptRewrite,
+      ...((userRaw.promptRewrite as object) ?? {}),
+      ...((projectRaw.promptRewrite as object) ?? {}),
+    },
     web: {
       fetch: {
         ...DEFAULT_CONFIG.web.fetch,

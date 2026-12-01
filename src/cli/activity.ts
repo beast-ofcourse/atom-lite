@@ -1,7 +1,7 @@
 import { darkTheme, type Theme } from "./theme.js";
 
 export type ActivityPhase =
-  "idle" | "formulating" | "thinking" | "working" | "waiting";
+  "idle" | "formulating" | "thinking" | "working" | "waiting" | "rewriting";
 
 export const SPINNER_FRAMES = [
   "⠋",
@@ -24,6 +24,17 @@ export const ACTIVITY_VERBS: Record<
   formulating: ["formulating", "planning", "lining things up"],
   thinking: ["thinking", "pondering", "reasoning", "mulling it over"],
   working: ["working", "cooking", "crafting", "building", "brewing"],
+  rewriting: [
+    "engineering",
+    "brainstorming",
+    "bombarding",
+    "mulling it over",
+    "sharpening",
+    "restructuring",
+    "drafting",
+    "refining",
+    "tightening",
+  ],
 };
 
 export interface ActivityOptions {
@@ -54,6 +65,7 @@ const PHASE_COLOR: Record<
   formulating: "warning",
   thinking: "warning",
   working: "accent",
+  rewriting: "accent",
 };
 
 function capitalize(text: string): string {
