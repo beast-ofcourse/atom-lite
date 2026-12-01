@@ -262,7 +262,7 @@ test("a legacy thinking map supplies effort variants when no declaration exists"
   assert.deepEqual(variants[1].settings, { reasoningEffort: "low" });
 });
 
-test("a bare reasoning boolean produces no variants", () => {
+test("a bare reasoning boolean gets the default effort ladder", () => {
   setRemoteCatalog(
     catalogFixture({
       id: "acme-bare",
@@ -272,7 +272,10 @@ test("a bare reasoning boolean produces no variants", () => {
   );
   const resolved = resolveModelCapabilities("acme", "acme-bare");
   assert.equal(resolved.reasoning, true);
-  assert.deepEqual(resolved.variants, []);
+  assert.deepEqual(
+    resolved.variants!.map((variant) => variant.id),
+    ["default", "low", "medium", "high"],
+  );
 });
 
 test("non-reasoning models get no variants", () => {
@@ -303,4 +306,60 @@ test("config can declare reasoning options for a custom model", () => {
     resolved.variants!.map((v) => v.id),
     ["default", "none", "thinking"],
   );
+});
+
+test("a custom profile resolves a model the catalog lists under another provider", () => {
+  setRemoteCatalog(
+    catalogFixture(
+      {
+        id: "acme-shared",
+        reasoning: true,
+        reasoning_options: [{ type: "effort", values: ["low", "high"] }],
+        limit: { context: 200000, output: 32000 },
+      },
+      "acme",
+    ),
+  );
+  const resolved = resolveModelCapabilities("my-proxy", "acme-shared");
+  assert.equal(resolved.reasoning, true);
+  assert.equal(resolved.contextWindow, 200000);
+  assert.deepEqual(
+    resolved.variants!.map((variant) => variant.id),
+    ["default", "low", "high"],
+  );
+});
+
+test("the profile's own catalog entry wins over a cross-provider match", () => {
+  setRemoteCatalog({
+    ...catalogFixture(
+      { id: "shared", limit: { context: 100000, output: 8000 } },
+      "alpha",
+    ),
+    ...catalogFixture(
+      { id: "shared", limit: { context: 900000, output: 64000 } },
+      "beta",
+    ),
+  });
+  assert.equal(
+    resolveModelCapabilities("beta", "shared").contextWindow,
+    900000,
+  );
+});
+
+test("the cross-provider fallback does not invent reasoning", () => {
+  setRemoteCatalog(
+    catalogFixture(
+      { id: "plain-shared", reasoning: false, limit: { context: 100000 } },
+      "acme",
+    ),
+  );
+  const resolved = resolveModelCapabilities("my-proxy", "plain-shared");
+  assert.equal(resolved.reasoning, false);
+  assert.deepEqual(resolved.variants, []);
+});
+
+test("a bundled reasoning model resolves through a custom profile", () => {
+  const resolved = resolveModelCapabilities("my-proxy", "deepseek-v4.1-flash");
+  assert.equal(resolved.reasoning, true);
+  assert.ok((resolved.variants?.length ?? 0) > 1);
 });

@@ -1,4 +1,10 @@
-import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
+import type {
+  Model,
+  ModelMetadata,
+  ModelMetadataMap,
+  ProviderMap,
+  ReasoningOption,
+} from "@opencode-ai/models";
 import { createRequire } from "node:module";
 import type { ModelInfo, ModelVariant, ThinkingLevelMap } from "../types.js";
 import {
@@ -8,6 +14,16 @@ import {
 import seed from "./model-catalog.seed.json" with { type: "json" };
 
 export const DEFAULT_VARIANT_ID = "default";
+
+const DEFAULT_THINKING_LEVEL_MAP: ThinkingLevelMap = {
+  off: null,
+  minimal: null,
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: null,
+  max: null,
+};
 
 export function clampVariantId(
   ids: readonly string[] | undefined,
@@ -40,15 +56,21 @@ let remoteProviders: ProviderMap | undefined;
 // lookup that needs it instead of on import, so a boot that never resolves a
 // model from the snapshot does not pay for it.
 const requireFromHere = createRequire(import.meta.url);
-let bundled: ProviderMap | undefined;
+let bundled: { providers: ProviderMap; models: ModelMetadataMap } | undefined;
+
+function bundledSnapshot(): {
+  providers: ProviderMap;
+  models: ModelMetadataMap;
+} {
+  bundled ??= requireFromHere("@opencode-ai/models/snapshot") as {
+    providers: ProviderMap;
+    models: ModelMetadataMap;
+  };
+  return bundled;
+}
 
 function bundledProviders(): ProviderMap {
-  bundled ??= (
-    requireFromHere("@opencode-ai/models/snapshot") as {
-      providers: ProviderMap;
-    }
-  ).providers;
-  return bundled;
+  return bundledSnapshot().providers;
 }
 
 export function setRemoteOverlay(
@@ -116,6 +138,65 @@ function fromSdkCatalog(
   return sdkModel ? fromSdkModel(sdkModel) : undefined;
 }
 
+/**
+ * Custom profiles (an openai-compatible proxy, say) have no catalog provider
+ * of their own, so `fromSdkCatalog` misses even for a model the catalog knows.
+ * Resellers repeat the same model id with the same capabilities, so match the
+ * id across providers: the canonical record supplies the model's own reasoning
+ * and limits, and any reseller that publishes reasoning options supplies them.
+ */
+function fromAnyProvider(
+  providers: ProviderMap | undefined,
+  model: string,
+): CatalogEntry | undefined {
+  if (!providers) return undefined;
+  const candidates: Model[] = [];
+  for (const providerId of Object.keys(providers).sort()) {
+    const entry = providers[providerId]?.models?.[model];
+    if (entry) candidates.push(entry);
+  }
+  if (candidates.length === 0) return undefined;
+  const canonical = candidates.reduce<ModelMetadata | undefined>(
+    (found, entry) => {
+      if (found || !entry.canonical_model_id) return found;
+      return bundledSnapshot().models[entry.canonical_model_id];
+    },
+    undefined,
+  );
+  const canonicalReasoning =
+    typeof canonical?.reasoning === "boolean" ? canonical.reasoning : undefined;
+  const reasoning =
+    canonicalReasoning ?? candidates.some((entry) => entry.reasoning === true);
+  return {
+    id: model,
+    contextWindow:
+      positive(canonical?.limit?.context) ??
+      maxPositive(candidates, (entry) => entry.limit?.context),
+    maxTokens:
+      positive(canonical?.limit?.output) ??
+      maxPositive(candidates, (entry) => entry.limit?.output),
+    reasoning,
+    reasoningOptions: reasoning
+      ? candidates.find((entry) => entry.reasoning_options?.length)
+          ?.reasoning_options
+      : undefined,
+  };
+}
+
+function maxPositive(
+  entries: readonly Model[],
+  value: (entry: Model) => unknown,
+): number | undefined {
+  let best: number | undefined;
+  for (const entry of entries) {
+    const candidate = positive(value(entry));
+    if (candidate !== undefined && (best === undefined || candidate > best)) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 export function catalogLookup(
   provider: string,
   model: string,
@@ -124,6 +205,8 @@ export function catalogLookup(
     legacyLookup(overlay, provider, model) ??
     fromSdkCatalog(remoteProviders, provider, model) ??
     fromSdkCatalog(bundledProviders(), provider, model) ??
+    fromAnyProvider(remoteProviders, model) ??
+    fromAnyProvider(bundledProviders(), model) ??
     legacyLookup(SEED, provider, model)
   );
 }
@@ -157,7 +240,7 @@ export function deriveVariants(
   if (!reasoning) return [];
   const declarations = options?.length
     ? options
-    : fromThinkingLevelMap(thinkingLevelMap);
+    : fromThinkingLevelMap(thinkingLevelMap ?? DEFAULT_THINKING_LEVEL_MAP);
   if (declarations.length === 0) return [];
   const variants: ModelVariant[] = [{ id: DEFAULT_VARIANT_ID }];
   const seen = new Set(variants.map((variant) => variant.id));
@@ -284,16 +367,6 @@ export function mapUpstreamModel(
     contextWindow,
     maxTokens,
     reasoning,
-    thinkingLevelMap: reasoning
-      ? {
-          off: null,
-          minimal: null,
-          low: "low",
-          medium: "medium",
-          high: "high",
-          xhigh: null,
-          max: null,
-        }
-      : undefined,
+    thinkingLevelMap: reasoning ? DEFAULT_THINKING_LEVEL_MAP : undefined,
   };
 }

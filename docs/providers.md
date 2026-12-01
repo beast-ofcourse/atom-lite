@@ -61,7 +61,11 @@ and its client refreshes the catalog live, every five minutes with a
 four-second timeout, cached in memory. A failed refresh keeps the last known
 catalog, and startup never waits on the network.
 When the catalog has no entry, Atom-lite probes the provider's own `/models`
-metadata. Explicit config overrides win over both. Image, video, embedding, and
+metadata. A profile the catalog does not list, such as a named
+`openai-compatible` proxy, still resolves a model id the catalog knows: Atom-lite
+matches the id across providers, takes reasoning and limits from the canonical
+model record, and takes effort options from the first provider that publishes
+them. Explicit config overrides win over both. Image, video, embedding, and
 transcription models are excluded from the chat model list.
 
 ## Credentials
@@ -84,7 +88,8 @@ that reports one:
 3. Live provider metadata from the adapter's `/models` probe, when the endpoint
    reports a positive window.
 4. The models.dev catalog: the refreshed catalog, then the bundled offline
-   snapshot, then the built-in seed.
+   snapshot, then a model id match under another provider, then the built-in
+   seed.
 5. A built-in table of known model families.
 
 Live provider metadata **is** consulted for the window. For a local or custom
@@ -107,8 +112,10 @@ Reasoning models publish the exact variants they accept, and Atom-lite derives
 the control from that declaration. The implicit `default` variant uses the
 provider's own setting. Effort models expose their published effort ids;
 toggle models expose `none` and `thinking`; token-budget models expose `high`
-and `max`, capped below the output limit. A non-reasoning model has no variants,
-so no control or misleading `off` label is shown.
+and `max`, capped below the output limit. A reasoning model that publishes no
+option list falls back to the `low`, `medium`, and `high` effort ids. A
+non-reasoning model has no variants, so no control or misleading `off` label is
+shown.
 
 Use `/variants [id]` to select one, with `/effort` and `/thinking` as aliases.
 The status line shows the active variant only when the model has variants. You
