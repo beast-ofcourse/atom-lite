@@ -47,7 +47,8 @@ export type BackgroundTaskStatus =
   | "completed"
   | "failed"
   | "cancelled"
-  | "timed_out";
+  | "timed_out"
+  | "lost";
 
 export type JobKind = "shell" | "subagent" | "image" | "codemode";
 
@@ -253,6 +254,15 @@ export class BackgroundTaskManager {
         kind: record.type,
         id: record.id,
       };
+      // Code Mode has no resume path: a job running when the process
+      // stopped is reported as lost, its record intact, never replayed.
+      if (record.type === "codemode") {
+        record.status = "lost";
+        record.error = "PROCESS_LOST_ON_RESTART";
+        store.save(record);
+        this.recordRestored(record);
+        continue;
+      }
       const recoverer = this.recoverers.get(descriptor.kind);
       if (!recoverer) {
         record.status = "cancelled";
@@ -440,13 +450,17 @@ export class BackgroundTaskManager {
       active = false;
       input.cancel?.();
     };
-    task.timer = setTimeout(() => {
-      if (!active) return;
-      active = false;
-      input.cancel?.();
-      this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
-    }, DEFAULT_TIMEOUT_MS);
-    task.timer.unref();
+    // Code Mode jobs have no wall-clock kill; they run until the script
+    // ends, are cancelled, or the process stops.
+    if (input.kind !== "codemode") {
+      task.timer = setTimeout(() => {
+        if (!active) return;
+        active = false;
+        input.cancel?.();
+        this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+      }, DEFAULT_TIMEOUT_MS);
+      task.timer.unref();
+    }
 
     Promise.resolve()
       .then(input.run)

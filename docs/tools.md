@@ -54,6 +54,10 @@ The result is capped by the smaller of `web.fetch.maxOutputChars` and `runtime.m
 
 Available tools are exposed as `tools.<name>(...)`. Limits are configured under `runtime.codeMode`: `enabled`, `timeoutMs`, `maxToolCalls`, and `maxOutputBytes`. Set `"background": true` to return a task id immediately and run the script as a `codemode` job; completion notifies the session like any other background job.
 
+### Job lifetime and restart
+
+A Code Mode job has a lifetime of its own, derived from neither the foreground wait nor the turn that started it. It runs until the script ends, is cancelled, or the process stops; there is no wall-clock kill. Cancelling a job stops the script and records the cancellation. A job that was running when the process stopped is reported as `lost` on the next start, with its task record intact, and is never replayed; no Code Mode work is re-executed on startup. The `task` tool can still inspect it and read whatever output was captured. Lost is a real status, not a throw.
+
 ### Foreground wait and detach
 
 A foreground `execute` waits for the script up to a budget instead of killing it. The configured wait is `runtime.codeMode.timeoutMs` (default `30000` ms); an optional per-call `timeout` (ms) overrides it. `background: true` still returns a task id immediately. A script that outlives the wait keeps running as a job; the call returns its task id and the result arrives later with the same text a foreground run would have produced. The wait never interrupts an inner tool call. Cancelling a turn cancels a script that is still being waited on; a script that has already detached is not cancelled.
