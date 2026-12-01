@@ -180,7 +180,7 @@ record("startup (--version)", startup, "ms", 300);
 // arrives, and when the process actually exits. Time to first output covers
 // the import graph; total wall covers the exit path after the work is done.
 const runCli = (args, stdinText) =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
     const started = performance.now();
     const child = spawn(
       process.execPath,
@@ -195,6 +195,7 @@ const runCli = (args, stdinText) =>
     child.stdout.on("data", () => {
       if (!firstOutput) firstOutput = performance.now() - started;
     });
+    child.on("error", reject);
     child.on("close", () => {
       const total = performance.now() - started;
       resolve({ firstOutput: firstOutput || total, total });

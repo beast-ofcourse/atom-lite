@@ -60,7 +60,6 @@ function harness() {
     switchModel: () => {},
     startProviderSetup: () => {},
     setEffort: () => {},
-    toggleThinking: () => true,
     setTheme: () => {},
     listSkills: () => [],
     loadSkill: async () => true,

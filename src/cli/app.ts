@@ -78,11 +78,8 @@ import {
   variantStatus,
 } from "./variant-controls.js";
 import { startRemoteCatalogRefresh } from "../providers/remote-catalog.js";
-import {
-  detectSessionListRequest,
-  runSessionListRequest,
-} from "./session-list.js";
 import { exitHeadless } from "./headless-exit.js";
+import { runSessionListRequest } from "./session-list.js";
 import type { WebModel } from "../web/protocol.js";
 import { getUsageBreakdown } from "../usage/ledger.js";
 import {
@@ -231,11 +228,6 @@ export async function run(args: string[]): Promise<void> {
   }
 
   installEditorKeybindings();
-  const sessionListRequest = detectSessionListRequest(args);
-  if (sessionListRequest) {
-    runSessionListRequest(sessionListRequest);
-    return;
-  }
   let providerOverride: string | undefined;
   let modelOverride: string | undefined;
   let jsonMode = false;
@@ -249,6 +241,8 @@ export async function run(args: string[]): Promise<void> {
   let sessionOverride: string | undefined;
   let themeOverride: string | undefined;
   let noColor = false;
+  let listSessions = false;
+  let searchSessionsQuery: string | undefined;
   let serveMode = false;
   let servePort: number | undefined;
   let shareMode = false;
@@ -294,6 +288,8 @@ export async function run(args: string[]): Promise<void> {
     else if (a === "--version") showVersion = true;
     else if (a === "--continue") positional.push("__continue__");
     else if (a === "--session") sessionOverride = args[++i];
+    else if (a === "--list-sessions") listSessions = true;
+    else if (a === "--search-sessions") searchSessionsQuery = args[++i] ?? "";
     else if (a === "--theme") themeOverride = args[++i];
     else if (a === "--no-color") noColor = true;
     else if (a === "--no-tools") positional.push("__notools__");
@@ -326,6 +322,11 @@ export async function run(args: string[]): Promise<void> {
   if (showVersion) {
     const { VERSION } = await import("../version.js");
     process.stdout.write(VERSION + "\n");
+    return;
+  }
+
+  if (listSessions || searchSessionsQuery !== undefined) {
+    runSessionListRequest({ list: listSessions, query: searchSessionsQuery });
     return;
   }
 
@@ -1187,7 +1188,7 @@ export async function run(args: string[]): Promise<void> {
     // A running background job keeps the process alive on purpose; otherwise
     // exit now instead of waiting for the catalog socket to go idle.
     if (!backgroundTasks.list().some((task) => task.status === "running")) {
-      await exitHeadless();
+      await exitHeadless(() => session.flush?.());
     }
     return;
   }
@@ -2995,10 +2996,6 @@ export async function run(args: string[]): Promise<void> {
     switchModel: switchModelTarget,
     startProviderSetup,
     setVariant: setVariantTarget,
-    toggleThinking: () => {
-      showThinking = !showThinking;
-      return showThinking;
-    },
     setTheme: setThemeTarget,
     listSkills: () =>
       cachedSkillRegistry()

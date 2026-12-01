@@ -86,7 +86,6 @@ function fakeContext() {
     switchModel: (target) => calls.push(`model:${target}`),
     startProviderSetup: (profile) => calls.push(`provider:${profile}`),
     setVariant: (variant) => calls.push(`variant:${variant}`),
-    toggleThinking: () => true,
     setTheme: (name) => calls.push(`theme:${name}`),
     listSkills: () =>
       SKILLS.map(({ name, description }) => ({ name, description })),

@@ -1,7 +1,4 @@
-import type {
-  CodeMode as CodeModeModuleType,
-  Tool as CodeModeTool,
-} from "../codemode/index.js";
+import type { Tool as CodeModeTool } from "../codemode/index.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 

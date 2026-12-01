@@ -73,7 +73,6 @@ export interface CommandContext {
   switchModel(target: string): void;
   startProviderSetup(profile: string): void;
   setVariant(variant: string): void;
-  toggleThinking(): boolean;
   setTheme(name: string): void;
   listSkills(): LoadedSkill[];
   loadSkill(name: string, extra: string): Promise<boolean>;
@@ -802,14 +801,6 @@ export function createCommandRegistry(
     argumentHint: "[path] [--format md|json] [--force] [--no-redact]",
     async run(ctx, args) {
       await ctx.runExport(args);
-    },
-  });
-  registry.register({
-    name: "thinking",
-    description: "toggle thinking display",
-    category: "System",
-    run(ctx) {
-      ctx.toggleThinking();
     },
   });
 

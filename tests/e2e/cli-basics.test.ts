@@ -71,6 +71,23 @@ test("--list-sessions on an empty store prints nothing fatal", () => {
   assert.equal(status, 0);
 });
 
+test("invalid flags still fail when combined with a listing flag", () => {
+  const { status, stderr, stdout } = cli([
+    "--mode",
+    "bogus",
+    "--list-sessions",
+  ]);
+  assert.notEqual(status, 0);
+  assert.match(stderr, /unsupported mode bogus/);
+  assert.doesNotMatch(stdout, /^ID\t/);
+});
+
+test("a listing flag combined with other options still lists", () => {
+  const { status, stdout } = cli(["--no-color", "--list-sessions"]);
+  assert.equal(status, 0);
+  assert.match(stdout, /^ID\tTITLE\t/);
+});
+
 test("--search-sessions without a query exits non-zero", () => {
   const { status, stderr } = cli(["--search-sessions"]);
   assert.notEqual(status, 0);

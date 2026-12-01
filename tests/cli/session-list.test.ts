@@ -1,5 +1,6 @@
-// The session listing fast path runs before the CLI entry is imported, so its
-// flag detection must agree with the documented CLI surface.
+// The session listing fast path answers only invocations that are nothing but
+// listing flags. Anything else must reach the full CLI so flag validation and
+// subcommand dispatch keep their documented order.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { detectSessionListRequest } from "../../dist/cli/session-list.js";
@@ -46,18 +47,30 @@ test("listing flags used as another flag's value are not requests", () => {
   );
 });
 
-test("--serve consumes only a numeric port", () => {
-  assert.deepEqual(
+test("any other flag defers to the full CLI", () => {
+  assert.equal(
     detectSessionListRequest(["--serve", "7317", "--list-sessions"]),
-    {
-      list: true,
-      query: undefined,
-    },
+    undefined,
   );
-  assert.deepEqual(detectSessionListRequest(["--serve", "--list-sessions"]), {
-    list: true,
-    query: undefined,
-  });
+  assert.equal(
+    detectSessionListRequest(["--list-sessions", "--json"]),
+    undefined,
+  );
+  assert.equal(
+    detectSessionListRequest(["--list-sessions", "task"]),
+    undefined,
+  );
+});
+
+test("queries that look like flags defer to the full CLI", () => {
+  assert.equal(
+    detectSessionListRequest(["--search-sessions", "--list-sessions"]),
+    undefined,
+  );
+  assert.equal(
+    detectSessionListRequest(["--search-sessions", "-flaky"]),
+    undefined,
+  );
 });
 
 test("list and search combine", () => {

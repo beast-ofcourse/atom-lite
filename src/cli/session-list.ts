@@ -10,21 +10,12 @@ export interface SessionListRequest {
   query?: string;
 }
 
-// Flags that take the following argument as their value. A listing flag that
-// appears as such a value must not start a listing.
-const VALUE_FLAGS = new Set([
-  "-e",
-  "--extension",
-  "--provider",
-  "--model",
-  "--mode",
-  "--append-system-prompt",
-  "--tools",
-  "--thinking",
-  "--session",
-  "--theme",
-]);
-
+/**
+ * Matches args that contain nothing but listing flags and their values. This
+ * is the only form the entry point may answer without the full CLI, so flag
+ * validation, help and subcommand dispatch keep their documented order for
+ * every other invocation.
+ */
 export function detectSessionListRequest(
   args: string[],
 ): SessionListRequest | undefined {
@@ -32,19 +23,22 @@ export function detectSessionListRequest(
   let query: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const argument = args[i];
+    if (argument === "--list-sessions") {
+      list = true;
+      continue;
+    }
     if (argument === "--search-sessions") {
-      query = args[++i] ?? "";
-      continue;
-    }
-    if (VALUE_FLAGS.has(argument)) {
+      const value = args[i + 1];
+      if (value === undefined) {
+        query = "";
+        continue;
+      }
+      if (value.startsWith("-")) return undefined;
+      query = value;
       i++;
       continue;
     }
-    if (argument === "--serve" && /^\d+$/.test(args[i + 1] ?? "")) {
-      i++;
-      continue;
-    }
-    if (argument === "--list-sessions") list = true;
+    return undefined;
   }
   return list || query !== undefined ? { list, query } : undefined;
 }
