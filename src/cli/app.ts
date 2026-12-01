@@ -1235,8 +1235,6 @@ export async function run(args: string[]): Promise<void> {
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
-  transcript.add(banner);
-  transcript.add(new Spacer(1));
   const content = transcript.container;
   const output = new ScrollView(content, {
     follow: "end",
@@ -1432,6 +1430,7 @@ export async function run(args: string[]): Promise<void> {
   };
 
   const root = new VStack([]);
+  root.addChild(banner, { grow: 0, shrink: 0 });
   root.addChild(configWarning, {
     grow: 0,
     shrink: 0,
@@ -3069,8 +3068,6 @@ export async function run(args: string[]): Promise<void> {
     thinkingText?.end();
     thinkingText = null;
     banner.setTheme(theme);
-    transcript.add(banner);
-    transcript.add(new Spacer(1));
 
     const messages = Array.isArray(next?.messages) ? next.messages : [];
 

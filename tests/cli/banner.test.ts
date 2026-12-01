@@ -4,7 +4,7 @@ import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { BANNER_LINES, Banner } from "../../dist/cli/banner.js";
 import { ansiTheme, darkTheme } from "../../dist/cli/theme.js";
 
-test("banner renders a centered themed wordmark", () => {
+test("banner renders a top-left themed symbol", () => {
   const rows = new Banner(darkTheme).render(100);
   assert.equal(rows.length, BANNER_LINES.length);
   const tokenized = darkTheme.tokens.banner("x");
@@ -12,9 +12,12 @@ test("banner renders a centered themed wordmark", () => {
   const suffix = tokenized.slice(tokenized.indexOf("x") + 1);
   assert.ok(rows.every((row) => row.includes(prefix) && row.endsWith(suffix)));
 
-  const firstWidth = visibleWidth(BANNER_LINES[0]);
-  const expectedPad = Math.floor((100 - firstWidth) / 2);
-  assert.ok(rows[0].startsWith(" ".repeat(expectedPad)));
+  // Top-left: no leading padding; symbol lines start at column 0.
+  assert.ok(!rows[0].startsWith(" "));
+  assert.deepEqual(
+    rows.map((r) => stripTerminalSequences(r).trimEnd()),
+    BANNER_LINES.map((l) => l.trimEnd()),
+  );
 });
 
 test("no-colour banner emits no escape sequences", () => {
