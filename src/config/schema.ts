@@ -264,6 +264,7 @@ export const McpServerConfigSchema = z
     requiresApproval: z.boolean().default(false),
     startupTimeoutMs: z.number().int().positive().default(10_000),
     callTimeoutMs: z.number().int().positive().default(60_000),
+    codemode: z.boolean().default(true),
   })
   .strict();
 

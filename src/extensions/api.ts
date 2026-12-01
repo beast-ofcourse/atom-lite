@@ -140,8 +140,7 @@ export interface ExtensionAPI {
   apiVersion: string;
   /**
    * True when `method` exists and is not a Tier 3 stub. It does not validate
-   * arguments: `registerTool()` still throws for `exposure: "codemode"` while
-   * this returns true for `registerTool`.
+   * arguments.
    */
   supports(method: string): boolean;
 
@@ -451,14 +450,6 @@ export function createExtensionAPI(
     ui: ctx.ui,
     store,
     registerTool: (tool) => {
-      if (tool?.exposure === "codemode") {
-        throw new ExtensionCompatibilityError({
-          method: "registerTool",
-          tier: 3,
-          reason: "tool exposure 'codemode' is not implemented",
-          alternative: "exposure 'direct' or 'model-only'",
-        });
-      }
       const errors = validateExtensionTool(tool);
       if (errors.length > 0) {
         const name =

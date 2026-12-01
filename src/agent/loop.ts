@@ -548,6 +548,9 @@ export class AgentRuntime {
       },
       result.isError === true,
     );
+    if (result.images && atomContext.codeModeImages) {
+      atomContext.codeModeImages.push(...result.images);
+    }
     if (result.isError) {
       throw new Error(result.content);
     }

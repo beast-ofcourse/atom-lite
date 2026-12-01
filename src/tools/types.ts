@@ -49,6 +49,8 @@ export interface ToolContext {
   goal?: import("../runtime/goal.js").GoalStore;
   /** Called after a successful read so nearby project instructions can be discovered. */
   onReadPath?: (path: string) => void;
+  /** Collected images from inner tool calls during a Code Mode run. */
+  codeModeImages?: ImagePart[];
   /** Live output from a running command, forwarded to the UI. */
   onToolOutput?: (
     call: ToolCall,

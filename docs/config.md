@@ -350,6 +350,7 @@ declares a stdio MCP server.
 | `requiresApproval` | boolean  | `false`     | Route every tool call through approval.                      |
 | `startupTimeoutMs` | number   | `10000`     | Handshake timeout.                                           |
 | `callTimeoutMs`    | number   | `60000`     | Per-call timeout.                                            |
+| `codemode`         | boolean  | `true`      | When true, the server's tools default into Code Mode (catalog) instead of the direct tool list. Set `false` to keep them direct. |
 
 `disable` and `disabled` are aliases. When present, either one overrides `enabled`; use one spelling only. `/mcp` writes `disable` and removes `disabled` from the entry when you toggle a server.
 

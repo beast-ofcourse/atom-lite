@@ -13,6 +13,7 @@ export const EXECUTE_TOOL_NAME = "execute";
 
 export interface SelectableTool {
   readonly definition: { readonly name: string };
+  readonly exposure?: string;
 }
 
 /** Tools offered to the model directly; in execute mode only `execute` + session tools. */
@@ -20,8 +21,13 @@ export function selectProviderTools<T extends SelectableTool>(
   tools: readonly T[],
   mode: CodeModeSurface,
 ): T[] {
-  if (mode !== "execute") return [...tools];
-  return tools.filter(
+  const visible = tools.filter((tool) => {
+    const exposure = tool.exposure ?? "direct";
+    if (exposure === "hidden" || exposure === "codemode") return false;
+    return true;
+  });
+  if (mode !== "execute") return [...visible];
+  return visible.filter(
     (tool) =>
       tool.definition.name === EXECUTE_TOOL_NAME ||
       CODE_MODE_DIRECT_TOOLS.has(tool.definition.name),
@@ -37,6 +43,7 @@ export function hiddenTools<T extends SelectableTool>(
   return tools.filter(
     (tool) =>
       tool.definition.name !== EXECUTE_TOOL_NAME &&
-      !CODE_MODE_DIRECT_TOOLS.has(tool.definition.name),
+      !CODE_MODE_DIRECT_TOOLS.has(tool.definition.name) &&
+      (tool.exposure ?? "direct") !== "hidden",
   );
 }

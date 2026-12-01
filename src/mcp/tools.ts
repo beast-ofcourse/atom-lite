@@ -15,6 +15,7 @@ export const MCP_APPROVAL_PREFIX = "mcp";
  */
 export class McpTool implements Tool {
   readonly definition: Tool["definition"];
+  readonly exposure: string;
 
   constructor(
     private readonly manager: McpManager,
@@ -25,6 +26,7 @@ export class McpTool implements Tool {
       description: tool.description,
       parameters: tool.inputSchema,
     };
+    this.exposure = tool.codemode === false ? "direct" : "codemode";
   }
 
   async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {

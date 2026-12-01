@@ -295,6 +295,17 @@ Wrapping never changes model visibility: a wrapper on a tool with
 `exposure: "hidden"` stays out of the model-visible set. The underlying tool
 keeps its definition, annotations, and exposure.
 
+### Exposure
+
+`exposure` on a registered tool controls where it is visible:
+
+- `direct` — visible to the model directly and callable from a script.
+- `codemode` — never in the direct tool list; callable only from a script, where it appears in the catalog.
+- `hidden` — in neither the direct list nor the catalog; still reachable by commands and other tools.
+- `model-only` and `deferred` — keep today's direct behaviour.
+
+Blocking an inner call applies to every exposure.
+
 ### Services
 
 `pi.provide(name, api, version)` publishes a versioned service.
@@ -343,22 +354,17 @@ host proxy limited to `network.hosts`; it strips `Authorization`,
 same allowlist, and returns a standard `Response`.
 
 `supports(method)` returns `false` only for Tier 3 stubs; implemented and
-`no-op` methods return `true`. It does not validate arguments: registering a
-tool with `exposure: "codemode"` still throws even though
-`supports("registerTool")` is `true`.
+`no-op` methods return `true`. It does not validate arguments.
 
 ## Tier 3
 
 Tier 3 APIs are present on `pi` as failing stubs: session tree navigation and
-forks, codemode tool exposure, MCP server registration, OAuth providers, RPC
+forks, MCP server registration, OAuth providers, RPC
 mode, custom editor components, and model factories. Calling one throws
 `ExtensionCompatibilityError`, which names the method, the tier, and a
 replacement when one exists. No raw `TypeError` is produced for a missing
 method. The matrix lists each stub as `unsupported`, and doctor includes the
 matrix entry for any Tier 3 call found in the extension file.
-
-`registerTool` rejects a tool with `exposure: "codemode"` with the same typed
-error. Use `"direct"` or `"model-only"` instead.
 
 Check `pi.supports(name)` before calling a deferred API, and read
 `pi.apiVersion` to branch on the API surface:

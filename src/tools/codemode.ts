@@ -1,4 +1,6 @@
 import type { Tool as CodeModeTool } from "../codemode/index.js";
+import type { ImagePart } from "../types.js";
+import { resolveToolPermission } from "../agents/permissions.js";
 import type {
   Result as CodeModeResult,
   Diagnostic as CodeModeDiagnostic,
@@ -75,6 +77,136 @@ function sanitizeParameters(
   return copy;
 }
 
+function validateFetchUrl(raw: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password) return undefined;
+  parsed.hash = "";
+  return parsed.href;
+}
+
+function permissionErrorFor(ctx: ToolContext | null, url: string): string | undefined {
+  const match = resolveToolPermission(ctx?.agentPermissions, "webfetch", url);
+  if (!match || match.decision === "allow") return undefined;
+  return `PERSONA_PERMISSION_DENIED: webfetch matched "${match.pattern}"`;
+}
+
+async function runFetch(
+  mod: CodeModeModule,
+  ctx: ToolContext | null,
+  url: unknown,
+  init: unknown,
+): Promise<unknown> {
+  const validated = validateFetchUrl(String(url ?? ""));
+  if (!validated) {
+    throw new Error("FETCH_URL_INVALID: URL must be http(s) without credentials");
+  }
+  const permErr = permissionErrorFor(ctx, validated);
+  if (permErr) throw new Error(permErr);
+
+  const opts = (init && typeof init === "object" ? init : {}) as Record<string, unknown>;
+  const method = String(opts.method ?? "GET").toUpperCase();
+  const headers = new Headers();
+  const rawHeaders = opts.headers;
+  if (rawHeaders && typeof rawHeaders === "object") {
+    for (const [key, value] of Object.entries(rawHeaders as Record<string, unknown>)) {
+      if (value != null) headers.set(key, String(value));
+    }
+  }
+  let body: any;
+  if (opts.body != null) {
+    body =
+      typeof opts.body === "string" ||
+      opts.body instanceof URLSearchParams ||
+      opts.body instanceof ArrayBuffer ||
+      ArrayBuffer.isView(opts.body)
+        ? (opts.body as any)
+        : JSON.stringify(opts.body);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  const onAbort = () => controller.abort();
+  if (ctx?.signal) ctx.signal.addEventListener("abort", onAbort, { once: true });
+
+  let current = validated;
+  let currentMethod = method;
+  let currentBody = body;
+  let currentHeaders = new Headers(headers);
+  let hops = 0;
+  let response: Response;
+  try {
+    for (;;) {
+      let res: Response;
+      try {
+        res = await fetch(current, {
+          method: currentMethod,
+          headers: currentHeaders,
+          body: currentBody,
+          signal: controller.signal,
+          redirect: "manual",
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new Error("FETCH_TIMEOUT: request exceeded 30000ms");
+        }
+        throw new Error(
+          `FETCH_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      const location = res.headers.get("location");
+      if (
+        location &&
+        [301, 302, 303, 307, 308].includes(res.status)
+      ) {
+        await res.body?.cancel();
+        if (hops >= 20) {
+          throw new Error("FETCH_TOO_MANY_REDIRECTS: more than 20 redirects");
+        }
+        let nextHref: string;
+        try {
+          nextHref = new URL(location, current).href;
+        } catch {
+          throw new Error("FETCH_URL_INVALID: invalid redirect target");
+        }
+        const next = validateFetchUrl(nextHref);
+        if (!next) {
+          throw new Error(
+            "FETCH_URL_INVALID: redirect target must be http(s) without credentials",
+          );
+        }
+        const denied = permissionErrorFor(ctx, next);
+        if (denied) throw new Error(denied);
+        const crossOrigin = new URL(current).origin !== new URL(next).origin;
+        if (crossOrigin) {
+          currentHeaders.delete("authorization");
+          currentHeaders.delete("cookie");
+          currentHeaders.delete("proxy-authorization");
+        }
+        if (res.status === 301 || res.status === 302 || res.status === 303) {
+          currentMethod = "GET";
+          currentBody = undefined;
+          currentHeaders.delete("content-length");
+        }
+        current = next;
+        hops++;
+        continue;
+      }
+      response = res;
+      break;
+    }
+  } finally {
+    clearTimeout(timer);
+    if (ctx?.signal) ctx.signal.removeEventListener("abort", onAbort);
+  }
+  return new mod.Extension.StreamingResponse(response, hops > 0);
+}
+
 function renderDiagnostic(diagnostic: CmDiagnostic): string {
   const suggestions = diagnostic.suggestions ?? [];
   const base = `[${diagnostic.kind}] ${diagnostic.message}`;
@@ -148,7 +280,8 @@ export function createCodeModeTool(
   // Per-run context: inner calls use the job's signal, not the turn's;
   // a detached job is never cancelled by turn cancellation.
   let activeRun:
-    { atomContext: ToolContext | null; parentCallId: string } | undefined;
+    | { atomContext: ToolContext | null; parentCallId: string; images: ImagePart[] }
+    | undefined;
 
   // Canonical paths; sorted so registration order cannot shadow. A tool and
   // a deeper path sharing its prefix coexist (vendored trie keeps both).
@@ -215,6 +348,7 @@ export function createCodeModeTool(
   interface ScriptRun {
     content: string;
     isError: boolean;
+    images: ImagePart[];
     details: {
       toolCalls: CmResult["toolCalls"];
       truncated: boolean | undefined;
@@ -272,26 +406,42 @@ export function createCodeModeTool(
           maxOutputBytes,
         ),
         isError: true,
+        images: [],
         details: { toolCalls: [], truncated: false, warnings: undefined },
       };
     }
+    const runImages: ImagePart[] = [];
     const atomContext = baseContext
-      ? { ...baseContext, signal: signal ?? baseContext.signal }
+      ? {
+          ...baseContext,
+          signal: signal ?? baseContext.signal,
+          codeModeImages: runImages,
+        }
       : null;
     const previousRun = activeRun;
-    activeRun = { atomContext, parentCallId };
+    activeRun = { atomContext, parentCallId, images: runImages };
     try {
+      const fetchExtension = mod.Extension.make({
+        name: "fetch",
+        globals: {
+          fetch: mod.Extension.async(async (url: unknown, init?: unknown) => {
+            return runFetch(mod, atomContext, url, init);
+          }),
+        },
+      }) as any;
       const result = await mod.Effect.runPromise(
         mod.CodeMode.execute({
           code,
           tools: tools as never,
           limits: codeModeLimits,
+          extensions: [fetchExtension],
         }),
         signal ? { signal } : undefined,
       );
       return {
         content: formatCodeModeResult(result, maxOutputBytes),
         isError: result.ok !== true,
+        images: runImages,
         details: {
           toolCalls: result.toolCalls,
           truncated: result.truncated,
@@ -337,6 +487,8 @@ export function createCodeModeTool(
         "Write plain JavaScript; intermediate tool results stay inside the runtime and only the final result is returned. " +
         "Dotted or `__` tool names become nested namespaces. Call tools as `await tools.<name>({ ... })`, " +
         "in parallel with `Promise.allSettled`. " +
+        "Unlisted tools: call `search('query')` (or `tools.search({ query })`) and copy a returned path verbatim; " +
+        "do not build a path from a computed value. " +
         `Available tools: ${toolNames}.`,
       parameters: {
         type: "object",
@@ -408,6 +560,7 @@ export function createCodeModeTool(
           name: "execute",
           content: run.content,
           isError: run.isError,
+          images: run.images,
           details: run.details,
         };
       }
@@ -473,6 +626,7 @@ export function createCodeModeTool(
             name: "execute",
             content: captured.content,
             isError: captured.isError,
+            images: captured.images,
             details: captured.details,
           };
         }

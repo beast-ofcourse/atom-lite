@@ -74,6 +74,7 @@ export interface McpToolState {
   inputSchema: Record<string, unknown>;
   requiresApproval: boolean;
   callTimeoutMs: number;
+  codemode: boolean;
 }
 
 export type McpServerState =

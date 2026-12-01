@@ -78,6 +78,18 @@ In plan mode `execute` is admitted, but every inner tool call is still gated by 
 
 Tool paths resolve identically regardless of registration order. Dots and double-underscore separators both produce the documented namespace path (`mcp__server__tool` and `mcp.server.tool` are `tools.mcp.server.tool`); a tool and a deeper path sharing its prefix are both callable. The canonical path is the tool name split on `.` and `__`, empty segments dropped, rejoined with `.`. Before a script runs, every `tools.<path>` it references is checked against the inventory; an unknown path fails with the runtime's `UnknownTool` diagnostic naming the path and suggesting a real one, before any inner tool executes (no side effects). Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.
 
+### Inner images
+
+When a tool called inside a script produces images, those images are returned with the `execute` result in the same structured shape a direct image-returning call uses. The result text stays the script's final value; images ride alongside it in call order. A text-only script returns no images and an unchanged result. Images are subject to the same media size limits as direct `read` calls.
+
+### `fetch`
+
+Scripts have a `fetch(url, init?)` global for HTTP requests. It accepts an optional `method`, `headers`, and `body` (string, or object serialized as JSON), follows redirects manually, and returns a streaming `Response` with `text()`, `json()`, `bytes()`, `arrayBuffer()`, and a readable `body`. The same URL validation and persona rules as `webfetch` apply to the initial request and every redirect hop: only `http:` and `https:` are allowed, URLs with credentials are refused, and a persona rule denying a URL refuses the request. Redirects to a non-HTTP scheme or to a denied host are refused after the first hop; cross-origin redirects drop `Authorization`, `Cookie`, and `Proxy-Authorization` headers; more than twenty redirects fails. Each request has a thirty-second cap. `file:` URLs are refused.
+
+### Discovery
+
+In execute mode the catalog lists each hidden tool's signature grouped by namespace. An overflowing namespace reports how many tools are hidden and points at `search`. Use `search('query')` or `tools.search({ query })` to find an unlisted tool; copy a returned path verbatim and do not build a path from a computed value. An unknown path still suggests a real one from the current inventory.
+
 ## Scheduling
 
 A tool-call batch runs with at most `runtime.maxParallelToolCalls` (default `10`) concurrent calls. Per-file read/write locks prevent conflicting edits. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier.

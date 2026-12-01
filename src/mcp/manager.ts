@@ -155,6 +155,7 @@ export class McpManager {
           },
           requiresApproval: record.config.requiresApproval,
           callTimeoutMs: record.config.callTimeoutMs,
+          codemode: record.config.codemode !== false,
         });
       }
     }

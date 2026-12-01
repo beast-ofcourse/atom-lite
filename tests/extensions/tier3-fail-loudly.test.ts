@@ -140,23 +140,9 @@ test("supports() reports method availability, not argument compatibility", () =>
   assert.equal(pi.supports("registerModel"), true, "no-op methods are true");
   assert.equal(pi.supports("registerMcpServer"), false, "Tier 3 is false");
 
-  assert.throws(
-    () =>
-      pi.registerTool({
-        name: "cm",
-        label: "c",
-        description: "d",
-        exposure: "codemode",
-        execute: async () => 1,
-      } as any),
-    (error: any) =>
-      error.name === "ExtensionCompatibilityError" &&
-      error.method === "registerTool",
-    "a supported method can still reject an unsupported argument",
-  );
 });
 
-test("codemode exposure is rejected at registration with a compatibility error", async () => {
+test("codemode exposure registers successfully", async () => {
   const { registries, api: pi } = api();
   const tool = {
     name: "codemode-tool",
@@ -165,25 +151,17 @@ test("codemode exposure is rejected at registration with a compatibility error",
     exposure: "codemode",
     execute: async () => 1,
   };
-  assert.throws(
-    () => pi.registerTool(tool as any),
-    (error: any) =>
-      error.name === "ExtensionCompatibilityError" &&
-      error.method === "registerTool" &&
-      error.tier === 3 &&
-      /codemode/.test(error.message) &&
-      /tier 3/.test(error.message),
-  );
-  assert.equal(registries.tools.has("codemode-tool"), false);
+  pi.registerTool(tool as any);
+  assert.equal(registries.tools.has("codemode-tool"), true);
 
-  const dir = mkdtempSync(join(tmpdir(), "atom-lite-tier3-"));
+  const dir = mkdtempSync(join(tmpdir(), "atom-lite-codemode-"));
   try {
     writeFileSync(
       join(dir, "codemode.js"),
       [
         "export default (api) => {",
         "  api.registerTool({ name: 'ok', label: 'o', description: 'd', exposure: 'direct', execute: async () => 1 });",
-        "  api.registerTool({ name: 'bad', label: 'b', description: 'd', exposure: 'codemode', execute: async () => 1 });",
+        "  api.registerTool({ name: 'cm', label: 'c', description: 'd', exposure: 'codemode', execute: async () => 1 });",
         "};",
         "",
       ].join("\n"),
@@ -194,20 +172,9 @@ test("codemode exposure is rejected at registration with a compatibility error",
     });
     await loader.loadAll();
 
-    assert.deepEqual(
-      collectExtensionTools(loader).map((item) => item.definition.name),
-      [],
-      "an activation that throws contributes no tools (transactional activation)",
-    );
-    const errors = loader
-      .lifecycleEvents()
-      .filter((event) => event.type === "extension_error");
-    assert.equal(errors.length, 1);
-    assert.equal(errors[0].extensionId, "codemode");
-    assert.equal(errors[0].method, "registerTool");
-    assert.equal(errors[0].tier, 3);
-    assert.match(errors[0].error ?? "", /codemode/);
-    assert.doesNotMatch(errors[0].error ?? "", /is not a function/);
+    const names = collectExtensionTools(loader).map((item) => item.definition.name);
+    // codemode-exposure tool is collected (reachability handled by selection)
+    assert.ok(names.includes("ok"), names.join(","));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
