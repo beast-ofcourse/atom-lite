@@ -266,9 +266,9 @@ export function createCodeModeTool(
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
   const mode: CodeModeSurface = limits.mode ?? "direct";
   // `timeoutMs` is the foreground wait budget; it never kills a script.
-  const waitMs = limits.timeoutMs ?? 30000;
+  const waitMs = limits.timeoutMs ?? 120000;
   const codeModeLimits = {
-    maxToolCalls: limits.maxToolCalls ?? 100,
+    maxToolCalls: limits.maxToolCalls ?? 500,
     maxOutputBytes: limits.maxOutputBytes ?? 100000,
   };
   const maxOutputBytes = codeModeLimits.maxOutputBytes;

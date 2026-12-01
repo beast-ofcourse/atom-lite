@@ -1,0 +1,48 @@
+# Code Mode
+
+`execute` runs JavaScript in a confined runtime to orchestrate multiple Atom Lite tools in one call. Tool results stay inside the runtime; only the final, relevant output is returned.
+
+```js
+const r = await tools.read({ path: "a.txt" });
+return r.split("\n")[1].trim().toUpperCase();
+```
+
+Use Code Mode for multi-step workflows, parallel calls, loops, and data processing. Use direct tool calls for simple single actions.
+
+## Surface modes
+
+`runtime.codeMode.mode` selects the surface:
+
+- `direct` (default) — every tool is offered directly, plus `execute`.
+- `execute` — catalog-first: the model is offered `execute`, `question`, `task`, `todo`, and `goal`. Every other tool is reachable only from a script and listed in the system prompt catalog.
+
+Switching is one configuration value, so the two surfaces can be compared on the same tasks.
+
+## Catalog and `search`
+
+In execute mode the catalog lists each hidden tool's TypeScript signature grouped by namespace, budgeted to roughly 2000 tokens and cached against the tool inventory. Dotted names and `__` separators form nested namespaces (`mcp__server__tool` and `mcp.server.tool` are both `tools.mcp.server.tool`).
+
+An overflowing namespace reports how many tools are hidden and points at `search`. Use `search("query")` or `tools.search({ query })` to find an unlisted tool, then copy a returned path verbatim. Do not build a path from a computed value. An unknown path still suggests a real one from the current inventory.
+
+## `fetch` versus `webfetch`
+
+- `fetch(url, init?)` — raw HTTP request. Returns a streaming `Response` with `text()`, `json()`, `bytes()`, `arrayBuffer()`, and a readable `body`. Follows redirects manually, with URL validation, persona checks, cross-origin header stripping, a 30-second cap, and a 20-redirect limit. `file:` URLs and URLs with credentials are refused.
+- `webfetch` — turns a page into readable text or markdown with extraction, freshness, and caching. Stays callable from a script in both surface modes; in execute mode it is not a direct tool.
+
+Use `fetch` for requests and `webfetch` for readable pages.
+
+## Limits and foreground wait
+
+Limits live under `runtime.codeMode`: `enabled`, `timeoutMs`, `maxToolCalls` (default 500), and `maxOutputBytes`. `timeoutMs` is a foreground wait, not a kill: a script that outlives it detaches as a `codemode` job and returns a task id, while the script keeps running. The wait never interrupts an inner tool call. A per-call `timeout` overrides the configured wait. `background: true` returns a task id immediately.
+
+## Job lifetime and restart loss
+
+A job runs until the script ends, is cancelled, or the process stops. Cancelling a job stops the script and records the cancellation. A job running when the process stopped is reported as `lost` on the next start, with its task record intact; it is never replayed and no Code Mode work is re-executed. The `task` tool can still inspect it and read captured output.
+
+## Plan mode
+
+`execute` is admitted in plan mode, but every inner call is gated per tool: read-only tools run, while a mutating call is refused with the plan-mode explanation, which fails the script. A read-only script succeeds. Yolo mode is unchanged.
+
+## Security posture
+
+The confined runtime has no timers, no imports, and no filesystem access. Network access is only through `fetch` and tools. Inner calls honour extension blocks, persona rules, and plan-mode gating. Images produced by inner tools are returned with the `execute` result.

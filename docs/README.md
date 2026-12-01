@@ -12,6 +12,7 @@ Atom-lite is a local-first coding agent. These pages cover installation, daily u
 
 - [Commands](./commands.md) — slash commands and the command palette.
 - [Tools](./tools.md) — the built-in tool set and how calls are scheduled.
+- [Code Mode](./codemode.md) — scripts, surface modes, catalog, fetch, and job lifetime.
 - [Sessions](./sessions.md) — resume, search, export, compaction.
 - [Goals](./goals.md) — goal statement, criteria, pause and resume, completion gate.
 - [Safety](./safety.md) — workspace boundaries, approvals, trust, secrets.

@@ -58,3 +58,5 @@ Do not report vulnerabilities in public issues. Follow
 
 By contributing, you agree that your contributions are licensed under the MIT
 License.
+
+Third-party notices for the vendored layers live in [NOTICE.md](NOTICE.md).

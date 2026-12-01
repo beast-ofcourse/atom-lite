@@ -50,7 +50,7 @@ The result is capped by the smaller of `web.fetch.maxOutputChars` and `runtime.m
 
 ## Code Mode
 
-`execute` runs JavaScript in a confined runtime to orchestrate multiple Atom Lite tools in one call. Tool results stay inside the runtime; only the final, relevant output is returned. Use it for multi-step workflows, parallel calls, loops, conditionals, and data processing. Simple tasks should still use direct tool calls.
+`execute` runs JavaScript in a confined runtime to orchestrate multiple Atom Lite tools in one call. See [Code Mode](./codemode.md) for surface modes, the catalog, `search`, `fetch`, limits, detach, and restart behaviour. Simple tasks should still use direct tool calls.
 
 Available tools are exposed as `tools.<name>(...)`. Limits are configured under `runtime.codeMode`: `enabled`, `timeoutMs`, `maxToolCalls`, and `maxOutputBytes`. Set `"background": true` to return a task id immediately and run the script as a `codemode` job; completion notifies the session like any other background job.
 

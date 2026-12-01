@@ -78,8 +78,8 @@ export const RuntimeConfigSchema = z
         enabled: z.boolean().default(true),
         /** Catalog-first surface: `execute` plus session tools only, full tool catalog in the prompt. Default `direct`. */
         mode: z.enum(["direct", "execute"]).default("direct"),
-        timeoutMs: z.number().int().positive().default(30000),
-        maxToolCalls: z.number().int().nonnegative().default(100),
+        timeoutMs: z.number().int().positive().default(120000),
+        maxToolCalls: z.number().int().nonnegative().default(500),
         maxOutputBytes: z.number().int().positive().default(100000),
       })
       .prefault({}),

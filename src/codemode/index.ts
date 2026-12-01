@@ -1,3 +1,4 @@
+// Vendored code: see NOTICE.md. MIT-licensed upstream work.
 export * as CodeMode from "./codemode/codemode.js"
 export * as Extension from "./codemode/extension.js"
 export * as Namespace from "./codemode/namespace.js"
