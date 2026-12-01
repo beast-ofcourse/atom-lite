@@ -16,7 +16,11 @@ function dir(): string {
 
 function makeTool(name: string, body: string): Tool {
   return {
-    definition: { name, description: name, parameters: { type: "object", properties: {} } },
+    definition: {
+      name,
+      description: name,
+      parameters: { type: "object", properties: {} },
+    },
     async execute(call) {
       return { toolCallId: call.id, name, content: body };
     },
@@ -32,20 +36,27 @@ async function runScript(code: string, tools: Tool[]) {
   const runtime = new AgentRuntime({ provider, workspace: d, tools });
   const session = new InMemorySession("s1", d);
   await runtime.runAgentTurn("go", session, new AbortController().signal);
-  return session.messages.find((m) => m.role === "tool" && m.name === "execute")!;
+  return session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  )!;
 }
 
 test("tool and deeper path sharing prefix both callable, either registration order", async () => {
   const server = makeTool("mcp", "server-level");
   const nested = makeTool("mcp__demo__read", "nested");
-  const code = "const a = await tools.mcp({}); const b = await tools.mcp.demo.read({}); return [a, b];";
+  const code =
+    "const a = await tools.mcp({}); const b = await tools.mcp.demo.read({}); return [a, b];";
   for (const order of [
     [server, nested],
     [nested, server],
   ]) {
     const msg = await runScript(code, order);
     assert.equal(msg.isError, false, msg.content);
-    assert.deepEqual(JSON.parse(msg.content), ["server-level", "nested"], msg.content);
+    assert.deepEqual(
+      JSON.parse(msg.content),
+      ["server-level", "nested"],
+      msg.content,
+    );
   }
 });
 
@@ -63,7 +74,11 @@ test("dotted names and double-underscore names produce documented namespace path
 test("unknown tool path fails before any inner tool executes; no side effect", async () => {
   let ran = 0;
   const sideEffect: Tool = {
-    definition: { name: "sideEffect", description: "s", parameters: { type: "object", properties: {} } },
+    definition: {
+      name: "sideEffect",
+      description: "s",
+      parameters: { type: "object", properties: {} },
+    },
     async execute(call) {
       ran++;
       return { toolCallId: call.id, name: "sideEffect", content: "ran" };
@@ -80,10 +95,9 @@ test("unknown tool path fails before any inner tool executes; no side effect", a
 });
 
 test("unknown-path failure names path and suggests a real one", async () => {
-  const msg = await runScript(
-    "return await tools.rad({ path: 'a.txt' });",
-    [makeTool("read", "x")],
-  );
+  const msg = await runScript("return await tools.rad({ path: 'a.txt' });", [
+    makeTool("read", "x"),
+  ]);
   assert.equal(msg.isError, true);
   assert.match(msg.content, /Unknown tool/i);
   assert.match(msg.content, /rad/, "names the unknown path");

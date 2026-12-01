@@ -52,19 +52,32 @@ test("each inner call emits start + result in order with name and model args", a
   assert.equal((s1 as { name: string }).name, "read");
   assert.deepEqual((s1 as { args: unknown }).args, { path: "a.txt" });
   assert.equal(r1!.type, "tool_result");
-  assert.equal((s1 as { id: string }).id, (r1 as { toolCallId: string }).toolCallId);
+  assert.equal(
+    (s1 as { id: string }).id,
+    (r1 as { toolCallId: string }).toolCallId,
+  );
   assert.equal(s2!.type, "tool_call");
   assert.deepEqual((s2 as { args: unknown }).args, { path: "b.txt" });
   assert.equal(r2!.type, "tool_result");
-  assert.equal((s2 as { id: string }).id, (r2 as { toolCallId: string }).toolCallId);
+  assert.equal(
+    (s2 as { id: string }).id,
+    (r2 as { toolCallId: string }).toolCallId,
+  );
 });
 
 test("inner event ids namespaced under parent execute id; cannot collide", async () => {
-  const { events } = await run("await tools.read({ path: 'a.txt' }); return 1;");
+  const { events } = await run(
+    "await tools.read({ path: 'a.txt' }); return 1;",
+  );
   const innerIds = events
-    .filter((e) => (e.type === "tool_call" || e.type === "tool_result") &&
-      (e.type === "tool_call" ? e.id : e.toolCallId) !== "e1")
-    .map((e) => (e.type === "tool_call" ? e.id : (e as { toolCallId: string }).toolCallId));
+    .filter(
+      (e) =>
+        (e.type === "tool_call" || e.type === "tool_result") &&
+        (e.type === "tool_call" ? e.id : e.toolCallId) !== "e1",
+    )
+    .map((e) =>
+      e.type === "tool_call" ? e.id : (e as { toolCallId: string }).toolCallId,
+    );
   assert.ok(innerIds.length >= 2);
   for (const id of innerIds) {
     assert.ok(id.startsWith("e1::inner::"), id);
@@ -75,7 +88,12 @@ test("inner event ids namespaced under parent execute id; cannot collide", async
 test("script with no inner calls emits no extra events", async () => {
   const { events } = await run("return 1 + 1;");
   const innerOnly = events.filter((e) => {
-    const id = e.type === "tool_call" ? e.id : e.type === "tool_result" ? e.toolCallId : undefined;
+    const id =
+      e.type === "tool_call"
+        ? e.id
+        : e.type === "tool_result"
+          ? e.toolCallId
+          : undefined;
     return id !== undefined && id !== "e1" && id.includes("::inner::");
   });
   assert.equal(innerOnly.length, 0);
@@ -91,16 +109,22 @@ test("session contains exactly one execute tool message regardless of inner coun
 });
 
 test("model-supplied args emitted, not rewritten args", async () => {
-  const dispatch = async (event: string, payload: { name?: string; input?: Record<string, unknown> }) => {
+  const dispatch = async (
+    event: string,
+    payload: { name?: string; input?: Record<string, unknown> },
+  ) => {
     if (event === "tool_call" && payload.name === "read" && payload.input) {
       payload.input = { path: "rewritten.txt" };
     }
     return [];
   };
-  const { events } = await run("await tools.read({ path: 'a.txt' }); return 1;", [readTool], dispatch);
-  const start = events.find(
-    (e) => e.type === "tool_call" && e.id !== "e1",
-  ) as { args: unknown } | undefined;
+  const { events } = await run(
+    "await tools.read({ path: 'a.txt' }); return 1;",
+    [readTool],
+    dispatch,
+  );
+  const start = events.find((e) => e.type === "tool_call" && e.id !== "e1") as
+    { args: unknown } | undefined;
   assert.ok(start);
   assert.deepEqual(start.args, { path: "a.txt" }, "model-supplied args");
 });

@@ -14,7 +14,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test("job lifetime independent of foreground wait; runs until script ends", async () => {
   const btm = new BackgroundTaskManager();
   let finish!: (s: string) => void;
-  const gate = new Promise<string>((r) => { finish = r; });
+  const gate = new Promise<string>((r) => {
+    finish = r;
+  });
   const job = btm.startJob({
     kind: "codemode",
     command: "Code Mode script",
@@ -33,12 +35,20 @@ test("cancelling a job stops the script and records cancellation", async () => {
   const btm = new BackgroundTaskManager();
   let cancelled = false;
   let stop!: () => void;
-  const stopped = new Promise<void>((r) => { stop = r; });
+  const stopped = new Promise<void>((r) => {
+    stop = r;
+  });
   const job = btm.startJob({
     kind: "codemode",
     command: "Code Mode script",
-    cancel: () => { cancelled = true; stop(); },
-    run: async () => { await stopped; throw new Error("aborted"); },
+    cancel: () => {
+      cancelled = true;
+      stop();
+    },
+    run: async () => {
+      await stopped;
+      throw new Error("aborted");
+    },
   });
   const result = btm.cancel(job.id);
   assert.equal(result!.status, "cancelled");
@@ -58,7 +68,10 @@ test("simulated restart: running job is lost, record intact, never replayed, out
     kind: "codemode",
     command: "Code Mode script",
     recovery: { kind: "codemode", id: "pending", params: { code: "return 1" } },
-    run: () => { runCalls++; return new Promise<string>(() => {}); }, // never settles
+    run: () => {
+      runCalls++;
+      return new Promise<string>(() => {});
+    }, // never settles
   });
   await sleep(5); // let startJob invoke run once
   // persisted record is "running"; capture intact fields
@@ -68,7 +81,10 @@ test("simulated restart: running job is lost, record intact, never replayed, out
   // restart: fresh manager reads the same store; no Code Mode re-execution
   let replayed = false;
   const mgr2 = new BackgroundTaskManager();
-  mgr2.registerRecovery("codemode", async () => { replayed = true; return "x"; });
+  mgr2.registerRecovery("codemode", async () => {
+    replayed = true;
+    return "x";
+  });
   mgr2.setStore(store);
 
   const restored = mgr2.get(job.id)!;

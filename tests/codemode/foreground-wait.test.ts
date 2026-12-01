@@ -16,9 +16,7 @@ function setup(code: string, extra: Record<string, unknown> = {}, tool?: Tool) {
   const btm = new BackgroundTaskManager();
   const provider = new FakeProvider([
     {
-      toolCalls: [
-        { id: "e1", name: "execute", arguments: { code, ...extra } },
-      ],
+      toolCalls: [{ id: "e1", name: "execute", arguments: { code, ...extra } }],
     },
     { text: "done" },
   ]);
@@ -120,7 +118,10 @@ test("per-call timeout overrides configured foreground wait", async () => {
         {
           id: "e1",
           name: "execute",
-          arguments: { code: "const r = await tools.slow({}); return r;", timeout: 10 },
+          arguments: {
+            code: "const r = await tools.slow({}); return r;",
+            timeout: 10,
+          },
         },
       ],
     },

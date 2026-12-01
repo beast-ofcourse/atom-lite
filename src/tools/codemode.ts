@@ -147,7 +147,8 @@ export function createCodeModeTool(
 
   // Per-run context: inner calls use the job's signal, not the turn's;
   // a detached job is never cancelled by turn cancellation.
-  let activeRun: { atomContext: ToolContext | null; parentCallId: string } | undefined;
+  let activeRun:
+    { atomContext: ToolContext | null; parentCallId: string } | undefined;
 
   // Canonical paths; sorted so registration order cannot shadow. A tool and
   // a deeper path sharing its prefix coexist (vendored trie keeps both).
@@ -221,7 +222,10 @@ export function createCodeModeTool(
     };
   }
 
-  function preScan(mod: CodeModeModule, code: string): CmDiagnostic | undefined {
+  function preScan(
+    mod: CodeModeModule,
+    code: string,
+  ): CmDiagnostic | undefined {
     const scanned = mod.CodeMode.scanTools(code) as
       | { _tag: "Success"; success: readonly string[] }
       | { _tag: "Failure"; failure: CmDiagnostic };
@@ -376,7 +380,9 @@ export function createCodeModeTool(
           command: "Code Mode script",
           recovery: { kind: "codemode", id: "pending", params: { code } },
           cancel: () => controller.abort(),
-          run: async () => (await runScript(code, controller.signal, call.id, baseContext)).content,
+          run: async () =>
+            (await runScript(code, controller.signal, call.id, baseContext))
+              .content,
         });
         return {
           toolCallId: call.id,
@@ -414,7 +420,12 @@ export function createCodeModeTool(
         recovery: { kind: "codemode", id: "pending", params: { code } },
         cancel: () => controller.abort(),
         run: async () => {
-          const run = await runScript(code, controller.signal, call.id, baseContext);
+          const run = await runScript(
+            code,
+            controller.signal,
+            call.id,
+            baseContext,
+          );
           captured = run;
           return run.content;
         },

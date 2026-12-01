@@ -8,7 +8,11 @@ import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 import type { Tool } from "../../dist/tools/types.js";
 
-interface DispatchEvent { type: string; name?: string; input?: Record<string, unknown> }
+interface DispatchEvent {
+  type: string;
+  name?: string;
+  input?: Record<string, unknown>;
+}
 
 function harness(
   dispatch: (event: string, payload: DispatchEvent) => Promise<unknown[]>,
@@ -50,7 +54,9 @@ function harness(
 async function runScript(runtime: AgentRuntime, dir: string, code: string) {
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("go", session, new AbortController().signal);
-  return session.messages.find((m) => m.role === "tool" && m.name === "execute")!;
+  return session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  )!;
 }
 
 test("extension blocking a read blocks script inner call; tool never executes; script fails with block reason", async () => {
@@ -60,7 +66,11 @@ test("extension blocking a read blocks script inner call; tool never executes; s
     }
     return [];
   });
-  const msg = await runScript(h.make("return await tools.read({ path: 'a.txt' });"), h.dir, "");
+  const msg = await runScript(
+    h.make("return await tools.read({ path: 'a.txt' });"),
+    h.dir,
+    "",
+  );
   assert.equal(msg.isError, true, msg.content);
   assert.match(msg.content, /blocked by extension/, msg.content);
   assert.equal(h.counts().readCount, 0, "no observable effect");
@@ -73,7 +83,11 @@ test("extension block reason string is surfaced", async () => {
     }
     return [];
   });
-  const msg = await runScript(h.make("return await tools.read({ path: 'a.txt' });"), h.dir, "");
+  const msg = await runScript(
+    h.make("return await tools.read({ path: 'a.txt' });"),
+    h.dir,
+    "",
+  );
   assert.equal(msg.isError, true);
   assert.match(msg.content, /policy forbids reads/, msg.content);
   assert.equal(h.counts().readCount, 0);
@@ -86,7 +100,11 @@ test("input rewriting by handler still reaches inner tool", async () => {
     }
     return [];
   });
-  const msg = await runScript(h.make("return await tools.read({ path: 'original.txt' });"), h.dir, "");
+  const msg = await runScript(
+    h.make("return await tools.read({ path: 'original.txt' });"),
+    h.dir,
+    "",
+  );
   assert.equal(msg.isError, false, msg.content);
   assert.deepEqual(h.counts().observedInput, { path: "rewritten.txt" });
 });
@@ -98,7 +116,11 @@ test("in-place payload mutation rewriting reaches inner tool", async () => {
     }
     return [];
   });
-  const msg = await runScript(h.make("return await tools.read({ path: 'original.txt' });"), h.dir, "");
+  const msg = await runScript(
+    h.make("return await tools.read({ path: 'original.txt' });"),
+    h.dir,
+    "",
+  );
   assert.equal(msg.isError, false, msg.content);
   assert.deepEqual(h.counts().observedInput, { path: "mutated.txt" });
 });
