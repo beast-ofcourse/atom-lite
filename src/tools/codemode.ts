@@ -1,11 +1,20 @@
 import type { Tool as CodeModeTool } from "../codemode/index.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
+import {
+  renderCatalog,
+  catalogCacheKey,
+  type CatalogToolInput,
+} from "../codemode/catalog.js";
+import { hiddenTools, type CodeModeSurface } from "../codemode/selection.js";
+import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
 
 export interface CodeModeLimits {
   timeoutMs?: number;
   maxToolCalls?: number;
   maxOutputBytes?: number;
+  /** Catalog-first surface (`execute` + session tools) vs `direct`. Default `direct`. */
+  mode?: CodeModeSurface;
 }
 
 type CodeModeModule = typeof import("../codemode/index.js") &
@@ -22,6 +31,27 @@ function loadCodeMode(): Promise<CodeModeModule> {
     import("effect"),
   ]).then(([codeMode, effect]) => ({ ...codeMode, Effect: effect.Effect }));
   return codeModeModule;
+}
+
+/** Extension tools require echoing a definition hash on direct calls; scripts never see or must send it. */
+function sanitizeParameters(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  if (!schema || typeof schema !== "object") return schema;
+  const copy: Record<string, unknown> = { ...schema };
+  if (
+    copy.properties &&
+    typeof copy.properties === "object" &&
+    !Array.isArray(copy.properties)
+  ) {
+    const props = { ...(copy.properties as Record<string, unknown>) };
+    delete props[TOOL_HASH_PARAM];
+    copy.properties = props;
+  }
+  if (Array.isArray(copy.required)) {
+    copy.required = copy.required.filter((key) => key !== TOOL_HASH_PARAM);
+  }
+  return copy;
 }
 
 export function createCodeModeTool(
@@ -55,7 +85,9 @@ export function createCodeModeTool(
       const name = atomTool.definition.name;
       const codeModeTool = mod.Tool.make({
         description: atomTool.definition.description,
-        input: atomTool.definition.parameters as CodeModeTool.JsonSchema,
+        input: sanitizeParameters(
+          atomTool.definition.parameters,
+        ) as CodeModeTool.JsonSchema,
         output: {} as CodeModeTool.JsonSchema,
         execute: (input: unknown, context: { key: string }) =>
           mod.Effect.promise(async () => {
@@ -122,6 +154,32 @@ export function createCodeModeTool(
       ? JSON.stringify(result.value)
       : `Code Mode failed (${result.error.kind}): ${result.error.message}`;
   };
+
+  const mode: CodeModeSurface = limits.mode ?? "direct";
+
+  // Catalog-first surface: render hidden-tool signatures into the system prompt.
+  let catalogMemo: { key: string; text: string } | undefined;
+  function applyCatalog(): void {
+    if (mode !== "execute") {
+      catalogMemo = undefined;
+      runtime.setCodeModeCatalog(null);
+      return;
+    }
+    const hidden = hiddenTools(atomTools, mode);
+    const catalogTools: CatalogToolInput[] = hidden.map((tool) => ({
+      name: tool.definition.name,
+      description: tool.definition.description ?? "",
+      parameters: sanitizeParameters(tool.definition.parameters ?? {}),
+    }));
+    const key = catalogCacheKey(catalogTools);
+    if (catalogMemo?.key !== key) {
+      catalogMemo = { key, text: renderCatalog(catalogTools) };
+    }
+    runtime.setCodeModeCatalog(
+      `Catalog-first Code Mode is active: only \`execute\`, \`question\`, \`task\`, \`todo\`, and \`goal\` are offered directly; every tool below is callable only from a Code Mode script.\n\n${catalogMemo.text}`,
+    );
+  }
+  applyCatalog();
 
   runtime.registerJobRecovery("codemode", async (descriptor) =>
     runCode(String(descriptor.params?.code ?? "")),

@@ -178,6 +178,8 @@ export interface AgentRuntimeOptions {
   /** Code Mode execution limits. */
   codeMode?: {
     enabled?: boolean;
+    /** `execute`-only catalog-first surface; `direct` keeps all tools listed. Default `direct`. */
+    mode?: "direct" | "execute";
     timeoutMs?: number;
     maxToolCalls?: number;
     maxOutputBytes?: number;

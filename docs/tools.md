@@ -54,6 +54,10 @@ The result is capped by the smaller of `web.fetch.maxOutputChars` and `runtime.m
 
 Available tools are exposed as `tools.<name>(...)`. Limits are configured under `runtime.codeMode`: `enabled`, `timeoutMs`, `maxToolCalls`, and `maxOutputBytes`. Set `"background": true` to return a task id immediately and run the script as a `codemode` job; completion notifies the session like any other background job.
 
+### Surface mode
+
+`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed. Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.
+
 ## Scheduling
 
 A tool-call batch runs with at most `runtime.maxParallelToolCalls` (default `10`) concurrent calls. Per-file read/write locks prevent conflicting edits. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier.
@@ -70,14 +74,14 @@ Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When ou
 
 Use `task` to inspect or control tracked work:
 
-| Action   | Arguments            | Behavior                                                        |
-| -------- | -------------------- | --------------------------------------------------------------- |
-| `status` | `id`                 | Return the live record.                                         |
-| `output` | `id`                 | Return the live record, including collected output.             |
-| `wait`   | `id`, `timeoutMs`?   | Block until the task ends or the deadline; reports `timed_out`. |
-| `cancel` | `id`                 | Stop the process and report `cancelled` immediately.            |
-| `list`   | none                 | Enumerate all tracked tasks.                                    |
-| `start`  | `kind`, `params`?    | Launch a produced job; returns a task id and `outputPath`.      |
+| Action   | Arguments          | Behavior                                                        |
+| -------- | ------------------ | --------------------------------------------------------------- |
+| `status` | `id`               | Return the live record.                                         |
+| `output` | `id`               | Return the live record, including collected output.             |
+| `wait`   | `id`, `timeoutMs`? | Block until the task ends or the deadline; reports `timed_out`. |
+| `cancel` | `id`               | Stop the process and report `cancelled` immediately.            |
+| `list`   | none               | Enumerate all tracked tasks.                                    |
+| `start`  | `kind`, `params`?  | Launch a produced job; returns a task id and `outputPath`.      |
 
 `kind` is `subagent`, `image`, or `codemode`. Shell jobs start through `bash` with `background:true`. `subagent` delegates `params.prompt` to a child agent turn. `image` runs `params.command` and reports `params.path`. An unknown kind without a registered producer returns `NO_PRODUCER_FOR_<kind>`.
 

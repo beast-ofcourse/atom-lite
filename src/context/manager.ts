@@ -117,6 +117,7 @@ export class ContextManager {
   private opts: ContextManagerOptions;
   private instructionCache?: { signature: string; text: string[] };
   private discoveredInstructionPaths: string[] = [];
+  private promptSuffix: string | null = null;
   private skillCache?: { workspace: string; signature: string; index: string };
   private instructionState: InstructionBaselineState | null = null;
   private modelContextWindow: number | undefined;
@@ -198,6 +199,11 @@ export class ContextManager {
 
   getSystemPrompt(): string {
     return this.opts.systemPrompt;
+  }
+
+  /** Extra trailing block appended after the base prompt and skill index (e.g. Code Mode catalog). */
+  setPromptSuffix(suffix: string | null): void {
+    this.promptSuffix = suffix;
   }
 
   setSystemPrompt(prompt: string): void {
@@ -817,9 +823,10 @@ export class ContextManager {
         index: skillIndex,
       };
     }
-    const systemPrompt = skillIndex
-      ? `${this.opts.systemPrompt}\n\n${skillIndex}`
+    const base = this.promptSuffix
+      ? `${this.opts.systemPrompt}\n\n${this.promptSuffix}`
       : this.opts.systemPrompt;
+    const systemPrompt = skillIndex ? `${base}\n\n${skillIndex}` : base;
 
     // The repo map is a trailing system message, never part of the base system
     // prompt, so the prompt-cache prefix stays stable. It is injected from the
@@ -1038,11 +1045,7 @@ export class ContextManager {
         const historyStart = cached
           ? 1 + memoryMessages.length
           : statics.length + instructionMessages.length + memoryMessages.length;
-        messages.splice(
-          historyStart,
-          workingHistory.length,
-          ...split.recent,
-        );
+        messages.splice(historyStart, workingHistory.length, ...split.recent);
         categories.splice(
           historyStart,
           workingHistory.length,
@@ -1090,12 +1093,10 @@ export class ContextManager {
           // oversized request.
           const historyStart = cached
             ? 1 + memoryMessages.length
-            : statics.length + instructionMessages.length + memoryMessages.length;
-          messages.splice(
-            historyStart,
-            workingHistory.length,
-            ...split.recent,
-          );
+            : statics.length +
+              instructionMessages.length +
+              memoryMessages.length;
+          messages.splice(historyStart, workingHistory.length, ...split.recent);
           categories.splice(
             historyStart,
             workingHistory.length,

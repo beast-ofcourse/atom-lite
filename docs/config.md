@@ -147,12 +147,13 @@ variant selection.
 
 ### `runtime.codeMode`
 
-| Key              | Type                | Default  | Description                    |
-| ---------------- | ------------------- | -------- | ------------------------------ |
-| `enabled`        | boolean             | `true`   | Expose the `execute` tool.     |
-| `timeoutMs`      | positive integer    | `30000`  | Wall-clock timeout per run.    |
-| `maxToolCalls`   | nonnegative integer | `100`    | Maximum tool calls per run.    |
-| `maxOutputBytes` | positive integer    | `100000` | Maximum retained output bytes. |
+| Key              | Type                      | Default    | Description                                                                                                                                                                                                   |
+| ---------------- | ------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`        | boolean                   | `true`     | Expose the `execute` tool.                                                                                                                                                                                    |
+| `mode`           | `"direct"` \| `"execute"` | `"direct"` | `direct` lists every tool; `execute` offers only `execute` plus `question`, `task`, `todo`, `goal`, and carries a budgeted TypeScript catalog of all other tools in the system prompt, callable from scripts. |
+| `timeoutMs`      | positive integer          | `30000`    | Wall-clock timeout per run.                                                                                                                                                                                   |
+| `maxToolCalls`   | nonnegative integer       | `100`      | Maximum tool calls per run.                                                                                                                                                                                   |
+| `maxOutputBytes` | positive integer          | `100000`   | Maximum retained output bytes.                                                                                                                                                                                |
 
 ## `context`
 
@@ -360,25 +361,25 @@ keys are not inherited unless declared. Tools appear as `mcp__<server>__<tool>`.
 
 Extension trust settings and installed declarations.
 
-| Key               | Type     | Default | Description                                                    |
-| ----------------- | -------- | ------- | -------------------------------------------------------------- |
-| `trustedProjects` | string[] | `[]`    | Absolute project paths whose local extensions may load. User config only. |
+| Key               | Type     | Default | Description                                                                      |
+| ----------------- | -------- | ------- | -------------------------------------------------------------------------------- |
+| `trustedProjects` | string[] | `[]`    | Absolute project paths whose local extensions may load. User config only.        |
 | `deniedProjects`  | string[] | `[]`    | Absolute project paths whose local extensions must never load. User config only. |
-| `installed`       | object   | `{}`    | Installed extension declarations, readable from user and project config. |
+| `installed`       | object   | `{}`    | Installed extension declarations, readable from user and project config.         |
 
 Project-local extensions are discovered but disabled until their project is
 listed here. User, global, and CLI extensions load without this setting.
 
 Each `installed` entry is keyed by extension id:
 
-| Key           | Type    | Default   | Description                                              |
-| ------------- | ------- | --------- | -------------------------------------------------------- |
-| `id`          | string  | required  | Extension id, also the installed directory name.         |
-| `source`      | string  | required  | Original source; the resolved path for local installs.   |
-| `scope`       | string  | required  | `user` or `project`.                                      |
-| `enabled`     | boolean | `true`    | Disabled declarations are discovered but never loaded.   |
-| `pin`         | string  | optional  | Pinned version or ref for updateable sources.            |
-| `installKind` | string  | required  | `local`, `npm`, or `git`.                                 |
+| Key           | Type    | Default  | Description                                            |
+| ------------- | ------- | -------- | ------------------------------------------------------ |
+| `id`          | string  | required | Extension id, also the installed directory name.       |
+| `source`      | string  | required | Original source; the resolved path for local installs. |
+| `scope`       | string  | required | `user` or `project`.                                   |
+| `enabled`     | boolean | `true`   | Disabled declarations are discovered but never loaded. |
+| `pin`         | string  | optional | Pinned version or ref for updateable sources.          |
+| `installKind` | string  | required | `local`, `npm`, or `git`.                              |
 
 The `installed` record is strict: an entry with an unknown key or a wrong type
 is ignored with a warning. One bad declaration does not drop the trust arrays.

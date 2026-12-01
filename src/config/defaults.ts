@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG = {
     maxTokensPerTurn: null as number | null,
     codeMode: {
       enabled: true,
+      mode: "direct",
       timeoutMs: 30000,
       maxToolCalls: 100,
       maxOutputBytes: 100000,
