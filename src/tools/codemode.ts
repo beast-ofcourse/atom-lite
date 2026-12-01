@@ -128,15 +128,21 @@ export function createCodeModeTool(
   );
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
   const mode: CodeModeSurface = limits.mode ?? "direct";
-  const resolvedLimits = {
-    timeoutMs: limits.timeoutMs ?? 30000,
+  // `timeoutMs` is the foreground wait budget; it never kills a script.
+  const waitMs = limits.timeoutMs ?? 30000;
+  const codeModeLimits = {
     maxToolCalls: limits.maxToolCalls ?? 100,
     maxOutputBytes: limits.maxOutputBytes ?? 100000,
   };
+  const maxOutputBytes = codeModeLimits.maxOutputBytes;
 
   let prepared:
     | Promise<{ mod: CodeModeModule; tools: Record<string, unknown> }>
     | undefined;
+
+  // Per-run context: inner calls use the job's signal, not the turn's;
+  // a detached job is never cancelled by turn cancellation.
+  let activeRun: { atomContext: ToolContext | null; parentCallId: string } | undefined;
 
   function buildTools(mod: CodeModeModule): Record<string, unknown> {
     const tools: Record<string, unknown> = {};
@@ -150,7 +156,8 @@ export function createCodeModeTool(
         output: {} as CodeModeTool.JsonSchema,
         execute: (input: unknown, context: { key: string }) =>
           mod.Effect.promise(async () => {
-            const atomContext = runtime.getCodeModeContext();
+            const atomContext =
+              activeRun?.atomContext ?? runtime.getCodeModeContext();
             if (!atomContext) {
               throw new Error("Code Mode has no active turn context.");
             }
@@ -199,23 +206,50 @@ export function createCodeModeTool(
     }
   }
 
-  const runCode = async (
+  interface ScriptRun {
+    content: string;
+    isError: boolean;
+    details: {
+      toolCalls: CmResult["toolCalls"];
+      truncated: boolean | undefined;
+      warnings: readonly CmDiagnostic[] | undefined;
+    };
+  }
+
+  // The script's lifetime is its own; no wall-clock kill, no restart replay.
+  const runScript = async (
     code: string,
-    signal?: AbortSignal,
-  ): Promise<string> => {
+    signal: AbortSignal | undefined,
+    parentCallId: string,
+    baseContext: ToolContext | null,
+  ): Promise<ScriptRun> => {
     const { mod, tools } = await prepare();
-    const result = await mod.Effect.runPromise(
-      mod.CodeMode.execute({
-        code,
-        tools: tools as never,
-        limits: resolvedLimits,
-      }),
-      signal ? { signal } : undefined,
-    );
-    return formatCodeModeResult(
-      result as unknown as CmResult,
-      resolvedLimits.maxOutputBytes,
-    );
+    const atomContext = baseContext
+      ? { ...baseContext, signal: signal ?? baseContext.signal }
+      : null;
+    const previousRun = activeRun;
+    activeRun = { atomContext, parentCallId };
+    try {
+      const result = await mod.Effect.runPromise(
+        mod.CodeMode.execute({
+          code,
+          tools: tools as never,
+          limits: codeModeLimits,
+        }),
+        signal ? { signal } : undefined,
+      );
+      return {
+        content: formatCodeModeResult(result, maxOutputBytes),
+        isError: result.ok !== true,
+        details: {
+          toolCalls: result.toolCalls,
+          truncated: result.truncated,
+          warnings: result.ok === true ? result.warnings : undefined,
+        },
+      };
+    } finally {
+      activeRun = previousRun;
+    }
   };
 
   // Catalog-first surface: render hidden-tool signatures into the system prompt.
@@ -242,10 +276,6 @@ export function createCodeModeTool(
   }
   applyCatalog();
 
-  runtime.registerJobRecovery("codemode", async (descriptor) =>
-    runCode(String(descriptor.params?.code ?? "")),
-  );
-
   return {
     // Admitted in plan mode; every inner call is still gated per-tool.
     annotations: { readOnlyHint: true },
@@ -262,14 +292,29 @@ export function createCodeModeTool(
         properties: {
           code: { type: "string" },
           background: { type: "boolean" },
+          timeout: {
+            type: "number",
+            description:
+              "Foreground wait budget in ms; overrides the configured wait. The script is not killed; it detaches as a job.",
+          },
         },
         required: ["code"],
         additionalProperties: false,
       },
     },
     async execute(call, ctx): Promise<ToolResult> {
-      const args = call.arguments as { code?: unknown; background?: unknown };
+      const baseContext = runtime.getCodeModeContext();
+      const args = call.arguments as {
+        code?: unknown;
+        background?: unknown;
+        timeout?: unknown;
+      };
       const code = String(args.code ?? "");
+      const budgetMs =
+        typeof args.timeout === "number" && Number.isFinite(args.timeout)
+          ? Math.max(0, args.timeout)
+          : waitMs;
+
       if (args.background === true) {
         if (!ctx.backgroundTasks) {
           return {
@@ -286,7 +331,7 @@ export function createCodeModeTool(
           command: "Code Mode script",
           recovery: { kind: "codemode", id: "pending", params: { code } },
           cancel: () => controller.abort(),
-          run: () => runCode(code, controller.signal),
+          run: async () => (await runScript(code, controller.signal, call.id, baseContext)).content,
         });
         return {
           toolCallId: call.id,
@@ -300,26 +345,92 @@ export function createCodeModeTool(
           }),
         };
       }
-      const { mod, tools } = await prepare();
-      const result = await mod.Effect.runPromise(
-        mod.CodeMode.execute({
-          code,
-          tools: tools as never,
-          limits: resolvedLimits,
-        }),
-        { signal: ctx.signal },
-      );
-      return {
-        toolCallId: call.id,
-        name: "execute",
-        content: formatCodeModeResult(result, resolvedLimits.maxOutputBytes),
-        isError: result.ok !== true,
-        details: {
-          toolCalls: result.toolCalls,
-          truncated: result.truncated,
-          warnings: result.ok === true ? result.warnings : undefined,
+
+      const backgroundTasks = ctx.backgroundTasks;
+      // No task manager: run to completion; only turn cancellation stops it.
+      if (!backgroundTasks) {
+        const run = await runScript(code, ctx.signal, call.id, baseContext);
+        return {
+          toolCallId: call.id,
+          name: "execute",
+          content: run.content,
+          isError: run.isError,
+          details: run.details,
+        };
+      }
+
+      // Foreground wait with detach: never interrupts an inner tool call.
+      const controller = new AbortController();
+      let captured: ScriptRun | undefined;
+      const job = backgroundTasks.startJob({
+        kind: "codemode",
+        title: "Code Mode script",
+        command: "Code Mode script",
+        recovery: { kind: "codemode", id: "pending", params: { code } },
+        cancel: () => controller.abort(),
+        run: async () => {
+          const run = await runScript(code, controller.signal, call.id, baseContext);
+          captured = run;
+          return run.content;
         },
+      });
+
+      let detached = false;
+      const onAbort = () => {
+        if (detached) return;
+        controller.abort();
+        backgroundTasks.cancel(job.id);
       };
+      if (ctx.signal.aborted) onAbort();
+      else ctx.signal.addEventListener("abort", onAbort, { once: true });
+
+      try {
+        const outcome = await backgroundTasks.waitDetailed(job.id, budgetMs);
+        if (outcome?.timedOut) {
+          // Script keeps running as a job; result arrives later.
+          detached = true;
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: JSON.stringify({
+              task_id: job.id,
+              status: "running",
+              outputPath: job.outputPath,
+              notice:
+                "Code Mode script exceeded its foreground wait; it keeps running in the background. You will be notified when it finishes; do not poll.",
+            }),
+          };
+        }
+        if (ctx.signal.aborted) {
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: "USER_CANCELLED",
+            isError: true,
+          };
+        }
+        if (captured) {
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: captured.content,
+            isError: captured.isError,
+            details: captured.details,
+          };
+        }
+        const task = outcome?.task;
+        return {
+          toolCallId: call.id,
+          name: "execute",
+          content:
+            task?.output ||
+            task?.error ||
+            "Code Mode failed (ExecutionFailure): Unknown error",
+          isError: true,
+        };
+      } finally {
+        ctx.signal.removeEventListener("abort", onAbort);
+      }
     },
   };
 }
