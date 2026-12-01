@@ -52,6 +52,7 @@ import {
   markdownThemeFor,
 } from "./theme.js";
 import { SecretInput } from "./secret-input.js";
+import { SelectionEditor } from "./selection-editor.js";
 import { StatusLine } from "./status-line.js";
 import { ConfigWarning } from "./config-warning.js";
 import { Footer } from "./footer.js";
@@ -1235,7 +1236,7 @@ export async function run(args: string[]): Promise<void> {
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
-  const content = transcript.container;
+  const content = new VStack([banner, transcript.container]);
   const output = new ScrollView(content, {
     follow: "end",
     primary: true,
@@ -1308,7 +1309,7 @@ export async function run(args: string[]): Promise<void> {
     borderColor: (s: string) => currentBorderColor(s),
     selectList: selectListTheme,
   };
-  const input = new Editor(tui, editorTheme, {});
+  const input = new SelectionEditor(tui, editorTheme, {});
   const { CombinedAutocompleteProvider } =
     await import("@earendil-works/pi-tui");
   let skillSignature = skillCacheSignature(process.cwd());
@@ -1430,7 +1431,6 @@ export async function run(args: string[]): Promise<void> {
   };
 
   const root = new VStack([]);
-  root.addChild(banner, { grow: 0, shrink: 0 });
   root.addChild(configWarning, {
     grow: 0,
     shrink: 0,
