@@ -54,6 +54,10 @@ The result is capped by the smaller of `web.fetch.maxOutputChars` and `runtime.m
 
 Available tools are exposed as `tools.<name>(...)`. Limits are configured under `runtime.codeMode`: `enabled`, `timeoutMs`, `maxToolCalls`, and `maxOutputBytes`. Set `"background": true` to return a task id immediately and run the script as a `codemode` job; completion notifies the session like any other background job.
 
+### Result format
+
+The result text is honest about what happened: the final value as JSON; on failure `Code Mode failed (<kind>): <message>` plus any `Suggestions:`; a `Warnings:` section for unhandled rejections and other runtime warnings; a `[output truncated; byte limit <n>]` notice when output exceeds `maxOutputBytes` (the runtime also truncates the value in-band and names the byte limit); then any `console` logs. A clean script with no warnings or logs returns exactly the final value. The structured result keeps the admitted `toolCalls` list, the `truncated` flag, and `warnings`.
+
 ### Surface mode
 
 `runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed. Extension tools appear in the catalog without the `__atomToolHash` definition token; direct calls still require it.

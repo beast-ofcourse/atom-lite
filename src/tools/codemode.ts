@@ -1,4 +1,8 @@
 import type { Tool as CodeModeTool } from "../codemode/index.js";
+import type {
+  Result as CodeModeResult,
+  Diagnostic as CodeModeDiagnostic,
+} from "../codemode/codemode/codemode.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import {
@@ -20,6 +24,10 @@ export interface CodeModeLimits {
 type CodeModeModule = typeof import("../codemode/index.js") &
   Pick<typeof import("effect"), "Effect">;
 
+type CmDiagnostic = CodeModeDiagnostic;
+
+type CmResult = CodeModeResult;
+
 // Code Mode pulls in the Effect runtime and its schema machinery. Loading it on
 // first execution keeps that cost off every startup for the common case where
 // the model never calls `execute`.
@@ -31,6 +39,14 @@ function loadCodeMode(): Promise<CodeModeModule> {
     import("effect"),
   ]).then(([codeMode, effect]) => ({ ...codeMode, Effect: effect.Effect }));
   return codeModeModule;
+}
+
+interface AtomToolShape {
+  definition: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
 }
 
 /** Extension tools require echoing a definition hash on direct calls; scripts never see or must send it. */
@@ -54,21 +70,64 @@ function sanitizeParameters(
   return copy;
 }
 
+function renderDiagnostic(diagnostic: CmDiagnostic): string {
+  const suggestions = diagnostic.suggestions ?? [];
+  const base = `[${diagnostic.kind}] ${diagnostic.message}`;
+  if (suggestions.length === 0) return base;
+  return `${base}\nSuggestions:\n${suggestions.map((s) => `- ${s}`).join("\n")}`;
+}
+
+/** Honest rendering: failure message + suggestions, readable warnings, truncation notice, logs. */
+export function formatCodeModeResult(
+  result: CmResult,
+  maxOutputBytes: number,
+): string {
+  const parts: string[] = [];
+
+  if (result.ok === true) {
+    const rendered = JSON.stringify(result.value);
+    if (rendered !== undefined) parts.push(rendered);
+  } else {
+    const error = result.error ?? {
+      kind: "ExecutionFailure",
+      message: "Unknown error",
+    };
+    parts.push(`Code Mode failed (${error.kind}): ${error.message}`);
+    const suggestions = error.suggestions ?? [];
+    if (suggestions.length > 0) {
+      parts.push(
+        `Suggestions:\n${suggestions.map((s) => `- ${s}`).join("\n")}`,
+      );
+    }
+  }
+
+  const warnings = (result.ok === true ? result.warnings : undefined) ?? [];
+  if (warnings.length > 0) {
+    parts.push(
+      `Warnings:\n${warnings.map((w) => `- ${renderDiagnostic(w)}`).join("\n")}`,
+    );
+  }
+
+  if (result.truncated === true) {
+    parts.push(`[output truncated; byte limit ${maxOutputBytes}]`);
+  }
+
+  const logs = Array.isArray(result.logs) ? result.logs.join("\n") : "";
+  if (logs) parts.push(logs);
+
+  return parts.filter(Boolean).join("\n\n");
+}
+
 export function createCodeModeTool(
   runtime: AgentRuntime,
-  baseTools: readonly {
-    definition: {
-      name: string;
-      description: string;
-      parameters: Record<string, unknown>;
-    };
-  }[],
+  baseTools: readonly AtomToolShape[],
   limits: CodeModeLimits = {},
 ): Tool {
   const atomTools = baseTools.filter(
     (tool) => tool.definition.name !== "execute",
   );
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
+  const mode: CodeModeSurface = limits.mode ?? "direct";
   const resolvedLimits = {
     timeoutMs: limits.timeoutMs ?? 30000,
     maxToolCalls: limits.maxToolCalls ?? 100,
@@ -140,7 +199,10 @@ export function createCodeModeTool(
     }
   }
 
-  const runCode = async (code: string, signal?: AbortSignal) => {
+  const runCode = async (
+    code: string,
+    signal?: AbortSignal,
+  ): Promise<string> => {
     const { mod, tools } = await prepare();
     const result = await mod.Effect.runPromise(
       mod.CodeMode.execute({
@@ -150,12 +212,11 @@ export function createCodeModeTool(
       }),
       signal ? { signal } : undefined,
     );
-    return result.ok === true
-      ? JSON.stringify(result.value)
-      : `Code Mode failed (${result.error.kind}): ${result.error.message}`;
+    return formatCodeModeResult(
+      result as unknown as CmResult,
+      resolvedLimits.maxOutputBytes,
+    );
   };
-
-  const mode: CodeModeSurface = limits.mode ?? "direct";
 
   // Catalog-first surface: render hidden-tool signatures into the system prompt.
   let catalogMemo: { key: string; text: string } | undefined;
@@ -246,20 +307,15 @@ export function createCodeModeTool(
         }),
         { signal: ctx.signal },
       );
-      const output =
-        result.ok === true
-          ? JSON.stringify(result.value)
-          : `Code Mode failed (${result.error.kind}): ${result.error.message}`;
-      const logs = Array.isArray(result.logs) ? result.logs.join("\n") : "";
       return {
         toolCallId: call.id,
         name: "execute",
-        content: [output, logs].filter(Boolean).join("\n\n"),
+        content: formatCodeModeResult(result, resolvedLimits.maxOutputBytes),
         isError: result.ok !== true,
         details: {
           toolCalls: result.toolCalls,
           truncated: result.truncated,
-          warnings: (result as any).warnings,
+          warnings: result.ok === true ? result.warnings : undefined,
         },
       };
     },

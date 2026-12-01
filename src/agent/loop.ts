@@ -1120,12 +1120,12 @@ export class AgentRuntime {
         let response: any;
         let streamedText = "";
         let thinkingBuffer = "";
-        const providerTools = this.providerTools();
         await this.extensionDispatch?.("before_provider_request", {
           type: "before_provider_request",
           messages,
-          tools: providerTools.map((t) => t.definition),
+          tools: this.providerTools().map((t) => t.definition),
         });
+        const providerTools = this.providerTools();
         let modelError: unknown;
         modelCalls += 1;
         const requestStartedAt = Date.now();
