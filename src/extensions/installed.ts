@@ -73,7 +73,10 @@ const SOURCE_KINDS: Record<
   { matches: (source: string, cwd: string) => boolean }
 > = {
   npm: { matches: (source, cwd) => isNpmSourceLike(source, cwd) },
-  git: { matches: (source) => isGitSourceLike(source) },
+  git: {
+    matches: (source, cwd) =>
+      isGitSourceLike(source) || isGitHubShorthand(source, cwd),
+  },
 };
 
 export function classifySource(
@@ -129,7 +132,10 @@ export function findInstalled(
   const match = readDeclarations().find((declaration) => {
     if (declaration.id === idOrSource || declaration.source === idOrSource)
       return true;
-    if (declaration.installKind === "git" && isGitSourceLike(idOrSource)) {
+    if (
+      declaration.installKind === "git" &&
+      (isGitSourceLike(idOrSource) || isGitHubShorthand(idOrSource))
+    ) {
       try {
         return gitIdentity(declaration.source) === gitIdentity(idOrSource);
       } catch {
@@ -381,7 +387,8 @@ export function setInstalledEnabled(id: string, enabled: boolean): boolean {
 }
 
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
-const NPM_SPEC = /^(@?[\w.-]+\/)?[\w.-]+(?:@[^\s]+)?$/;
+const NPM_SPEC = /^(?:@[^/\s]+\/)?[^@/\s]+(?:@[^\s]+)?$/;
+const GITHUB_SHORTHAND = /^([A-Za-z0-9_.-]+)\/[A-Za-z0-9_.-]+(?:[#@].+)?$/;
 
 function readPackageFacts(path: string): Record<string, unknown> | undefined {
   try {
@@ -439,6 +446,8 @@ function scopesFromFacts(raw?: Record<string, unknown>): {
 
 export interface NpmSource {
   spec: string;
+  /** Passed to `npm install`; file paths are absolute so npm resolves them from the target. */
+  installSpec: string;
   name: string;
   id: string;
   version?: string;
@@ -456,8 +465,10 @@ export function parseNpmSource(source: string, cwd = process.cwd()): NpmSource {
   let version: string | undefined;
   let facts: Record<string, unknown> | undefined;
   let archive = false;
+  let installSpec = spec;
   if (file) {
     const path = resolve(cwd, file[1]);
+    installSpec = `file:${path}`;
     archive = /\.(tgz|tar\.gz)$/i.test(path);
     facts = archive
       ? readTarballFacts(path)
@@ -466,6 +477,7 @@ export function parseNpmSource(source: string, cwd = process.cwd()): NpmSource {
     version = typeof facts?.version === "string" ? facts.version : undefined;
     if (!name) throw new Error(`cannot determine package name from ${source}`);
   } else {
+    if (!NPM_SPEC.test(spec)) throw new Error(`invalid npm source: ${source}`);
     const scoped = /^(@[^/]+\/[^@]+)(?:@(.+))?$/.exec(spec);
     const bare = /^([^@/]+)(?:@(.+))?$/.exec(spec);
     const match = scoped ?? bare;
@@ -484,6 +496,7 @@ export function parseNpmSource(source: string, cwd = process.cwd()): NpmSource {
 
   return {
     spec,
+    installSpec,
     name,
     id,
     version,
@@ -514,6 +527,16 @@ export function isNpmSourceLike(source: string, cwd = process.cwd()): boolean {
 
 export function npmIdentity(source: string, cwd = process.cwd()): string {
   return parseNpmSource(source, cwd).name;
+}
+
+/** `owner/repo` is GitHub shorthand, never an npm name; a dotted first segment is a host. */
+export function isGitHubShorthand(
+  source: string,
+  cwd = process.cwd(),
+): boolean {
+  const match = GITHUB_SHORTHAND.exec(source);
+  if (!match || match[1].includes(".")) return false;
+  return !existsSync(resolve(cwd, source));
 }
 
 function registryFacts(spec: string): Record<string, unknown> | undefined {
@@ -620,13 +643,17 @@ function writeManagedManifest(
   const extensions = (entries.length > 0 ? entries : ["index.js"]).map(
     (entry) => relative(plan.target, resolve(packageDir, entry)),
   );
+  const managed = readPackageFacts(join(plan.target, "package.json"));
+  const dependencies = isObject(managed?.dependencies)
+    ? managed.dependencies
+    : {};
   const manifest: Record<string, unknown> = {
     name: plan.id,
     ...(typeof installed.version === "string"
       ? { version: installed.version }
       : {}),
     private: true,
-    dependencies: { [plan.npm.name]: plan.npm.spec },
+    dependencies,
     atom: {
       extensions,
       ...(isObject(declaration?.permissions)
@@ -654,20 +681,12 @@ function materializeNpm(
   mkdirSync(plan.target, { recursive: true });
   writeFileSync(
     join(plan.target, "package.json"),
-    JSON.stringify(
-      {
-        name: plan.id,
-        private: true,
-        dependencies: { [plan.npm.name]: plan.npm.spec },
-      },
-      null,
-      2,
-    ) + "\n",
+    JSON.stringify({ name: plan.id, private: true }, null, 2) + "\n",
   );
   writeFileSync(join(plan.target, ".gitignore"), "node_modules/\n");
 
   const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["install", "--no-audit", "--no-fund"];
+  const args = ["install", plan.npm.installSpec, "--no-audit", "--no-fund"];
   if (!allowScripts) args.push("--ignore-scripts");
   const run = spawnSync(npmCommand, args, {
     cwd: plan.target,
@@ -870,6 +889,9 @@ function splitGitRef(source: string): { base: string; ref?: string } {
     if (separator >= 0 && at > separator) {
       return { base: before, ref: source.slice(at + 1) };
     }
+    if (separator < 0 && before.includes("/")) {
+      return { base: before, ref: source.slice(at + 1) };
+    }
   }
   return { base: source };
 }
@@ -882,7 +904,17 @@ function normalizeGitBase(base: string): {
   if (/^git:/i.test(rest)) {
     rest = rest.slice(4);
     if (!GIT_URL.test(rest)) {
-      rest = `https://${rest}`;
+      const first = rest.split("/")[0];
+      rest =
+        first && !first.includes(".") && rest.includes("/")
+          ? `https://github.com/${rest}`
+          : `https://${rest}`;
+      if (!/\.git$/i.test(rest)) rest += ".git";
+    }
+  } else if (!GIT_URL.test(rest)) {
+    const shorthand = GITHUB_SHORTHAND.exec(rest);
+    if (shorthand && !shorthand[1].includes(".")) {
+      rest = `https://github.com/${rest}`;
       if (!/\.git$/i.test(rest)) rest += ".git";
     }
   }

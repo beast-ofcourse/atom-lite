@@ -89,6 +89,8 @@ function setup(): Env {
       `[url "file://${remotes}/"]`,
       "\tinsteadOf = https://example.test/",
       `[url "file://${remotes}/"]`,
+      "\tinsteadOf = https://github.com/",
+      `[url "file://${remotes}/"]`,
       "\tinsteadOf = git@example.test:",
       "",
     ].join("\n"),
@@ -233,6 +235,37 @@ test("installs git shorthand, HTTPS and SSH URL forms", () => {
       assert.equal(env.installed()[id].installKind, "git");
       assert.ok(existsSync(join(env.userDir, id, "index.js")));
     }
+  } finally {
+    rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("bare owner/repo and git:owner/repo use GitHub shorthand", () => {
+  const env = setup();
+  try {
+    env.makeRepo("ghuser/bare", "bare-v1");
+    env.makeRepo("ghuser/prefixed", "prefixed-v1");
+
+    const bare = env.cli(["install", "ghuser/bare"]);
+    assert.equal(bare.status, 0, bare.stdout + bare.stderr);
+    assert.match(bare.stdout, /Installed bare \(ghuser\/bare\)/);
+
+    const prefixed = env.cli(["install", "git:ghuser/prefixed"]);
+    assert.equal(prefixed.status, 0, prefixed.stdout + prefixed.stderr);
+    assert.match(
+      prefixed.stdout,
+      /Installed prefixed \(git:ghuser\/prefixed\)/,
+    );
+
+    assert.equal(env.installed().bare.installKind, "git");
+    assert.equal(
+      readFileSync(join(env.userDir, "bare", "marker.txt"), "utf8").trim(),
+      "bare-v1",
+    );
+    assert.equal(
+      readFileSync(join(env.userDir, "prefixed", "marker.txt"), "utf8").trim(),
+      "prefixed-v1",
+    );
   } finally {
     rmSync(env.root, { recursive: true, force: true });
   }
@@ -485,6 +518,28 @@ test("-e git sources are cached for one run and refreshed when unpinned", () => 
     const again = env.cli(["-e", "https://example.test/onecache.git"]);
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.equal(cachedMarker(env, "cache-v2"), "cache-v2");
+  } finally {
+    rmSync(env.root, { recursive: true, force: true });
+  }
+});
+
+test("-e git source loads the extension for one run", () => {
+  const env = setup();
+  try {
+    const source = env.makeRepo("oneload", "load-v1");
+    const marker = join(env.root, "git-loaded.txt");
+    writeFileSync(
+      join(source, "index.js"),
+      `import { writeFileSync } from "node:fs";\nexport default () => { writeFileSync(${JSON.stringify(marker)}, "loaded\\n"); };\n`,
+    );
+    env.git(["add", "index.js"], source);
+    env.git(["commit", "-q", "-m", "marker factory"], source);
+    env.git(["push", "-q", "origin", "HEAD"], source);
+
+    const result = env.cli(["-e", "https://example.test/oneload.git"]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(readFileSync(marker, "utf8").trim(), "loaded");
+    assert.equal(env.installed().oneload, undefined);
   } finally {
     rmSync(env.root, { recursive: true, force: true });
   }

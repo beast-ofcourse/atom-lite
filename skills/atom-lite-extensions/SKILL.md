@@ -166,22 +166,27 @@ registrations, scopes, store metadata, and zero unexpected errors.
 
 ## Installing extensions
 
-`atom-lite extension install <source>` places an extension under
+`atom-lite install <source>` places an extension under
 `<user config>/extensions/<id>` and records it in `extensions.installed` in user
 config. `-l` / `--local` writes a project declaration under
 `<workspace>/.atom-lite/extensions/<id>` and
 `<workspace>/.atom-lite/config.json`. Pi settings files are never written.
+`atom-lite extension install` is the long form; `atom-lite remove` and
+`atom-lite uninstall` remove an install.
 
-Sources auto-detect: an existing path is local, a bare `owner/name` is npm, and
-a URL is git. An explicit prefix wins.
+Sources auto-detect: an existing path is local, a bare `owner/repo` is GitHub
+shorthand, and a URL is git. An explicit prefix wins. Unscoped npm names cannot
+contain `/`; use `@scope/name` for a scoped package.
 
-| Form              | Example                                      | Result                                                        |
-| ----------------- | -------------------------------------------- | ------------------------------------------------------------- |
-| `npm:<spec>`      | `npm:@scope/name@1.2.3`                      | npm package; an exact version is pinned.                      |
-| bare npm name     | `owner/name`                                 | Same as `npm:` without the prefix.                            |
-| `npm:file:<path>` | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.                      |
-| `git:<path>`      | `git:github.com/owner/repo`                  | git clone; `...@ref` or `...#ref` selects a ref.              |
-| local path        | `./my-extension`, `/abs/ext/index.ts`        | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory. |
+| Form               | Example                                      | Result                                                        |
+| ------------------ | -------------------------------------------- | ------------------------------------------------------------- |
+| `npm:<spec>`       | `npm:some-package`, `npm:@scope/name@1.2.3`  | npm package; an exact version is pinned.                      |
+| bare npm name      | `some-package`, `@scope/name`                | Same as `npm:` without the prefix.                            |
+| `npm:file:<path>`  | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.                      |
+| `git:<owner/repo>` | `git:owner/repo`                             | GitHub clone; `...@ref` or `...#ref` selects a ref.           |
+| `git:<path>`       | `git:github.com/owner/repo`                  | git clone; `...@ref` or `...#ref` selects a ref.              |
+| bare GitHub        | `owner/repo`                                 | GitHub clone when no local path exists.                       |
+| local path         | `./my-extension`, `/abs/ext/index.ts`        | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory. |
 
 Tags and commit ids pin a git source; branches do not. A single-file install
 generates a minimal manifest, and existing `atom` or `pi` manifests are
@@ -218,9 +223,13 @@ staged in a user cache and refreshed on start or reload unless pinned. No
 declaration is written:
 
 ```bash
-atom-lite -e npm:owner/name
-atom-lite -e git:github.com/owner/repo.git#v1.2.3
+atom-lite -e npm:some-package
+atom-lite -e git:owner/repo#v1.2.3
 ```
+
+Use `atom-lite install <source>` when the extension should survive restarts. An
+explicit `-e` source that fails to resolve or yields no loadable entrypoint
+exits non-zero before the TUI starts.
 
 A manifest `atom.engines["atom-lite"]` mismatch is reported as a warning in
 `/extensions` and doctor output; it does not block loading.

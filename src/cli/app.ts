@@ -229,6 +229,17 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
+  if (
+    args[0] === "install" ||
+    args[0] === "uninstall" ||
+    args[0] === "remove"
+  ) {
+    const { runExtensionCommand } = await import("./extension-command.js");
+    const subcommand = args[0] === "install" ? "install" : "remove";
+    await runExtensionCommand([subcommand, ...args.slice(1)]);
+    return;
+  }
+
   installEditorKeybindings();
   let providerOverride: string | undefined;
   let modelOverride: string | undefined;
@@ -310,6 +321,8 @@ export async function run(args: string[]): Promise<void> {
     } else if (a === "--help") {
       process.stdout.write(
         "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--version] [--help]\n" +
+          "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +
+          "atom-lite remove|uninstall <id|source>  remove an installed extension\n" +
           "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]\n" +
           "atom-lite extension test <path>  run an extension fixture without a provider\n",
       );
@@ -538,10 +551,14 @@ export async function run(args: string[]): Promise<void> {
   }
   /** Current turn's signal, read by `pi.exec` so turn abort cancels children. */
   let activeExtensionSignal: AbortSignal | undefined;
+  const strictCliSources =
+    extensionPaths.length + oneRunNpmSources.length + oneRunGitSources.length >
+    0;
   const extensionLoader = new ExtensionLoader({
     cliPaths: extensionPaths,
     oneRunNpmSources,
     oneRunGitSources,
+    strictCliSources,
     cwd: process.cwd(),
     agentDir: defaultAgentDir(),
     userDir: join(userConfigDir(), "extensions"),
@@ -614,6 +631,7 @@ export async function run(args: string[]): Promise<void> {
   try {
     await extensionLoader.loadAll();
   } catch (error) {
+    if (strictCliSources) throw error;
     // A top-level load failure is not an extension-scoped error; record it so
     // it still appears in doctor and tell the user on stderr.
     extensionLoader.reportTopLevelError(error, "loadAll");

@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { createJiti } from "jiti";
-import { join, resolve, dirname } from "node:path";
+import { join, resolve, dirname, sep } from "node:path";
 import { homedir } from "node:os";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import {
@@ -59,6 +59,8 @@ export interface ExtensionLoaderOptions {
   oneRunNpmSources?: string[];
   /** git sources staged into a user cache for a single run; refreshed on discover. */
   oneRunGitSources?: string[];
+  /** Explicit CLI sources must resolve to a loadable entrypoint or discover() throws. */
+  strictCliSources?: boolean;
   hasUI?: boolean;
   uiFactory?: (
     registries: ReturnType<typeof createExtensionRegistries>,
@@ -282,18 +284,28 @@ export class ExtensionLoader {
       );
     }
     const decisions = this.decisions();
-    const cliPaths = [...(this.options.cliPaths ?? [])];
+    const explicit = (this.options.cliPaths ?? []).map((label) => ({
+      path: resolve(cwd, label),
+      label,
+    }));
+    const cliPaths = explicit.map((source) => source.path);
     for (const source of this.options.oneRunNpmSources ?? []) {
       try {
-        cliPaths.push(resolveOneRunNpm(source, cwd));
+        const staged = resolveOneRunNpm(source, cwd);
+        cliPaths.push(staged);
+        explicit.push({ path: resolve(staged), label: source });
       } catch (error) {
+        if (this.options.strictCliSources) throw error;
         this.reportTopLevelError(error, `one-run ${source}`);
       }
     }
     for (const source of this.options.oneRunGitSources ?? []) {
       try {
-        cliPaths.push(resolveOneRunGit(source));
+        const staged = resolveOneRunGit(source);
+        cliPaths.push(staged);
+        explicit.push({ path: resolve(staged), label: source });
       } catch (error) {
+        if (this.options.strictCliSources) throw error;
         this.reportTopLevelError(error, `one-run ${source}`);
       }
     }
@@ -308,6 +320,31 @@ export class ExtensionLoader {
       deniedProjects: decisions.denied,
       installed: decisions.installed,
     });
+    if (this.options.strictCliSources) {
+      for (const source of explicit) {
+        const candidates = discovered.filter(
+          (entry) =>
+            entry.rootPath === source.path ||
+            entry.rootPath.startsWith(source.path + sep) ||
+            entry.entryPath === source.path,
+        );
+        if (candidates.length === 0) {
+          throw new Error(`no extension entrypoint found for ${source.label}`);
+        }
+        const usable = candidates.find(
+          (entry) => entry.errors.length === 0 && !entry.skipReason,
+        );
+        if (!usable) {
+          const reason = candidates
+            .map((entry) => entry.errors.join("; ") || entry.skipReason)
+            .filter(Boolean)
+            .join("; ");
+          throw new Error(
+            `no loadable extension entrypoint for ${source.label}${reason ? `: ${reason}` : ""}`,
+          );
+        }
+      }
+    }
     this.discovered = discovered;
     return discovered;
   }

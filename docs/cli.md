@@ -8,6 +8,8 @@ atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID]
           [--mode json] [-p] [--no-session] [--thinking LEVEL]
           [--tools NAMES] [--append-system-prompt FILE]
           [--theme NAME] [--no-color] [-e SOURCE] [--serve [PORT]] [--version] [--help]
+atom-lite install <source> [flags]
+atom-lite remove|uninstall <id|source>
 atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]
 ```
 
@@ -46,6 +48,9 @@ atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disabl
 
 `atom-lite extension` manages installed extensions. It dispatches before
 provider, session, and TUI setup, so these commands need no provider config.
+`atom-lite install <source>` is the short form of `atom-lite extension install`,
+and `atom-lite remove` / `atom-lite uninstall` are short forms of
+`atom-lite extension remove`.
 
 | Command                       | Behavior                                                               |
 | ----------------------------- | ---------------------------------------------------------------------- |

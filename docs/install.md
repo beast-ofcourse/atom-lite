@@ -30,7 +30,9 @@ See [Providers](./providers.md) for setup.
 Install an extension with one command after installing Atom-lite:
 
 ```bash
-atom-lite extension install ./my-extension
+atom-lite install ./my-extension
+atom-lite install npm:@scope/name
+atom-lite install owner/repo
 atom-lite extension list
 ```
 

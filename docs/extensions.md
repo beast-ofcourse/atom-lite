@@ -11,15 +11,21 @@ Project-local extensions load only after the project is trusted. See [Safety](./
 
 ## Install
 
-`atom-lite extension install` copies or links an extension into a canonical
-directory and records a declaration in Atom-lite config. Pi settings files stay
-read-only inputs: installing an extension here does not make Pi load it.
+`atom-lite install` copies or links an extension into a canonical directory and
+records a declaration in Atom-lite config. Pi settings files stay read-only
+inputs: installing an extension here does not make Pi load it.
 
 ```bash
-atom-lite extension install ./my-extension
+atom-lite install ./my-extension
+atom-lite install npm:@scope/name@1.2.3
+atom-lite install owner/repo
 atom-lite extension list
-atom-lite extension remove my-extension
+atom-lite remove my-extension
 ```
+
+`atom-lite extension install` is the long form of the same command. The
+top-level `remove` and `uninstall` commands are aliases for
+`atom-lite extension remove`.
 
 Installs default to user scope. Add `-l` / `--local` for a project declaration.
 Files go to `<user config>/extensions/<id>` or
@@ -29,18 +35,22 @@ See [Config](./config.md#extensions).
 
 ### Sources
 
-Sources are auto-detected: an existing path is local, a bare `owner/name` is
-npm, and a URL is git. An explicit `npm:` or `git:` prefix always wins.
+Sources are auto-detected: an existing path is local, a bare `owner/repo` is
+GitHub shorthand, and a URL is git. An explicit `npm:` or `git:` prefix always
+wins. Unscoped npm names cannot contain `/`; use `@scope/name` for a scoped
+package.
 
-| Form              | Example                                      | Result                                                              |
-| ----------------- | -------------------------------------------- | ------------------------------------------------------------------- |
-| `npm:<spec>`      | `npm:@scope/name@1.2.3`                      | npm package; an exact version is pinned.                            |
-| bare npm name     | `owner/name`, `@scope/name`                  | Same as `npm:` without the prefix.                                  |
-| `npm:file:<path>` | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.                            |
-| `git:<host/path>` | `git:github.com/owner/repo`                  | git clone over HTTPS.                                               |
-| git URL           | `https://host/o/r.git`, `git@host:o/r.git`   | git clone over HTTPS, SSH, or `git://`.                             |
-| git ref           | `...#v1.2.3`, `...@main`                     | `@` or `#` selects a ref. Tags and commit ids pin; branches do not. |
-| local path        | `./my-extension`, `/abs/ext/index.ts`        | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory.       |
+| Form               | Example                                      | Result                                                              |
+| ------------------ | -------------------------------------------- | ------------------------------------------------------------------- |
+| `npm:<spec>`       | `npm:some-package`, `npm:@scope/name@1.2.3`  | npm package; an exact version is pinned.                            |
+| bare npm name      | `some-package`, `@scope/name`                | Same as `npm:` without the prefix.                                  |
+| `npm:file:<path>`  | `npm:file:./my-package`, `npm:file:./my.tgz` | npm package from a directory or tarball.                            |
+| `git:<owner/repo>` | `git:owner/repo`                             | GitHub clone over HTTPS.                                            |
+| `git:<host/path>`  | `git:github.com/owner/repo`                  | git clone over HTTPS.                                               |
+| bare GitHub        | `owner/repo`                                 | GitHub clone when no local path exists.                             |
+| git URL            | `https://host/o/r.git`, `git@host:o/r.git`   | git clone over HTTPS, SSH, or `git://`.                             |
+| git ref            | `...#v1.2.3`, `...@main`                     | `@` or `#` selects a ref. Tags and commit ids pin; branches do not. |
+| local path         | `./my-extension`, `/abs/ext/index.ts`        | Existing `.js`, `.mjs`, `.ts` or `.lua` file, or a directory.       |
 
 A single-file install generates a minimal manifest. An existing `atom` or `pi`
 manifest is preserved. A git ref after `@` or `#` is validated; an invalid or
@@ -110,9 +120,14 @@ for unpinned sources. An exact npm version or a pinned tag/commit skips the
 refresh. No declaration is written.
 
 ```bash
-atom-lite -e npm:owner/name
-atom-lite -e git:github.com/owner/repo.git#v1.2.3
+atom-lite -e npm:some-package
+atom-lite -e npm:@scope/name@1.2.3
+atom-lite -e git:owner/repo#v1.2.3
 ```
+
+Use `atom-lite install <source>` when the extension should survive restarts. An
+explicit `-e` source that fails to resolve or yields no loadable entrypoint
+exits non-zero before the TUI starts.
 
 ### Engine declarations
 
