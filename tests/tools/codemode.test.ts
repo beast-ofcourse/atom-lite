@@ -262,4 +262,9 @@ test("Code Mode is listed as a model tool", () => {
   const defs = runtime["tools"].map((tool: any) => tool.definition.name);
   assert.ok(defs.includes("execute"));
   assert.ok(defs.includes("read"));
+  const execute = runtime["tools"].find(
+    (tool: any) => tool.definition.name === "execute",
+  );
+  assert.match(execute.definition.description, /multi-file scans/);
+  assert.match(execute.definition.description, /Keep a single read/);
 });

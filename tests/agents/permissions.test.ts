@@ -85,6 +85,16 @@ test("default system prompt keeps general answers tool-free and images workspace
   assert.match(DEFAULT_SYSTEM_PROMPT, /never recompute it with bash/);
 });
 
+test("default system prompt routes multi-step work through Code Mode", () => {
+  assert.match(DEFAULT_SYSTEM_PROMPT, /one script replaces several/);
+  assert.match(
+    DEFAULT_SYSTEM_PROMPT,
+    /Keep a single read, search, edit, or shell command direct/,
+  );
+  assert.match(DEFAULT_SYSTEM_PROMPT, /Promise\.allSettled/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /background:true.*do not poll/);
+});
+
 test("custom prompts without policy sections append the persona body", () => {
   const base = "Base tool policy.";
   const prompt = composePersonaSystemPrompt(base, {
@@ -114,4 +124,5 @@ test("default system prompt keeps the persona policy marker splittable", () => {
   assert.ok(!prompt.includes("Read context before editing"));
   assert.ok(!prompt.includes("Task discipline:"));
   assert.ok(prompt.includes("Tools:"));
+  assert.ok(prompt.includes("Code Mode:"));
 });

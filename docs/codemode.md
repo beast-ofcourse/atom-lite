@@ -9,6 +9,28 @@ return r.split("\n")[1].trim().toUpperCase();
 
 Use Code Mode for multi-step workflows, parallel calls, loops, and data processing. Use direct tool calls for simple single actions.
 
+## When to use it
+
+| Situation                                  | Choice                              |
+| ------------------------------------------ | ----------------------------------- |
+| One read, search, edit, or shell command   | Direct                              |
+| Several reads feeding one answer           | `execute`                           |
+| Filtering or aggregating grep/glob results | `execute`                           |
+| Independent reads, searches, or fetches    | `execute` with `Promise.allSettled` |
+| Loop over known targets                    | `execute`                           |
+| API pagination or field extraction         | `execute` with `fetch`              |
+| Next step depends on inspecting a result   | Direct                              |
+| Destructive or approval-sensitive sequence | Direct, one call at a time          |
+
+A script earns its startup cost only when it replaces several model turns or keeps bulky intermediate output out of context. Keep the final value small.
+
+```js
+const reads = await Promise.allSettled(
+  ["a.txt", "b.txt"].map((path) => tools.read({ path })),
+);
+return reads.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
+```
+
 ## Surface modes
 
 `runtime.codeMode.mode` selects the surface:

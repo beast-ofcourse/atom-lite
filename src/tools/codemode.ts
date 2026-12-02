@@ -484,6 +484,8 @@ export function createCodeModeTool(
       name: "execute",
       description:
         "Run JavaScript in a confined Code Mode runtime to orchestrate multiple Atom Lite tools in one execution. " +
+        "Use it when intermediate results can stay in-script: multi-file scans, filtered grep/glob hits, parallel independent calls, loops, pagination, aggregation, and verified batch edits. " +
+        "Keep a single read, search, edit, or shell call direct, and stay direct when each result decides the next step. " +
         "Write plain JavaScript; intermediate tool results stay inside the runtime and only the final result is returned. " +
         "Dotted or `__` tool names become nested namespaces. Call tools as `await tools.<name>({ ... })`, " +
         "in parallel with `Promise.allSettled`. " +

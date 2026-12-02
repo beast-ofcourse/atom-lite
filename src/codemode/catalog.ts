@@ -192,7 +192,7 @@ const renderEntry = (entry: CatalogEntry): string =>
   (entry.description ? `\n  ${entry.description}` : "");
 
 const HEADER =
-  "Code Mode tools (call as `tools.path(input)`; `search` finds tools not listed here; `fetch` makes HTTP requests):";
+  "Code Mode tools (call as `tools.path(input)` from one short script; prefer one script over many calls; `search` finds tools not listed here; `fetch` makes HTTP requests):";
 
 const remainderFor = (total: number, shown: number): string =>
   `  (${shown} shown, ${total - shown} more not shown; use \`search\` to find them)`;

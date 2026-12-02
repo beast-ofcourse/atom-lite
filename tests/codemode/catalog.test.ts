@@ -36,6 +36,13 @@ test("renders a TypeScript signature per tool, grouped by namespace", () => {
   assert.ok(out.includes("Read a file"), out);
 });
 
+test("header tells the model to use one short script and how to find tools", () => {
+  const out = renderCatalog([tool("read", "Read a file")]);
+  assert.match(out, /one short script/);
+  assert.match(out, /prefer one script over many calls/);
+  assert.match(out, /`search` finds tools/);
+});
+
 test("output is deterministic regardless of input order", () => {
   const tools = [tool("b", "B"), tool("a", "A"), tool("mcp__x__y", "Y")];
   assert.equal(renderCatalog(tools), renderCatalog([...tools].reverse()));
