@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v0.19.10 — 2026-12-02
+
+### Added
+
+- `cli`: top-level `atom-lite install <source>` and `atom-lite remove|uninstall <id|source>` shortcuts for extension installs and removal.
+- `extensions`: `npm:` registry sources including scoped and exact-version packages; npm-installed `dependencies` preserved in the managed manifest; local file and directory sources installed as absolute `file:` paths.
+- `extensions`: `owner/repo` GitHub shorthand classified as git (never npm), with optional `#ref`/`@ref` pinning; `git:owner/repo`, `git:host/owner/repo`, SSH and HTTPS forms; shorthand matches installed git declarations on removal; `.git` appended and GitHub host inferred for shorthand.
+- `web`: `rewrite_prompt` client message, `prompt_rewritten` / `prompt_rewrite_failed` server messages, `rewritePrompt` server hook; composer rewrite button and Shift+Tab rewrite for the hidden prompt-engineer model, applied only when the draft is unchanged; controller-only.
+- `codemode`: system prompt, `execute` tool description, and catalog header steer multi-step work into one Code Mode script (`Promise.allSettled`, `background:true`, no polling) while keeping single calls direct.
+
+### Changed
+
+- `extensions`: explicit CLI sources (`-e`, one-run `npm:`/git sources, CLI paths) must resolve to a loadable extension entrypoint or fail before the TUI instead of reporting and continuing (`strictCliSources`).
+- `extensions`: `npm install` receives the resolved spec directly; managed manifest no longer pins the source package; invalid npm sources rejected (`npm:owner/name` invalid; unscoped names cannot contain `/`); `git:` prefix no longer forces a host.
+- `docs`: extension installation, Code Mode, CLI, web, tools, and install guides updated; shipped extension skill synced.
+
 ## v0.19.9 — 2026-12-01
 
 ### Added
