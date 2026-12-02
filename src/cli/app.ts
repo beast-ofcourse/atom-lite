@@ -1036,6 +1036,21 @@ export async function run(args: string[]): Promise<void> {
         }
         return found;
       },
+      rewritePrompt: async (draft) => {
+        const profile = config.promptRewrite.provider;
+        const model = config.promptRewrite.model;
+        if (
+          !config.providers ||
+          !(config.providers as Record<string, unknown>)[profile]
+        ) {
+          throw new Error(`provider profile "${profile}" not found`);
+        }
+        return rewritePrompt(
+          draft,
+          createProvider(config, profile, model),
+          model,
+        );
+      },
       skills: (() => {
         let cachedRoot = "";
         let cachedSignature = "";

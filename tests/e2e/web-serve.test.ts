@@ -33,6 +33,7 @@ let requests = 0;
 const stub: Server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
+  const body = Buffer.concat(chunks).toString("utf8");
   if (req.method === "GET" && (req.url ?? "").endsWith("/models")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
@@ -41,6 +42,33 @@ const stub: Server = createServer(async (req, res) => {
     return;
   }
   if (req.method === "POST" && (req.url ?? "").endsWith("/chat/completions")) {
+    let system = "";
+    try {
+      const parsed = JSON.parse(body) as {
+        messages?: Array<{ content?: unknown }>;
+      };
+      const first = parsed.messages?.[0]?.content;
+      if (typeof first === "string") system = first;
+    } catch {
+      // fall through to the turn responses
+    }
+    if (system.includes("expert prompt engineer")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: "Rewrite: read the outside file",
+              },
+            },
+          ],
+          usage: { prompt_tokens: 8, completion_tokens: 6, total_tokens: 14 },
+        }),
+      );
+      return;
+    }
     requests++;
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (requests === 1) {
@@ -110,6 +138,7 @@ writeFileSync(
         reasoningOptions: [{ type: "effort", values: ["low", "high"] }],
       },
     },
+    promptRewrite: { provider: "stub", model: "e2e-model" },
   }),
 );
 
@@ -293,6 +322,11 @@ test("the real binary serves a turn with a tool approval over the web protocol",
     readFileSync(join(userConfigDir, "config.json"), "utf8"),
   );
   assert.equal(savedConfig.modelVariants["stub/e2e-model"], "high");
+
+  client.send({ type: "rewrite_prompt", draft: "read outside" });
+  const rewritten = await client.waitFor("prompt_rewritten");
+  assert.equal(rewritten.draft, "read outside");
+  assert.equal(rewritten.text, "Rewrite: read the outside file");
 
   client.send({ type: "input", text: "read the outside file" });
   const approval = await client.waitFor("approval_request");

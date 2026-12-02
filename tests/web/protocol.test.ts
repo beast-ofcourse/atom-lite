@@ -109,6 +109,7 @@ async function start(
     setEffort?: (effort: string) => void;
     defaultVariant?: (provider: string, model: string) => string | undefined;
     refreshModels?: () => Promise<any[]>;
+    rewritePrompt?: (draft: string) => Promise<string>;
     skills?: () => any[];
     mcpStatus?: () => any[];
     setMcpEnabled?: (name: string, enabled: boolean) => any;
@@ -139,6 +140,7 @@ async function start(
     setEffort: extras.setEffort,
     defaultVariant: extras.defaultVariant,
     refreshModels: extras.refreshModels,
+    rewritePrompt: extras.rewritePrompt,
     skills: extras.skills,
     mcpStatus: extras.mcpStatus,
     setMcpEnabled: extras.setMcpEnabled,
@@ -1871,6 +1873,69 @@ test("variant frames validate and clamp against the selected model", () => {
   );
   assert.equal(legacyEffortVariant("off"), "none");
   assert.equal(legacyEffortVariant("low"), "low");
+});
+
+// Reason: the bulb button rewrites the draft through the hidden model; the
+// server answers only the requesting controller and echoes the draft so the
+// browser can drop a stale rewrite.
+test("prompt rewrite runs through the hidden model and stays controller-only", async () => {
+  const calls: string[] = [];
+  const built = buildRuntime();
+  const server = await start(built, {
+    rewritePrompt: async (draft) => {
+      calls.push(draft);
+      if (draft === "fail") throw new Error("boom");
+      return `${draft} rewritten`;
+    },
+  });
+  const client = new Client(server.wsUrl);
+  const viewer = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+    await viewer.open();
+    await viewer.waitFor("hello");
+
+    client.send({ type: "rewrite_prompt", draft: "make it better" });
+    const rewritten = await client.waitFor("prompt_rewritten");
+    assert.equal(rewritten.draft, "make it better");
+    assert.equal(rewritten.text, "make it better rewritten");
+    assert.deepEqual(calls, ["make it better"]);
+
+    client.send({ type: "rewrite_prompt", draft: "fail" });
+    const failed = await client.waitForMatching(
+      (message) =>
+        message.type === "prompt_rewrite_failed" && message.draft === "fail",
+    );
+    assert.equal(failed.message, "prompt rewrite failed: boom");
+
+    viewer.send({ type: "rewrite_prompt", draft: "nope" });
+    const denied = await viewer.waitFor("error");
+    assert.match(denied.message, /read-only/);
+    assert.deepEqual(calls, ["make it better", "fail"]);
+  } finally {
+    client.close();
+    viewer.close();
+    await server.close();
+  }
+});
+
+test("rewrite_prompt frames validate the draft at the wire boundary", () => {
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "rewrite_prompt", draft: " keep me " }),
+    ),
+    { message: { type: "rewrite_prompt", draft: " keep me " } },
+  );
+  for (const frame of [
+    { type: "rewrite_prompt" },
+    { type: "rewrite_prompt", draft: "" },
+    { type: "rewrite_prompt", draft: "   " },
+    { type: "rewrite_prompt", draft: 7 },
+  ]) {
+    const result = parseClientMessage(JSON.stringify(frame));
+    assert.ok("error" in result, JSON.stringify(frame));
+  }
 });
 
 // Reason: spec (ticket 04) — the browser menu reads model facts from the same

@@ -22,6 +22,8 @@ The command prints a localhost URL with a per-run token. Treat that URL as a sec
 
 The header model chip opens a searchable list built from the models.dev catalog and every configured provider. It shows each model's resolved context window and whether it reasons. The composer's variant menu lists the exact variants of the selected model instead of a fixed three-level list; a non-reasoning model shows an explicit no-reasoning state. Mode switching stays `plan`/`yolo`.
 
+The composer's bulb button, or `Shift+Tab` while the slash menu is closed, rewrites the current draft through the hidden prompt-engineer model configured under `promptRewrite`. It uses that model, not the one selected in the header, and leaves the draft unchanged when the rewrite fails. Read-only viewers cannot rewrite.
+
 A variant change goes through the guarded session-state mutation path: it is validated against the current model and refused for read-only viewers or while a turn runs. Legacy effort mutations map onto the same variant path. The context meter uses the resolved window from [Providers](./providers.md#context-window), shows `?` when no window is known, and reads the same as the terminal. The composer attaches files and turns into a Stop control while a turn runs. Escape and `/stop` also cancel the turn.
 
 Open a chat's row menu to **Pin** or **Unpin** it. Pinned chats stay in a `Pinned` group above the dated history and the choice is stored in browser storage.

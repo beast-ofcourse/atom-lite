@@ -135,6 +135,8 @@ export interface WebServerOptions {
   defaultVariant?: (provider: string, model: string) => string | undefined;
   /** Fetch a live model list from every configured provider. */
   refreshModels?: () => Promise<WebModel[]>;
+  /** Rewrite a composer draft through the hidden prompt-engineer model. */
+  rewritePrompt?: (draft: string) => Promise<string>;
   /** Skills available to the runtime, for the /skills overlay. */
   skills?: (workspace: string) => WebSkill[];
   /** Live MCP server status, for the /mcp overlay. */
@@ -2768,6 +2770,32 @@ export async function startWebServer(
           fail(client, err);
         }
         return;
+      case "rewrite_prompt": {
+        if (!requireController(client)) return;
+        const rewrite = options.rewritePrompt;
+        if (!rewrite) {
+          sendTo(client, {
+            type: "prompt_rewrite_failed",
+            draft: message.draft,
+            message: "prompt rewrite is not configured",
+          });
+          return;
+        }
+        const draft = message.draft;
+        void (async () => {
+          try {
+            const text = await rewrite(draft);
+            sendTo(client, { type: "prompt_rewritten", draft, text });
+          } catch (err) {
+            sendTo(client, {
+              type: "prompt_rewrite_failed",
+              draft,
+              message: `prompt rewrite failed: ${errorText(err)}`,
+            });
+          }
+        })();
+        return;
+      }
       case "set_goal":
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;

@@ -6,6 +6,7 @@
 //             | question_resolved | workspace_pick_cancelled | sessions
 //             | session_changed | workspace_changed
 //             | model_changed | runtime_state | models | notice
+//             | prompt_rewritten | prompt_rewrite_failed
 //             | agents | agent_changed | attachment | attachment_removed
 //             | skills | mcp | directory | control | error
 //             | terminal_started | terminal_output | terminal_exited
@@ -14,6 +15,7 @@
 //             | rename_session | delete_session | switch_model | list_agents
 //             | switch_agent | pick_workspace | browse_directory
 //             | switch_workspace | set_variant | set_effort | set_mode
+//             | rewrite_prompt
 //             | set_goal | set_goal_criteria | set_goal_constraints
 //             | goal_action | refresh_models | attach_file | remove_attachment
 //             | list_skills | list_mcp | set_mcp_enabled
@@ -91,6 +93,7 @@ const mcpModal = document.getElementById("mcp-modal");
 const mcpList = document.getElementById("mcp-list");
 const mcpRefresh = document.getElementById("mcp-refresh");
 const attachButton = document.getElementById("attach-button");
+const rewriteButton = document.getElementById("rewrite-button");
 const fileInput = document.getElementById("file-input");
 const attachmentsEl = document.getElementById("attachments");
 const workspacePathEl = document.getElementById("workspace-path");
@@ -226,6 +229,7 @@ const SpeechRecognitionCtor =
   window.SpeechRecognition || window.webkitSpeechRecognition || null;
 let recognition = null;
 let listening = false;
+let rewriting = false;
 let speechBase = "";
 let speechFinal = "";
 let speechInterim = "";
@@ -627,6 +631,17 @@ function syncSendState() {
       ? "Stop voice input"
       : "Voice input"
     : "Voice input unavailable in this browser";
+  rewriteButton.disabled =
+    readOnly || rewriting || inputEl.value.trim().length === 0;
+  rewriteButton.setAttribute("aria-busy", String(rewriting));
+}
+
+function requestRewrite() {
+  const draft = inputEl.value;
+  if (readOnly || rewriting || draft.trim().length === 0) return;
+  rewriting = true;
+  syncSendState();
+  send({ type: "rewrite_prompt", draft });
 }
 
 function resizeInput() {
@@ -3394,6 +3409,20 @@ function handleMessage(message) {
     case "notice":
       showToast(message.message, "info");
       break;
+    case "prompt_rewritten":
+      rewriting = false;
+      if (inputEl.value === message.draft) {
+        inputEl.value = message.text;
+        resizeInput();
+        inputEl.focus();
+      }
+      syncSendState();
+      break;
+    case "prompt_rewrite_failed":
+      rewriting = false;
+      syncSendState();
+      showToast(message.message, "error");
+      break;
     case "models":
       modelsCache = Array.isArray(message.models) ? message.models : [];
       modelRefresh.disabled = false;
@@ -3883,6 +3912,10 @@ attachButton.addEventListener("click", () => {
   if (!readOnly) fileInput.click();
 });
 
+rewriteButton.addEventListener("click", () => {
+  requestRewrite();
+});
+
 sendEl.addEventListener("click", (event) => {
   if (!turnActive || readOnly) return;
   event.preventDefault();
@@ -4051,6 +4084,9 @@ inputEl.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     composerEl.requestSubmit();
+  } else if (event.key === "Tab" && event.shiftKey) {
+    event.preventDefault();
+    requestRewrite();
   }
 });
 

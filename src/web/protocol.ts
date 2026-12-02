@@ -166,6 +166,7 @@ export type ClientMessage =
   | { type: "set_variant"; variant: string }
   | { type: "set_effort"; effort: string }
   | { type: "set_mode"; mode: "plan" | "yolo" }
+  | { type: "rewrite_prompt"; draft: string }
   | { type: "set_goal"; statement: string }
   | { type: "set_goal_criteria"; criteria: string[] }
   | { type: "set_goal_constraints"; constraints: string }
@@ -307,6 +308,8 @@ export type ServerMessage =
       effort: string;
     }
   | { type: "notice"; message: string }
+  | { type: "prompt_rewritten"; draft: string; text: string }
+  | { type: "prompt_rewrite_failed"; draft: string; message: string }
   | { type: "models"; models: WebModel[] }
   | {
       type: "agents";
@@ -528,6 +531,11 @@ export function parseClientMessage(raw: string): ClientParseResult {
         return { error: "set_mode must be plan or yolo" };
       }
       return { message: { type: "set_mode", mode: value.mode } };
+    case "rewrite_prompt":
+      if (typeof value.draft !== "string" || !value.draft.trim()) {
+        return { error: "rewrite_prompt needs a non-empty draft" };
+      }
+      return { message: { type: "rewrite_prompt", draft: value.draft } };
     case "set_goal":
       if (typeof value.statement !== "string" || !value.statement.trim()) {
         return { error: "set_goal needs a statement" };
