@@ -15,18 +15,20 @@ test("loadConfig returns defaults when no files exist", () => {
   assert.equal(cfg.runtime.mode, "yolo");
 });
 
-test("loadConfig reads project config", () => {
+// Reason: project config is still read for settings that are not user-owned
+// (defaultProvider is user-owned, covered in trust-boundaries.test.ts).
+test("loadConfig reads project config for shared settings", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-"));
   mkdirSync(join(dir, ".atom-lite"));
   writeFileSync(
     join(dir, ".atom-lite", "config.json"),
-    JSON.stringify({ defaultProvider: "ollama-local" }),
+    JSON.stringify({ sessions: { retentionDays: 7 } }),
   );
   const cfg = loadConfig({
     projectRoot: dir,
     userConfigPath: join(dir, "nope.json"),
   });
-  assert.equal(cfg.defaultProvider, "ollama-local");
+  assert.equal(cfg.sessions.retentionDays, 7);
 });
 
 test("loadConfig reads runtime.agent from user config", () => {

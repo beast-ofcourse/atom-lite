@@ -12,6 +12,8 @@ import type {
   ExtensionEventHandler,
 } from "./types.js";
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { createDefaultExtensionUI } from "./ui.js";
 import { ExtensionObservability } from "./observability.js";
 import { validateExtensionTool } from "./tool-validation.js";
@@ -41,10 +43,12 @@ import {
   isSessionReadAllowed,
   isSessionWriteAllowed,
   isUIAllowed,
+  resolveExecutable,
   scopeDeniedError,
   type ScopeManifest,
   type ScopeName,
 } from "./manifest.js";
+import { readOnlySessionManager } from "./session-manager.js";
 
 export interface ExtensionAPI {
   id: string;
@@ -269,6 +273,87 @@ interface ExecRunOptions extends ExecOptions {
   workspace: string;
   turnSignal?: AbortSignal;
   hostOutput?: (stream: "stdout" | "stderr", text: string) => void;
+}
+
+/**
+ * Env keys that can change which binary runs, inject code into it, or redirect
+ * the tool's own config lookup. Caller overrides for these are dropped; the
+ * trusted parent value (if any) still applies.
+ */
+const PROTECTED_EXEC_ENV = new Set([
+  "PATH",
+  "HOME",
+  "NODE_OPTIONS",
+  "BASH_ENV",
+  "ENV",
+  "GIT_SSH",
+  "GIT_SSH_COMMAND",
+  "GIT_ASKPASS",
+  "GIT_EXEC_PATH",
+  "GIT_PROXY_COMMAND",
+]);
+
+function isProtectedExecEnv(key: string): boolean {
+  const upper = key.toUpperCase();
+  return (
+    PROTECTED_EXEC_ENV.has(upper) ||
+    upper.endsWith("PATH") ||
+    upper.startsWith("LD_") ||
+    upper.startsWith("DYLD_") ||
+    upper.startsWith("GIT_CONFIG")
+  );
+}
+
+function sanitizedExecEnv(
+  overrides: Record<string, string | undefined> | undefined,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(overrides ?? {})) {
+    if (!isProtectedExecEnv(key)) env[key] = value;
+  }
+  return env;
+}
+
+function confinedExecCwd(cwd: string | undefined, workspace: string): string {
+  const requested = cwd ?? ".";
+  let root: string;
+  let target: string;
+  try {
+    root = realpathSync(workspace);
+    target = realpathSync(resolve(root, requested));
+  } catch {
+    throw scopeDeniedError(
+      "exec",
+      "exec",
+      `cwd '${requested}' is not accessible`,
+    );
+  }
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  if (target !== root && !target.startsWith(prefix)) {
+    throw scopeDeniedError(
+      "exec",
+      "exec",
+      `cwd '${requested}' is outside the workspace`,
+    );
+  }
+  return target;
+}
+
+function allowedExecutable(
+  scopes: ScopeManifest,
+  command: string,
+  cwd: string,
+): string {
+  const pathEnv = process.env.PATH;
+  const resolved = resolveExecutable(command, pathEnv, cwd);
+  if (resolved && isCommandAllowed(scopes, resolved, { pathEnv, cwd })) {
+    return resolved;
+  }
+  throw scopeDeniedError(
+    "exec",
+    "exec",
+    `command '${command}' is not allowlisted`,
+  );
 }
 
 /**
@@ -548,7 +633,9 @@ export function createExtensionAPI(
     },
     getSessionManager: () => {
       requireSession("getSessionManager", "read");
-      return ctx.sessionManager;
+      return isSessionWriteAllowed(scopes)
+        ? ctx.sessionManager
+        : readOnlySessionManager(ctx.sessionManager);
     },
     setStatus: (part, value) => {
       registries.status.set(part, value);
@@ -687,14 +774,22 @@ export function createExtensionAPI(
       registries.models.push(model);
     },
     exec: async (command, args = [], execOptions = {}) => {
-      requireScope(
-        "exec",
-        "exec",
-        isCommandAllowed(scopes, command),
-        `command '${command}' is not allowlisted`,
-      );
-      return runCancellableExec(command, args, {
+      if (!scopes) {
+        return runCancellableExec(command, args, {
+          ...execOptions,
+          workspace: ctx.workspace,
+          turnSignal: options.host?.signal?.(),
+          hostOutput: options.host?.onToolOutput,
+        });
+      }
+      const cwd = confinedExecCwd(execOptions.cwd, ctx.workspace);
+      const executable = allowedExecutable(scopes, command, cwd);
+      // The allowlist constrains the executable, not its arguments: an
+      // allowlisted binary can still run code through its own options.
+      return runCancellableExec(executable, args, {
         ...execOptions,
+        cwd,
+        env: sanitizedExecEnv(execOptions.env),
         workspace: ctx.workspace,
         turnSignal: options.host?.signal?.(),
         hostOutput: options.host?.onToolOutput,

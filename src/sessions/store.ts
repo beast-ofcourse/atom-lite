@@ -6,6 +6,7 @@ import {
   appendFileSync,
   readdirSync,
   statSync,
+  truncateSync,
   unlinkSync,
 } from "node:fs";
 import { promises as fsPromises } from "node:fs";
@@ -16,7 +17,7 @@ import type { Message } from "../types.js";
 import type { SessionEvent, SessionSummary } from "./events.js";
 import { isMessage, messageToEvent, eventToMessage, nowIso } from "./events.js";
 import { userConfigDir } from "../config/paths.js";
-import { parseJsonlEvents } from "./recovery.js";
+import { parseJsonlEvents, recoverTail } from "./recovery.js";
 import { acquireSessionLock, type SessionLock } from "./lock.js";
 import {
   sessionMessageCount,
@@ -155,6 +156,7 @@ export class JsonlSession implements Session {
   private seq: number;
   private store: any;
   private writeQueue: Promise<void> = Promise.resolve();
+  private writeError: unknown;
   private persisted = false;
   private lock?: SessionLock;
 
@@ -212,6 +214,7 @@ export class JsonlSession implements Session {
             "utf8",
           );
         } catch (err) {
+          this.writeError ??= err;
           console.error(
             "atom-lite: session persist failed:",
             err instanceof Error ? err.message : String(err),
@@ -244,6 +247,11 @@ export class JsonlSession implements Session {
 
   async flush(): Promise<void> {
     await this.writeQueue;
+    if (this.writeError !== undefined) {
+      const error = this.writeError;
+      this.writeError = undefined;
+      throw error;
+    }
   }
 
   append(message: Message): void {
@@ -453,7 +461,17 @@ export class JsonlSessionStore {
         lock.release();
         return undefined;
       }
-      const events = parseJsonlEvents(filePath);
+      const { events, dropped, validBytes, endsWithNewline } =
+        recoverTail(filePath);
+      if (dropped > 0) {
+        truncateSync(filePath, validBytes);
+        console.warn(
+          `atom-lite: repaired session ${id}: dropped ${dropped} byte(s) of torn tail`,
+        );
+      }
+      if (validBytes > 0 && !endsWithNewline) {
+        appendFileSync(filePath, "\n");
+      }
       // Derive workspace/provider from events; the newest directory change wins.
       const started = events.find((e) => e.type === "session_started") as any;
       const workspace = sessionWorkspaceFromEvents(
@@ -627,16 +645,22 @@ export class JsonlSessionStore {
     }
   }
 
-  appendEvent(
+  async appendEvent(
     sessionId: string,
     partial: Partial<SessionEvent>,
-  ): SessionEvent | undefined {
+  ): Promise<SessionEvent | undefined> {
     const session = this.resumeSession(sessionId);
     if (!session) return undefined;
-    return session.appendEvent(partial);
+    try {
+      const event = session.appendEvent(partial);
+      await session.flush();
+      return event;
+    } finally {
+      session.releaseLock();
+    }
   }
 
-  append(sessionId: string, partial: any): any {
+  async append(sessionId: string, partial: any): Promise<any> {
     return this.appendEvent(sessionId, partial);
   }
 }

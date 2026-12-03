@@ -437,9 +437,10 @@ export class ContextManager {
     focus?: string,
   ): Promise<string | null> {
     this.lastCompactionFailure = null;
+    const covered = Math.min(this.sessionMemoryCount, history.length);
     const split = withOlder(
       splitRecentTail(
-        history,
+        history.slice(covered),
         this.opts.keepTokens ?? 15000,
         Math.floor(this.budget() * 0.4),
       ),
@@ -464,7 +465,7 @@ export class ContextManager {
       checkpoint = {
         schemaVersion: CHECKPOINT_SCHEMA_VERSION,
         summary: result.summary,
-        coveredCount: this.sessionMemoryCount + split.older.length,
+        coveredCount: covered + split.older.length,
         coveredTokens: split.older.reduce(
           (sum, message) => sum + estimateMessageTokens(message),
           0,
@@ -734,12 +735,14 @@ export class ContextManager {
       model: this.opts.model,
       strategy: "native",
     });
+    const covered = Math.min(this.sessionMemoryCount, history.length);
+    const uncovered = history.slice(covered);
     const split = splitRecentTail(
-      history,
+      uncovered,
       keepTokens,
       Math.floor(this.budget() * 0.4),
     );
-    const messages = split.older.length > 0 ? split.older : history;
+    const messages = split.older.length > 0 ? split.older : uncovered;
     const recent = split.older.length > 0 ? split.recent : [];
     for (const step of [1, ...SHRINK_STEPS]) {
       try {
@@ -763,7 +766,7 @@ export class ContextManager {
         return {
           schemaVersion: CHECKPOINT_SCHEMA_VERSION,
           summary: "[provider checkpoint]",
-          coveredCount: this.sessionMemoryCount + messages.length,
+          coveredCount: covered + messages.length,
           coveredTokens: messages.reduce(
             (sum, message) => sum + estimateMessageTokens(message),
             0,
@@ -848,10 +851,19 @@ export class ContextManager {
     // Restore persisted session memory by injecting it and trimming the
     // replayed tail, so resumed long sessions stay compact.
     let workingHistory = history;
+    let memoryCoversAllHistory = false;
     if (this.sessionMemory) {
       const start = Math.min(this.sessionMemoryCount, history.length);
+      this.sessionMemoryCount = start;
+      if (this.checkpoint && this.checkpoint.coveredCount > start) {
+        this.checkpoint = { ...this.checkpoint, coveredCount: start };
+      }
       workingHistory = history.slice(start);
       if (workingHistory.length === 0) {
+        // Nothing un-covered remains. Keep the last messages visible for
+        // continuity, but never compact them again: that would advance
+        // coveredCount past history.length and summarize messages twice.
+        memoryCoversAllHistory = true;
         workingHistory = history.slice(-Math.min(6, history.length));
       }
     }
@@ -996,7 +1008,11 @@ export class ContextManager {
     const overThreshold =
       (pressureFromEstimate || pressureFromUsage) && workingHistory.length > 1;
 
-    if (!this.forceCompact && !periodic && !overThreshold) {
+    if (
+      memoryCoversAllHistory ||
+      (!this.forceCompact && !periodic && !overThreshold)
+    ) {
+      this.forceCompact = false;
       this.lastBuildTokens = total;
       this.rememberLayout(messages, categories, prefixEnd, false);
       return messages;
@@ -1028,7 +1044,7 @@ export class ContextManager {
     let coveredCount = 0;
     if (strategy === "native") {
       checkpoint = await this.compactNative(
-        workingHistory,
+        history,
         this.opts.keepTokens ?? 15000,
       );
       if (!checkpoint) {

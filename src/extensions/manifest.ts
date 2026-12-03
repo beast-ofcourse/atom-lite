@@ -1,3 +1,5 @@
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, resolve } from "node:path";
 import { ExtensionCompatibilityError } from "./compatibility-error.js";
 
 /**
@@ -132,16 +134,71 @@ function hostMatches(host: string, allowed: string[]): boolean {
   });
 }
 
-/** Exact command or basename match against `exec.commands`. */
+function isExecutableFile(candidate: string): boolean {
+  try {
+    if (!statSync(candidate).isFile()) return false;
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface CommandResolutionOptions {
+  /** PATH used to resolve bare names; defaults to the trusted parent PATH. */
+  pathEnv?: string;
+  /** Base directory for relative path commands; defaults to `process.cwd()`. */
+  cwd?: string;
+}
+
+/**
+ * Resolve a command to the real path of the executable that would run. Bare
+ * names search `pathEnv`; only absolute PATH entries are trusted, because a
+ * relative entry would resolve against the extension-controlled cwd.
+ */
+export function resolveExecutable(
+  command: string,
+  pathEnv: string | undefined,
+  cwd: string = process.cwd(),
+): string | undefined {
+  const hasSeparator = command.includes("/") || command.includes("\\");
+  const candidates = hasSeparator
+    ? [isAbsolute(command) ? command : resolve(cwd, command)]
+    : (pathEnv ?? "")
+        .split(delimiter)
+        .filter((entry) => entry !== "" && isAbsolute(entry))
+        .map((entry) => resolve(entry, command));
+  for (const candidate of candidates) {
+    if (!isExecutableFile(candidate)) continue;
+    try {
+      return realpathSync(candidate);
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Exact resolved-executable match against `exec.commands`: the requested
+ * command and every allowlist entry are resolved with the same trusted PATH,
+ * then compared by real path. A basename alone never satisfies the allowlist.
+ */
 export function isCommandAllowed(
   manifest: ScopeManifest | undefined,
   command: string,
+  options: CommandResolutionOptions = {},
 ): boolean {
   if (!manifest) return true;
   const allowed = manifest.exec?.commands;
   if (!allowed) return false;
-  const basename = command.split(/[\\/]/).pop() ?? command;
-  return allowed.some((entry) => entry === command || entry === basename);
+  const pathEnv = options.pathEnv ?? process.env.PATH;
+  const cwd = options.cwd ?? process.cwd();
+  const resolved = resolveExecutable(command, pathEnv, cwd);
+  if (!resolved) return false;
+  return allowed.some(
+    (entry) => resolveExecutable(entry, pathEnv, cwd) === resolved,
+  );
 }
 
 export function isHostAllowed(

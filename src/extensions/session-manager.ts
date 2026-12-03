@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { nowIso } from "../sessions/events.js";
+import { scopeDeniedError } from "./manifest.js";
 
 export interface PiSessionEntry {
   type: string;
@@ -48,6 +49,58 @@ function entriesFromSession(
       parentId: (event.parentId as string | null) ?? null,
       timestamp: String(event.timestamp ?? nowIso()),
     }));
+}
+
+const SESSION_MANAGER_MUTATORS = new Set([
+  "appendEntry",
+  "appendCustomMessage",
+  "setSessionName",
+  "setLabel",
+]);
+
+const SESSION_MANAGER_READS = new Set([
+  "getId",
+  "getCwd",
+  "getSessionFile",
+  "getSessionDir",
+  "getSessionId",
+  "getSessionName",
+  "getHeader",
+  "getEntries",
+  "getEntry",
+  "getLeafId",
+  "getLeafEntry",
+  "getBranch",
+  "getLabel",
+  "buildContextEntries",
+  "buildSessionProjection",
+]);
+
+/**
+ * Read-only view for extensions granted `session.read` without
+ * `session.write`. A plain facade holds only the read methods (bound to the
+ * manager) plus non-enumerable denials, so property access, descriptors,
+ * enumeration, and `in` can never reach the live manager's internals.
+ */
+export function readOnlySessionManager<T>(manager: T): T {
+  if (manager == null) return manager;
+  const source = manager as Record<string, unknown>;
+  const view: Record<string, unknown> = Object.create(null);
+  for (const method of SESSION_MANAGER_READS) {
+    const value = source[method];
+    if (typeof value === "function") view[method] = value.bind(source);
+  }
+  for (const method of SESSION_MANAGER_MUTATORS) {
+    Object.defineProperty(view, method, {
+      value: () => {
+        throw scopeDeniedError("session", method, "write is not declared");
+      },
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  }
+  return Object.freeze(view) as T;
 }
 
 export class PiSessionManager {

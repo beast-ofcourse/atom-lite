@@ -111,6 +111,38 @@ export interface TailSplit {
   keptTokens: number;
 }
 
+function toolCallOwner(
+  history: Message[],
+  from: number,
+  toolCallId: string,
+): number {
+  for (let i = from - 1; i >= 0; i--) {
+    const message = history[i];
+    if (message.role !== "assistant") continue;
+    const calls = (message as { toolCalls?: { id: string }[] }).toolCalls;
+    if (calls?.some((call) => call.id === toolCallId)) return i;
+  }
+  return -1;
+}
+
+/**
+ * A tail may not start with a tool result: its assistant call would sit in the
+ * summarized prefix and providers reject the request. Snap back to the owning
+ * call, or drop an unmatched result into the older prefix.
+ */
+function snapPairSafeStart(history: Message[], start: number): number {
+  while (start < history.length && history[start].role === "tool") {
+    const toolCallId = (history[start] as { toolCallId: string }).toolCallId;
+    const owner = toolCallOwner(history, start, toolCallId);
+    if (owner < 0) {
+      start++;
+      continue;
+    }
+    start = owner;
+  }
+  return start;
+}
+
 /**
  * Keep the newest messages that fit the keep budget, starting on a user message
  * so a tool call and its result are never split. `safetyCap` bounds the tail
@@ -151,22 +183,35 @@ export function splitRecentTail(
     tokens -= estimateMessageTokens(history[start]);
     start++;
   }
+  start = snapPairSafeStart(history, start);
+  const recent = history.slice(start);
   return {
-    recent: history.slice(start),
+    recent,
     older: history.slice(0, start),
-    keptCount: history.length - start,
-    keptTokens: Math.max(0, tokens),
+    keptCount: recent.length,
+    keptTokens: recent.reduce(
+      (sum, message) => sum + estimateMessageTokens(message),
+      0,
+    ),
   };
 }
 
 /** Guarantee at least one older message so a forced compaction can run. */
 export function withOlder(split: TailSplit): TailSplit {
   if (split.older.length > 0 || split.recent.length <= 1) return split;
-  const first = split.recent[0];
+  let moved = 1;
+  // Do not strand the moved message's tool results at the head of the tail.
+  while (moved < split.recent.length && split.recent[moved].role === "tool") {
+    moved++;
+  }
+  const recent = split.recent.slice(moved);
   return {
-    recent: split.recent.slice(1),
-    older: [first],
-    keptCount: split.recent.length - 1,
-    keptTokens: Math.max(0, split.keptTokens - estimateMessageTokens(first)),
+    recent,
+    older: [...split.older, ...split.recent.slice(0, moved)],
+    keptCount: recent.length,
+    keptTokens: recent.reduce(
+      (sum, message) => sum + estimateMessageTokens(message),
+      0,
+    ),
   };
 }

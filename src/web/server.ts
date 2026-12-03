@@ -341,9 +341,23 @@ function readCookie(req: IncomingMessage, name: string): string | undefined {
   if (!header) return undefined;
   for (const part of header.split(";")) {
     const [key, ...rest] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(rest.join("="));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(rest.join("="));
+    } catch {
+      // A malformed percent escape is an invalid cookie, not a server error.
+      return undefined;
+    }
   }
   return undefined;
+}
+
+function parseRequestUrl(req: IncomingMessage, host: string): URL | null {
+  try {
+    return new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
+  } catch {
+    return null;
+  }
 }
 
 function requestToken(req: IncomingMessage, url: URL): string | undefined {
@@ -1938,7 +1952,9 @@ export async function startWebServer(
       sendTo(client, { type: "input_queued", text: trimmed });
       return;
     }
-    turnPromise = runTurn(trimmed);
+    turnPromise = runTurn(trimmed).catch((err) => {
+      fail(client, err);
+    });
   };
 
   /**
@@ -2117,10 +2133,15 @@ export async function startWebServer(
 
   const httpServer = createServer((req, res) => {
     void (async () => {
-      const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
       if (!isAllowedRequest(req)) {
         res.writeHead(403, { "content-type": "text/plain" });
         res.end("forbidden\n");
+        return;
+      }
+      const url = parseRequestUrl(req, host);
+      if (!url) {
+        res.writeHead(400, { "content-type": "text/plain" });
+        res.end("bad request\n");
         return;
       }
       if (requestToken(req, url) !== token) {
@@ -2472,7 +2493,19 @@ export async function startWebServer(
         res.writeHead(404, { "content-type": "text/plain" });
         res.end("not found\n");
       }
-    })();
+    })().catch((err) => {
+      console.error("web request failed:", err);
+      if (res.writableEnded) return;
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain" });
+      }
+      res.end("internal error\n");
+    });
+  });
+
+  // A socket the HTTP parser rejects is the peer's problem, never the server's.
+  httpServer.on("clientError", (_err, socket) => {
+    socket.destroy();
   });
 
   const wss = new WebSocketServer({
@@ -2480,19 +2513,37 @@ export async function startWebServer(
     maxPayload: maxMessageBytes,
   });
   httpServer.on("upgrade", (req, socket, head) => {
-    if (closing) {
-      socket.destroy();
-      return;
+    try {
+      if (closing) {
+        socket.destroy();
+        return;
+      }
+      if (!isAllowedRequest(req)) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      const url = parseRequestUrl(req, host);
+      if (!url) {
+        socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (requestToken(req, url) !== token) {
+        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } catch (err) {
+      console.error("web upgrade failed:", err);
+      if (!socket.destroyed) {
+        socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+        socket.destroy();
+      }
     }
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? host}`);
-    if (!isAllowedRequest(req) || requestToken(req, url) !== token) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit("connection", ws, req);
-    });
   });
 
   const isController = (client: WebSocket): boolean =>
@@ -2903,7 +2954,12 @@ export async function startWebServer(
         return;
       case "terminal_open":
         if (!requireController(client)) return;
-        void startTerminal(client, message.id, message.cols, message.rows);
+        void startTerminal(
+          client,
+          message.id,
+          message.cols,
+          message.rows,
+        ).catch((err) => fail(client, err));
         return;
       case "terminal_input": {
         const session = controllableTerminal(client, message.id);
@@ -2995,16 +3051,20 @@ export async function startWebServer(
     sendPendingQuestions(ws);
 
     ws.on("message", (data, isBinary) => {
-      if (isBinary) {
-        handleBinaryFrame(ws, data);
-        return;
+      try {
+        if (isBinary) {
+          handleBinaryFrame(ws, data);
+          return;
+        }
+        const parsed = parseClientMessage(data.toString());
+        if ("error" in parsed) {
+          sendTo(ws, { type: "error", message: parsed.error });
+          return;
+        }
+        handleClientMessage(ws, parsed.message);
+      } catch (err) {
+        fail(ws, err);
       }
-      const parsed = parseClientMessage(data.toString());
-      if ("error" in parsed) {
-        sendTo(ws, { type: "error", message: parsed.error });
-        return;
-      }
-      handleClientMessage(ws, parsed.message);
     });
 
     ws.on("close", () => {

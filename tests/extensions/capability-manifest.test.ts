@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import {
   EXTENSION_EXEC_MAX_BUFFER,
   EXTENSION_EXEC_TIMEOUT_MS,
@@ -99,13 +99,13 @@ test("scope manifest validates the scopes the runtime enforces", () => {
 test("omitted scopes are denied; a missing manifest stays legacy-unscoped", () => {
   assert.equal(scopeModeForManifest(undefined), "legacy-unscoped");
   const scoped = {
-    exec: { commands: ["git"] },
+    exec: { commands: [process.execPath] },
     network: { hosts: ["a.test"] },
   };
   assert.equal(scopeModeForManifest(scoped), "scoped");
 
-  assert.equal(isCommandAllowed(scoped, "git"), true);
-  assert.equal(isCommandAllowed(scoped, "/usr/bin/git"), true);
+  assert.equal(isCommandAllowed(scoped, process.execPath), true);
+  assert.equal(isCommandAllowed(scoped, "/definitely/not/a/command"), false);
   assert.equal(isCommandAllowed(scoped, "rm"), false);
   assert.equal(isHostAllowed(scoped, "a.test"), true);
   assert.equal(isHostAllowed(scoped, "b.test"), false);
@@ -171,7 +171,7 @@ test("describeScopes renders the declared set for the trust prompt and doctor", 
 
 test("exec outside the declared command allowlist is rejected with the scope named", async () => {
   const api = makeApi({
-    scopes: { exec: { commands: [basename(process.execPath)] } },
+    scopes: { exec: { commands: [process.execPath] } },
   });
   await assert.rejects(
     () => api.exec("definitely-not-allowed"),

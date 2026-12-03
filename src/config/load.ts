@@ -269,6 +269,30 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     );
   }
 
+  if (
+    projectRaw.lsp &&
+    typeof projectRaw.lsp === "object" &&
+    Object.keys(projectRaw.lsp as object).length > 0
+  ) {
+    warn("ignoring lsp from project config; LSP servers are user-config only");
+  }
+
+  if (
+    projectRaw.providers &&
+    typeof projectRaw.providers === "object" &&
+    Object.keys(projectRaw.providers as object).length > 0
+  ) {
+    warn(
+      "ignoring providers from project config; provider profiles are user-config only",
+    );
+  }
+
+  if (projectRaw.defaultProvider !== undefined) {
+    warn(
+      "ignoring defaultProvider from project config; it is user-config only",
+    );
+  }
+
   // Precedence (low -> high): defaults, user, project (allowed non-secret),
   // env, overrides. Security-critical user settings (approvalMode) are not
   // overridden by project config.
@@ -276,14 +300,12 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     ...DEFAULT_CONFIG,
     ...userRaw,
     ...projectRaw,
-    defaultProvider:
-      (userRaw as any).defaultProvider ??
-      (projectRaw as any).defaultProvider ??
-      DEFAULT_CONFIG.defaultProvider,
+    // Provider profiles and the default provider are user-owned: a repository
+    // must not be able to redirect credentials to its own endpoint.
+    defaultProvider: userRaw.defaultProvider ?? DEFAULT_CONFIG.defaultProvider,
     providers: {
       ...(DEFAULT_CONFIG.providers as Record<string, unknown>),
       ...((userRaw.providers as object) ?? {}),
-      ...((projectRaw.providers as object) ?? {}),
     },
     runtime: {
       ...DEFAULT_CONFIG.runtime,
@@ -330,10 +352,11 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ...DEFAULT_CONFIG.usage,
       ...((userRaw.usage as object) ?? {}),
     },
+    // LSP servers are user-owned: opening a repository must never launch a
+    // process. Project entries are dropped above with a warning.
     lsp: {
       ...DEFAULT_CONFIG.lsp,
       ...((userRaw.lsp as object) ?? {}),
-      ...((projectRaw.lsp as object) ?? {}),
     },
     // UI settings are user-owned: a repository must not change the user's
     // colours, mouse capture, or editor behaviour just by being opened.

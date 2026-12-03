@@ -998,7 +998,7 @@ export class AgentRuntime {
     this.contextManager.setSessionMemory(
       summary,
       typeof latest?.coveredCount === "number"
-        ? latest.coveredCount
+        ? Math.min(latest.coveredCount, session.messages.length)
         : undefined,
       restoredCheckpoint,
     );
@@ -1712,7 +1712,7 @@ export class AgentRuntime {
     this.contextManager.setSessionMemory(
       summary,
       typeof latest?.coveredCount === "number"
-        ? latest.coveredCount
+        ? Math.min(latest.coveredCount, session.messages.length)
         : undefined,
       restoredCheckpoint,
     );
