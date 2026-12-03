@@ -22,32 +22,32 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":269}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":435}],
   },
   {
     method: "unregisterTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":269}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":435}],
   },
   {
     method: "wrapTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":255}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":421}],
   },
   {
     method: "setActiveTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":268}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":434}],
   },
   {
     method: "getActiveTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":268}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":434}],
   },
   {
     method: "getAllTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":269}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":435}],
   },
   {
     method: "registerCommand",

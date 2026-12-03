@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { ToolCall, ToolContext } from "../tools/types.js";
 import type { ExtensionTool, ExtensionContext } from "./types.js";
@@ -10,10 +11,15 @@ import {
 } from "./tool-middleware.js";
 
 interface SchemaProperty {
-  type?: string;
+  type?: string | string[];
   items?: SchemaProperty;
   properties?: Record<string, SchemaProperty>;
   required?: string[];
+  enum?: unknown[];
+  minimum?: number;
+  maximum?: number;
+  pattern?: string;
+  additionalProperties?: boolean | SchemaProperty;
   [key: string]: unknown;
 }
 
@@ -104,6 +110,136 @@ function coerceScalar(prop: SchemaProperty, value: unknown): CoercedValue {
   return value as CoercedValue;
 }
 
+function matchesType(value: unknown, type: string): boolean {
+  switch (type) {
+    case "array":
+      return Array.isArray(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
+    case "null":
+      return value === null;
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "object":
+      return (
+        typeof value === "object" && value !== null && !Array.isArray(value)
+      );
+    case "string":
+      return typeof value === "string";
+    default:
+      return true;
+  }
+}
+
+function describeValue(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function matchesPattern(pattern: string, value: string): boolean {
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    // A malformed pattern is a schema bug; it must not block every call.
+    return true;
+  }
+}
+
+function validateValue(
+  schema: SchemaProperty | undefined,
+  value: unknown,
+  path: string,
+  errors: string[],
+): void {
+  if (!schema || typeof schema !== "object") return;
+  const types =
+    schema.type === undefined
+      ? []
+      : Array.isArray(schema.type)
+        ? schema.type
+        : [schema.type];
+  if (types.length > 0 && !types.some((type) => matchesType(value, type))) {
+    errors.push(
+      `${path}: expected ${types.join(" or ")}, got ${describeValue(value)}`,
+    );
+    return;
+  }
+  if (
+    Array.isArray(schema.enum) &&
+    !schema.enum.some((option) => isDeepStrictEqual(option, value))
+  ) {
+    errors.push(
+      `${path}: expected one of ${schema.enum.map((option) => JSON.stringify(option)).join(", ")}`,
+    );
+  }
+  if (typeof value === "number") {
+    if (typeof schema.minimum === "number" && value < schema.minimum) {
+      errors.push(`${path}: must be >= ${schema.minimum}`);
+    }
+    if (typeof schema.maximum === "number" && value > schema.maximum) {
+      errors.push(`${path}: must be <= ${schema.maximum}`);
+    }
+  }
+  if (typeof value === "string" && typeof schema.pattern === "string") {
+    if (!matchesPattern(schema.pattern, value)) {
+      errors.push(`${path}: must match ${schema.pattern}`);
+    }
+  }
+  if (Array.isArray(value)) {
+    if (schema.items && typeof schema.items === "object") {
+      value.forEach((item, index) =>
+        validateValue(schema.items, item, `${path}[${index}]`, errors),
+      );
+    }
+    return;
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const properties = schema.properties ?? {};
+    for (const key of schema.required ?? []) {
+      if (record[key] === undefined) errors.push(`${path}.${key}: required`);
+    }
+    for (const [key, property] of Object.entries(properties)) {
+      if (record[key] === undefined) continue;
+      validateValue(property, record[key], `${path}.${key}`, errors);
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(record)) {
+        if (!(key in properties)) {
+          errors.push(`${path}.${key}: unexpected property`);
+        }
+      }
+    } else if (
+      schema.additionalProperties &&
+      typeof schema.additionalProperties === "object"
+    ) {
+      const additional = schema.additionalProperties;
+      for (const key of Object.keys(record)) {
+        if (!(key in properties)) {
+          validateValue(additional, record[key], `${path}.${key}`, errors);
+        }
+      }
+    }
+  }
+}
+
+function validateToolArguments(
+  schema: Record<string, unknown> | undefined,
+  args: Record<string, unknown>,
+): string[] {
+  const errors: string[] = [];
+  validateValue(
+    schema as SchemaProperty | undefined,
+    args,
+    "arguments",
+    errors,
+  );
+  return errors;
+}
+
 /** Reserved schema property that carries the definition hash to the model. */
 export const TOOL_HASH_PARAM = "__atomToolHash";
 
@@ -124,6 +260,7 @@ export function extensionToolToAgentTool(
 ): Tool {
   const hash = definitionHash(extensionTool);
   const attribution = extensionId ? `[extension:${extensionId}] ` : "";
+  const declaresParameters = extensionTool.parameters !== undefined;
   const original = (extensionTool.parameters ?? {}) as Record<string, unknown>;
   const originalProperties =
     original.properties && typeof original.properties === "object"
@@ -132,21 +269,24 @@ export function extensionToolToAgentTool(
   const originalRequired = Array.isArray(original.required)
     ? (original.required as string[])
     : [];
-  // The model receives a hash it must echo back. A call made against an older
-  // definition carries a different hash and is rejected before execute runs.
-  const parameters: Record<string, unknown> = {
-    ...original,
-    properties: {
-      ...originalProperties,
-      [TOOL_HASH_PARAM]: {
-        type: "string",
-        enum: [hash],
-        description:
-          "Definition version token. Echo the value from the tool definition.",
-      },
-    },
-    required: [...originalRequired, TOOL_HASH_PARAM],
-  };
+  // The model receives a hash it must echo back on direct calls. Code Mode
+  // scripts never see it, and a tool without a parameter schema has no argument
+  // contract to guard, so the token is advertised only where it is enforced.
+  const parameters: Record<string, unknown> = declaresParameters
+    ? {
+        ...original,
+        properties: {
+          ...originalProperties,
+          [TOOL_HASH_PARAM]: {
+            type: "string",
+            enum: [hash],
+            description:
+              "Definition version token. Echo the value from the tool definition.",
+          },
+        },
+        required: [...originalRequired, TOOL_HASH_PARAM],
+      }
+    : original;
   const tool: Tool = {
     definition: {
       name: extensionTool.name,
@@ -171,6 +311,32 @@ export function extensionToolToAgentTool(
           toolCallId: call.id,
           name: call.name,
           content: `${attribution}Tool "${call.name}" definition changed since this call was made (expected ${hash}, got ${String(presented)}). Retry with the current definition.`,
+          isError: true,
+        };
+      }
+      // Code Mode scripts receive the schema without the token, so an inner
+      // call cannot present it; only direct calls must.
+      if (
+        presented === undefined &&
+        declaresParameters &&
+        toolCtx.codeModeImages === undefined
+      ) {
+        return {
+          toolCallId: call.id,
+          name: call.name,
+          content: `${attribution}Tool "${call.name}" is missing its definition token (${TOOL_HASH_PARAM}). Retry with the current definition.`,
+          isError: true,
+        };
+      }
+      const argumentErrors = validateToolArguments(
+        extensionTool.parameters,
+        coerced,
+      );
+      if (argumentErrors.length > 0) {
+        return {
+          toolCallId: call.id,
+          name: call.name,
+          content: `${attribution}Invalid arguments for tool "${call.name}": ${argumentErrors.join("; ")}.`,
           isError: true,
         };
       }

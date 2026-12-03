@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { z } from "zod";
 
 const CompactionStrategySchema = z.enum(["auto", "summary", "native"]);
@@ -272,9 +273,24 @@ export const McpServersConfigSchema = z
   .record(z.string(), McpServerConfigSchema)
   .default({});
 
+/** An extension id must stay a single path segment: it names directories and store files. */
+export function isSafeExtensionId(id: string): boolean {
+  return (
+    id !== "" &&
+    id !== "." &&
+    id !== ".." &&
+    !id.includes("\0") &&
+    !id.includes("/") &&
+    !id.includes("\\") &&
+    basename(id) === id
+  );
+}
+
 export const InstalledExtensionSchema = z
   .object({
-    id: z.string().min(1),
+    id: z
+      .string()
+      .refine(isSafeExtensionId, { message: "invalid extension id" }),
     source: z.string().min(1),
     scope: z.enum(["user", "project"]),
     enabled: z.boolean().default(true),

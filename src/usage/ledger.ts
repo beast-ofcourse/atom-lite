@@ -41,7 +41,8 @@ export function computeUsageCost(
       output * outputRate +
       cachedRead * readRate +
       cachedWrite * writeRate,
-    costIfNoCacheUsd: (input + cachedRead) * inputRate + output * outputRate,
+    costIfNoCacheUsd:
+      (input + cachedRead + cachedWrite) * inputRate + output * outputRate,
   };
 }
 

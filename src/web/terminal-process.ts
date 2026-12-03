@@ -19,8 +19,9 @@ export interface TerminalProcessOptions {
 export function createPipeTerminal(
   shell: string,
   options: TerminalProcessOptions,
+  spawn: typeof spawnChild = spawnChild,
 ): TerminalProcess {
-  const child = spawnChild(shell, [], {
+  const child = spawn(shell, [], {
     cwd: options.cwd,
     env: { ...options.env, CLICOLOR_FORCE: "1" },
     stdio: ["pipe", "pipe", "pipe"],
@@ -40,6 +41,10 @@ export function createPipeTerminal(
 
   child.stdout?.on("data", emitData);
   child.stderr?.on("data", emitData);
+  const handleStreamError = (): void => emitExit(-1);
+  child.stdin?.on("error", handleStreamError);
+  child.stdout?.on("error", handleStreamError);
+  child.stderr?.on("error", handleStreamError);
   child.once("exit", (code) => emitExit(code ?? -1));
   child.once("error", () => emitExit(-1));
 
@@ -62,8 +67,14 @@ export function createPipeTerminal(
         child.stdin?.end();
         return;
       }
-      if (child.stdin && !child.stdin.destroyed) {
-        child.stdin.write(data.replaceAll("\r\n", "\n").replaceAll("\r", "\n"));
+      const stdin = child.stdin;
+      if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) {
+        return;
+      }
+      try {
+        stdin.write(data.replaceAll("\r\n", "\n").replaceAll("\r", "\n"));
+      } catch {
+        emitExit(-1);
       }
     },
     resize() {},

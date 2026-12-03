@@ -1,4 +1,4 @@
-import type { Message } from "../types.js";
+import type { ImagePart, Message } from "../types.js";
 
 export interface SessionEvent {
   type: string;
@@ -36,6 +36,18 @@ export function contentPartsText(content: unknown): string {
 
 export function nowIso(): string {
   return new Date().toISOString();
+}
+
+function imageParts(value: unknown): ImagePart[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const parts = value.filter(
+    (part): part is ImagePart =>
+      !!part &&
+      typeof part === "object" &&
+      typeof part.data === "string" &&
+      typeof part.mime === "string",
+  );
+  return parts.length > 0 ? parts : undefined;
 }
 
 export function messageToEvent(
@@ -81,6 +93,7 @@ export function messageToEvent(
       toolCallId: message.toolCallId,
       name: message.name,
       content: message.content,
+      images: imageParts(message.images),
       isError: message.isError,
       diff: Array.isArray(message.diff) ? message.diff : undefined,
     };
@@ -129,6 +142,7 @@ export function eventToMessage(event: SessionEvent): Message | null {
       toolCallId: String(event.toolCallId ?? ""),
       name: String(event.name ?? ""),
       content: String(event.content ?? ""),
+      images: imageParts(event.images),
       isError: event.isError === true,
       diff: Array.isArray(event.diff) ? (event.diff as string[]) : undefined,
     };

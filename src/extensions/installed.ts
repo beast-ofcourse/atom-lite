@@ -31,6 +31,7 @@ import {
 } from "../config/paths.js";
 import {
   InstalledExtensionSchema,
+  isSafeExtensionId,
   type InstalledExtension,
 } from "../config/schema.js";
 import { isObject } from "../config/object.js";
@@ -192,7 +193,7 @@ function deleteDeclaration(id: string, configPath: string): void {
 }
 
 function validateId(id: string): string {
-  if (id === "" || id === "." || id === ".." || basename(id) !== id) {
+  if (!isSafeExtensionId(id)) {
     throw new Error(`invalid extension id: ${id}`);
   }
   return id;
@@ -354,6 +355,7 @@ export function removeInstalled(
   const found = findInstalled(idOrSource);
   if (!found) return undefined;
   const { declaration, configPath } = found;
+  validateId(declaration.id);
 
   deleteDeclaration(declaration.id, configPath);
 

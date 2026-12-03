@@ -35,20 +35,34 @@ export interface PiSessionManagerOptions {
 /** Event type used for extension entries in the durable session event log. */
 export const EXTENSION_ENTRY_EVENT = "extension_entry";
 
+const CUSTOM_MESSAGE_ENTRY = "custom_message";
+
+function entryFromSessionEvent(event: Record<string, unknown>): PiSessionEntry {
+  const base = {
+    customType: String(event.customType ?? "custom"),
+    id: String(event.id ?? randomUUID()),
+    parentId: (event.parentId as string | null) ?? null,
+    timestamp: String(event.timestamp ?? nowIso()),
+  };
+  if (event.entryType === CUSTOM_MESSAGE_ENTRY) {
+    return {
+      type: CUSTOM_MESSAGE_ENTRY,
+      ...base,
+      content: event.content,
+      display: event.display,
+      details: event.details,
+    };
+  }
+  return { type: "custom", ...base, data: event.data };
+}
+
 function entriesFromSession(
   session?: ExtensionSessionLike,
 ): PiSessionEntry[] | undefined {
   if (!session?.events) return undefined;
   return session.events
     .filter((event) => event?.type === EXTENSION_ENTRY_EVENT)
-    .map((event) => ({
-      type: "custom",
-      customType: String(event.customType ?? "custom"),
-      data: event.data,
-      id: String(event.id ?? randomUUID()),
-      parentId: (event.parentId as string | null) ?? null,
-      timestamp: String(event.timestamp ?? nowIso()),
-    }));
+    .map(entryFromSessionEvent);
 }
 
 const SESSION_MANAGER_MUTATORS = new Set([
@@ -166,12 +180,14 @@ export class PiSessionManager {
   }
 
   getEntries(): PiSessionEntry[] {
-    // The session store is the source of truth once a session can persist.
-    // The in-memory registry is only a fallback for ephemeral sessions.
-    if (this.canPersist) {
-      return entriesFromSession(this.session) ?? [...this.entries];
-    }
-    return [...this.entries];
+    // The session store is the source of truth once a session can persist;
+    // in-memory entries only fill in what it has not written yet.
+    if (!this.canPersist) return [...this.entries];
+    const persisted = entriesFromSession(this.session);
+    if (!persisted) return [...this.entries];
+    const merged = new Map(persisted.map((entry) => [entry.id, entry]));
+    for (const entry of this.entries) merged.set(entry.id, entry);
+    return [...merged.values()];
   }
 
   getEntry(id: string): PiSessionEntry | undefined {
@@ -228,12 +244,7 @@ export class PiSessionManager {
     };
     const writer =
       this.session?.appendDurableEvent ?? this.session?.appendEvent;
-    try {
-      writer?.call(this.session!, event);
-    } catch {
-      // A failed write must not break the extension's turn; the in-memory
-      // entry remains available for this process.
-    }
+    this.writeEvent(writer, event);
     return id;
   }
 
@@ -244,24 +255,66 @@ export class PiSessionManager {
     details?: unknown,
   ): string {
     const id = randomUUID();
+    const timestamp = nowIso();
     const entry: PiSessionEntry = {
-      type: "custom_message",
+      type: CUSTOM_MESSAGE_ENTRY,
       customType,
       content,
       display: display ?? true,
       details,
       id,
       parentId: this.leafId,
-      timestamp: nowIso(),
+      timestamp,
     };
     this.entries.push(entry);
     this.leafId = id;
+    // Custom messages are state the next session must read back, so they go
+    // through appendDurableEvent rather than appendEvent, which may hold
+    // non-message events in memory until the session's first message.
+    this.writeEvent(this.session?.appendDurableEvent, {
+      type: EXTENSION_ENTRY_EVENT,
+      entryType: CUSTOM_MESSAGE_ENTRY,
+      customType,
+      content,
+      display: entry.display,
+      details,
+      id,
+      parentId: entry.parentId,
+      timestamp,
+    });
     return id;
+  }
+
+  private writeEvent(
+    writer: ((event: Record<string, unknown>) => unknown) | undefined,
+    event: Record<string, unknown>,
+  ): void {
+    if (!writer) return;
+    try {
+      const result = writer.call(this.session, event);
+      if (
+        result &&
+        typeof (result as PromiseLike<unknown>).then === "function"
+      ) {
+        void Promise.resolve(result).catch((error) =>
+          this.reportWriteError(error),
+        );
+      }
+    } catch (error) {
+      this.reportWriteError(error);
+    }
+  }
+
+  private reportWriteError(error: unknown): void {
+    console.error(
+      "atom-lite: extension session write failed:",
+      error instanceof Error ? error.message : String(error),
+    );
   }
 
   buildContextEntries(): Array<Record<string, unknown>> {
     return this.getEntries()
-      .filter((entry) => entry.type === "custom_message")
+      .filter((entry) => entry.type === CUSTOM_MESSAGE_ENTRY)
       .map((entry) => ({
         role: "user",
         content: entry.content,

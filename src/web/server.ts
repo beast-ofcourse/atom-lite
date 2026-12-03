@@ -167,6 +167,8 @@ export interface WebServerOptions {
   bindHost?: string;
   /** Extra hostname accepted in Host and Origin checks, for share mode. */
   allowedHost?: string;
+  /** Open the shell behind a browser terminal; replaceable to control timing. */
+  openTerminal?: typeof openTerminalProcess;
 }
 
 export interface WebServerHandle {
@@ -1046,6 +1048,7 @@ export async function startWebServer(
   };
 
   const terminals = new Map<string, TerminalSession>();
+  const pendingTerminalOpens = new Set<Promise<TerminalProcess>>();
   const isTerminalViewer = (): boolean => options.approvals.mode === "deny";
 
   const liveTerminalCount = (): number => {
@@ -1127,12 +1130,23 @@ export async function startWebServer(
   const shellPath = (): string =>
     process.platform === "win32" ? "cmd.exe" : (process.env.SHELL ?? "/bin/sh");
 
+  const openTerminal = options.openTerminal ?? openTerminalProcess;
+
+  const discardTerminalProcess = (child: TerminalProcess): void => {
+    try {
+      child.kill();
+    } catch {
+      // The process is already gone; there is nothing left to release.
+    }
+  };
+
   const startTerminal = async (
     client: WebSocket,
     id: string,
     cols?: number,
     rows?: number,
   ): Promise<void> => {
+    if (closing) return;
     if (currentMode === "plan") {
       sendTo(client, {
         type: "error",
@@ -1196,13 +1210,43 @@ export async function startWebServer(
       return;
     }
     if (closing || !clients.has(client)) return;
+    const opening = openTerminal(shellPath(), {
+      cwd,
+      cols: cols ?? 80,
+      rows: rows ?? 24,
+      env: process.env,
+    });
+    pendingTerminalOpens.add(opening);
+    let child: TerminalProcess;
     try {
-      const child = await openTerminalProcess(shellPath(), {
-        cwd,
-        cols: cols ?? 80,
-        rows: rows ?? 24,
-        env: process.env,
+      child = await opening;
+    } catch (err) {
+      fail(client, err);
+      return;
+    } finally {
+      pendingTerminalOpens.delete(opening);
+    }
+    if (closing || !clients.has(client)) {
+      discardTerminalProcess(child);
+      return;
+    }
+    if (terminals.has(id)) {
+      discardTerminalProcess(child);
+      sendTo(client, {
+        type: "error",
+        message: "terminal session already exists",
       });
+      return;
+    }
+    if (liveTerminalCount() >= TERMINAL_MAX_SESSIONS) {
+      discardTerminalProcess(child);
+      sendTo(client, {
+        type: "error",
+        message: "at most four terminal sessions may run at once",
+      });
+      return;
+    }
+    try {
       let resolveExit = (): void => {};
       const exited = new Promise<void>((resolve) => {
         resolveExit = resolve;
@@ -3106,6 +3150,9 @@ export async function startWebServer(
       if (closePromise) return closePromise;
       closePromise = (async () => {
         closing = true;
+        if (pendingTerminalOpens.size > 0) {
+          await Promise.allSettled([...pendingTerminalOpens]);
+        }
         const sessions = [...terminals.values()].filter(
           (session) => !session.finished,
         );

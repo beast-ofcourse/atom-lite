@@ -6,7 +6,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { isSafeExtensionId } from "../config/schema.js";
 import { ExtensionCompatibilityError } from "./compatibility-error.js";
 
 /** Store schema version used when an extension registers no explicit version. */
@@ -54,15 +55,16 @@ export class ExtensionStore {
     version: EXTENSION_STORE_VERSION,
     value: {},
   };
+  private readonly stateDir: string;
   private activated = false;
 
   constructor(options: ExtensionStoreOptions) {
+    if (!isSafeExtensionId(options.id)) {
+      throw new Error(`invalid extension id: ${options.id}`);
+    }
     this.id = options.id;
-    this.filePath = join(
-      options.agentDir,
-      "extension-state",
-      `${options.id}.json`,
-    );
+    this.stateDir = resolve(options.agentDir, "extension-state");
+    this.filePath = join(this.stateDir, `${options.id}.json`);
   }
 
   get(key: string): unknown {
@@ -189,18 +191,27 @@ export class ExtensionStore {
 
   /** Archive on unregister/uninstall. A later archive replaces the old one. */
   archive(): void {
-    if (!existsSync(this.filePath)) {
+    const target = resolve(this.filePath);
+    const backup = `${target}.bak`;
+    if (
+      !target.startsWith(this.stateDir + sep) ||
+      !backup.startsWith(this.stateDir + sep)
+    ) {
+      throw new Error(
+        `extension store path escapes the state directory: ${this.id}`,
+      );
+    }
+    if (!existsSync(target)) {
       this.data = { version: this.version, value: {} };
       this.activated = true;
       return;
     }
-    const backup = `${this.filePath}.bak`;
     try {
       unlinkSync(backup);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    renameSync(this.filePath, backup);
+    renameSync(target, backup);
     this.data = { version: this.version, value: {} };
     this.activated = true;
   }

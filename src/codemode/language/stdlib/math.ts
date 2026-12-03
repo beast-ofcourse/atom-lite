@@ -3,6 +3,33 @@ import { Obj, coerceToNumber } from "../runtime/objects.js"
 import { withPrimitives } from "../runtime/callback.js"
 import type { Interpreter } from "../runtime/interpreter.js"
 
+const float64 = new DataView(new ArrayBuffer(8))
+
+const roundHalfToEven = (value: bigint, shift: number): bigint => {
+  const bits = BigInt(shift)
+  const truncated = value >> bits
+  const remainder = value & ((1n << bits) - 1n)
+  const halfway = 1n << (bits - 1n)
+  return remainder > halfway || (remainder === halfway && (truncated & 1n) === 1n) ? truncated + 1n : truncated
+}
+
+// ES2025 Math.f16round: the nearest binary16 value, ties to even. Node 22 has no host implementation.
+const roundToFloat16 = (value: number): number => {
+  if (!Number.isFinite(value) || value === 0) return value
+  float64.setFloat64(0, value)
+  const high = float64.getUint32(0)
+  const low = float64.getUint32(4)
+  const exponent = ((high >>> 20) & 0x7ff) - 1023
+  const sign = value < 0 ? -1 : 1
+  if (exponent > 15) return sign * Infinity
+  const significand = (1n << 52n) | (BigInt(high & 0xfffff) << 32n) | BigInt(low)
+  // binary16 has a 10-bit significand, and its subnormals are spaced 2^-24 apart.
+  const quantum = Math.max(exponent - 10, -24)
+  const rounded = roundHalfToEven(significand, quantum - exponent + 52)
+  const magnitude = Number(rounded) * 2 ** quantum
+  return magnitude >= 65536 ? sign * Infinity : sign * magnitude
+}
+
 export const mathGlobal = <R>(ctx: Interpreter<R>) => {
   const builtins = ctx.builtins
   const math = new Obj(builtins.Object)
@@ -66,7 +93,7 @@ export const mathGlobal = <R>(ctx: Interpreter<R>) => {
     unary("log1p", Math.log1p),
     unary("exp", Math.exp),
     unary("expm1", Math.expm1),
-    unary("f16round", Math.f16round),
+    unary("f16round", roundToFloat16),
     unary("fround", Math.fround),
     unary("clz32", Math.clz32),
     binary("imul", Math.imul),

@@ -273,15 +273,14 @@ export function createCodeModeTool(
   };
   const maxOutputBytes = codeModeLimits.maxOutputBytes;
 
-  let prepared:
-    | Promise<{ mod: CodeModeModule; tools: Record<string, unknown> }>
-    | undefined;
+  let prepared: Promise<CodeModeModule> | undefined;
 
   // Per-run context: inner calls use the job's signal, not the turn's;
   // a detached job is never cancelled by turn cancellation.
-  let activeRun:
-    | { atomContext: ToolContext | null; parentCallId: string; images: ImagePart[] }
-    | undefined;
+  interface RunContext {
+    atomContext: ToolContext | null;
+    parentCallId: string;
+  }
 
   // Canonical paths; sorted so registration order cannot shadow. A tool and
   // a deeper path sharing its prefix coexist (vendored trie keeps both).
@@ -290,7 +289,10 @@ export function createCodeModeTool(
     .filter(Boolean)
     .sort();
 
-  function buildTools(mod: CodeModeModule): Record<string, unknown> {
+  function buildTools(
+    mod: CodeModeModule,
+    run: RunContext,
+  ): Record<string, unknown> {
     const tools: Record<string, unknown> = {};
     const ordered = [...atomTools].sort((a, b) =>
       canonicalToolKey(a.definition.name).localeCompare(
@@ -308,7 +310,7 @@ export function createCodeModeTool(
         execute: (input: unknown, context: { key: string }) =>
           mod.Effect.promise(async () => {
             const atomContext =
-              activeRun?.atomContext ?? runtime.getCodeModeContext();
+              run.atomContext ?? runtime.getCodeModeContext();
             if (!atomContext) {
               throw new Error("Code Mode has no active turn context.");
             }
@@ -317,7 +319,7 @@ export function createCodeModeTool(
               input,
               context,
               atomContext,
-              activeRun?.parentCallId,
+              run.parentCallId,
             );
           }),
       });
@@ -329,14 +331,8 @@ export function createCodeModeTool(
     return tools;
   }
 
-  async function prepare(): Promise<{
-    mod: CodeModeModule;
-    tools: Record<string, unknown>;
-  }> {
-    prepared ??= loadCodeMode().then((mod) => ({
-      mod,
-      tools: buildTools(mod),
-    }));
+  async function prepare(): Promise<CodeModeModule> {
+    prepared ??= loadCodeMode();
     try {
       return await prepared;
     } catch (error) {
@@ -395,7 +391,7 @@ export function createCodeModeTool(
     parentCallId: string,
     baseContext: ToolContext | null,
   ): Promise<ScriptRun> => {
-    const { mod, tools } = await prepare();
+    const mod = await prepare();
     // Static pre-check: every referenced tool path must resolve before any
     // inner tool runs, so an unknown path fails with no side effects.
     const preError = preScan(mod, code);
@@ -418,39 +414,34 @@ export function createCodeModeTool(
           codeModeImages: runImages,
         }
       : null;
-    const previousRun = activeRun;
-    activeRun = { atomContext, parentCallId, images: runImages };
-    try {
-      const fetchExtension = mod.Extension.make({
-        name: "fetch",
-        globals: {
-          fetch: mod.Extension.async(async (url: unknown, init?: unknown) => {
-            return runFetch(mod, atomContext, url, init);
-          }),
-        },
-      }) as any;
-      const result = await mod.Effect.runPromise(
-        mod.CodeMode.execute({
-          code,
-          tools: tools as never,
-          limits: codeModeLimits,
-          extensions: [fetchExtension],
+    const tools = buildTools(mod, { atomContext, parentCallId });
+    const fetchExtension = mod.Extension.make({
+      name: "fetch",
+      globals: {
+        fetch: mod.Extension.async(async (url: unknown, init?: unknown) => {
+          return runFetch(mod, atomContext, url, init);
         }),
-        signal ? { signal } : undefined,
-      );
-      return {
-        content: formatCodeModeResult(result, maxOutputBytes),
-        isError: result.ok !== true,
-        images: runImages,
-        details: {
-          toolCalls: result.toolCalls,
-          truncated: result.truncated,
-          warnings: result.ok === true ? result.warnings : undefined,
-        },
-      };
-    } finally {
-      activeRun = previousRun;
-    }
+      },
+    }) as any;
+    const result = await mod.Effect.runPromise(
+      mod.CodeMode.execute({
+        code,
+        tools: tools as never,
+        limits: codeModeLimits,
+        extensions: [fetchExtension],
+      }),
+      signal ? { signal } : undefined,
+    );
+    return {
+      content: formatCodeModeResult(result, maxOutputBytes),
+      isError: result.ok !== true,
+      images: runImages,
+      details: {
+        toolCalls: result.toolCalls,
+        truncated: result.truncated,
+        warnings: result.ok === true ? result.warnings : undefined,
+      },
+    };
   };
 
   // Catalog-first surface: render hidden-tool signatures into the system prompt.

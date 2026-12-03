@@ -1,5 +1,5 @@
 import { Invoke } from "../runtime/signals.js"
-import { checkArrayLength, checkStringLength } from "../runtime/limits.js"
+import { checkArrayLength, checkStringLength, MAX_ARRAY_LENGTH } from "../runtime/limits.js"
 import { constructor, methods, prototypeFrom, receiver, requiresNew, iteratorMethods } from "../runtime/native.js"
 import { IteratorSymbol, rangeError, syntaxError, typeError } from "../runtime/model.js"
 import {
@@ -60,6 +60,113 @@ const constructBytes = <R>(ctx: Interpreter<R>, args: Array<Value>, proto: Obj) 
   return new Bytes(proto, new Uint8Array(length))
 }
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const HEX_DIGITS = "0123456789abcdef"
+
+const isAsciiWhitespace = (code: number): boolean =>
+  code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20
+
+const invalidBase64 = () => syntaxError("Uint8Array.fromBase64: the string is not valid base64.")
+const invalidHex = () => syntaxError("Uint8Array.fromHex: the string is not valid hex.")
+
+// ES2026 Uint8Array.fromBase64 with the default alphabet and "loose" last-chunk handling.
+const decodeBase64 = (text: string): Uint8Array => {
+  const bytes = new Uint8Array(Math.min(Math.floor((text.length * 3) / 4), MAX_ARRAY_LENGTH))
+  let written = 0
+  const emit = (value: number) => {
+    if (written === bytes.length) checkArrayLength(written + 1)
+    bytes[written++] = value
+  }
+  const chunk: Array<number> = []
+  const flush = () => {
+    const [first, second, third, fourth] = chunk
+    emit((first << 2) | (second >> 4))
+    if (chunk.length === 2) return
+    emit(((second & 15) << 4) | (third >> 2))
+    if (chunk.length === 3) return
+    emit(((third & 3) << 6) | fourth)
+  }
+  const skipWhitespace = (at: number): number => {
+    while (at < text.length && isAsciiWhitespace(text.charCodeAt(at))) at++
+    return at
+  }
+  let index = 0
+  for (;;) {
+    index = skipWhitespace(index)
+    if (index === text.length) {
+      if (chunk.length === 1) throw invalidBase64()
+      if (chunk.length > 0) flush()
+      return bytes.subarray(0, written)
+    }
+    let character = text[index++]
+    if (character === "=") {
+      if (chunk.length < 2) throw invalidBase64()
+      index = skipWhitespace(index)
+      if (chunk.length === 2) {
+        if (index === text.length) throw invalidBase64()
+        character = text[index]
+        if (character === "=") index = skipWhitespace(index + 1)
+      }
+      if (index < text.length) throw invalidBase64()
+      flush()
+      return bytes.subarray(0, written)
+    }
+    const value = BASE64_ALPHABET.indexOf(character)
+    if (value < 0) throw invalidBase64()
+    chunk.push(value)
+    if (chunk.length === 4) {
+      flush()
+      chunk.length = 0
+    }
+  }
+}
+
+const hexValue = (code: number): number => {
+  if (code >= 0x30 && code <= 0x39) return code - 0x30
+  if (code >= 0x41 && code <= 0x46) return code - 0x41 + 10
+  if (code >= 0x61 && code <= 0x66) return code - 0x61 + 10
+  return -1
+}
+
+// ES2026 Uint8Array.fromHex.
+const decodeHex = (text: string): Uint8Array => {
+  if (text.length % 2 !== 0) throw invalidHex()
+  const length = text.length / 2
+  checkArrayLength(length)
+  const bytes = new Uint8Array(length)
+  for (let at = 0; at < text.length; at += 2) {
+    const high = hexValue(text.charCodeAt(at))
+    const low = hexValue(text.charCodeAt(at + 1))
+    if (high < 0 || low < 0) throw invalidHex()
+    bytes[at / 2] = (high << 4) | low
+  }
+  return bytes
+}
+
+// ES2026 Uint8Array.prototype.toBase64 with the default alphabet and padding.
+const encodeBase64 = (bytes: Uint8Array): string => {
+  checkStringLength(4 * Math.ceil(bytes.length / 3))
+  let text = ""
+  for (let at = 0; at < bytes.length; at += 3) {
+    const first = bytes[at]
+    const second = bytes[at + 1]
+    const third = bytes[at + 2]
+    text += BASE64_ALPHABET[first >> 2]
+    text += BASE64_ALPHABET[((first & 3) << 4) | ((second ?? 0) >> 4)]
+    text += second === undefined ? "=" : BASE64_ALPHABET[((second & 15) << 2) | ((third ?? 0) >> 6)]
+    text += third === undefined ? "=" : BASE64_ALPHABET[third & 63]
+  }
+  return text
+}
+
+// ES2026 Uint8Array.prototype.toHex.
+const encodeHex = (bytes: Uint8Array): string => {
+  checkStringLength(bytes.length * 2)
+  let text = ""
+  for (const byte of bytes) text += HEX_DIGITS[byte >> 4] + HEX_DIGITS[byte & 15]
+  return text
+}
+
 export const uint8ArrayGlobal = <R>(ctx: Interpreter<R>) => {
   const builtins = ctx.builtins
   const proto = builtins.Uint8Array
@@ -70,19 +177,15 @@ export const uint8ArrayGlobal = <R>(ctx: Interpreter<R>) => {
     call: requiresNew("Uint8Array"),
     construct: (args, newTarget) => constructBytes(ctx, args, prototypeFrom(newTarget, proto)),
   })
-  const decode = (name: string, args: Array<Value>, from: (text: string) => Uint8Array) => {
+  const decode = (name: "fromBase64" | "fromHex", args: Array<Value>) => {
     if (typeof args[0] !== "string") throw typeError(`Uint8Array.${name} expects a string.`)
-    try {
-      return wrap(from(args[0]))
-    } catch {
-      throw syntaxError(`Uint8Array.${name}: the string is not valid ${name === "fromHex" ? "hex" : "base64"}.`)
-    }
+    return wrap(name === "fromBase64" ? decodeBase64(args[0]) : decodeHex(args[0]))
   }
   methods(builtins, uint8Array, [
     ["from", 1, (_, args) => collectBytes(ctx, args[0], "Uint8Array.from", proto, 0, args[1], args[2])],
     ["of", 0, (_, args) => wrap(Uint8Array.from(args, coerceToNumber))],
-    ["fromBase64", 1, (_, args) => decode("fromBase64", args, (text) => (Uint8Array as any).fromBase64(text))],
-    ["fromHex", 1, (_, args) => decode("fromHex", args, (text) => (Uint8Array as any).fromHex(text))],
+    ["fromBase64", 1, (_, args) => decode("fromBase64", args)],
+    ["fromHex", 1, (_, args) => decode("fromHex", args)],
   ])
 
   const self = (thisValue: Value, name: string) => receiver(Bytes, thisValue, `Uint8Array.prototype.${name}`)
@@ -168,8 +271,8 @@ export const uint8ArrayGlobal = <R>(ctx: Interpreter<R>) => {
       },
     ],
     ["toString", 0, (thisValue) => self(thisValue, "toString").bytes.join(",")],
-    ["toBase64", 0, (thisValue) => (self(thisValue, "toBase64").bytes as any).toBase64()],
-    ["toHex", 0, (thisValue) => (self(thisValue, "toHex").bytes as any).toHex()],
+    ["toBase64", 0, (thisValue) => encodeBase64(self(thisValue, "toBase64").bytes)],
+    ["toHex", 0, (thisValue) => encodeHex(self(thisValue, "toHex").bytes)],
     ...iteratorMethods(builtins, self),
     // The callback methods are the prelude's.
   ])

@@ -3,7 +3,7 @@ import type { Diagnostic } from "./runtime/model.js"
 import { conversions } from "./runtime/callback.js"
 import { locate, materialize } from "./runtime/errors.js"
 import type { Interpreter } from "./runtime/interpreter.js"
-import { checkArrayLength, checkStringLength } from "./runtime/limits.js"
+import { checkArrayLength, checkStringLength, MAX_ARRAY_LENGTH } from "./runtime/limits.js"
 import {
   AsyncIteratorSymbol,
   type AstNode,
@@ -764,7 +764,7 @@ export class Vm {
                 pc++
                 continue
               }
-              if (keyVal === items.length && keyVal < 10_000_000) {
+              if (keyVal === items.length && keyVal < MAX_ARRAY_LENGTH) {
                 items.push(v)
                 regs[sp - 1] = v
                 pc++

@@ -33,6 +33,25 @@ function variantThink(
   return undefined;
 }
 
+function imageBase64(data: unknown): string | undefined {
+  if (typeof data !== "string" || data.length === 0) return undefined;
+  if (!data.startsWith("data:")) return data;
+  const comma = data.indexOf(",");
+  const base64 = comma >= 0 ? data.slice(comma + 1) : "";
+  return base64.length > 0 ? base64 : undefined;
+}
+
+function toOllamaImages(
+  parts: ReadonlyArray<{ data?: unknown }> | undefined,
+): string[] {
+  const images: string[] = [];
+  for (const part of parts ?? []) {
+    const base64 = imageBase64(part?.data);
+    if (base64) images.push(base64);
+  }
+  return images;
+}
+
 export interface OllamaConfig {
   id?: string;
   baseUrl?: string;
@@ -126,12 +145,18 @@ export class OllamaAdapter implements ProviderAdapter {
         return { role: "system", content: m.content };
       }
       if (m.role === "user") {
-        const content = Array.isArray(m.content)
-          ? m.content
-              .map((p: any) => (p?.type === "text" ? p.text : ""))
-              .join("")
-          : String(m.content ?? "");
-        return { role: "user", content };
+        if (!Array.isArray(m.content)) {
+          return { role: "user", content: String(m.content ?? "") };
+        }
+        const content = m.content
+          .map((p: any) => (p?.type === "text" ? p.text : ""))
+          .join("");
+        const images = toOllamaImages(
+          m.content.filter((p: any) => p?.type === "image"),
+        );
+        return images.length
+          ? { role: "user", content, images }
+          : { role: "user", content };
       }
       if (m.role === "assistant") {
         const content =
@@ -153,6 +178,8 @@ export class OllamaAdapter implements ProviderAdapter {
         const out: any = { role: "tool", content: m.content };
         if (m.name) out.tool_name = m.name;
         if (m.toolCallId) out.tool_call_id = m.toolCallId;
+        const images = toOllamaImages(m.images);
+        if (images.length) out.images = images;
         return out;
       }
       return m;

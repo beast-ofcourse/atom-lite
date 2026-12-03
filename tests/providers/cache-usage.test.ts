@@ -16,7 +16,7 @@ test("OpenAI-compatible usage parses cached-token details when reported", () => 
     prompt_tokens_details: { cached_tokens: 60 },
   });
   assert.deepEqual(usage, {
-    input: 100,
+    input: 40,
     output: 20,
     total: 120,
     cacheRead: 60,
@@ -25,16 +25,15 @@ test("OpenAI-compatible usage parses cached-token details when reported", () => 
 
 test("OpenAI-compatible usage parses Anthropic-style cache counters", () => {
   const usage = parseOpenAIUsage({
-    prompt_tokens: 200,
+    input_tokens: 200,
     completion_tokens: 10,
-    total_tokens: 210,
     cache_read_input_tokens: 150,
     cache_creation_input_tokens: 25,
   });
   assert.deepEqual(usage, {
     input: 200,
     output: 10,
-    total: 210,
+    total: 385,
     cacheRead: 150,
     cacheWrite: 25,
   });
@@ -68,7 +67,7 @@ test("Gemini usage reports cached content tokens", () => {
       totalTokenCount: 310,
       cachedContentTokenCount: 250,
     }),
-    { input: 300, output: 10, total: 310, cacheRead: 250 },
+    { input: 50, output: 10, total: 310, cacheRead: 250 },
   );
 });
 

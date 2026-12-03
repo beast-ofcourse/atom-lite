@@ -1,4 +1,5 @@
 import type { Builtins } from "../runtime/intrinsics.js"
+import { checkStringLength } from "../runtime/limits.js"
 import { constructor, type Method, methods, prototypeFrom, receiver } from "../runtime/native.js"
 import { syntaxError, typeError } from "../runtime/model.js"
 import {
@@ -24,6 +25,44 @@ const flagProperties = [
   "unicodeSets",
   "dotAll",
 ] as const
+
+const syntaxCharacters = new Set("^$\\.*+?()[]{}|")
+const otherPunctuators = new Set(",-=<>#&!%:;@~'`\"")
+const controlEscapes: Record<string, string | undefined> = {
+  "\t": "\\t",
+  "\n": "\\n",
+  "\v": "\\v",
+  "\f": "\\f",
+  "\r": "\\r",
+}
+
+const hex = (value: number, width: number): string => value.toString(16).padStart(width, "0")
+
+// ES2026 RegExp.escape: pattern text that matches the string literally, safe to embed in a larger pattern.
+const escapeRegExp = (text: string): string => {
+  let escaped = ""
+  for (const character of text) {
+    const code = character.codePointAt(0)!
+    const control = controlEscapes[character]
+    if (escaped === "" && /[0-9A-Za-z]/.test(character)) {
+      escaped += `\\x${hex(code, 2)}`
+    } else if (syntaxCharacters.has(character) || character === "/") {
+      escaped += `\\${character}`
+    } else if (control !== undefined) {
+      escaped += control
+    } else if (otherPunctuators.has(character) || /\s/u.test(character) || (code >= 0xd800 && code <= 0xdfff)) {
+      if (code <= 0xff) {
+        escaped += `\\x${hex(code, 2)}`
+      } else {
+        for (let at = 0; at < character.length; at++) escaped += `\\u${hex(character.charCodeAt(at), 4)}`
+      }
+    } else {
+      escaped += character
+    }
+    checkStringLength(escaped.length)
+  }
+  return escaped
+}
 
 const regexFailureReason = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replace(/^Invalid regular expression:\s*/i, "")
@@ -99,7 +138,7 @@ export const regexpGlobal = <R>(ctx: Interpreter<R>) => {
       1,
       (_, args) => {
         if (typeof args[0] !== "string") throw typeError("RegExp.escape expects a string.")
-        return (RegExp as any).escape(args[0])
+        return escapeRegExp(args[0])
       },
     ],
   ])

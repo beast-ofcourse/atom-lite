@@ -84,13 +84,21 @@ export interface ModelResponse {
   providerThinkingLevel?: string;
 }
 
+/**
+ * Token counters for one model call. Cache counters are exclusive: `input`
+ * counts only uncached prompt tokens, so the full prompt is
+ * `input + cacheRead + cacheWrite`. Providers whose prompt counter includes
+ * cached tokens are normalized by their adapter.
+ */
 export interface TokenUsage {
+  /** Uncached prompt tokens. */
   input?: number;
   output?: number;
+  /** Provider-reported total (prompt + output), when available. */
   total?: number;
-  /** Tokens served from the provider's prompt cache, when reported. */
+  /** Prompt tokens served from the provider's prompt cache, when reported. */
   cacheRead?: number;
-  /** Tokens written into the provider's prompt cache, when reported. */
+  /** Prompt tokens written into the provider's prompt cache, when reported. */
   cacheWrite?: number;
 }
 

@@ -185,6 +185,7 @@ async function runCallback(
 }
 
 function disposeEngine(engine: LuaEngine): void {
+  if (engine.global.isClosed()) return;
   for (const key of [
     "__js_api",
     "__js_registerTool",
@@ -193,6 +194,11 @@ function disposeEngine(engine: LuaEngine): void {
     "__js_wrapTool",
   ]) {
     engine.global.set(key, undefined);
+  }
+  try {
+    engine.global.close();
+  } catch {
+    // Teardown is best-effort; an already-invalid Lua state must not fail dispose.
   }
 }
 
@@ -261,16 +267,39 @@ export function createLuaModuleRuntime(
           throw new Error("extension must export an activate function");
         }
         const testKey = engine.global.get("__atom_test_key");
+        const hasTest = typeof testKey === "string";
         const exports: Record<string, unknown> = {};
-        if (typeof testKey === "string") {
-          exports.test = (ctx: unknown) =>
-            runCallback(engine, testKey, [ctx], timeoutMs);
+        let activationFailed = false;
+        let disposed = false;
+        const dispose = (): void => {
+          if (disposed) return;
+          disposed = true;
+          // The harness runs a failed extension's test(ctx) after the loader
+          // disposes it, so keep the engine open until that diagnostic ends.
+          if (activationFailed && hasTest) return;
+          disposeEngine(engine);
+        };
+        if (hasTest) {
+          exports.test = async (ctx: unknown) => {
+            try {
+              return await runCallback(engine, testKey, [ctx], timeoutMs);
+            } finally {
+              if (disposed) disposeEngine(engine);
+            }
+          };
         }
         return {
-          factory: () => runCallback(engine, activateKey, [], timeoutMs),
+          factory: async () => {
+            try {
+              return await runCallback(engine, activateKey, [], timeoutMs);
+            } catch (error) {
+              activationFailed = true;
+              throw error;
+            }
+          },
           exports,
           bind: (api) => bindApi(engine, api, timeoutMs),
-          dispose: () => disposeEngine(engine),
+          dispose,
         };
       } catch (error) {
         disposeEngine(engine);

@@ -54,6 +54,10 @@ export interface Session {
   appendDurableEvent?(event: Partial<SessionEvent>): SessionEvent;
   // Flush pending durable writes (async persistence).
   flush?(): Promise<void>;
+  /** Most recent persistence error; kept after `flush` reports it. */
+  readonly lastError?: unknown;
+  /** True while a persistence failure has not been reported by `flush`. */
+  readonly degraded?: boolean;
 }
 
 export class InMemorySession implements Session {
@@ -157,6 +161,7 @@ export class JsonlSession implements Session {
   private store: any;
   private writeQueue: Promise<void> = Promise.resolve();
   private writeError: unknown;
+  private lastWriteError: unknown;
   private persisted = false;
   private lock?: SessionLock;
 
@@ -202,6 +207,11 @@ export class JsonlSession implements Session {
     }
   }
 
+  private recordWriteError(error: unknown): void {
+    this.writeError ??= error;
+    this.lastWriteError = error;
+  }
+
   private persist(event: SessionEvent): void {
     this.writeQueue = this.writeQueue
       .then(async () => {
@@ -214,7 +224,7 @@ export class JsonlSession implements Session {
             "utf8",
           );
         } catch (err) {
-          this.writeError ??= err;
+          this.recordWriteError(err);
           console.error(
             "atom-lite: session persist failed:",
             err instanceof Error ? err.message : String(err),
@@ -222,6 +232,7 @@ export class JsonlSession implements Session {
         }
       })
       .catch((err) => {
+        this.recordWriteError(err);
         console.error(
           "atom-lite: session persist queue failed:",
           err instanceof Error ? err.message : String(err),
@@ -245,6 +256,19 @@ export class JsonlSession implements Session {
     }
   }
 
+  get lastError(): unknown {
+    return this.lastWriteError;
+  }
+
+  get degraded(): boolean {
+    return this.writeError !== undefined;
+  }
+
+  /**
+   * Wait for queued writes. The first failure since the previous flush is
+   * thrown once and then drained, so the queue keeps running and a later
+   * flush resolves once writes succeed again.
+   */
   async flush(): Promise<void> {
     await this.writeQueue;
     if (this.writeError !== undefined) {
@@ -321,6 +345,7 @@ export class JsonlSession implements Session {
       toolCallId: result?.toolCallId ?? result?.id,
       name: result?.name,
       content: result?.content,
+      images: Array.isArray(result?.images) ? result.images : undefined,
       isError: result?.isError,
     });
   }

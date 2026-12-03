@@ -818,9 +818,13 @@ const writeElement = (target: Indexed, name: string | number | symbol, value: Va
       target.bytes[at] = typeof value === "number" ? value : Number(value)
       return true
     }
-    if (!(at in target.items)) rejectAddition(target, at)
+    const items = target.items
+    if (!(at in items)) {
+      rejectAddition(target, at)
+      checkArrayLength(Math.max(items.length, at + 1))
+    }
     changed(target)
-    target.items[at] = value
+    items[at] = value
     return true
   }
   if (!(target instanceof Arr) || name !== "length") return undefined

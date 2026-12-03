@@ -123,7 +123,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             (m: any) => String(m?.id ?? m?.name ?? "") === this.model,
           );
           if (e) {
-            if (typeof e?.loaded_context_length === "number" && e.loaded_context_length > 0)
+            if (
+              typeof e?.loaded_context_length === "number" &&
+              e.loaded_context_length > 0
+            )
               contextWindow = e.loaded_context_length;
             else {
               const fromEntry = contextWindowFromModelEntry(e);
@@ -266,18 +269,23 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       arguments: parseArgs(tc.function?.arguments ?? ""),
     }));
     let usage: TokenUsage | undefined = parseOpenAIUsage(json.usage);
-  if ((usage === undefined || usage.output === undefined) && json?.timings) {
-    const t = json.timings;
-    const input = typeof t.prompt_n === "number" ? t.prompt_n : usage?.input;
-    const output = typeof t.predicted_n === "number" ? t.predicted_n : usage?.output;
-    usage = {
-      input,
-      output,
-      total: typeof input === "number" && typeof output === "number" ? input + output : usage?.total,
-      cacheRead: usage?.cacheRead,
-      cacheWrite: usage?.cacheWrite,
-    };
-  }
+    if ((usage === undefined || usage.output === undefined) && json?.timings) {
+      const t = json.timings;
+      const input = typeof t.prompt_n === "number" ? t.prompt_n : usage?.input;
+      const output =
+        typeof t.predicted_n === "number" ? t.predicted_n : usage?.output;
+      const cached = (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0);
+      usage = {
+        input,
+        output,
+        total:
+          typeof input === "number" && typeof output === "number"
+            ? input + cached + output
+            : usage?.total,
+        cacheRead: usage?.cacheRead,
+        cacheWrite: usage?.cacheWrite,
+      };
+    }
     return {
       message: {
         role: "assistant",
@@ -447,22 +455,20 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
     const assembled = assembleToolCalls(rawBatches);
     const finalCalls = toToolCalls(assembled);
-    if (
-      (usage === undefined || usage.output === undefined) &&
-      timings
-    ) {
+    if ((usage === undefined || usage.output === undefined) && timings) {
       const input =
         typeof timings.prompt_n === "number" ? timings.prompt_n : usage?.input;
       const output =
         typeof timings.predicted_n === "number"
           ? timings.predicted_n
           : usage?.output;
+      const cached = (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0);
       usage = {
         input,
         output,
         total:
           typeof input === "number" && typeof output === "number"
-            ? input + output
+            ? input + cached + output
             : usage?.total,
         cacheRead: usage?.cacheRead,
         cacheWrite: usage?.cacheWrite,

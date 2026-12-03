@@ -1312,11 +1312,12 @@ export class AgentRuntime {
 
         if (response.usage) {
           const u = response.usage;
-          inputTokens +=
+          const promptTokens =
             (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+          inputTokens += promptTokens;
           cachedInputTokens += u.cacheRead ?? 0;
           outputTokens += u.output ?? 0;
-          const used = (u.input ?? 0) + (u.output ?? 0);
+          const used = promptTokens + (u.output ?? 0);
           if (used > 0) {
             // The latest assistant step's prompt + generated tokens is the
             // current context occupancy (not a cumulative session total).
@@ -1329,11 +1330,9 @@ export class AgentRuntime {
             this.cumulativeCacheWrite += u.cacheWrite ?? 0;
             const pricing = this.usageLedger?.prices?.[this.model];
             if (pricing) {
-              const cost = computeUsageCost(pricing, u as any);
+              const cost = computeUsageCost(pricing, u);
               if (cost) this.cumulativeCost += cost.costUsd;
             }
-            const promptTokens =
-              (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
             this.latestCacheHitRate =
               promptTokens > 0
                 ? ((u.cacheRead ?? 0) / promptTokens) * 100
