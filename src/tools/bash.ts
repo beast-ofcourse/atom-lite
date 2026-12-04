@@ -9,6 +9,9 @@ import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
+const SHELL_NAME =
+  defaultShell().split(/[\\/]/).filter(Boolean).pop() ?? "the system shell";
+
 const ArgsSchema = z
   .object({
     command: z.string(),
@@ -21,8 +24,7 @@ const ArgsSchema = z
 export const bashTool: Tool = {
   definition: {
     name: "bash",
-    description:
-      "Execute a shell command in the workspace (or the optional cwd) and return its output. Set background:true to run asynchronously and return immediately; completion notifies the session automatically, so do not poll. No trailing '&' is needed. Commands run in the workspace root unless cwd is provided; a previous cd does not persist between calls.",
+    description: `Execute a shell command in the workspace (or the optional cwd) and return its output. Commands run in ${SHELL_NAME}; use that shell's syntax rather than assuming bash. Set background:true to run asynchronously and return immediately; completion notifies the session automatically, so do not poll, and do not background with '&'. Commands run in the workspace root unless cwd is provided; a previous cd does not persist between calls.`,
     parameters: {
       type: "object",
       properties: {
@@ -369,7 +371,7 @@ export const bashTool: Tool = {
           parts.push(`duration_ms: ${duration}`);
           parts.push(`cwd: ${workdir}`);
           if (
-            /(^|\s)(sed\s+-i|perl\s+-[a-z]*i|python[0-9.]*\s+-\s*<<|cat\s*>\s*\S+\.(ts|js|tsx|jsx|py|go|rs|md))/i.test(
+            /(^|\s)(sed\s+-i|perl\s+-[a-z]*i|python[0-9.]*\s+-\s*<<|cat\s*>\s*\S+\.(ts|js|tsx|jsx|py|go|rs|md)|set-content|add-content|out-file|clear-content)/i.test(
               command,
             )
           ) {

@@ -110,6 +110,19 @@ test("bash warns about shell-based file editing", async () => {
   assert.match(r.content, /shell-based file editing detected/);
 });
 
+test("bash warns about Windows shell-based file editing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: { command: "Set-Content -Path a.txt -Value one" },
+    },
+    ctx(dir),
+  );
+  assert.match(r.content, /shell-based file editing detected/);
+});
+
 test("path escape rejected", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const r = await readTool.execute(

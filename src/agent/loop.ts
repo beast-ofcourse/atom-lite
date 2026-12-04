@@ -33,7 +33,10 @@ import {
   recordInstructionChange,
   type InstructionBaselineState,
 } from "../context/instruction-baseline.js";
-import { DEFAULT_SYSTEM_PROMPT } from "./system-prompt.js";
+import {
+  DEFAULT_SYSTEM_PROMPT,
+  withRuntimeEnvironment,
+} from "./system-prompt.js";
 import { BackgroundTaskManager } from "../runtime/background-tasks.js";
 import { TodoStore } from "../runtime/todos.js";
 import {
@@ -157,8 +160,10 @@ export class AgentRuntime {
         this.onEvent?.({ type: "context_compaction_started", ...detail });
       }
     });
-    this.baseSystemPrompt =
-      options.systemPrompt ?? this.contextManager.getSystemPrompt();
+    this.baseSystemPrompt = withRuntimeEnvironment(
+      options.systemPrompt ?? this.contextManager.getSystemPrompt(),
+    );
+    this.contextManager.setSystemPrompt(this.baseSystemPrompt);
     this.persona = options.persona;
     if (this.persona) {
       this.contextManager.setSystemPrompt(

@@ -21,7 +21,7 @@ export const taskTool: Tool = {
   definition: {
     name: "task",
     description:
-      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image, codemode) and params to launch work; shell jobs start through bash with background:true. status/output inspect, wait blocks with a timeout, cancel stops, and list enumerates. A wait result includes timed_out when the deadline expired.",
+      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image, codemode) and params to launch work; shell jobs start through the bash tool with background:true. status/output inspect, wait blocks with a timeout, cancel stops, and list enumerates. A wait result includes timed_out when the deadline expired.",
     parameters: {
       type: "object",
       properties: {

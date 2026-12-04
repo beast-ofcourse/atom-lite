@@ -6,7 +6,11 @@ import {
   resolveToolPermission,
 } from "../../dist/agents/permissions.js";
 import { composePersonaSystemPrompt } from "../../dist/agents/persona.js";
-import { DEFAULT_SYSTEM_PROMPT } from "../../dist/agent/system-prompt.js";
+import {
+  DEFAULT_SYSTEM_PROMPT,
+  runtimeEnvironmentPrompt,
+  withRuntimeEnvironment,
+} from "../../dist/agent/system-prompt.js";
 
 test("permission patterns support exact matches and globs", () => {
   assert.equal(matchPermissionPattern("git log*", "git log --oneline"), true);
@@ -80,9 +84,30 @@ test("default system prompt keeps general answers tool-free and images workspace
   );
   assert.match(DEFAULT_SYSTEM_PROMPT, /\.atom-lite\/media\//);
   assert.match(DEFAULT_SYSTEM_PROMPT, /workspace-relative path/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /Never use `\/tmp`/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /Never use the system temp directory/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /returns the file's sha256/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /never recompute it with bash/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /never recompute it with the bash tool/);
+});
+
+test("runtime environment names the real shell per platform", () => {
+  const windows = runtimeEnvironmentPrompt(
+    "win32",
+    "C:\\Windows\\System32\\cmd.exe",
+  );
+  assert.match(windows, /OS: Windows/);
+  assert.match(windows, /runs commands in cmd\.exe, not bash/);
+  assert.match(windows, /here-documents/);
+
+  const posix = runtimeEnvironmentPrompt("linux", "/bin/bash");
+  assert.match(posix, /OS: Linux/);
+  assert.match(posix, /runs commands in bash/);
+  assert.match(posix, /POSIX shell syntax/);
+});
+
+test("withRuntimeEnvironment appends the host contract", () => {
+  const prompt = withRuntimeEnvironment(DEFAULT_SYSTEM_PROMPT);
+  assert.ok(prompt.startsWith(DEFAULT_SYSTEM_PROMPT));
+  assert.match(prompt, /Runtime environment:/);
 });
 
 test("default system prompt routes multi-step work through Code Mode", () => {
