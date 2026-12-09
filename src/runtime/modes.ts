@@ -41,6 +41,26 @@ export function isPlanToolAllowed(
   return PLAN_READONLY_TOOLS.has(toolName);
 }
 
+/**
+ * Action-aware plan gate. `task` is read-only for status/output/wait/list,
+ * but `start` launches mutating producers (subagent/image/codemode) and
+ * `cancel` mutates job state, so name-level admission alone would smuggle
+ * writes and shell execution into plan mode.
+ */
+export function isPlanToolAllowedForCall(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+  readOnlyHint: boolean | undefined,
+): boolean {
+  if (
+    toolName === "task" &&
+    (args?.action === "start" || args?.action === "cancel")
+  ) {
+    return false;
+  }
+  return isPlanToolAllowed(toolName, readOnlyHint);
+}
+
 /** Tool result shown to the model when a mutating tool is blocked in plan mode. */
 export function planModeBlockMessage(toolName: string): string {
   return `Plan mode is active. The "${toolName}" tool is disabled because it can change the workspace. Only read-only tools are available in plan mode. Press Tab to switch to yolo mode, then retry.`;

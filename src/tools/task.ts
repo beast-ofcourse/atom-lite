@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { planModeBlockMessage } from "../runtime/modes.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 
@@ -53,6 +54,19 @@ export const taskTool: Tool = {
         toolCallId: call.id,
         name: "task",
         content: "TOOL_ARGUMENT_INVALID: " + parsed.error.message,
+        isError: true,
+      };
+    }
+    // Defense in depth behind the executor's plan gate: direct execute()
+    // callers must not launch mutating producers from plan mode either.
+    if (
+      ctx.mode === "plan" &&
+      (parsed.data.action === "start" || parsed.data.action === "cancel")
+    ) {
+      return {
+        toolCallId: call.id,
+        name: "task",
+        content: planModeBlockMessage("task"),
         isError: true,
       };
     }

@@ -10,7 +10,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { promises as fsPromises } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import type { Message } from "../types.js";
@@ -422,7 +422,13 @@ export class JsonlSessionStore {
   }
 
   private sessionPath(id: string): string {
-    return join(this.rootDir, `${id}.jsonl`);
+    const filePath = resolve(this.rootDir, `${id}.jsonl`);
+    // A caller-supplied id must never escape the store root (path traversal
+    // through create/resume/delete). Session logs live directly in the root.
+    if (dirname(filePath) !== resolve(this.rootDir)) {
+      throw new Error(`invalid session id: ${JSON.stringify(id)}`);
+    }
+    return filePath;
   }
 
   create(...args: any[]): JsonlSession {

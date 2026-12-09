@@ -113,6 +113,9 @@ export function renderContinuation(
 
 const DEFAULT_MAX_INPUT = 128000;
 
+/** Per-attempt ceiling for a summarizer/native-compaction provider call. */
+const SUMMARIZER_TIMEOUT_MS = 120_000;
+
 export class ContextManager {
   private opts: ContextManagerOptions;
   private instructionCache?: { signature: string; text: string[] };
@@ -135,6 +138,7 @@ export class ContextManager {
   private lastCompactionCheckpoint: MemoryCheckpoint | null = null;
   private lastCompactionFailure: string | null = null;
   private backgroundTask: Promise<void> | null = null;
+  private backgroundAbort: AbortController | null = null;
   private precomputed: {
     anchorIndex: number;
     anchorCount: number;
@@ -162,6 +166,7 @@ export class ContextManager {
   }
 
   setProvider(provider: ProviderAdapter, model?: string): void {
+    this.cancelBackgroundCompaction();
     this.opts.provider = provider;
     if (model) this.opts.model = model;
     this.precomputed = null;
@@ -185,6 +190,23 @@ export class ContextManager {
   /** Wait for an in-flight background summary, for callers that need the swap now. */
   async awaitBackground(): Promise<void> {
     await this.backgroundTask;
+  }
+
+  /** Abort an in-flight background summary (session/model switch, cancel). */
+  cancelBackgroundCompaction(): void {
+    this.backgroundAbort?.abort();
+    this.backgroundAbort = null;
+    this.backgroundFailures = 0;
+  }
+
+  private summarizerSignal(signal?: AbortSignal): AbortSignal {
+    const timeout = AbortSignal.timeout(SUMMARIZER_TIMEOUT_MS);
+    if (!signal) return timeout;
+    return AbortSignal.any([signal, timeout]);
+  }
+
+  private throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) throw new Error("USER_CANCELLED");
   }
 
   setModelContextWindow(window: number | undefined): void {
@@ -435,6 +457,7 @@ export class ContextManager {
     _workspace: string,
     history: Message[],
     focus?: string,
+    signal?: AbortSignal,
   ): Promise<string | null> {
     this.lastCompactionFailure = null;
     const covered = Math.min(this.sessionMemoryCount, history.length);
@@ -456,11 +479,12 @@ export class ContextManager {
       const native = await this.compactNative(
         history,
         this.opts.keepTokens ?? 15000,
+        signal,
       );
       if (!native) return null;
       checkpoint = native;
     } else {
-      const result = await this.summarize(split.older, focus);
+      const result = await this.summarize(split.older, focus, false, signal);
       if (!result) return null;
       checkpoint = {
         schemaVersion: CHECKPOINT_SCHEMA_VERSION,
@@ -509,6 +533,7 @@ export class ContextManager {
     older: Message[],
     focus?: string,
     silent = false,
+    signal?: AbortSignal,
   ): Promise<{
     summary: string;
     usage?: { input?: number; output?: number };
@@ -621,6 +646,7 @@ export class ContextManager {
           },
         ],
         tools: [],
+        signal: this.summarizerSignal(signal),
       };
       const resp = await this.opts.provider.generate(summaryReq as any);
       recordModelUsage(
@@ -653,6 +679,7 @@ export class ContextManager {
     };
     const call = async (prompt: string): Promise<string> => {
       for (const step of [1, ...SHRINK_STEPS]) {
+        this.throwIfAborted(signal);
         const body =
           step === 1
             ? serialized
@@ -686,6 +713,7 @@ export class ContextManager {
         }
         break;
       } catch {
+        this.throwIfAborted(signal);
         if (attempts === 0) {
           attempts++;
           continue;
@@ -722,6 +750,7 @@ export class ContextManager {
   private async compactNative(
     history: Message[],
     keepTokens: number,
+    signal?: AbortSignal,
   ): Promise<MemoryCheckpoint | null> {
     const compact = (this.opts.provider as any).compact;
     if (typeof compact !== "function") {
@@ -745,6 +774,7 @@ export class ContextManager {
     const messages = split.older.length > 0 ? split.older : uncovered;
     const recent = split.older.length > 0 ? split.recent : [];
     for (const step of [1, ...SHRINK_STEPS]) {
+      this.throwIfAborted(signal);
       try {
         const response = await compact({
           model: this.opts.model,
@@ -753,6 +783,7 @@ export class ContextManager {
             (message) => message.role === "user",
           ),
           keepTokens: Math.max(1, Math.floor(keepTokens * step)),
+          signal: this.summarizerSignal(signal),
         });
         const payload =
           typeof response?.payload === "string" ? response.payload : "";
@@ -781,6 +812,7 @@ export class ContextManager {
           },
         };
       } catch (error) {
+        this.throwIfAborted(signal);
         if (!isOverflowError(error) || step === SHRINK_STEPS.at(-1)) {
           const message =
             error instanceof Error ? error.message : String(error);
@@ -795,7 +827,11 @@ export class ContextManager {
     return null;
   }
 
-  async build(workspace: string, history: Message[]): Promise<Message[]> {
+  async build(
+    workspace: string,
+    history: Message[],
+    signal?: AbortSignal,
+  ): Promise<Message[]> {
     this.compactedThisBuild = false;
     this.lastCompactionSummary = null;
     this.lastCompactionCheckpoint = null;
@@ -974,10 +1010,18 @@ export class ContextManager {
           );
           const tailLimit = Math.floor(currentBudget * 0.4);
           const model = this.opts.compactionModel || this.opts.model;
+          if (!this.backgroundAbort || this.backgroundAbort.signal.aborted) {
+            this.backgroundAbort = new AbortController();
+          }
+          const backgroundController = this.backgroundAbort;
+          const backgroundSignal = signal
+            ? AbortSignal.any([backgroundController.signal, signal])
+            : backgroundController.signal;
           this.backgroundTask = this.summarize(
             anchorSplit.older,
             undefined,
             true,
+            backgroundSignal,
           )
             .then((result) => {
               if (result) {
@@ -993,7 +1037,9 @@ export class ContextManager {
               }
             })
             .catch(() => {
-              this.backgroundFailures += 1;
+              if (!backgroundSignal.aborted) {
+                this.backgroundFailures += 1;
+              }
             })
             .finally(() => {
               this.backgroundTask = null;
@@ -1046,6 +1092,7 @@ export class ContextManager {
       checkpoint = await this.compactNative(
         history,
         this.opts.keepTokens ?? 15000,
+        signal,
       );
       if (!checkpoint) {
         // Keep the recent tail instead of the full history so a failed
@@ -1102,7 +1149,7 @@ export class ContextManager {
         coveredCount = held.anchorCount;
         coveredTokens = held.coveredTokens;
       } else {
-        result = await this.summarize(older);
+        result = await this.summarize(older, undefined, false, signal);
         if (!result) {
           // Validation failure leaves prior session memory intact, but trim
           // the older tail so the failed compaction cannot strand an

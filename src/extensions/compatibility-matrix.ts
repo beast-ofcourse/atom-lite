@@ -62,12 +62,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "on",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":771}],
+    consumers: [{"file":"src/extensions/loader.ts","line":779}],
   },
   {
     method: "off",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":771}],
+    consumers: [{"file":"src/extensions/loader.ts","line":779}],
   },
   {
     method: "appendEntry",
@@ -207,12 +207,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "getWorkspace",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":393}],
+    consumers: [{"file":"src/extensions/loader.ts","line":398}],
   },
   {
     method: "getSession",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":611}],
+    consumers: [{"file":"src/extensions/loader.ts","line":619}],
   },
   {
     method: "getSessionManager",
@@ -222,7 +222,7 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "isProjectTrusted",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":394}],
+    consumers: [{"file":"src/extensions/loader.ts","line":399}],
   },
   {
     method: "registerProvider",
@@ -257,22 +257,22 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "span",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":1000}],
+    consumers: [{"file":"src/extensions/loader.ts","line":1008}],
   },
   {
     method: "metric",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":1000}],
+    consumers: [{"file":"src/extensions/loader.ts","line":1008}],
   },
   {
     method: "provide",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":537}],
+    consumers: [{"file":"src/extensions/loader.ts","line":542}],
   },
   {
     method: "consume",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":552}],
+    consumers: [{"file":"src/extensions/loader.ts","line":557}],
   },
   {
     method: "supports",

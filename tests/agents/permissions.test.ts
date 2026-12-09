@@ -22,6 +22,21 @@ test("permission patterns support exact matches and globs", () => {
   assert.equal(matchPermissionPattern("a.b", "axb"), false);
 });
 
+// Regression (C-02): glob `.` must span newlines, or a multi-line bash
+// invocation slips past every deny/ask rule.
+test("permission globs match across newlines", () => {
+  assert.equal(matchPermissionPattern("*", "echo ok\nrm -rf /"), true);
+  assert.equal(matchPermissionPattern("git *", "git log\n--oneline"), true);
+  assert.deepEqual(
+    resolveToolPermission(
+      { bash: { "*": "deny" } },
+      "bash",
+      "echo ok\nrm -rf /",
+    ),
+    { decision: "deny", pattern: "*" },
+  );
+});
+
 test("the most specific permission rule wins regardless of declaration order", () => {
   const policy = {
     bash: { "git log*": "allow", "*": "ask" },

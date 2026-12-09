@@ -54,6 +54,25 @@ export function spawnSupervised(
     detached: !win32,
     stdio: ["ignore", out, out],
   });
+  // Spawn failures (e.g. a nonexistent cwd) arrive asynchronously as an
+  // 'error' event; without a listener they crash the host process. Record
+  // the failure in the status/output files waiters already poll.
+  child.on("error", (err) => {
+    try {
+      writeFileSync(
+        outputPath,
+        `spawn failed: ${err instanceof Error ? err.message : String(err)}\n`,
+        { flag: "a" },
+      );
+    } catch {
+      // Output file already gone; the status write below still settles waiters.
+    }
+    try {
+      if (!existsSync(statusPath)) writeFileSync(statusPath, "1");
+    } catch {
+      // Best effort: waitSupervised also settles via sameProcess()===false.
+    }
+  });
   closeSync(out);
   child.unref();
   return {

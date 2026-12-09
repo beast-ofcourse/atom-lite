@@ -63,3 +63,82 @@ test("a held summary is prepared ahead of the trigger and swapped in", async () 
     ),
   );
 });
+
+// Regression (C-01): cancelling during compaction must abort the in-flight
+// summarizer request (which carries the turn signal) instead of hanging.
+test("aborting during compaction cancels the summarizer request", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-compact-abort-"));
+  let captured: any;
+  let announce!: () => void;
+  const seen = new Promise<void>((resolve) => {
+    announce = resolve;
+  });
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 10_000,
+    reserveOutputTokens: 1000,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider: {
+      id: "test",
+      generate: (request: any) =>
+        new Promise((_resolve, reject) => {
+          captured = request;
+          announce();
+          request.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    } as any,
+    model: "test-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  cm.setForceCompact(true);
+  const controller = new AbortController();
+  const building = cm.build(dir, messages(80), controller.signal);
+  await seen;
+  assert.ok(captured?.signal, "summarizer request carries no signal");
+  controller.abort();
+  await assert.rejects(building, /USER_CANCELLED/);
+  assert.equal(captured.signal.aborted, true);
+});
+
+// Regression (C-01): cancelling background precompute stops its paid call.
+test("cancelBackgroundCompaction aborts an in-flight precompute", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-bg-abort-"));
+  let captured: any;
+  let announce!: () => void;
+  const seen = new Promise<void>((resolve) => {
+    announce = resolve;
+  });
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 10_000,
+    reserveOutputTokens: 1000,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    background: true,
+    provider: {
+      id: "test",
+      generate: (request: any) =>
+        new Promise((_resolve, reject) => {
+          captured = request;
+          announce();
+          request.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("aborted", "AbortError")),
+            { once: true },
+          );
+        }),
+    } as any,
+    model: "test-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  await cm.build(dir, messages(80));
+  await seen;
+  cm.cancelBackgroundCompaction();
+  await cm.awaitBackground();
+  assert.equal(captured?.signal?.aborted, true);
+});

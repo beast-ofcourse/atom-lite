@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createWriteStream, unlinkSync } from "node:fs";
+import { createWriteStream, statSync, unlinkSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
@@ -63,6 +63,20 @@ export const bashTool: Tool = {
           toolCallId: call.id,
           name: "bash",
           content: "PATH_OUTSIDE_WORKSPACE",
+          isError: true,
+        };
+      }
+      let workdirStat;
+      try {
+        workdirStat = statSync(workdir);
+      } catch {
+        workdirStat = undefined;
+      }
+      if (!workdirStat?.isDirectory()) {
+        return {
+          toolCallId: call.id,
+          name: "bash",
+          content: `COMMAND_FAILED: working directory does not exist: ${workdir}`,
           isError: true,
         };
       }

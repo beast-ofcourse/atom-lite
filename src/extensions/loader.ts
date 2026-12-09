@@ -39,7 +39,12 @@ import {
   compatibilityMatrix,
   type CompatibilityMatrixEntry,
 } from "./compatibility-matrix.js";
-import { describeScopes, scopeModeForManifest } from "./manifest.js";
+import {
+  describeScopes,
+  scopeDeniedError,
+  scopeModeForManifest,
+  type ScopeName,
+} from "./manifest.js";
 import type { ObservabilityRecords } from "./observability.js";
 import { createLuaModuleRuntime } from "./lua.js";
 import type {
@@ -599,6 +604,9 @@ export class ExtensionLoader {
       let module: ExtensionModule | undefined;
       let moduleExports: Record<string, unknown> = {};
       try {
+        if (entry.manifest?.scopes !== undefined) {
+          assertNoDeniedBuiltinImports(entry.entryPath);
+        }
         const runtime = this.selectRuntime(entry.entryPath);
         module = await runtime.load(entry.entryPath);
         moduleExports = module.exports;
@@ -1100,6 +1108,115 @@ function calledMatrixApis(entryPath: string): CompatibilityMatrixEntry[] {
     [...source.matchAll(/[.:]([A-Za-z_]\w*)\s*\(/g)].map((match) => match[1]),
   );
   return compatibilityMatrix.filter((entry) => called.has(entry.method));
+}
+
+/**
+ * Builtins a scoped JS extension must not import directly: `child_process`
+ * would bypass the exec allowlist and `net`/`http(s)`/`tls`/`dgram` would
+ * bypass the network allowlist, whatever scopes were declared. Scoped code
+ * reaches both capabilities only through the gated ExtensionAPI (`pi.exec` /
+ * `pi.fetch`). Legacy-unscoped extensions keep unrestricted imports.
+ * In-process JS still shares host intrinsics (e.g. the global `process`),
+ * so this is a denied-import boundary, not a sandbox — see docs.
+ */
+const DENIED_SCOPED_BUILTINS: ReadonlyArray<readonly [string, ScopeName]> = [
+  ["node:child_process", "exec"],
+  ["child_process", "exec"],
+  ["node:worker_threads", "exec"],
+  ["worker_threads", "exec"],
+  ["node:cluster", "exec"],
+  ["cluster", "exec"],
+  ["node:module", "exec"],
+  ["module", "exec"],
+  ["node:vm", "exec"],
+  ["vm", "exec"],
+  ["node:net", "network"],
+  ["net", "network"],
+  ["node:http", "network"],
+  ["http", "network"],
+  ["node:https", "network"],
+  ["https", "network"],
+  ["node:http2", "network"],
+  ["http2", "network"],
+  ["node:dgram", "network"],
+  ["dgram", "network"],
+  ["node:tls", "network"],
+  ["tls", "network"],
+];
+
+const DENIED_BUILTIN_SCOPES = new Map<string, ScopeName>(
+  DENIED_SCOPED_BUILTINS,
+);
+const IMPORT_SPECIFIER_RE =
+  /(?:import|export)\s+(?:[^'"]*?\sfrom\s+)?["']([^"']+)["']|require\(\s*["']([^"']+)["']\s*\)|import\(\s*["']([^"']+)["']\s*\)/g;
+const LOCAL_MODULE_SUFFIXES = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".mjs",
+  ".cjs",
+];
+
+/**
+ * Reject a scoped JS entry (and its local imports) that directly imports a
+ * denied builtin. jiti resolves real builtins before alias/virtual-module
+ * hooks, so the boundary is enforced by scanning specifiers at load instead.
+ * Dynamic/computed specifiers are not visible to a static scan — in-process
+ * JS shares host intrinsics regardless (see docs), so this denies the
+ * direct-import path rather than claiming a sandbox.
+ */
+function assertNoDeniedBuiltinImports(entryPath: string): void {
+  const visited = new Set<string>();
+  const queue = [resolve(entryPath)];
+  while (queue.length > 0) {
+    const file = queue.pop()!;
+    if (visited.has(file)) continue;
+    visited.add(file);
+    let source: string;
+    try {
+      source = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const match of source.matchAll(IMPORT_SPECIFIER_RE)) {
+      const specifier = match[1] ?? match[2] ?? match[3];
+      if (!specifier) continue;
+      const scope = DENIED_BUILTIN_SCOPES.get(specifier);
+      if (scope) {
+        throw scopeDeniedError(
+          scope,
+          `import:${specifier}`,
+          `directly importing '${specifier}' bypasses the ${scope} scope; use the ExtensionAPI instead`,
+        );
+      }
+      if (specifier.startsWith("./") || specifier.startsWith("../")) {
+        const local = resolveLocalModule(dirname(file), specifier);
+        if (local) queue.push(local);
+      }
+    }
+  }
+}
+
+function resolveLocalModule(
+  fromDir: string,
+  specifier: string,
+): string | undefined {
+  const base = resolve(fromDir, specifier);
+  const candidates = [
+    base,
+    ...LOCAL_MODULE_SUFFIXES.map((suffix) => base + suffix),
+    ...LOCAL_MODULE_SUFFIXES.map((suffix) => join(base, `index${suffix}`)),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return undefined;
 }
 
 /**

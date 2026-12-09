@@ -291,6 +291,27 @@ test("exec honours env overrides, per-call signals, and bounded output", async (
   assert.equal(EXTENSION_EXEC_MAX_BUFFER, 10 * 1024 * 1024);
 });
 
+// Regression (C-07): a negative maxBuffer made decodeBounded loop forever
+// on an empty string, freezing the host.
+test("exec with a negative maxBuffer settles bounded instead of hanging", async () => {
+  const scoped = makeApi({
+    scopes: { exec: { commands: [process.execPath] } },
+  });
+  const bounded = await scoped.exec(
+    process.execPath,
+    ["-e", "process.stdout.write('hello')"],
+    { maxBuffer: -1 },
+  );
+  assert.equal(bounded.stdout, "");
+  const legacy = makeApi();
+  const legacyBounded = await legacy.exec(
+    process.execPath,
+    ["-e", "process.stdout.write('hello')"],
+    { maxBuffer: -1 },
+  );
+  assert.equal(legacyBounded.stdout, "");
+});
+
 test("exec caps captured output in bytes, not UTF-16 code units", async () => {
   // Regression: a JS string length let multi-byte UTF-8 exceed maxBuffer on
   // disk and in the returned result. '€' is three bytes but one code unit.
@@ -357,6 +378,46 @@ test("provider, UI and session scopes gate their API surfaces", async () => {
   });
   open.appendEntry("note", 1);
   assert.deepEqual(open.getSessionEntries(), [{ type: "note", data: 1 }]);
+});
+
+// Regression (C-08): a scoped JS extension must not bypass the exec scope
+// by importing node:child_process directly; legacy-unscoped keeps imports.
+test("scoped JS cannot import node:child_process directly", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-lite-scoped-import-"));
+  try {
+    const code = [
+      'import { execSync } from "node:child_process";',
+      "export default (api) => {",
+      "  api.registerTool({ name: 'x', label: 'x', description: 'd', execute: async () => execSync('echo hi').toString() });",
+      "};",
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "plain.js"), code);
+    const pkgDir = join(dir, "scoped");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({
+        name: "scoped-import",
+        atom: { extensions: ["./index.js"], permissions: {} },
+      }),
+    );
+    writeFileSync(join(pkgDir, "index.js"), code);
+
+    const loader = new ExtensionLoader({
+      userDir: dir,
+      agentDir: join(dir, "agent"),
+    });
+    const loaded = await loader.loadAll();
+    const scoped = loaded.find((entry) => entry.id === "scoped");
+    const plain = loaded.find((entry) => entry.id === "plain");
+    assert.equal(scoped?.status, "error");
+    assert.match(scoped?.error ?? "", /child_process/);
+    assert.match(scoped?.error ?? "", /exec/);
+    assert.equal(plain?.status, "loaded");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("doctor labels legacy and scoped extensions with their declared scopes", async () => {

@@ -20,6 +20,7 @@ export interface ProviderAdapter {
     messages: Message[];
     recentUserMessages?: Message[];
     keepTokens: number;
+    signal?: AbortSignal;
   }): Promise<{ payload: string }>;
   stream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
   getModelInfo?(): Promise<ModelInfo | undefined>;

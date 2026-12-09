@@ -3,7 +3,7 @@ import type { Tool, ToolContext } from "../tools/types.js";
 import type { ToolResult } from "../tools/types.js";
 import { resolve } from "node:path";
 import { LockManager, type Release } from "./locks.js";
-import { isPlanToolAllowed, planModeBlockMessage } from "./modes.js";
+import { isPlanToolAllowedForCall, planModeBlockMessage } from "./modes.js";
 import { checkApproval } from "./approvals.js";
 import {
   permissionInvocation,
@@ -191,8 +191,9 @@ export class ToolExecutor {
       return (async () => {
         if (
           (ctx.mode as "plan" | "yolo" | undefined) === "plan" &&
-          !isPlanToolAllowed(
+          !isPlanToolAllowedForCall(
             call.name,
+            call.arguments,
             toolMap.get(call.name)?.annotations?.readOnlyHint === true,
           )
         ) {

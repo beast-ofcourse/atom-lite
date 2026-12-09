@@ -19,7 +19,7 @@ export function matchPermissionPattern(
     else if (char === "?") source += ".";
     else source += char.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
   }
-  return new RegExp(`^${source}$`).test(value);
+  return new RegExp(`^${source}$`, "s").test(value);
 }
 
 function specificity(pattern: string, value: string): number {

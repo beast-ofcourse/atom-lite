@@ -19,6 +19,9 @@ export interface ScopeManifest {
  * Scopes the runtime actually enforces. File access is not a scope: extensions
  * run in-process and are not sandboxed at the filesystem boundary, so claiming
  * `files.read`/`files.write` in a manifest would promise rights we cannot grant.
+ * Scoped JS loads additionally deny direct process/network builtin imports
+ * (see loader.ts), but in-process JS still shares host intrinsics, so scopes
+ * remain an API capability contract rather than a sandbox.
  */
 export type ScopeName = "network" | "exec" | "providers" | "ui" | "session";
 

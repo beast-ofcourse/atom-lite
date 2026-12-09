@@ -363,11 +363,29 @@ function allowedExecutable(
  */
 /** Decode captured bytes without letting a split code point exceed the cap. */
 function decodeBounded(chunks: Buffer[], limit: number): string {
+  const cap = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
   let text = Buffer.concat(chunks).toString("utf8");
-  while (Buffer.byteLength(text, "utf8") > limit) {
+  while (text.length > 0 && Buffer.byteLength(text, "utf8") > cap) {
     text = text.slice(0, -1);
   }
   return text;
+}
+
+function boundedExecOptions(run: { timeoutMs?: number; maxBuffer?: number }): {
+  timeoutMs: number;
+  maxBuffer: number;
+} {
+  const timeoutMs =
+    typeof run.timeoutMs === "number" &&
+    Number.isFinite(run.timeoutMs) &&
+    run.timeoutMs > 0
+      ? Math.floor(run.timeoutMs)
+      : EXTENSION_EXEC_TIMEOUT_MS;
+  const maxBuffer =
+    typeof run.maxBuffer === "number" && Number.isFinite(run.maxBuffer)
+      ? Math.max(0, Math.floor(run.maxBuffer))
+      : EXTENSION_EXEC_MAX_BUFFER;
+  return { timeoutMs, maxBuffer };
 }
 
 function runCancellableExec(
@@ -375,8 +393,7 @@ function runCancellableExec(
   args: string[],
   run: ExecRunOptions,
 ): Promise<ExecResult> {
-  const timeoutMs = run.timeoutMs ?? EXTENSION_EXEC_TIMEOUT_MS;
-  const maxBuffer = run.maxBuffer ?? EXTENSION_EXEC_MAX_BUFFER;
+  const { timeoutMs, maxBuffer } = boundedExecOptions(run);
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd: run.cwd ?? run.workspace,
@@ -490,6 +507,13 @@ export function createExtensionAPI(
     new ExtensionStore({ id, agentDir: options.agentDir ?? defaultAgentDir() });
   const services = options.services ?? new Map();
   const scopes = options.scopes;
+  // Handlers receive this same ctx object, so a scoped extension without
+  // session.write must never see the live manager through it either (the
+  // Lua bridge hands ctx straight to extension code). Swap in the read-only
+  // facade up front; getSessionManager() below re-wraps harmlessly.
+  if (scopes && !isSessionWriteAllowed(scopes) && ctx.sessionManager) {
+    ctx.sessionManager = readOnlySessionManager(ctx.sessionManager);
+  }
   const requireScope = (
     scope: ScopeName,
     method: string,
@@ -786,8 +810,11 @@ export function createExtensionAPI(
       const executable = allowedExecutable(scopes, command, cwd);
       // The allowlist constrains the executable, not its arguments: an
       // allowlisted binary can still run code through its own options.
+      const bounded = boundedExecOptions(execOptions);
       return runCancellableExec(executable, args, {
         ...execOptions,
+        timeoutMs: Math.min(bounded.timeoutMs, EXTENSION_EXEC_TIMEOUT_MS),
+        maxBuffer: Math.min(bounded.maxBuffer, EXTENSION_EXEC_MAX_BUFFER),
         cwd,
         env: sanitizedExecEnv(execOptions.env),
         workspace: ctx.workspace,

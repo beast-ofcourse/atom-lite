@@ -96,13 +96,36 @@ const SESSION_MANAGER_READS = new Set([
  * manager) plus non-enumerable denials, so property access, descriptors,
  * enumeration, and `in` can never reach the live manager's internals.
  */
+const SESSION_MANAGER_CLONED_READS = new Set([
+  "getEntries",
+  "getEntry",
+  "getLeafEntry",
+  "getBranch",
+  "buildContextEntries",
+  "buildSessionProjection",
+]);
+
+function cloneReadResult<T>(value: T): T {
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+}
+
 export function readOnlySessionManager<T>(manager: T): T {
   if (manager == null) return manager;
   const source = manager as Record<string, unknown>;
   const view: Record<string, unknown> = Object.create(null);
   for (const method of SESSION_MANAGER_READS) {
     const value = source[method];
-    if (typeof value === "function") view[method] = value.bind(source);
+    if (typeof value !== "function") continue;
+    const bound = value.bind(source) as (...args: unknown[]) => unknown;
+    // Entry-returning reads must not hand out the live entry objects:
+    // mutating entry.data through the facade would be a write by alias.
+    view[method] = SESSION_MANAGER_CLONED_READS.has(method)
+      ? (...args: unknown[]) => cloneReadResult(bound(...args))
+      : bound;
   }
   for (const method of SESSION_MANAGER_MUTATORS) {
     Object.defineProperty(view, method, {

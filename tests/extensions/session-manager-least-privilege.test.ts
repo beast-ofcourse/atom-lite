@@ -156,6 +156,36 @@ test("session.write keeps the live manager", () => {
   assert.equal(typeof messageId, "string");
 });
 
+// Regression (C-09): handlers receive the same ctx object the API was built
+// with, so without session.write that ctx must carry the read-only facade —
+// including copies, since mutating a returned entry's data is a write.
+test("handler ctx carries the read-only facade without session.write", () => {
+  const { manager, persisted } = makeSession();
+  manager.appendEntry("mark", { v: 1 });
+  const ctx = {
+    workspace: "/tmp",
+    trusted: true,
+    hasUI: false,
+    ui: {} as any,
+    log: () => {},
+    sessionManager: manager,
+  };
+  createExtensionAPI(
+    "ctx-probe",
+    ctx as any,
+    createExtensionRegistries(),
+    "s-c9",
+    {
+      scopes: { session: { read: true } },
+    },
+  );
+  assert.throws(() => ctx.sessionManager.appendEntry("x", {}), deniedBySession);
+  const entries = ctx.sessionManager.getEntries();
+  entries[0].data.v = 999;
+  assert.equal(manager.getEntries()[0].data.v, 1, "facade leaked live entry");
+  assert.equal(persisted.length, 1);
+});
+
 test("legacy-unscoped extensions keep the live manager", () => {
   const { manager, persisted } = makeSession();
   const api = makeApi(undefined, manager);

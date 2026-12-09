@@ -77,11 +77,20 @@ function envOverrides(): Partial<Config> {
 
 function normalizeRuntime(
   raw: Record<string, unknown>,
+  warn?: Warning,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw };
   if ("approvalMode" in out && !("mode" in out)) {
     const legacy = out.approvalMode;
-    out.mode = legacy === "deny" ? "plan" : "yolo";
+    // Legacy values were ask/trusted/deny (default ask). Never escalate an
+    // unrecognized value to yolo: only the explicit auto-approve value and
+    // the current mode names carry over; everything else lands on plan.
+    const migrated =
+      legacy === "trusted" || legacy === "yolo" ? "yolo" : "plan";
+    out.mode = migrated;
+    warn?.(
+      `migrated legacy runtime.approvalMode ${JSON.stringify(legacy)} to runtime.mode "${migrated}"; rename the key in your config`,
+    );
   }
   delete out.approvalMode;
   // Removed caps: drop so strict schema does not reject older configs.
@@ -234,11 +243,13 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   if (userRaw.runtime && typeof userRaw.runtime === "object") {
     userRaw.runtime = normalizeRuntime(
       userRaw.runtime as Record<string, unknown>,
+      warn,
     );
   }
   if (projectRaw.runtime && typeof projectRaw.runtime === "object") {
     projectRaw.runtime = normalizeRuntime(
       projectRaw.runtime as Record<string, unknown>,
+      warn,
     );
   }
 

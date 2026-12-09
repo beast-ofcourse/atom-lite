@@ -311,6 +311,7 @@ export class AgentRuntime {
     this.cumulativeCost = 0;
     this.latestCacheHitRate = undefined;
     this.contextManager.setSessionMemory(null);
+    this.contextManager.cancelBackgroundCompaction();
     this.contextManager.resetUsage();
     this.emitContextUsage();
   }
@@ -569,12 +570,14 @@ export class AgentRuntime {
   async compactSession(
     session: AgentSession,
     focus?: string,
+    signal?: AbortSignal,
   ): Promise<string | null> {
     this.syncStaticContext(false, this.activeFiles(session));
     const summary = await this.contextManager.compactHistory(
       this.workspace,
       session.messages,
       focus,
+      signal,
     );
     const compactFailure = this.contextManager.consumeCompactionFailure();
     if (compactFailure) {
@@ -1136,6 +1139,7 @@ export class AgentRuntime {
         const messages = await this.contextManager.build(
           this.workspace,
           session.messages,
+          signal,
         );
         contextBuildMs += Date.now() - buildStartedAt;
         turnMessages = messages;
@@ -1733,7 +1737,11 @@ export class AgentRuntime {
       ...sessionMessages,
       { role: "user", content: [{ type: "text", text: input }] },
     ];
-    const messages = await this.contextManager.build(this.workspace, history);
+    const messages = await this.contextManager.build(
+      this.workspace,
+      history,
+      signal,
+    );
     this.lastBuiltMessages = messages;
 
     const tools = options?.tools ?? [];

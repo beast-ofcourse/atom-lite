@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { JsonlSessionStore } from "../../dist/sessions/store.js";
 import {
@@ -325,4 +331,39 @@ test("provider or model differences produce a switch offer", () => {
     ),
     undefined,
   );
+});
+
+// Regression (C-06): a crafted session id must not escape the store root on
+// create/resume/delete.
+test("session ids cannot traverse outside the store root", async () => {
+  await withStore(async (store) => {
+    const root = dirname(
+      store.create({ workspace: "/w", provider: "fake", id: "ok-1" }).filePath!,
+    );
+    const outsideDir = join(root, "..", "outside-victim");
+    mkdirSync(outsideDir, { recursive: true });
+    const victim = join(outsideDir, "victim.jsonl");
+    writeFileSync(victim, "{}\n");
+
+    assert.throws(
+      () =>
+        store.create({
+          workspace: "/w",
+          provider: "fake",
+          id: "../outside-victim/pwned",
+        }),
+      /invalid session id/,
+    );
+    assert.equal(existsSync(join(outsideDir, "pwned.jsonl")), false);
+    assert.throws(
+      () => store.resumeSession("../outside-victim/victim"),
+      /invalid session id/,
+    );
+    assert.throws(
+      () => store.deleteSession("../outside-victim/victim"),
+      /invalid session id/,
+    );
+    assert.equal(existsSync(victim), true, "outside victim file was deleted");
+    assert.throws(() => store.resumeSession("sub/dir"), /invalid session id/);
+  });
 });

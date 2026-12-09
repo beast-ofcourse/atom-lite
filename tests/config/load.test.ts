@@ -31,6 +31,39 @@ test("loadConfig reads project config for shared settings", () => {
   assert.equal(cfg.sessions.retentionDays, 7);
 });
 
+// Regression (C-05): legacy approvalMode "ask" (the old default) must not
+// silently become auto-approving yolo; only explicit trusted/yolo carry over.
+test("legacy approvalMode migrates without escalating to yolo", () => {
+  const cases: Array<[unknown, string]> = [
+    ["ask", "plan"],
+    ["deny", "plan"],
+    ["trusted", "yolo"],
+    ["yolo", "yolo"],
+    ["plan", "plan"],
+    [123, "plan"],
+    ["bogus", "plan"],
+  ];
+  for (const [legacy, expected] of cases) {
+    const dir = mkdtempSync(join(tmpdir(), "atom-"));
+    const userPath = join(dir, "user.json");
+    writeFileSync(
+      userPath,
+      JSON.stringify({ runtime: { approvalMode: legacy } }),
+    );
+    const warnings: string[] = [];
+    const cfg = loadConfig({
+      projectRoot: dir,
+      userConfigPath: userPath,
+      onWarning: (message) => warnings.push(message),
+    });
+    assert.equal(cfg.runtime.mode, expected, `approvalMode=${String(legacy)}`);
+    assert.ok(
+      warnings.some((w) => w.includes("approvalMode")),
+      `expected migration warning for ${String(legacy)}`,
+    );
+  }
+});
+
 test("loadConfig reads runtime.agent from user config", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-"));
   const userPath = join(dir, "user.json");

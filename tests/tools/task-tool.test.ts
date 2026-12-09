@@ -249,6 +249,49 @@ test("cancel action reports cancelled immediately", async () => {
   assert.equal(JSON.parse(cancelled.content).status, "cancelled");
 });
 
+// Regression (C-03): direct execute() in plan mode must not launch producers.
+test("plan mode blocks task start/cancel at the tool boundary", async () => {
+  const mgr = new BackgroundTaskManager();
+  let started = false;
+  mgr.registerProducer("image", async () => {
+    started = true;
+    return "made";
+  });
+  const planCtx: ToolContext = { ...ctx(mgr), mode: "plan" };
+  const start = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: { action: "start", kind: "image", params: { command: "true" } },
+    },
+    planCtx,
+  );
+  assert.equal(start.isError, true);
+  assert.match(start.content, /Plan mode is active/);
+  assert.equal(started, false);
+  const list = await taskTool.execute(
+    { id: "2", name: "task", arguments: { action: "list" } },
+    planCtx,
+  );
+  assert.equal(list.isError, undefined);
+});
+
+// Regression (C-04): nonexistent background cwd is a tool error, not a crash.
+test("background bash with a nonexistent cwd fails without starting a task", async () => {
+  const mgr = new BackgroundTaskManager();
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: { command: "echo hi", background: true, cwd: "no/such/dir" },
+    },
+    ctx(mgr),
+  );
+  assert.equal(r.isError, true);
+  assert.match(r.content, /working directory does not exist/);
+  assert.equal(mgr.list().length, 0);
+});
+
 test("invalid action enum is rejected", async () => {
   const r = await taskTool.execute(
     { id: "1", name: "task", arguments: { action: "kill", id: "x" } },

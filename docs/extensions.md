@@ -198,13 +198,24 @@ so existing extensions keep working. `/extensions doctor` labels each extension
 
 > **Note:** File access is not a scope. Extensions run in-process with the
 > host's filesystem access, so no manifest can grant or deny it. Do not declare
-> `files.read` or `files.write`; the host ignores those keys.
+> `files.read` or `files.write`; the host ignores those keys. Scopes gate the
+> ExtensionAPI surface, not the process: a scoped JavaScript extension still
+> shares host intrinsics (for example the global `process`), so scopes are a
+> capability contract for API calls — not a sandbox. Lua extensions are the
+> exception: they run in WASM and reach the host only through the API and the
+> scoped session facade.
 
 Denied calls throw `ExtensionCompatibilityError` naming the scope: `exec`
 checks its command allowlist, `fetch` checks its host allowlist,
 `registerProvider` requires `providers`, UI methods (including `pi.ui.*`)
 require `ui`, and session entry methods require the matching `session` read or
 write right. `exec` matches the declared command by exact string or basename.
+Scoped JavaScript extensions also cannot import process/network builtins
+directly (`node:child_process`, `node:net`, `node:http(s)`, `node:tls`,
+`node:dgram`, `node:worker_threads`, `node:module`, `node:vm`, and bare
+specifiers): those imports throw a scope denial at load, so process and
+network reach must go through `pi.exec` / `pi.fetch` and their allowlists.
+Legacy-unscoped extensions keep unrestricted imports.
 
 ## Compatibility matrix
 

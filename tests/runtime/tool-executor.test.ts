@@ -84,6 +84,37 @@ test("plan mode blocks the mutating built-ins", async () => {
   assert.match(results[3].content, /read ok/);
 });
 
+// Regression (C-03): name-level admission of `task` let plan mode launch
+// mutating producers via start/cancel.
+test("plan mode blocks task start/cancel but allows inspection", async () => {
+  const toolMap = new Map<string, Tool>([["task", fakeTool("task")]]);
+  const results = await new ToolExecutor().run(
+    [
+      call("task", {
+        action: "start",
+        kind: "subagent",
+        params: { prompt: "x" },
+      }),
+      call("task", {
+        action: "start",
+        kind: "image",
+        params: { command: "true" },
+      }),
+      call("task", { action: "cancel", id: "t1" }),
+      call("task", { action: "status", id: "t1" }),
+      call("task", { action: "list" }),
+    ],
+    runCtx(toolMap, { mode: "plan" }),
+    new AbortController().signal,
+  );
+  for (const r of results.slice(0, 3)) {
+    assert.equal(r.content, planModeBlockMessage("task"));
+    assert.equal(r.isError, true);
+  }
+  assert.match(results[3].content, /task ok/);
+  assert.match(results[4].content, /task ok/);
+});
+
 test("plan mode blocks mutating MCP and extension tools", async () => {
   const toolMap = new Map<string, Tool>([
     // MCP tool with no annotations: treated as mutating, blocked in plan.

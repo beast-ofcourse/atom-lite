@@ -227,6 +227,32 @@ test("empty status file is not mistaken for exit zero", async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+// Regression (C-04): spawn failure (bad cwd) must settle as a failed result,
+// not an unhandled 'error' event that kills the host process. Reaching the
+// assertions at all proves the process survived.
+test("spawnSupervised with a nonexistent cwd settles as failure, not a crash", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-bad-cwd-"));
+  try {
+    const descriptor = spawnSupervised(
+      "echo hi",
+      join(dir, "does-not-exist"),
+      process.env,
+      dir,
+    );
+    // Supervised timers/children are unref'd; keep the loop alive to poll.
+    const keepAlive = setInterval(() => {}, 20);
+    try {
+      const result = await waitSupervised(descriptor, 20);
+      assert.equal(result.code, 1);
+      assert.match(result.output, /spawn failed/);
+    } finally {
+      clearInterval(keepAlive);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a long-running job keeps its exit code after the process exits", async () => {
   const mgr = new BackgroundTaskManager();
   const task = mgr.start(
