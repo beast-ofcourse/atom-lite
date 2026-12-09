@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v0.19.11 — 2026-12-09
+
+### Changed
+
+- `agent`: the system prompt now describes the real host OS and shell, so models emit correct shell syntax on Windows and other hosts instead of assuming bash.
+- `config`: project config can no longer set `providers`, `defaultProvider`, or `lsp`; those fields are ignored with a warning because a repository must not redirect credentials or launch processes.
+- `config`: legacy `runtime.approvalMode` values migrate to `runtime.mode` without escalating unrecognized values to `yolo`.
+
+### Fixed
+
+- `agent`: turns no longer settle silently on empty provider responses; an empty completion (no text, no tool calls) retries twice and then fails with `PROVIDER_EMPTY_RESPONSE` instead of ending mid-task with no output.
+- `providers`: OpenAI-compatible streams keep the final chunk when a gateway closes the stream without a trailing newline, so trailing text and tool calls are no longer lost.
+- `extensions`: `exec` resolves the real executable against the trusted `PATH`, confines `cwd` to the workspace, and drops `LD_*`/`NODE_OPTIONS` environment overrides; negative `maxBuffer` values are clamped instead of hanging the host.
+- `extensions`: scoped JS extensions are denied direct `process` and network builtin imports at load; scoped handlers receive a read-only session facade; `session.read` alone no longer returns a writable session manager; extension ids must be single path segments; tool arguments are validated; the Lua engine closes on extension unload.
+- `sessions`: resume truncates a torn JSONL tail before appending, appends await the disk write and release their lock, and session ids are contained to the store root.
+- `context`: compaction covers only unsummarized history and never splits a tool call from its result; compaction and background precompute calls abort on cancel or session/model switch.
+- `web`: malformed URLs, cookies, and frames are answered with 400/error instead of crashing the server; terminal stream errors and shutdown races are handled.
+- `runtime`: task start/cancel are blocked in plan mode at the executor and tool boundary; supervised spawn failures are recorded; a nonexistent background `cwd` is rejected instead of crashing; bash output is bounded.
+- `personas`: permission globs match across newlines.
+- `codemode`: stdlib `bytes`/`math`/`regexp` and VM bounds are hardened, including concurrent-run and array-length limits.
+- `providers`: cache usage accounting is corrected for cached-write tokens, and Ollama image results are handled.
+- `sessions`: tool-result images persist in session history.
+
+### Performance
+
+- `cli`: transcript rendering is bounded and viewport-proportional instead of scaling with the whole transcript, so resuming large sessions and long thinking lines stay fast; live markdown/thinking tails are bounded, and cwd/banner/user-box renders are cached per width.
+
 ## v0.19.10 — 2026-12-02
 
 ### Added
