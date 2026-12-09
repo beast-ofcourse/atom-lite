@@ -3,17 +3,48 @@ import { darkTheme, type Theme } from "./theme.js";
 
 /** Soft cap on rendered transcript children before the oldest are collapsed. */
 export const TRANSCRIPT_MAX_CHILDREN = 400;
-/** How many children to collapse when the cap is exceeded. */
+/** How many children to collapse when the child cap is exceeded. */
 export const TRANSCRIPT_PRUNE_COUNT = 25;
+/**
+ * Soft cap on the total rendered lines. A single tool result or answer can hold
+ * thousands of lines, so the child cap alone cannot keep layout cost bounded.
+ */
+export const TRANSCRIPT_MAX_LINES = 6000;
+
+interface ChildLines {
+  width: number;
+  children: readonly Component[];
+  parts: readonly (readonly string[])[];
+}
+
+class TranscriptBody extends Container {
+  constructor(private readonly owner: Transcript) {
+    super();
+  }
+
+  override render(width: number): string[] {
+    this.owner.beforeRender(width);
+    let lines = super.render(width) as string[];
+    const layout = (this as unknown as { childLines?: ChildLines }).childLines;
+    if (layout && this.owner.afterRender(layout.children, layout.parts)) {
+      lines = super.render(width) as string[];
+    }
+    return lines;
+  }
+}
 
 export class Transcript {
-  readonly container = new Container();
+  readonly container: Container;
+  private readonly body: TranscriptBody;
   private hidden = 0;
   private marker: Text | null = null;
   private theme: Theme;
+  private readonly heights = new Map<Component, number>();
 
   constructor(theme: Theme = darkTheme) {
     this.theme = theme;
+    this.body = new TranscriptBody(this);
+    this.container = this.body;
   }
 
   setTheme(theme: Theme): void {
@@ -26,6 +57,7 @@ export class Transcript {
     this.container.clear();
     this.hidden = 0;
     this.marker = null;
+    this.heights.clear();
     this.markStructureChanged();
   }
 
@@ -50,12 +82,41 @@ export class Transcript {
 
   add(child: Component): void {
     this.container.addChild(child);
-    this.pruneIfNeeded();
+    this.pruneChildren();
+    this.trimLines();
     this.markStructureChanged();
   }
 
   addLine(text: string): void {
     this.add(new Text(this.theme.tokens.text(text)));
+  }
+
+  /** @internal Called at the start of a render by the transcript container. */
+  beforeRender(width: number): void {
+    if (this.heights.size === 0) {
+      this.trimCold(width);
+      return;
+    }
+    if (this.estimatedLines() > TRANSCRIPT_MAX_LINES) this.trimLines();
+  }
+
+  /**
+   * @internal Record exact rendered heights and trim when a child grew past
+   * the budget without passing through `add` (tool output, live markdown).
+   * Returns true when the caller must render again with the trimmed children.
+   */
+  afterRender(
+    children: readonly Component[],
+    parts: readonly (readonly string[])[],
+  ): boolean {
+    let total = 0;
+    for (let index = 0; index < children.length; index++) {
+      const height = parts[index].length;
+      this.heights.set(children[index], height);
+      total += height;
+    }
+    if (total <= TRANSCRIPT_MAX_LINES) return false;
+    return this.trimLines(total);
   }
 
   private markerLabel(): string {
@@ -64,24 +125,88 @@ export class Transcript {
     );
   }
 
-  private pruneIfNeeded(): void {
+  /**
+   * First render after a restore: measure newest entries only and drop older
+   * ones before they are ever wrapped. Rendering the whole history just to hide
+   * most of it is the slow part of resuming a very large session.
+   */
+  private trimCold(width: number): void {
     const start = this.marker ? 1 : 0;
-    if (this.container.children.length - start <= TRANSCRIPT_MAX_CHILDREN)
-      return;
-    const removable = Math.min(
-      TRANSCRIPT_PRUNE_COUNT,
-      this.container.children.length - start - 1,
-    );
-    if (removable <= 0) return;
+    const count = this.container.children.length - start;
+    if (count <= 1) return;
+    let total = 0;
+    let keep = 0;
+    let lastHeight = 0;
+    for (
+      let index = this.container.children.length - 1;
+      index >= start;
+      index--
+    ) {
+      const child = this.container.children[index];
+      lastHeight = child.render(width).length;
+      this.heights.set(child, lastHeight);
+      total += lastHeight;
+      keep++;
+      if (total >= TRANSCRIPT_MAX_LINES) break;
+    }
+    if (total > TRANSCRIPT_MAX_LINES && keep > 1) keep--;
+    const remove = count - keep;
+    if (remove > 0) this.removeOldest(remove);
+  }
 
-    this.container.children.splice(start, removable);
-    this.hidden += removable;
+  private estimatedLines(): number {
+    let total = 0;
+    for (const child of this.container.children) {
+      total += this.heights.get(child) ?? 1;
+    }
+    return total;
+  }
+
+  private updateMarker(): void {
     const label = this.markerLabel();
     if (this.marker) {
       this.marker.setText(label);
-    } else {
-      this.marker = new Text(label);
-      this.container.children.unshift(this.marker);
+      return;
     }
+    this.marker = new Text(label);
+    this.container.children.unshift(this.marker);
+  }
+
+  private removeOldest(count: number): number {
+    const start = this.marker ? 1 : 0;
+    const removable = Math.min(
+      count,
+      this.container.children.length - start - 1,
+    );
+    if (removable <= 0) return 0;
+    for (const child of this.container.children.splice(start, removable)) {
+      this.heights.delete(child);
+    }
+    this.hidden += removable;
+    this.updateMarker();
+    this.markStructureChanged();
+    return removable;
+  }
+
+  private pruneChildren(): void {
+    const start = this.marker ? 1 : 0;
+    if (this.container.children.length - start <= TRANSCRIPT_MAX_CHILDREN)
+      return;
+    this.removeOldest(TRANSCRIPT_PRUNE_COUNT);
+  }
+
+  private trimLines(total = this.estimatedLines()): boolean {
+    if (total <= TRANSCRIPT_MAX_LINES) return false;
+    const start = this.marker ? 1 : 0;
+    let removed = 0;
+    while (
+      total > TRANSCRIPT_MAX_LINES &&
+      this.container.children.length - start - removed > 1
+    ) {
+      const child = this.container.children[start + removed];
+      total -= this.heights.get(child) ?? 1;
+      removed++;
+    }
+    return this.removeOldest(removed) > 0;
   }
 }

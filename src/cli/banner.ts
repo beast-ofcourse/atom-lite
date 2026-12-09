@@ -3,15 +3,15 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { darkTheme, type Theme } from "./theme.js";
 
 /** Minimal "atom" symbol mark. */
-export const BANNER_LINES = [
-  "█▄  ▄█",
-  "  ██",
-  "█▀  ▀█",
-].map((line) => line.trimEnd());
+export const BANNER_LINES = ["█▄  ▄█", "  ██", "█▀  ▀█"].map((line) =>
+  line.trimEnd(),
+);
 
 /** Top-left startup banner, coloured through the banner theme token. */
 export class Banner implements Component {
   private theme: Theme;
+  private cachedWidth = -1;
+  private cachedLines: string[] = [];
 
   constructor(theme: Theme = darkTheme) {
     this.theme = theme;
@@ -19,15 +19,22 @@ export class Banner implements Component {
 
   setTheme(theme: Theme): void {
     this.theme = theme;
+    this.invalidate();
   }
 
   invalidate(): void {
-    // No cached state.
+    this.cachedWidth = -1;
+    this.cachedLines = [];
   }
 
   render(width: number): string[] {
+    if (this.cachedWidth === width) return this.cachedLines;
     const w = Math.max(1, width);
     // Keep block top-left; shorter rows keep relative shape.
-    return BANNER_LINES.map((line) => this.theme.tokens.banner(truncateToWidth(line, w)));
+    this.cachedWidth = width;
+    this.cachedLines = BANNER_LINES.map((line) =>
+      this.theme.tokens.banner(truncateToWidth(line, w)),
+    );
+    return this.cachedLines;
   }
 }

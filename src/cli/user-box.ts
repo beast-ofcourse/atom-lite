@@ -7,11 +7,17 @@ import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
  */
 export class UserBox implements Component {
   private text: string;
+  private cachedWidth = -1;
+  private cachedLines: string[] = [];
   constructor(text: string) {
     this.text = text;
   }
-  invalidate(): void {}
+  invalidate(): void {
+    this.cachedWidth = -1;
+    this.cachedLines = [];
+  }
   render(width: number): string[] {
+    if (this.cachedWidth === width) return this.cachedLines;
     const w = Math.max(8, Math.floor(width));
     const USER_BG = "\x1b[48;5;24m";
     const USER_FG = "\x1b[38;5;255m";
@@ -30,6 +36,8 @@ export class UserBox implements Component {
     if (lines.length === 0) lines.push(fill(""));
     // trailing blank line for breathing room before agent reply
     lines.push("");
+    this.cachedWidth = width;
+    this.cachedLines = lines;
     return lines;
   }
 }

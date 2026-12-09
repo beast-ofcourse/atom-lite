@@ -60,6 +60,16 @@ test("thinking block re-wraps on width and theme changes", () => {
   assert.ok(!lines.includes("\x1b["));
 });
 
+test("thinking block bounds an unfinished single-line tail", () => {
+  const block = new ThinkingBlock(darkTheme);
+  block.append("x".repeat(100_000));
+  block.append(" TAIL_MARKER");
+  const lines = block.render(120);
+  assert.ok(lines.length < 2_000, `rendered ${lines.length} lines`);
+  assert.ok(lines.join("").includes("TAIL_MARKER"));
+  assert.deepEqual(block.render(120), lines);
+});
+
 test("thinking block stays cheap as the sealed buffer grows", () => {
   const block = new ThinkingBlock(darkTheme);
   const line = "reasoning line with enough words to wrap across the pane\n";

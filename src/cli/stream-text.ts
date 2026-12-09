@@ -6,6 +6,13 @@ import { renderMermaidBlocks } from "./mermaid.js";
 export const STREAM_LIVE_LINES = 40;
 /** Extra live lines tolerated before a batch is sealed. */
 export const STREAM_SEAL_BATCH = 40;
+/**
+ * Largest live buffer kept for rendering. A single long line (minified JSON,
+ * base64, generated code) would otherwise grow the markdown re-wrap and
+ * re-highlight cost without bound.
+ */
+const STREAM_LIVE_CHARS = 16 * 1024;
+const FENCE_PATTERN = /^(\s*)(`{3,}|~{3,})/;
 const DEFAULT_MARKDOWN_THEME: MarkdownTheme = {
   heading: (t) => t,
   link: (t) => t,
@@ -24,25 +31,96 @@ const DEFAULT_MARKDOWN_THEME: MarkdownTheme = {
   codeBlockIndent: "  ",
 };
 
-/** Cut only at a blank line outside a fence, including the budget fallback. */
-function sealPoint(text: string, maxLines: number, sealBatch: number): number {
+interface SealSplit {
+  sealed: string;
+  rest: string;
+}
+
+interface FenceState {
+  opener: string;
+  close: string;
+}
+
+/** Fence open immediately before `cut`, so a split can close and reopen it. */
+function fenceStateAt(text: string, cut: number): FenceState | null {
+  let opener: string | undefined;
+  let token = "";
+  let offset = 0;
+  const limit = Math.min(cut, text.length);
+  while (offset < limit) {
+    let end = text.indexOf("\n", offset);
+    if (end === -1 || end > limit) end = limit;
+    const line = text.slice(offset, end);
+    const match = FENCE_PATTERN.exec(line);
+    if (match) {
+      if (!opener) {
+        opener = line;
+        token = match[2];
+      } else if (match[2][0] === token[0] && match[2].length >= token.length) {
+        opener = undefined;
+        token = "";
+      }
+    }
+    if (end === limit) break;
+    offset = end + 1;
+  }
+  if (opener === undefined) return null;
+  const match = FENCE_PATTERN.exec(opener);
+  return match ? { opener, close: match[1] + token } : null;
+}
+
+function lineAlignedCut(text: string, cut: number): number {
+  const newline = text.lastIndexOf("\n", cut - 1);
+  if (newline >= 0) return newline + 1;
+  const space = text.lastIndexOf(" ", cut - 1);
+  return space > 0 ? space + 1 : cut;
+}
+
+/** Cut at a blank line outside a fence, or at the line budget inside one. */
+function preferredLineCut(
+  text: string,
+  maxLines: number,
+  sealBatch: number,
+): number {
   const lines = text.split("\n");
-  const keep = Math.max(1, maxLines);
   const budgetIndex =
-    lines.length > maxLines + sealBatch ? lines.length - keep - 1 : -1;
+    lines.length > maxLines + sealBatch
+      ? Math.max(0, lines.length - Math.max(1, maxLines) - 1)
+      : -1;
   let fenced = false;
   let offset = 0;
   let boundary = 0;
-  let budgetCut = 0;
-  for (let i = 0; i < lines.length - 1; i++) {
-    const line = lines[i];
-    if (/^\s*```/.test(line)) fenced = !fenced;
+  let budget = 0;
+  for (let index = 0; index < lines.length - 1; index++) {
+    const line = lines[index];
+    if (FENCE_PATTERN.test(line)) fenced = !fenced;
     offset += line.length + 1;
+    if (index === budgetIndex) budget = offset;
     if (fenced) continue;
     if (line.trim() === "") boundary = offset;
-    if (i === budgetIndex) budgetCut = offset;
   }
-  return Math.max(boundary, budgetCut);
+  return Math.max(boundary, budget);
+}
+
+function takeSeal(
+  text: string,
+  maxLines: number,
+  sealBatch: number,
+): SealSplit | null {
+  let cut = preferredLineCut(text, maxLines, sealBatch);
+  // A single burst can far exceed the live cap; cut near the end so one seal
+  // bounds the buffer instead of walking it a boundary at a time.
+  if (text.length > STREAM_LIVE_CHARS) {
+    cut = Math.max(cut, lineAlignedCut(text, text.length - STREAM_LIVE_CHARS));
+  }
+  if (cut <= 0 || cut >= text.length) return null;
+
+  const fence = fenceStateAt(text, cut);
+  if (!fence) {
+    return { sealed: text.slice(0, cut), rest: text.slice(cut) };
+  }
+  const sealed = `${text.slice(0, cut)}${text[cut - 1] === "\n" ? "" : "\n"}${fence.close}\n`;
+  return { sealed, rest: `${fence.opener}\n${text.slice(cut)}` };
 }
 
 export class StreamText {
@@ -87,11 +165,13 @@ export class StreamText {
   append(delta: string): void {
     if (!this.active) this.begin();
     this.buffer += delta;
-    const cut = sealPoint(this.buffer, this.maxLines, this.sealBatch);
-    if (cut > 0) {
-      const sealed = this.buffer.slice(0, cut);
-      this.buffer = this.buffer.slice(cut);
-      this.seal(sealed);
+    for (;;) {
+      const split = takeSeal(this.buffer, this.maxLines, this.sealBatch);
+      if (!split) break;
+      // A fence close/reopen can offset a tiny cut; stop rather than spin.
+      if (split.rest.length >= this.buffer.length) break;
+      this.buffer = split.rest;
+      this.seal(split.sealed);
     }
     this.live.setText(this.buffer);
   }

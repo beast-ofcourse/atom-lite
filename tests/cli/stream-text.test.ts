@@ -61,18 +61,44 @@ test("stream text seals completed blocks before continuing", () => {
   assert.ok(transcript.container.children.length >= 2);
 });
 
-test("stream text never seals a fenced code block mid-block", () => {
+test("stream text never loses a long fenced code block", () => {
   const transcript = new Transcript();
   const stream = new StreamText(transcript, 40, 40);
   stream.append("```js\n");
-  for (let i = 0; i < 100; i++) stream.append(`code line ${i}\n`);
-  assert.equal(transcript.container.children.length, 1);
+  for (let i = 0; i < 500; i++) stream.append(`code line ${i}\n`);
+  assert.ok(
+    transcript.container.children.length > 1,
+    "a long fence must split so the live block stays bounded",
+  );
   stream.append("```\n\nafter fence");
+  stream.finalize();
   const rendered = transcript.container.children
     .map((child) => child.render(80).join("\n"))
     .join("\n");
-  assert.match(rendered, /code line 99/);
+  assert.match(rendered, /code line 499/);
   assert.match(rendered, /after fence/);
+});
+
+test("stream text bounds a single very long line", () => {
+  const transcript = new Transcript();
+  const stream = new StreamText(transcript, 40, 40);
+  stream.append("x".repeat(100_000));
+  stream.append(" TAIL_MARKER");
+  assert.ok(
+    transcript.container.children.length > 1,
+    "a long line must flush so the live block stays bounded",
+  );
+  stream.finalize();
+  const rendered = transcript.container.children
+    .map((child) => child.render(80).join("\n"))
+    .join("\n");
+  assert.match(rendered, /TAIL_MARKER/);
+  for (const child of transcript.container.children) {
+    assert.ok(
+      child.render(80).length < 2_000,
+      "no single child may keep the whole long line live",
+    );
+  }
 });
 
 test("stream text moves the live block after existing transcript entries", () => {

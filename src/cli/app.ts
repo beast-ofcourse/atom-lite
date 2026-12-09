@@ -1313,6 +1313,8 @@ export async function run(args: string[]): Promise<void> {
     }
     return branch ? `${displayPath}:${branch}` : displayPath;
   }
+  // Resolving the branch spawns git; keep it out of the per-frame status path.
+  let cwdLabel = headerLabel();
   const statusBar = new StatusLine(theme);
   const configWarning = new ConfigWarning(theme);
   configWarning.setMessages(configWarnings);
@@ -1321,7 +1323,7 @@ export async function run(args: string[]): Promise<void> {
   tuiReady = true;
   statusBar.setParts({
     left: `${provider.id}/${provider.model ?? "default"}`,
-    cwd: headerLabel(),
+    cwd: cwdLabel,
     variant: variantStatus(currentModelCapabilities, variantId),
     mode: currentMode,
     agent: runtime.getPersona()?.name ?? "default",
@@ -1991,6 +1993,7 @@ export async function run(args: string[]): Promise<void> {
     }
     session.workspace = resolved;
     runtime.setWorkspace(resolved);
+    cwdLabel = headerLabel();
     const event = { type: "session_directory_changed", directory: resolved };
     if (session.appendDurableEvent) session.appendDurableEvent(event);
     else session.appendEvent?.(event);
@@ -2091,7 +2094,7 @@ export async function run(args: string[]): Promise<void> {
     const activeVariant = clampVariant(currentModelCapabilities, variantId);
     statusBar.setParts({
       left: `${provider.id}/${currentModelLabel()}`,
-      cwd: headerLabel(),
+      cwd: cwdLabel,
       variant: activeVariant ? `variant: ${activeVariant}` : undefined,
       mode: currentMode,
       agent: runtime.getPersona()?.name ?? "default",
@@ -3233,6 +3236,7 @@ export async function run(args: string[]): Promise<void> {
       }
     }
     runtime.setWorkspace(session.workspace);
+    cwdLabel = headerLabel();
     session.appendEvent?.({ type: "session_resumed", from: previous.id });
     runtime.resetContextUsage();
     runtime.restoreSessionState(next);
@@ -3993,7 +3997,12 @@ export async function run(args: string[]): Promise<void> {
       thinkingText?.end();
       thinkingText = null;
       finalizeText();
+      // A turn can switch branches or directories; refresh once per turn rather
+      // than spawning git from the frame loop.
+      const wasActive = activity.active;
+      cwdLabel = headerLabel();
       activity.stop();
+      if (!wasActive) updateStatus();
     }
   });
 
