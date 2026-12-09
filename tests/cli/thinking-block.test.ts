@@ -62,12 +62,16 @@ test("thinking block re-wraps on width and theme changes", () => {
 
 test("thinking block bounds an unfinished single-line tail", () => {
   const block = new ThinkingBlock(darkTheme);
-  block.append("x".repeat(100_000));
-  block.append(" TAIL_MARKER");
-  const lines = block.render(120);
-  assert.ok(lines.length < 2_000, `rendered ${lines.length} lines`);
-  assert.ok(lines.join("").includes("TAIL_MARKER"));
-  assert.deepEqual(block.render(120), lines);
+  block.append("word ".repeat(100_000));
+  block.render(120);
+  const started = performance.now();
+  for (let i = 0; i < 20; i++) {
+    block.append("word ");
+    block.render(120);
+  }
+  const perFrame = (performance.now() - started) / 20;
+  assert.ok(perFrame < 4, `per-frame cost grew to ${perFrame.toFixed(2)}ms`);
+  assert.ok(block.render(120).join("").includes("word"));
 });
 
 test("thinking block stays cheap as the sealed buffer grows", () => {

@@ -24,7 +24,7 @@ test("transcript collapses the oldest children behind a marker", () => {
   }
   const first = t.container.children[0];
   const lines = first.render(80).join("\n");
-  assert.match(lines, /earlier lines hidden \(session retains full history\)/);
+  assert.match(lines, /earlier entries hidden \(session retains full history\)/);
   const last = t.container.children[t.container.children.length - 1];
   assert.match(
     last.render(80).join("\n"),
@@ -56,7 +56,7 @@ test("transcript prunes repeatedly and updates the marker", () => {
   }
   assert.ok(t.hiddenCount > TRANSCRIPT_PRUNE_COUNT);
   const marker = t.container.children[0].render(80).join("\n");
-  assert.match(marker, new RegExp(`… ${t.hiddenCount} earlier lines hidden`));
+  assert.match(marker, new RegExp(`… ${t.hiddenCount} earlier entries hidden`));
 });
 
 test("transcript keeps total rendered lines bounded even with huge entries", () => {

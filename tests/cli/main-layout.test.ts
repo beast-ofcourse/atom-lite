@@ -30,6 +30,9 @@ test("goal panel gets a fixed width so the transcript keeps the rest", () => {
   const node = (row as any)[LAYOUT_NODE]();
   assert.equal(node.type, "hstack");
   assert.equal(node.entries.length, 2);
+  // The transcript must skip intrinsic width measurement: measuring it renders
+  // and scans every line of the scroll document on every frame.
+  assert.equal(node.entries[0].basis, 0);
   assert.equal(node.entries[1].basis, GOAL_PANEL_WIDTH);
   assert.equal(node.entries[1].maxSize, GOAL_PANEL_WIDTH);
 

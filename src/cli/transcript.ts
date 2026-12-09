@@ -40,6 +40,7 @@ export class Transcript {
   private marker: Text | null = null;
   private theme: Theme;
   private readonly heights = new Map<Component, number>();
+  private lastWidth = -1;
 
   constructor(theme: Theme = darkTheme) {
     this.theme = theme;
@@ -93,6 +94,11 @@ export class Transcript {
 
   /** @internal Called at the start of a render by the transcript container. */
   beforeRender(width: number): void {
+    if (width !== this.lastWidth) {
+      // Heights are width-dependent; stale ones would trim entries that fit.
+      this.lastWidth = width;
+      this.heights.clear();
+    }
     if (this.heights.size === 0) {
       this.trimCold(width);
       return;
@@ -121,7 +127,7 @@ export class Transcript {
 
   private markerLabel(): string {
     return this.theme.tokens.dim(
-      `… ${this.hidden} earlier lines hidden (session retains full history)`,
+      `… ${this.hidden} earlier entries hidden (session retains full history)`,
     );
   }
 
@@ -136,16 +142,15 @@ export class Transcript {
     if (count <= 1) return;
     let total = 0;
     let keep = 0;
-    let lastHeight = 0;
     for (
       let index = this.container.children.length - 1;
       index >= start;
       index--
     ) {
       const child = this.container.children[index];
-      lastHeight = child.render(width).length;
-      this.heights.set(child, lastHeight);
-      total += lastHeight;
+      const height = child.render(width).length;
+      this.heights.set(child, height);
+      total += height;
       keep++;
       if (total >= TRANSCRIPT_MAX_LINES) break;
     }

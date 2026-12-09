@@ -1,8 +1,11 @@
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { darkTheme, type Theme } from "./theme.js";
 
-/** Largest unfinished line re-wrapped per frame; long single-line reasoning flushes chunks. */
-const MAX_TAIL_CHARS = 8 * 1024;
+/**
+ * Largest unfinished line kept live. Longer tails are sealed so each frame
+ * re-wraps at most this much, however long a single streamed line grows.
+ */
+const MAX_TAIL_CHARS = 2 * 1024;
 
 /**
  * Streaming thinking view. Complete lines are wrapped once and kept; only the
@@ -83,8 +86,11 @@ export class ThinkingBlock {
     const tailChanged = tail !== this.cachedTail;
     if (tailChanged) {
       if (tail.length > MAX_TAIL_CHARS) {
-        const space = tail.lastIndexOf(" ", MAX_TAIL_CHARS);
-        const cut = space > 0 ? space + 1 : MAX_TAIL_CHARS;
+        // Seal everything before the last window so the live tail stays at
+        // MAX_TAIL_CHARS and each frame wraps a bounded amount.
+        const keepFrom = tail.length - MAX_TAIL_CHARS;
+        const space = tail.indexOf(" ", keepFrom);
+        const cut = space > keepFrom ? space + 1 : keepFrom;
         for (const wrapped of wrapTextWithAnsi(
           tail.slice(0, cut),
           contentWidth,

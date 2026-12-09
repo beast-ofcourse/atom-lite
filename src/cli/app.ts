@@ -1475,7 +1475,9 @@ export async function run(args: string[]): Promise<void> {
   // Keep fixed chrome (spacer, input, status, header, dropdown)
   // from being collapsed when the transcript grows; only the output region may
   // shrink.
-  root.addChild(mainRow, { grow: 1, shrink: 1, minSize: 0 });
+  // An explicit basis skips intrinsic height measurement, which would call
+  // HStack.render and composite every line of the scrollable transcript.
+  root.addChild(mainRow, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
   root.addChild(new Spacer(1), { grow: 0, shrink: 0, minSize: 1 });
   const questionDock = new Container();
   root.addChild(questionDock, { grow: 0, shrink: 0, minSize: 0 });
@@ -2086,6 +2088,8 @@ export async function run(args: string[]): Promise<void> {
         theme.tokens.error,
       );
     }
+    cwdLabel = headerLabel();
+    updateStatus();
   }
 
   function updateStatus(): void {

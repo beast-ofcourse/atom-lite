@@ -87,16 +87,21 @@ function preferredLineCut(
     lines.length > maxLines + sealBatch
       ? Math.max(0, lines.length - Math.max(1, maxLines) - 1)
       : -1;
-  let fenced = false;
+  let fence: string | undefined;
   let offset = 0;
   let boundary = 0;
   let budget = 0;
   for (let index = 0; index < lines.length - 1; index++) {
     const line = lines[index];
-    if (FENCE_PATTERN.test(line)) fenced = !fenced;
+    const match = FENCE_PATTERN.exec(line);
+    if (match) {
+      if (!fence) fence = match[2];
+      else if (match[2][0] === fence[0] && match[2].length >= fence.length)
+        fence = undefined;
+    }
     offset += line.length + 1;
     if (index === budgetIndex) budget = offset;
-    if (fenced) continue;
+    if (fence) continue;
     if (line.trim() === "") boundary = offset;
   }
   return Math.max(boundary, budget);

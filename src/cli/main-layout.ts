@@ -13,7 +13,9 @@ export const GOAL_PANEL_WIDTH = 34;
  */
 export function createMainRow(output: Component, panel: GoalPanel): HStack {
   const row = new HStack([], { gap: 1 });
-  row.addChild(output, { grow: 1, shrink: 1, minSize: 0 });
+  // An explicit basis skips intrinsic width measurement, which would scan every
+  // line of the scrollable transcript on every frame (O(document), not O(viewport)).
+  row.addChild(output, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
   row.addChild(panel, {
     basis: GOAL_PANEL_WIDTH,
     minSize: GOAL_PANEL_WIDTH,
