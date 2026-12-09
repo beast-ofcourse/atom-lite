@@ -1095,6 +1095,8 @@ export class AgentRuntime {
     const maxCompactionRetries = 1;
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
+    let emptyResponses = 0;
+    const maxEmptyResponses = 2;
     let truncationContinuations = 0;
     let answerPrefix = "";
     try {
@@ -1296,6 +1298,26 @@ export class AgentRuntime {
           type: "after_provider_response",
           response,
         });
+        // An empty completion (no text, no tool calls) is a provider fault,
+        // not a final answer. Retry bounded times before recording anything
+        // so empty assistant messages never enter the session history.
+        if (response && response.finishReason !== "error") {
+          const messageText = Array.isArray(response.message?.content)
+            ? response.message.content
+                .map((p: any) => (p?.type === "text" ? p.text : ""))
+                .join("")
+            : "";
+          const hasToolCalls =
+            (response.toolCalls?.length ?? 0) > 0 ||
+            (response.message?.toolCalls?.length ?? 0) > 0;
+          if (!streamedText && !messageText && !hasToolCalls) {
+            if (emptyResponses < maxEmptyResponses) {
+              emptyResponses++;
+              continue;
+            }
+            throw new Error("PROVIDER_EMPTY_RESPONSE");
+          }
+        }
         const recorder = new TurnRecorder({
           session,
           onEvent: this.onEvent as ((event: unknown) => void) | undefined,
@@ -1379,7 +1401,9 @@ export class AgentRuntime {
           }
         }
 
-        const toolCalls: ToolCall[] = response.toolCalls ?? [];
+        const toolCalls: ToolCall[] = response.toolCalls?.length
+          ? response.toolCalls
+          : (response.message?.toolCalls ?? []);
         if (
           response.finishReason === "length" &&
           toolCalls.length === 0 &&

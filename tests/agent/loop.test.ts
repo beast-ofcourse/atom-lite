@@ -272,6 +272,47 @@ test("agent loop does not stop at the old 40-iteration cap", async () => {
   assert.equal(result, "done");
 });
 
+// Regression: gateways sometimes return an empty completion (no text, no
+// tool calls). Settling on it ended turns mid-task with no output.
+test("agent loop retries an empty provider response instead of settling empty", async () => {
+  const provider = new FakeProvider([{ text: "" }, { text: "done" }]);
+  const runtime = new AgentRuntime({ provider, tools: [] });
+  const session = new InMemorySession("s1", "/tmp/ws");
+  const result = await runtime.runAgentTurn(
+    "do the task",
+    session,
+    new AbortController().signal,
+  );
+  assert.equal(result, "done");
+  assert.equal(provider.calls, 2);
+  // The empty completion must not pollute history as an assistant message.
+  for (const m of session.messages) {
+    if (m.role !== "assistant") continue;
+    const text = (m.content ?? [])
+      .map((p: any) => (p.type === "text" ? p.text : ""))
+      .join("");
+    assert.ok(text.length > 0 || (m.toolCalls?.length ?? 0) > 0);
+  }
+});
+
+// Regression: retries are bounded and failure is explicit, never a silent
+// empty settle after repeated empty completions.
+test("agent loop fails loudly after bounded empty provider responses", async () => {
+  const provider = new FakeProvider([
+    { text: "" },
+    { text: "" },
+    { text: "" },
+    { text: "" },
+  ]);
+  const runtime = new AgentRuntime({ provider, tools: [] });
+  const session = new InMemorySession("s1", "/tmp/ws");
+  await assert.rejects(
+    runtime.runAgentTurn("do the task", session, new AbortController().signal),
+    /PROVIDER_EMPTY_RESPONSE/,
+  );
+  assert.equal(provider.calls, 3);
+});
+
 test("agent loop stops when session token budget is exceeded", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const provider = new FakeProvider([

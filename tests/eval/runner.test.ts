@@ -531,7 +531,11 @@ class CountingMarkerProvider {
     const i = this.n++;
     if (i % 2 === 1) {
       return {
-        message: { role: "assistant", content: undefined },
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "done" }],
+        },
+        toolCalls: [],
         finishReason: "stop",
       };
     }
@@ -891,7 +895,7 @@ function makeCheckTask(
 }
 
 function stopProvider(): FakeProvider {
-  return new FakeProvider([{ text: "done" }]);
+  return new FakeProvider([], { respond: () => ({ text: "done" }) });
 }
 
 // contract: the diff uses the selected suite's snapshot only.

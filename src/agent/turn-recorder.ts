@@ -118,7 +118,10 @@ export class TurnRecorder {
         thinkingMs: response.thinkingMs,
       });
     }
-    const toolCalls = response.toolCalls ?? [];
+    const toolCalls =
+      response.toolCalls?.length || response.message.role !== "assistant"
+        ? (response.toolCalls ?? [])
+        : (response.message.toolCalls ?? []);
     if (toolCalls.length === 0) {
       this.onEvent?.({ type: "final", text });
     } else {

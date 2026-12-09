@@ -414,6 +414,43 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     let usage: TokenUsage | undefined;
     let timings: any;
     let reportedFinishReason: unknown;
+    const handleData = (data: string): ModelStreamEvent[] => {
+      const events: ModelStreamEvent[] = [];
+      if (data === "[DONE]") return events;
+      let json: any;
+      try {
+        json = JSON.parse(data);
+      } catch {
+        return events;
+      }
+      if (json.usage) {
+        usage = parseOpenAIUsage(json.usage);
+      }
+      if (json.timings) {
+        timings = json.timings;
+      }
+      if (json.choices?.[0]?.finish_reason) {
+        reportedFinishReason = json.choices[0].finish_reason;
+      }
+      const delta = json.choices?.[0]?.delta ?? {};
+      const reasoning = delta.reasoning_content ?? delta.reasoning;
+      if (reasoning) {
+        events.push({ type: "thinking", text: reasoning });
+      }
+      if (delta.content) {
+        text += delta.content;
+        events.push({ type: "text", text: delta.content });
+      }
+      if (delta.tool_calls) {
+        rawBatches.push(delta.tool_calls);
+      }
+      return events;
+    };
+    const handleLine = (line: string): ModelStreamEvent[] => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) return [];
+      return handleData(trimmed.slice(5).trim());
+    };
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -421,37 +458,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const data = trimmed.slice(5).trim();
-        if (data === "[DONE]") continue;
-        try {
-          const json = JSON.parse(data);
-          if (json.usage) {
-            usage = parseOpenAIUsage(json.usage);
-          }
-          if (json.timings) {
-            timings = json.timings;
-          }
-          if (json.choices?.[0]?.finish_reason) {
-            reportedFinishReason = json.choices[0].finish_reason;
-          }
-          const delta = json.choices?.[0]?.delta ?? {};
-          const reasoning = delta.reasoning_content ?? delta.reasoning;
-          if (reasoning) {
-            yield { type: "thinking", text: reasoning };
-          }
-          if (delta.content) {
-            text += delta.content;
-            yield { type: "text", text: delta.content };
-          }
-          if (delta.tool_calls) {
-            rawBatches.push(delta.tool_calls);
-          }
-        } catch {
-          // ignore
-        }
+        for (const event of handleLine(line)) yield event;
       }
+    }
+    // A gateway may close the stream right after the final data line with
+    // no trailing newline; parse that leftover instead of dropping it.
+    buffer += decoder.decode();
+    for (const line of buffer.split("\n")) {
+      for (const event of handleLine(line)) yield event;
     }
     const assembled = assembleToolCalls(rawBatches);
     const finalCalls = toToolCalls(assembled);
