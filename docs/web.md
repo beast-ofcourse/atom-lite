@@ -127,6 +127,12 @@ A message typed during a turn joins the steering queue and is delivered before t
 
 The configured `ui.theme` seeds the browser theme. `light`, `solarized`, and `ansi` give the light theme; other themes are dark. The sidebar footer can switch between System, Light, and Dark and remembers the choice in browser storage without changing config.
 
+## Suppressed chat
+
+The gear button in the sidebar footer opens **Settings**. Turn on **Suppressed chat** to hide tool cards and thinking blocks behind single animated activity lines that cycle through playful status words without repeating. Mid-turn assistant text stays hidden; only the turn's final response shows. When a turn ends, the activity line collapses into one **Worked for …** row aligned with the final response. Turn the setting off and the full tool cards and thinking blocks return immediately, including for calls already in the transcript. The choice is stored in browser storage, defaults to off, and never changes the session or config. Approvals and questions still appear as dialogs.
+
+> **Note:** Suppressed chat is a view preference for this browser only. The terminal surface is unchanged.
+
 ## Phone access
 
 Run:

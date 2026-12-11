@@ -100,6 +100,9 @@ const workspacePathEl = document.getElementById("workspace-path");
 const workspacePathText = document.getElementById("workspace-path-text");
 const themeToggle = document.getElementById("theme-toggle");
 const themeMenu = document.getElementById("theme-menu");
+const settingsToggle = document.getElementById("settings-toggle");
+const settingsMenu = document.getElementById("settings-menu");
+const suppressedToggle = document.getElementById("suppressed-toggle");
 const sessionMenu = document.getElementById("session-menu");
 const sessionPinLabel = document.getElementById("session-pin-label");
 const slashMenu = document.getElementById("slash-menu");
@@ -153,6 +156,7 @@ const SIDEBAR_DEFAULT_WIDTH = 260;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
 const TODO_KEY = "atom-lite.web.todos";
+const SUPPRESSED_KEY = "atom-lite.web.suppressed-chat";
 const MARKDOWN_CACHE_LIMIT = 300;
 const MARKDOWN_CACHE_MAX_CHARS = 20_000;
 const HISTORY_PAGE_EVENTS = 80;
@@ -219,6 +223,13 @@ let viewToken = 0;
 let stickToBottom = true;
 const streamSinks = new WeakMap();
 const toolCards = new Map();
+let suppressedChat = false;
+let suppressedLive = null;
+let turnSuppressedOwners = [];
+let turnStartedAt = null;
+let turnAssistantBlocks = [];
+let historyAssistantBlocks = [];
+let historySuppressedOwners = [];
 const markdownCache = new Map();
 let historyEvents = [];
 let historyLimit = HISTORY_PAGE_EVENTS;
@@ -291,6 +302,18 @@ function applyTheme(mode, persist = true) {
   resetMermaidBlocks();
 }
 
+function applySuppressedChat(on, persist = true) {
+  suppressedChat = on;
+  document.body.classList.toggle("suppressed-chat", on);
+  suppressedToggle.setAttribute("aria-checked", String(on));
+  settingsToggle.classList.toggle("is-active", on);
+  settingsToggle.setAttribute(
+    "aria-label",
+    on ? "Settings (suppressed chat on)" : "Settings",
+  );
+  if (persist) storageSet(SUPPRESSED_KEY, on ? "1" : "0");
+}
+
 const storedTheme = storageGet("atom-lite.web.theme");
 applyTheme(
   storedTheme === "light" || storedTheme === "dark" || storedTheme === "system"
@@ -306,8 +329,17 @@ window
     if (themeMode === "system") applyTheme("system", false);
   });
 
+applySuppressedChat(storageGet(SUPPRESSED_KEY) === "1", false);
+
 function allPopovers() {
-  return [themeMenu, sessionMenu, slashMenu, effortMenu, modeMenu];
+  return [
+    themeMenu,
+    settingsMenu,
+    sessionMenu,
+    slashMenu,
+    effortMenu,
+    modeMenu,
+  ];
 }
 
 function closePopovers(except = null) {
@@ -321,6 +353,7 @@ function closePopovers(except = null) {
     sessionMenuTarget = null;
   }
   themeToggle.setAttribute("aria-expanded", String(!themeMenu.hidden));
+  settingsToggle.setAttribute("aria-expanded", String(!settingsMenu.hidden));
   effortButton.setAttribute("aria-expanded", String(!effortMenu.hidden));
   modeButton.setAttribute("aria-expanded", String(!modeMenu.hidden));
 }
@@ -673,6 +706,12 @@ function beginTranscriptView() {
   closePopovers();
   transcriptEl.replaceChildren();
   toolCards.clear();
+  stopSuppressedLiveLine();
+  turnSuppressedOwners = [];
+  turnStartedAt = null;
+  turnAssistantBlocks = [];
+  historyAssistantBlocks = [];
+  historySuppressedOwners = [];
   setHome(true);
   clearQueued();
   stickToBottom = true;
@@ -924,9 +963,38 @@ function assistantBlock() {
 }
 
 function appendAssistantText(text) {
+  const fresh = !assistantNode;
   const body = assistantBlock();
+  if (fresh) {
+    const wrap = body.closest(".msg-assistant");
+    if (wrap) {
+      wrap.classList.add("suppressed-mid-text");
+      turnAssistantBlocks.push(wrap);
+    }
+  }
   body.dataset.raw = (body.dataset.raw ?? "") + text;
   streamSinks.get(body)?.push(text);
+}
+
+function finishSuppressedTurnText() {
+  const blocks = turnAssistantBlocks.filter((el) => el.isConnected);
+  turnAssistantBlocks = [];
+  blocks[blocks.length - 1]?.classList.remove("suppressed-mid-text");
+}
+
+function finishSuppressedHistoryGroup() {
+  const blocks = historyAssistantBlocks;
+  historyAssistantBlocks = [];
+  for (const wrap of blocks.slice(0, -1)) {
+    wrap.classList.add("suppressed-mid-text");
+  }
+  const owners = historySuppressedOwners.filter((el) => el.isConnected);
+  historySuppressedOwners = [];
+  if (!owners.length) return;
+  const parts = createSuppressedLineElement();
+  parts.line.classList.add("suppressed-history-line", "is-done");
+  paintSuppressedLine(parts, nextSuppressedWord(), "", SUPPRESSED_BAR_CELLS);
+  owners[0].before(parts.line);
 }
 
 function endAssistantBlock() {
@@ -939,6 +1007,171 @@ function cancelAssistantStream() {
   assistantNode = null;
 }
 
+/* ---------------- suppressed chat lines ---------------- */
+
+// Mirrors the TUI activity verbs (src/cli/activity.ts), expanded.
+const SUPPRESSED_WORKING_WORDS = [
+  "working",
+  "cooking",
+  "crafting",
+  "building",
+  "brewing",
+  "churning",
+  "flabberghasting",
+  "bombing",
+  "eating",
+  "checking",
+  "gobbling",
+  "munching",
+  "tinkering",
+  "conjuring",
+  "simmering",
+  "whisking",
+  "hustling",
+  "shuffling",
+  "burrowing",
+  "digging",
+  "sleuthing",
+  "foraging",
+  "gallivanting",
+  "meandering",
+  "spelunking",
+  "excavating",
+  "wrangling",
+  "juggling",
+];
+
+const SUPPRESSED_WORD_MS = 2000;
+const SUPPRESSED_TICK_MS = 200;
+const SUPPRESSED_BAR_CELLS = 10;
+
+const suppressedDecks = new Map();
+
+function nextSuppressedWord(words = SUPPRESSED_WORKING_WORDS) {
+  let deck = suppressedDecks.get(words);
+  if (!deck || deck.index >= deck.cards.length) {
+    const cards = [...words];
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+    if (deck?.last && cards[0] === deck.last) {
+      [cards[0], cards[1]] = [cards[1], cards[0]];
+    }
+    deck = { cards, index: 0, last: null };
+    suppressedDecks.set(words, deck);
+  }
+  const word = deck.cards[deck.index++];
+  deck.last = word;
+  return word;
+}
+
+function suppressedElapsedText(ms) {
+  const seconds = Math.floor(ms / 1000);
+  return seconds >= 1 ? `${seconds}s` : "";
+}
+
+function createSuppressedLineElement() {
+  const line = document.createElement("div");
+  line.className = "suppressed-line";
+  line.setAttribute("aria-hidden", "true");
+  const dots = document.createElement("span");
+  dots.className = "suppressed-dots";
+  const word = document.createElement("span");
+  word.className = "suppressed-word";
+  const elapsedEl = document.createElement("span");
+  elapsedEl.className = "suppressed-elapsed";
+  const bar = document.createElement("span");
+  bar.className = "suppressed-bar";
+  const cells = [];
+  for (let i = 0; i < SUPPRESSED_BAR_CELLS; i++) {
+    const cell = document.createElement("span");
+    cell.className = "suppressed-bar-cell";
+    cells.push(cell);
+    bar.append(cell);
+  }
+  line.append(dots, word, elapsedEl, bar);
+  return { line, word, elapsedEl, cells };
+}
+
+function paintSuppressedLine(parts, raw, elapsedText, filled) {
+  parts.word.textContent = `${raw.charAt(0).toUpperCase()}${raw.slice(1)}…`;
+  parts.elapsedEl.textContent = elapsedText;
+  parts.cells.forEach((cell, i) => cell.classList.toggle("is-on", i < filled));
+}
+
+function ensureSuppressedLiveLine(owner) {
+  if (suppressedLive) return;
+  const parts = createSuppressedLineElement();
+  parts.line.classList.add("suppressed-live-line");
+  let current = nextSuppressedWord();
+  let step = 0;
+  const startedAt = Date.now();
+  const render = () => {
+    if (!parts.line.isConnected && owner.isConnected) {
+      owner.before(parts.line);
+    }
+    const elapsed = Date.now() - startedAt;
+    const nextStep = Math.floor(elapsed / SUPPRESSED_WORD_MS);
+    if (nextStep > step) {
+      while (step < nextStep) {
+        current = nextSuppressedWord();
+        step += 1;
+      }
+      parts.word.classList.remove("suppressed-word-pop");
+      void parts.word.offsetWidth;
+      parts.word.classList.add("suppressed-word-pop");
+    }
+    paintSuppressedLine(
+      parts,
+      current,
+      suppressedElapsedText(elapsed),
+      Math.floor(
+        ((elapsed % SUPPRESSED_WORD_MS) / SUPPRESSED_WORD_MS) *
+          SUPPRESSED_BAR_CELLS,
+      ),
+    );
+  };
+  render();
+  queueMicrotask(render);
+  const timer = setInterval(render, SUPPRESSED_TICK_MS);
+  suppressedLive = { parts, timer };
+}
+
+function stopSuppressedLiveLine() {
+  if (!suppressedLive) return;
+  clearInterval(suppressedLive.timer);
+  suppressedLive.parts.line.remove();
+  suppressedLive = null;
+}
+
+function trackSuppressedOwner(owner) {
+  turnSuppressedOwners.push(owner);
+  ensureSuppressedLiveLine(owner);
+}
+
+function collapseSuppressedTurn(elapsedMs) {
+  const owners = turnSuppressedOwners.filter((el) => el.isConnected);
+  turnSuppressedOwners = [];
+  const startedAt = turnStartedAt;
+  turnStartedAt = null;
+  stopSuppressedLiveLine();
+  if (!owners.length) return;
+
+  const duration =
+    Number.isFinite(elapsedMs) && elapsedMs > 0
+      ? elapsedMs
+      : startedAt
+        ? Date.now() - startedAt
+        : 0;
+
+  const summary = document.createElement("div");
+  summary.className = "suppressed-summary";
+  summary.textContent =
+    duration > 0 ? `Worked for ${formatThinkingTime(duration)}` : "Worked";
+  owners[0].before(summary);
+}
+
 /** One builder for live, restored, and replayed thinking blocks. */
 function createThinkingBlock(
   text,
@@ -947,6 +1180,8 @@ function createThinkingBlock(
   const wrap = document.createElement("div");
   wrap.className = "thinking";
   wrap.dataset.state = live ? "live" : "done";
+  if (live) trackSuppressedOwner(wrap);
+  else historySuppressedOwners.push(wrap);
   const details = document.createElement("details");
   details.open = open;
   const summary = document.createElement("summary");
@@ -1038,6 +1273,10 @@ function toolCard(toolCallId, name, args, status = "running") {
   card.dataset.outputText = "";
   card.dataset.outputExtra = "";
   card.dataset.toolPath = toolPath(args);
+
+  const live = status === "running";
+  if (live) trackSuppressedOwner(card);
+  else historySuppressedOwners.push(card);
 
   const head = document.createElement("button");
   head.className = "tool-head";
@@ -1250,10 +1489,11 @@ function messageOf(event) {
   );
 }
 
-function appendHistoryEvents(events) {
+function appendHistoryEvents(events, closeTail = false) {
   for (const event of events) {
     if (!event || typeof event !== "object") continue;
     if (event.type === "user_message") {
+      finishSuppressedHistoryGroup();
       const text = textFromMessage(messageOf(event));
       if (text) addUserMessage(text, true);
     } else if (event.type === "assistant_message") {
@@ -1266,6 +1506,8 @@ function appendHistoryEvents(events) {
       const text = textFromMessage(message);
       if (text) {
         const body = assistantBlock();
+        const wrap = body.closest(".msg-assistant");
+        if (wrap) historyAssistantBlocks.push(wrap);
         streamSinks.get(body)?.cancel();
         body.dataset.raw = text;
         body.innerHTML = renderMarkdown(text);
@@ -1283,6 +1525,7 @@ function appendHistoryEvents(events) {
       finishToolCard(card, event);
     }
   }
+  if (closeTail) finishSuppressedHistoryGroup();
 }
 
 function loadEarlierHistory() {
@@ -1339,7 +1582,7 @@ function renderHistoryPage() {
   beginTranscriptView();
   const boundary = loadEarlierBoundary();
   if (boundary) transcriptEl.append(boundary);
-  appendHistoryEvents(historyEvents.slice(-historyLimit));
+  appendHistoryEvents(historyEvents.slice(-historyLimit), true);
   endAssistantBlock();
   endThinkingBlock();
   setHome(!transcriptEl.querySelector(".msg, .tool, .thinking"));
@@ -1359,6 +1602,7 @@ function renderReplay(message) {
   // The replay is the only signal that a turn is still running after a
   // reconnect, so mark the turn active before rebuilding its events.
   setTurnActive(true);
+  if (turnStartedAt === null) turnStartedAt = Date.now();
   if (message.truncated) {
     showToast(
       "Reconnect replay was truncated; some live output may be missing.",
@@ -2218,6 +2462,14 @@ function openThemeMenu() {
   placePopover(themeMenu, themeToggle, true);
   themeToggle.setAttribute("aria-expanded", "true");
   themeMenu.querySelector(`[data-theme-mode="${themeMode}"]`)?.focus();
+}
+
+function openSettingsMenu() {
+  closePopovers(settingsMenu);
+  settingsMenu.hidden = false;
+  placePopover(settingsMenu, settingsToggle, true);
+  settingsToggle.setAttribute("aria-expanded", "true");
+  suppressedToggle.focus();
 }
 
 /* ---------------- variant and mode ---------------- */
@@ -3310,6 +3562,10 @@ function handleMessage(message) {
     case "turn_start":
       endAssistantBlock();
       endThinkingBlock();
+      stopSuppressedLiveLine();
+      turnSuppressedOwners = [];
+      turnAssistantBlocks = [];
+      turnStartedAt = Date.now();
       lastAssistantActions = null;
       setTurnActive(true);
       clearCompactionNotice();
@@ -3322,6 +3578,8 @@ function handleMessage(message) {
     case "turn_end":
       endAssistantBlock();
       endThinkingBlock();
+      finishSuppressedTurnText();
+      collapseSuppressedTurn(message.elapsedMs);
       finishTurnStats(message);
       if (pendingQuestion) closeQuestion();
       clearQueued();
@@ -4108,6 +4366,16 @@ themeToggle.addEventListener("click", (event) => {
   else closePopovers();
 });
 
+settingsToggle.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (settingsMenu.hidden) openSettingsMenu();
+  else closePopovers();
+});
+
+suppressedToggle.addEventListener("click", () => {
+  applySuppressedChat(!suppressedChat);
+});
+
 workspacePathEl.addEventListener("click", (event) => {
   event.stopPropagation();
   if (nativePickerAvailable) pickWorkspaceNative();
@@ -4232,7 +4500,7 @@ document.addEventListener("click", (event) => {
   if (event.target.closest(".popover")) return;
   if (
     event.target.closest(
-      "#model-button, #theme-toggle, #workspace-path, #input, .session-menu-btn, #effort-button, #mode-button",
+      "#model-button, #theme-toggle, #settings-toggle, #workspace-path, #input, .session-menu-btn, #effort-button, #mode-button",
     )
   ) {
     return;

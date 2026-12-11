@@ -157,6 +157,12 @@
         <rect x="2" y="3" width="20" height="14" rx="2" />
         <path d="M8 21h8M12 17v4" />
       </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+        />
+      </symbol>
       <symbol id="i-more" viewBox="0 0 24 24">
         <circle cx="12" cy="5" r="1" fill="currentColor" stroke="none" />
         <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
@@ -309,6 +315,19 @@
               </button>
               <span class="workspace-meta" id="meta">connecting…</span>
             </div>
+            <button
+              class="icon-btn settings-toggle"
+              id="settings-toggle"
+              type="button"
+              aria-label="Settings"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Settings"
+            >
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-settings"></use>
+              </svg>
+            </button>
             <button
               class="icon-btn theme-toggle"
               id="theme-toggle"
@@ -652,6 +671,36 @@
           <use href="#i-check"></use>
         </svg>
       </button>
+    </div>
+
+    <div
+      class="popover settings-menu"
+      id="settings-menu"
+      role="dialog"
+      aria-label="Settings"
+      hidden
+    >
+      <div class="popover-group-title">Settings</div>
+      <div class="settings-row">
+        <div class="settings-copy">
+          <span id="suppressed-label">Suppressed chat</span>
+          <span class="settings-hint" id="suppressed-hint">
+            Tool calls and thinking show as animated activity lines. Turning
+            this off restores the full cards.
+          </span>
+        </div>
+        <button
+          class="switch"
+          id="suppressed-toggle"
+          type="button"
+          role="switch"
+          aria-checked="false"
+          aria-labelledby="suppressed-label"
+          aria-describedby="suppressed-hint"
+        >
+          <span class="switch-thumb" aria-hidden="true"></span>
+        </button>
+      </div>
     </div>
 
     <div
