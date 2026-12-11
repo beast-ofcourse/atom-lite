@@ -44,10 +44,8 @@ test("a batch without indexes appends sequentially", () => {
   );
 });
 
-test("missing name defaults to empty and missing args to {}", () => {
-  const out = assembleToolCalls([[{ index: 0 }]]);
-  assert.equal(out[0].name, "");
-  assert.deepEqual(out[0].arguments, {});
+test("assembled calls without a name are dropped", () => {
+  assert.deepEqual(assembleToolCalls([[{ index: 0 }]]), []);
 });
 
 test("parseArgs rejects non-object payloads and malformed JSON", () => {

@@ -964,7 +964,12 @@ export async function startWebServer(
   const broadcast = (message: ServerMessage): void => {
     const payload = JSON.stringify(message);
     for (const client of clients) {
-      if (client.readyState === 1) client.send(payload);
+      if (client.readyState !== 1) continue;
+      try {
+        client.send(payload);
+      } catch {
+        continue;
+      }
     }
   };
 
@@ -998,6 +1003,15 @@ export async function startWebServer(
       }
     }
     broadcast({ type: "event", event });
+    if (event.type === "background_task_complete") {
+      if (!closing && !turnRunning) {
+        turnPromise = runTurn(
+          "Continue with the background task result.",
+        ).catch((err) => {
+          broadcast({ type: "error", message: errorText(err) });
+        });
+      }
+    }
   };
 
   // The runtime reports everything through one event sink; the browser is the
@@ -1907,10 +1921,10 @@ export async function startWebServer(
     turnInput = prompt;
     const controllerAbort = new AbortController();
     activeAbort = controllerAbort;
-    broadcast({ type: "turn_start", turnId: ++turnCounter });
     let next: string | undefined = prompt;
     let stopped = false;
     try {
+      broadcast({ type: "turn_start", turnId: ++turnCounter });
       while (next !== undefined) {
         await options.runtime.runAgentTurn(
           next,
@@ -1920,7 +1934,14 @@ export async function startWebServer(
         // Flush before the next queue check: input that arrives while the
         // write is in flight is still picked up below, not stranded behind
         // turn_end.
-        await session.flush?.();
+        try {
+          await session.flush?.();
+        } catch (err) {
+          broadcast({
+            type: "error",
+            message: `session flush failed: ${errorText(err)}`,
+          });
+        }
         // The runtime drains the steering queue between model iterations;
         // anything left arrived after the last drain. Treat it as another
         // turn so turn_end still means "everything sent belongs here".
@@ -1929,7 +1950,6 @@ export async function startWebServer(
     } catch (err) {
       // An aborted/failed turn cannot deliver its queued steering messages;
       // keeping them would inject text into a later turn or session.
-      await session.flush?.();
       steeringQueue.length = 0;
       if (
         controllerAbort.signal.aborted ||
@@ -1945,6 +1965,9 @@ export async function startWebServer(
           message: err instanceof Error ? err.message : String(err),
         });
       }
+      try {
+        await session.flush?.();
+      } catch {}
     } finally {
       // No awaits between the final queue check and turn_end: a message
       // arriving after this point starts a new turn, never a stranded queue.

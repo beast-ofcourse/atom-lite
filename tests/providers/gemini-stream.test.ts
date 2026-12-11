@@ -94,7 +94,7 @@ test("Gemini streams thinking parts immediately and keeps tool calls in done", a
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.write(
         'data: {"candidates":[{"content":{"parts":[{"text":"planning","thought":true}]}}]}\n\n' +
-          'data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":{"path":"a.ts"}}}]}}],"finishReason":"STOP_PAYLOAD"}\n\n' +
+          'data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":{"path":"a.ts"}}}]}}],"finishReason":"STOP"}\n\n' +
           "data: [DONE]\n\n",
       );
       res.end();

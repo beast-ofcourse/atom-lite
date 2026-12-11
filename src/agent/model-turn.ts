@@ -95,6 +95,7 @@ export async function* runModelTurn(
     let thinkingEndedAt: number | undefined;
     let response: any;
     let streamedText = "";
+    const collectedToolCalls: ToolCall[] = [];
     for await (const ev of request.provider.stream(modelRequest)) {
       if (ev.type === "thinking") {
         if (thinkingStartedAt === undefined) thinkingStartedAt = Date.now();
@@ -105,6 +106,8 @@ export async function* runModelTurn(
         }
         streamedText += ev.text;
         yield { type: "assistant_delta", text: ev.text };
+      } else if (ev.type === "tool_call") {
+        collectedToolCalls.push(ev.toolCall);
       } else if (ev.type === "done") {
         response = ev.response;
       }
@@ -119,10 +122,18 @@ export async function* runModelTurn(
           content: streamedText
             ? [{ type: "text", text: streamedText }]
             : undefined,
+          toolCalls: collectedToolCalls.length ? collectedToolCalls : undefined,
         },
-        toolCalls: [],
-        finishReason: "stop",
+        toolCalls: collectedToolCalls,
+        finishReason: "error",
       };
+    } else if (
+      (response.toolCalls?.length ?? 0) === 0 &&
+      (response.message?.toolCalls?.length ?? 0) === 0 &&
+      collectedToolCalls.length > 0
+    ) {
+      response.toolCalls = collectedToolCalls;
+      response.message.toolCalls = collectedToolCalls;
     }
     response.elapsedMs = Date.now() - startedAt;
     if (thinkingStartedAt !== undefined && thinkingEndedAt !== undefined) {

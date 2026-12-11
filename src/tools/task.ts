@@ -79,7 +79,18 @@ export const taskTool: Tool = {
         isError: true,
       };
     }
-    const { action, id, timeoutMs, kind, params, title, description, path, model, agent } = parsed.data;
+    const {
+      action,
+      id,
+      timeoutMs,
+      kind,
+      params,
+      title,
+      description,
+      path,
+      model,
+      agent,
+    } = parsed.data;
     if (action === "start") {
       if (!kind)
         return {
@@ -115,7 +126,13 @@ export const taskTool: Tool = {
       };
     }
     if (action === "list") {
-      return { toolCallId: call.id, name: "task", content: JSON.stringify(mgr.list()) };
+      return {
+        toolCallId: call.id,
+        name: "task",
+        content: JSON.stringify(
+          mgr.list().map((t) => ({ ...t, output: undefined })),
+        ),
+      };
     }
     if (!id) {
       return {
@@ -147,11 +164,7 @@ export const taskTool: Tool = {
         };
       return { toolCallId: call.id, name: "task", content: JSON.stringify(t) };
     }
-    const outcome = await mgr.waitDetailed(
-      id,
-      timeoutMs ?? 30_000,
-      ctx.signal,
-    );
+    const outcome = await mgr.waitDetailed(id, timeoutMs ?? 30_000, ctx.signal);
     if (!outcome?.task)
       return {
         toolCallId: call.id,
@@ -159,10 +172,15 @@ export const taskTool: Tool = {
         content: "TASK_NOT_FOUND",
         isError: true,
       };
+    const failed =
+      outcome.task.status === "failed" ||
+      outcome.task.status === "timed_out" ||
+      outcome.task.status === "cancelled";
     return {
       toolCallId: call.id,
       name: "task",
       content: JSON.stringify({ ...outcome.task, timed_out: outcome.timedOut }),
+      ...(failed ? { isError: true } : {}),
     };
   },
 };

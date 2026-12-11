@@ -19,7 +19,9 @@ import { ContextManager } from "../../dist/context/manager.js";
 import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
 import { tmpdir } from "node:os";
 
-const VALID_SUMMARY = SUMMARY_HEADINGS.map((h: string) => `${h}\n- value`).join("\n\n");
+const VALID_SUMMARY = SUMMARY_HEADINGS.map((h: string) => `${h}\n- value`).join(
+  "\n\n",
+);
 import { join } from "node:path";
 
 test("agent loop returns final text from a fake provider", async () => {
@@ -253,8 +255,8 @@ test("long-horizon turns compact and continue across multiple turns", async () =
 test("agent loop does not stop at the old 40-iteration cap", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   writeFileSync(join(dir, "a.txt"), "hello\n");
-  const responses = Array.from({ length: 41 }, () => ({
-    toolCalls: [{ id: "c", name: "read", arguments: { path: "a.txt" } }],
+  const responses = Array.from({ length: 41 }, (_, i) => ({
+    toolCalls: [{ id: "c", name: "read", arguments: { path: `a${i}.txt` } }],
   }));
   responses.push({ text: "done" } as any);
   const provider = new FakeProvider(responses as any);
@@ -469,7 +471,11 @@ test("turn cancellation stops all background tasks in the session", async () => 
     definition: {
       name: "abort",
       description: "abort the turn",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
+      parameters: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
     },
     async execute() {
       controller.abort();
@@ -554,7 +560,9 @@ test("background completion injects the result and resumes through steering", as
 
   assert.equal(result, "final");
   assert.ok(
-    events.some((e) => e.type === "background_task_complete" && e.status === "completed"),
+    events.some(
+      (e) => e.type === "background_task_complete" && e.status === "completed",
+    ),
   );
   assert.ok(
     session.messages.some((m: any) => {

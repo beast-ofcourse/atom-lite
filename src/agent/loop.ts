@@ -8,6 +8,7 @@ import type {
 import { DEFAULT_LIMITS } from "../types.js";
 import type { Message, AgentLimits, ModelVariant, ToolCall } from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
+import { isRetryableStreamError } from "../providers/retry.js";
 import type { Tool, ToolContext } from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
 import {
@@ -52,6 +53,50 @@ import { composePersonaSystemPrompt } from "../agents/persona.js";
 
 /** The minimal session surface the runtime needs to append state events. */
 type EventSession = Pick<AgentSession, "appendEvent">;
+
+const INTERRUPTED_TOOL_RESULT =
+  "INTERRUPTED: tool call did not complete before the previous turn ended.";
+
+/** Fill in synthetic tool results for tool calls left dangling in history. */
+function repairDanglingToolCalls(messages: Message[]): {
+  messages: Message[];
+  changed: boolean;
+} {
+  const repaired: Message[] = [];
+  let changed = false;
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    repaired.push(message);
+    if (message.role !== "assistant") continue;
+    const calls = message.toolCalls ?? [];
+    if (calls.length === 0) continue;
+    const contiguous: Message[] = [];
+    const answered = new Set<string>();
+    let j = i + 1;
+    while (j < messages.length && messages[j].role === "tool") {
+      const toolMessage = messages[j];
+      if (toolMessage.role === "tool") {
+        answered.add(toolMessage.toolCallId);
+        contiguous.push(toolMessage);
+      }
+      j++;
+    }
+    for (const toolMessage of contiguous) repaired.push(toolMessage);
+    for (const call of calls) {
+      if (answered.has(call.id)) continue;
+      changed = true;
+      repaired.push({
+        role: "tool",
+        toolCallId: call.id,
+        name: call.name,
+        content: INTERRUPTED_TOOL_RESULT,
+        isError: true,
+      });
+    }
+    i = j - 1;
+  }
+  return { messages: repaired, changed };
+}
 
 /** Find the newest event of a given type without copying the event log. */
 function latestEvent(
@@ -114,7 +159,6 @@ export class AgentRuntime {
   private turnIndex = 0;
   private todoStoreInjected: boolean;
   private goalStoreInjected: boolean;
-  private todoTouchedThisTurn = false;
   private warmer: CacheWarmer | null = null;
   private lastBuiltMessages: Message[] | null = null;
 
@@ -304,6 +348,7 @@ export class AgentRuntime {
     this.warmer?.stop();
     this.lastBuiltMessages = null;
     this.contextUsed = undefined;
+    this.totalTokensUsed = 0;
     this.cumulativeInput = 0;
     this.cumulativeOutput = 0;
     this.cumulativeCacheRead = 0;
@@ -1012,6 +1057,10 @@ export class AgentRuntime {
     );
     this.restoreTodos(session);
     this.restoreGoal(session);
+    const repaired = repairDanglingToolCalls(session.messages);
+    if (repaired.changed) {
+      session.messages.splice(0, session.messages.length, ...repaired.messages);
+    }
     let instructionState = this.syncInstructionBaseline(session);
 
     this.turnIndex += 1;
@@ -1080,7 +1129,6 @@ export class AgentRuntime {
         // A sink error must not change the turn result.
       }
     };
-    this.todoTouchedThisTurn = false;
     this.backgroundTasks.drainCompleted();
 
     session.appendMessage({
@@ -1097,6 +1145,13 @@ export class AgentRuntime {
     const maxOverflowRetries = 1;
     let emptyResponses = 0;
     const maxEmptyResponses = 2;
+    let streamRetries = 0;
+    let errorRetries = 0;
+    let extensionContinuations = 0;
+    let lastBatchSignature: string | null = null;
+    let repeatCount = 0;
+    let repeatedBlocks = 0;
+    let budgetExceeded = false;
     let truncationContinuations = 0;
     let answerPrefix = "";
     try {
@@ -1288,6 +1343,51 @@ export class AgentRuntime {
             this.contextManager.setForceCompact(true);
             continue;
           }
+          if (
+            !signal.aborted &&
+            isRetryableStreamError(modelError) &&
+            streamRetries < 2
+          ) {
+            streamRetries++;
+            if (streamedText || thinkingBuffer) {
+              try {
+                const recoveryRecorder = new TurnRecorder({
+                  session,
+                  onEvent: this.onEvent as
+                    ((event: unknown) => void) | undefined,
+                  extensionDispatch: this.extensionDispatch,
+                  prices: this.usageLedger?.prices,
+                  model: this.model,
+                });
+                await recoveryRecorder.recordAssistant(
+                  {
+                    message: {
+                      role: "assistant",
+                      content: streamedText
+                        ? [{ type: "text", text: streamedText }]
+                        : undefined,
+                      thinking: thinkingBuffer || undefined,
+                    },
+                    toolCalls: [],
+                    finishReason: "error",
+                  } as any,
+                  streamedText,
+                );
+              } catch {
+                throw modelError;
+              }
+            }
+            session.appendMessage({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "Your previous response was interrupted by a provider connection drop. Continue from where you stopped, concisely.",
+                },
+              ],
+            });
+            continue;
+          }
           throw modelError;
         }
 
@@ -1316,6 +1416,12 @@ export class AgentRuntime {
               continue;
             }
             throw new Error("PROVIDER_EMPTY_RESPONSE");
+          } else {
+            emptyResponses = 0;
+            overflowRetries = 0;
+            compactionRetries = 0;
+            streamRetries = 0;
+            errorRetries = 0;
           }
         }
         const recorder = new TurnRecorder({
@@ -1388,22 +1494,35 @@ export class AgentRuntime {
             this.maxTokensPerSession !== null &&
             this.totalTokensUsed > this.maxTokensPerSession
           ) {
+            budgetExceeded = true;
             this.onEvent?.({
               type: "budget_warning",
               scope: "session",
               used: this.totalTokensUsed,
               limit: this.maxTokensPerSession,
             });
-            await this.extensionDispatch?.("agent_settled", {
-              type: "agent_settled",
-            });
-            return "TOKEN_BUDGET_REACHED";
           }
         }
 
         const toolCalls: ToolCall[] = response.toolCalls?.length
           ? response.toolCalls
           : (response.message?.toolCalls ?? []);
+        if (response.finishReason === "error" && toolCalls.length === 0) {
+          if (errorRetries < 1) {
+            errorRetries++;
+            session.appendMessage({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "Your previous response was blocked or failed at the provider. Retry the task, adjusting your approach.",
+                },
+              ],
+            });
+            continue;
+          }
+          throw new Error("PROVIDER_RESPONSE_ERROR");
+        }
         if (
           response.finishReason === "length" &&
           toolCalls.length === 0 &&
@@ -1431,9 +1550,11 @@ export class AgentRuntime {
           for (const r of turnResults ?? []) {
             if (r && r.continue) continued = true;
           }
-          if (continued) {
+          if (continued && extensionContinuations < 10) {
+            extensionContinuations++;
             continue;
           }
+          continued = false;
           const settleResults = await this.extensionDispatch?.(
             "agent_before_settle",
             { type: "agent_before_settle" },
@@ -1441,15 +1562,14 @@ export class AgentRuntime {
           for (const r of settleResults ?? []) {
             if (r && r.continue) continued = true;
           }
-          if (continued) {
+          if (continued && extensionContinuations < 10) {
+            extensionContinuations++;
             continue;
           }
-          // Task ledger completion gate: only gate when the model actually
-          // touched the ledger this turn, and nudge a bounded number of times
+          // Task ledger completion gate: nudge a bounded number of times
           // so an unresolvable item cannot loop forever.
           if (
             this.toolMap.has("todo") &&
-            this.todoTouchedThisTurn &&
             completionNudges < maxCompletionNudges &&
             this.todoStore.openCount() > 0
           ) {
@@ -1464,6 +1584,7 @@ export class AgentRuntime {
           await this.extensionDispatch?.("agent_settled", {
             type: "agent_settled",
           });
+          if (budgetExceeded) return "TOKEN_BUDGET_REACHED";
           return answerPrefix + text;
         }
 
@@ -1598,6 +1719,38 @@ export class AgentRuntime {
         }
 
         const execCalls = toolCalls.filter((c) => !blocked.has(c.id));
+        if (execCalls.length > 0) {
+          const sig = JSON.stringify(
+            execCalls.map((c) => [c.name, c.arguments]),
+          );
+          if (sig === lastBatchSignature) repeatCount++;
+          else {
+            lastBatchSignature = sig;
+            repeatCount = 0;
+          }
+          if (repeatCount >= 3) {
+            repeatedBlocks++;
+            for (const call of toolCalls) {
+              recorder.recordToolResult({
+                toolCallId: call.id,
+                name: call.name,
+                content:
+                  "REPEATED_TOOL_CALL: identical call repeated without progress; change your approach.",
+                isError: true,
+              } as any);
+            }
+            repeatCount = 0;
+            lastBatchSignature = null;
+            await Promise.all(pendingUpdates);
+            if (repeatedBlocks >= 2) {
+              await this.extensionDispatch?.("agent_settled", {
+                type: "agent_settled",
+              });
+              return answerPrefix + text;
+            }
+            continue;
+          }
+        }
         for (const call of execCalls) {
           const pathArg = call.arguments?.path;
           if (typeof pathArg === "string") {
@@ -1622,43 +1775,6 @@ export class AgentRuntime {
         );
         toolBatchMs += Date.now() - batchStartedAt;
         await Promise.all(pendingUpdates);
-
-        if (
-          execResults.some((result: any) => result?.name === "todo") &&
-          this.toolMap.has("todo")
-        ) {
-          this.todoTouchedThisTurn = true;
-          this.persistTodos(session);
-          this.emitLedgerState();
-        }
-        if (goalStatusBeforeTools !== this.goalStore.status) {
-          this.persistGoal(session);
-          this.emitGoalState();
-        }
-
-        for (const r of execResults) {
-          const call = toolCalls.find((c) => c.id === r.toolCallId);
-          const callPath = call?.arguments?.path;
-          if (
-            call &&
-            (call.name === "write" || call.name === "edit") &&
-            typeof callPath === "string"
-          ) {
-            try {
-              const diags = await getLspDiagnostics(
-                path.resolve(this.workspace, callPath),
-              );
-              const messages = [...diags.values()]
-                .flat()
-                .map((d: any) => d.message);
-              if (messages.length > 0) {
-                r.content = `${r.content}\nLSP diagnostics:\n${messages.join("\n")}`;
-              }
-            } catch {
-              // Best effort.
-            }
-          }
-        }
 
         const resultMap = new Map<string, any>();
         for (const r of blockedResults.values()) resultMap.set(r.toolCallId, r);
@@ -1688,7 +1804,75 @@ export class AgentRuntime {
           .map((c: any) => resultMap.get(c.id))
           .filter(Boolean);
         for (const r of orderedResults) {
+          if (
+            typeof r.content === "string" &&
+            r.content.length > this.limits.maxToolOutputBytes
+          ) {
+            r.content =
+              r.content.slice(0, this.limits.maxToolOutputBytes) +
+              "\n[OUTPUT_TRUNCATED: tool output exceeded configured limit]";
+          }
           recorder.recordToolResult(r);
+        }
+
+        emptyResponses = 0;
+        overflowRetries = 0;
+        compactionRetries = 0;
+        streamRetries = 0;
+        errorRetries = 0;
+
+        if (
+          execResults.some((result: any) => result?.name === "todo") &&
+          this.toolMap.has("todo")
+        ) {
+          this.persistTodos(session);
+          this.emitLedgerState();
+        }
+        if (goalStatusBeforeTools !== this.goalStore.status) {
+          this.persistGoal(session);
+          this.emitGoalState();
+        }
+
+        for (const r of execResults) {
+          const call = toolCalls.find((c) => c.id === r.toolCallId);
+          const callPath = call?.arguments?.path;
+          if (
+            call &&
+            (call.name === "write" || call.name === "edit") &&
+            typeof callPath === "string"
+          ) {
+            try {
+              const diags = await getLspDiagnostics(
+                path.resolve(this.workspace, callPath),
+              );
+              const messages = [...diags.values()]
+                .flat()
+                .map((d: any) => d.message);
+              if (messages.length > 0) {
+                const addition = `\nLSP diagnostics:\n${messages.join("\n")}`;
+                r.content = `${r.content}${addition}`;
+                for (let k = session.messages.length - 1; k >= 0; k--) {
+                  const message = session.messages[k];
+                  if (
+                    message.role === "tool" &&
+                    message.toolCallId === r.toolCallId
+                  ) {
+                    message.content += addition;
+                    break;
+                  }
+                }
+              }
+            } catch {
+              // Best effort.
+            }
+          }
+        }
+
+        if (budgetExceeded) {
+          await this.extensionDispatch?.("agent_settled", {
+            type: "agent_settled",
+          });
+          return "TOKEN_BUDGET_REACHED";
         }
 
         // A dismissed question is not model-facing output. OpenCode records
@@ -1718,6 +1902,7 @@ export class AgentRuntime {
       // The while(true) loop always returns or throws from inside; this line is unreachable but satisfies the return type.
       return "TASK_BUDGET_REACHED";
     } finally {
+      if (signal.aborted) this.backgroundTasks.cancelAll();
       const postTurnStartedAt = Date.now();
       try {
         await session.flush?.();

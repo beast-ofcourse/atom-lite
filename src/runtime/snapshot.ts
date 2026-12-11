@@ -28,16 +28,13 @@ interface RestoreInput {
   workspace?: string;
 }
 
-function runGit(
-  cwd: string,
-  args: string[],
-  env?: NodeJS.ProcessEnv,
-): string {
+function runGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync("git", args, {
     cwd,
     env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    timeout: 10_000,
   });
 }
 

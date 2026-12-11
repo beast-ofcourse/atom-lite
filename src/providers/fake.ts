@@ -25,14 +25,46 @@ export interface FakeProviderOptions {
   firstTokenDelayMs?: number;
   /** Delay between streamed chunks, in milliseconds. */
   chunkDelayMs?: number;
+  /** Throw a mid-stream connection failure after this many text chunks. */
+  throwAfterChunks?: number;
+  /** Delay before the first streamed chunk, in milliseconds. */
+  stallMs?: number;
   /** Throw instead of returning an empty response when the script is used up. */
   strict?: boolean;
   /** Answer a request without consuming the scripted response list. */
   respond?: (request: ModelRequest) => FakeResponse | undefined;
 }
 
-function wait(ms: number): Promise<void> {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+function abortError(): Error {
+  const err = new Error("aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    if (!(ms > 0)) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(abortError());
+    };
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export class FakeProvider implements ProviderAdapter {
@@ -98,20 +130,32 @@ export class FakeProvider implements ProviderAdapter {
     request: ModelRequest,
   ): AsyncIterable<ModelStreamEvent> {
     const r = this.next(request);
-    await wait(this.options.firstTokenDelayMs ?? 0);
+    const throwAfterChunks = this.options.throwAfterChunks;
+    if (throwAfterChunks === 0) {
+      throw new Error("PROVIDER_CONNECTION_FAILED: simulated mid-stream drop");
+    }
+    await wait(this.options.stallMs ?? 0, request.signal);
+    await wait(this.options.firstTokenDelayMs ?? 0, request.signal);
     if (r.thinking) {
       yield { type: "thinking", text: r.thinking };
-      await wait(this.options.chunkDelayMs ?? 0);
+      await wait(this.options.chunkDelayMs ?? 0, request.signal);
     }
     for (const toolCall of r.toolCalls ?? []) {
       yield { type: "tool_call", toolCall };
-      await wait(this.options.chunkDelayMs ?? 0);
+      await wait(this.options.chunkDelayMs ?? 0, request.signal);
     }
     const text = r.text ?? "";
     const chunkSize = Math.max(1, this.options.chunkSize ?? 8);
+    let emittedTextChunks = 0;
     for (let i = 0; i < text.length; i += chunkSize) {
       yield { type: "text", text: text.slice(i, i + chunkSize) };
-      await wait(this.options.chunkDelayMs ?? 0);
+      emittedTextChunks++;
+      if (throwAfterChunks === emittedTextChunks) {
+        throw new Error(
+          "PROVIDER_CONNECTION_FAILED: simulated mid-stream drop",
+        );
+      }
+      await wait(this.options.chunkDelayMs ?? 0, request.signal);
     }
     yield { type: "done", response: this.toResponse(r) };
   }

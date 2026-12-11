@@ -113,6 +113,8 @@ export function renderContinuation(
 
 const DEFAULT_MAX_INPUT = 128000;
 
+const TRUNCATION_MARKER = "\n[TRUNCATED: message exceeded context budget]";
+
 /** Per-attempt ceiling for a summarizer/native-compaction provider call. */
 const SUMMARIZER_TIMEOUT_MS = 120_000;
 
@@ -150,6 +152,8 @@ export class ContextManager {
   } | null = null;
   private cycleStartTokens = 0;
   private backgroundFailures = 0;
+  private lastCompactionFailureTokens: number | null = null;
+  private buildTokenTotal = 0;
   private compactEveryNTurns = 0;
   private reserve: Reserve;
   private staticContext: ContextStaticState | null = null;
@@ -507,8 +511,60 @@ export class ContextManager {
     this.lastCompactionSummary = checkpoint.summary;
     this.lastCompactionCoveredCount = coveredCount;
     this.lastCompactionCheckpoint = checkpoint;
+    this.lastCompactionFailureTokens = null;
     this.pendingContinuation = this.getContinuation();
     return checkpoint.summary;
+  }
+
+  private truncateLargestMessage(
+    messages: Message[],
+    budgetTokens: number,
+  ): void {
+    const shrinkableText = (m: Message): string => {
+      if (m.role === "system") return "";
+      if (m.role === "tool") return m.content;
+      const parts = m.content ?? [];
+      return parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+    };
+    let iterations = 0;
+    while (
+      messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0) >
+        budgetTokens &&
+      iterations < 10
+    ) {
+      iterations++;
+      let largestIndex = -1;
+      let largestTokens = 0;
+      for (let i = 0; i < messages.length; i++) {
+        const m = messages[i];
+        if (m.role === "system") continue;
+        if (shrinkableText(m).length === 0) continue;
+        const tokens = estimateMessageTokens(m);
+        if (tokens <= largestTokens) continue;
+        largestTokens = tokens;
+        largestIndex = i;
+      }
+      if (largestIndex === -1 || largestTokens <= 0) break;
+      const target = messages[largestIndex];
+      if (target.role === "tool") {
+        const content = target.content;
+        messages[largestIndex] = {
+          ...target,
+          content: content.slice(0, content.length / 2) + TRUNCATION_MARKER,
+        };
+      } else if (target.role !== "system") {
+        const text = shrinkableText(target);
+        messages[largestIndex] = {
+          ...target,
+          content: [
+            {
+              type: "text",
+              text: text.slice(0, text.length / 2) + TRUNCATION_MARKER,
+            },
+          ],
+        };
+      }
+    }
   }
 
   private budget(): number {
@@ -734,6 +790,7 @@ export class ContextManager {
   ): null {
     if (!silent) {
       this.lastCompactionFailure = reason;
+      this.lastCompactionFailureTokens = this.buildTokenTotal;
       this.opts.onCompactionLifecycle?.("failed", {
         model:
           strategy === "native"
@@ -977,6 +1034,7 @@ export class ContextManager {
     const total =
       messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
       this.toolTokenOverhead;
+    this.buildTokenTotal = total;
     const threshold = this.threshold();
     const currentBudget = this.budget();
     if (
@@ -1054,12 +1112,17 @@ export class ContextManager {
     const overThreshold =
       (pressureFromEstimate || pressureFromUsage) && workingHistory.length > 1;
 
+    const wasForceCompact = this.forceCompact;
     if (
       memoryCoversAllHistory ||
-      (!this.forceCompact && !periodic && !overThreshold)
+      (!wasForceCompact && !periodic && !overThreshold)
     ) {
       this.forceCompact = false;
-      this.lastBuildTokens = total;
+      if (total > this.budget())
+        this.truncateLargestMessage(messages, this.budget());
+      this.lastBuildTokens =
+        messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
+        this.toolTokenOverhead;
       this.rememberLayout(messages, categories, prefixEnd, false);
       return messages;
     }
@@ -1079,7 +1142,36 @@ export class ContextManager {
     const older = split.older;
     if (older.length === 0) {
       this.forceCompact = false;
-      this.lastBuildTokens = total;
+      if (total > this.budget())
+        this.truncateLargestMessage(messages, this.budget());
+      this.lastBuildTokens =
+        messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
+        this.toolTokenOverhead;
+      this.rememberLayout(messages, categories, prefixEnd, false);
+      return messages;
+    }
+
+    // Skip re-paying a failed compaction until totals grow ~10%; trim to the
+    // recent tail like the failure path.
+    if (
+      !wasForceCompact &&
+      this.lastCompactionFailureTokens !== null &&
+      total < this.lastCompactionFailureTokens * 1.1
+    ) {
+      const historyStart = cached
+        ? 1 + memoryMessages.length
+        : statics.length + instructionMessages.length + memoryMessages.length;
+      messages.splice(historyStart, workingHistory.length, ...split.recent);
+      categories.splice(
+        historyStart,
+        workingHistory.length,
+        ...split.recent.map(() => "history" as any),
+      );
+      const trimmedTotal =
+        messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
+        this.toolTokenOverhead;
+      this.forceCompact = false;
+      this.lastBuildTokens = trimmedTotal;
       this.rememberLayout(messages, categories, prefixEnd, false);
       return messages;
     }
@@ -1197,6 +1289,7 @@ export class ContextManager {
     this.sessionMemoryCount = coveredCount;
     this.checkpoint = checkpoint;
     this.lastCompactionCoveredCount = coveredCount;
+    this.lastCompactionFailureTokens = null;
     this.compactedThisBuild = true;
     this.lastReportedUsage = undefined;
     this.cycleStartTokens = total;

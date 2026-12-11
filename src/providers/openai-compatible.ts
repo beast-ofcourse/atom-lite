@@ -12,7 +12,13 @@ import {
   supportsVisionFromModelEntry,
   knownVisionModel,
 } from "./context-window.js";
-import { isRetryableStatus, retryDelayMs, delay } from "./retry.js";
+import {
+  isRetryableStatus,
+  retryDelayMs,
+  delay,
+  nextStreamChunk,
+  resolveStreamIdleMs,
+} from "./retry.js";
 import { resolveFinishReason } from "./finish-reason.js";
 import {
   parseArgs,
@@ -331,6 +337,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const opts = { ...(request.options ?? {}) };
     delete opts.effort;
     delete opts.reasoning;
+    delete opts.streamIdleMs;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
     const wireBody = mergeVariantBody(body, overlay.body);
@@ -414,25 +421,34 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     let usage: TokenUsage | undefined;
     let timings: any;
     let reportedFinishReason: unknown;
+    let sawDone = false;
+    let sawFinishReason = false;
+    let sawStreamError = false;
     const handleData = (data: string): ModelStreamEvent[] => {
       const events: ModelStreamEvent[] = [];
-      if (data === "[DONE]") return events;
+      if (data === "[DONE]") {
+        sawDone = true;
+        return events;
+      }
       let json: any;
       try {
         json = JSON.parse(data);
       } catch {
         return events;
       }
-      if (json.usage) {
+      if (json?.error) sawStreamError = true;
+      if (json?.usage) {
         usage = parseOpenAIUsage(json.usage);
       }
-      if (json.timings) {
+      if (json?.timings) {
         timings = json.timings;
       }
-      if (json.choices?.[0]?.finish_reason) {
-        reportedFinishReason = json.choices[0].finish_reason;
+      const finishReason = json?.choices?.[0]?.finish_reason;
+      if (finishReason != null) {
+        reportedFinishReason = finishReason;
+        sawFinishReason = true;
       }
-      const delta = json.choices?.[0]?.delta ?? {};
+      const delta = json?.choices?.[0]?.delta ?? {};
       const reasoning = delta.reasoning_content ?? delta.reasoning;
       if (reasoning) {
         events.push({ type: "thinking", text: reasoning });
@@ -451,8 +467,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       if (!trimmed.startsWith("data:")) return [];
       return handleData(trimmed.slice(5).trim());
     };
+    const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await nextStreamChunk(
+        reader,
+        idleMs,
+        request.signal,
+      );
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
@@ -495,10 +516,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         toolCalls: finalCalls.length ? finalCalls : undefined,
       },
       toolCalls: finalCalls,
-      finishReason: resolveFinishReason(
-        reportedFinishReason,
-        finalCalls.length > 0,
-      ),
+      finishReason:
+        sawStreamError ||
+        (!(sawDone || sawFinishReason) && finalCalls.length === 0)
+          ? "error"
+          : resolveFinishReason(reportedFinishReason, finalCalls.length > 0),
       usage,
       requestId,
     };

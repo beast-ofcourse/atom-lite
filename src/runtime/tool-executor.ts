@@ -45,6 +45,7 @@ export interface ToolExecutorOptions {
 async function personaPermissionResult(
   call: ToolCall,
   ctx: ToolContext,
+  signal?: AbortSignal,
 ): Promise<ToolResult | undefined> {
   const invocation = permissionInvocation(call.name, call.arguments);
   const match = resolveToolPermission(
@@ -71,15 +72,19 @@ async function personaPermissionResult(
       isError: true,
     };
   }
-  const decision = await checkApproval(ctx.approvals, {
-    command: invocation
-      ? `${call.name}: ${invocation}`
-      : `${call.name} (no arguments)`,
-    cwd: ctx.workspace,
-    timeoutMs: 0,
-    sandboxed: false,
-    tool: call.name,
-  });
+  const decision = await checkApproval(
+    ctx.approvals,
+    {
+      command: invocation
+        ? `${call.name}: ${invocation}`
+        : `${call.name} (no arguments)`,
+      cwd: ctx.workspace,
+      timeoutMs: 0,
+      sandboxed: false,
+      tool: call.name,
+    },
+    signal,
+  );
   if (decision.allowed) return undefined;
   return {
     toolCallId: call.id,
@@ -208,11 +213,6 @@ export class ToolExecutor {
           };
           return;
         }
-        const permissionResult = await personaPermissionResult(call, ctx);
-        if (permissionResult) {
-          results[i] = permissionResult;
-          return;
-        }
         if (signal.aborted) {
           results[i] = {
             toolCallId: call.id,
@@ -235,6 +235,15 @@ export class ToolExecutor {
           return;
         }
         try {
+          const permissionResult = await personaPermissionResult(
+            call,
+            ctx,
+            signal,
+          );
+          if (permissionResult) {
+            results[i] = permissionResult;
+            return;
+          }
           release = await acquire(call);
           if (signal.aborted) {
             results[i] = {

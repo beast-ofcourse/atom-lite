@@ -9,7 +9,13 @@ import type {
 import type { ProviderAdapter } from "./types.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
-import { isRetryableStatus, retryDelayMs, delay } from "./retry.js";
+import {
+  isRetryableStatus,
+  retryDelayMs,
+  delay,
+  nextStreamChunk,
+  resolveStreamIdleMs,
+} from "./retry.js";
 import { resolveFinishReason } from "./finish-reason.js";
 import {
   applyRequestId,
@@ -371,7 +377,6 @@ export class GeminiAdapter implements ProviderAdapter {
     const toolCalls: ToolCall[] = [];
     let usage: TokenUsage | undefined;
     let providerState: any;
-    let safety = false;
     let reportedFinishReason: unknown;
 
     // One SSE chunk (or one element of a plain-JSON array) may carry several
@@ -383,7 +388,6 @@ export class GeminiAdapter implements ProviderAdapter {
       for (const candidate of Array.isArray(json.candidates)
         ? json.candidates
         : []) {
-        if (candidate?.finishReason === "SAFETY") safety = true;
         if (candidate?.finishReason)
           reportedFinishReason = candidate.finishReason;
         const parts = candidate?.content?.parts ?? [];
@@ -423,12 +427,22 @@ export class GeminiAdapter implements ProviderAdapter {
         if (!data || data === "[DONE]") return [];
         try {
           return handle(JSON.parse(data));
-        } catch {
+        } catch (err) {
+          if (
+            err instanceof Error &&
+            err.message.startsWith("PROVIDER_INVALID_RESPONSE")
+          )
+            throw err;
           return [];
         }
       };
+      const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await nextStreamChunk(
+          reader,
+          idleMs,
+          request.signal,
+        );
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -452,7 +466,6 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     }
 
-    if (safety) throw new Error("PROVIDER_INVALID_RESPONSE: safety block");
     yield {
       type: "done",
       response: {
@@ -463,10 +476,10 @@ export class GeminiAdapter implements ProviderAdapter {
           providerState,
         },
         toolCalls,
-        finishReason: resolveFinishReason(
-          reportedFinishReason,
-          toolCalls.length > 0,
-        ),
+        finishReason:
+          reportedFinishReason === undefined && toolCalls.length === 0
+            ? "error"
+            : resolveFinishReason(reportedFinishReason, toolCalls.length > 0),
         usage,
         metadata: thinking ? { thinking } : undefined,
         requestId,

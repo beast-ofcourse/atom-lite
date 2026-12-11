@@ -32,12 +32,14 @@ export function assembleToolCalls(
       if (tc.function?.arguments) calls[idx].raw += tc.function.arguments;
     }
   }
-  return calls.filter(Boolean).map((c) => ({
-    id: c.id,
-    name: c.name,
-    rawArguments: c.raw,
-    arguments: parseArgs(c.raw),
-  }));
+  return calls
+    .filter((c) => c && c.name)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      rawArguments: c.raw,
+      arguments: parseArgs(c.raw),
+    }));
 }
 
 export function parseArgs(raw: string): Record<string, unknown> {

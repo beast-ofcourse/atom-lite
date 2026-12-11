@@ -311,11 +311,13 @@ test("continuation hint is sent as a user turn after the truncated answer", asyn
   assert.equal(seen[1][index - 1].role, "assistant");
 });
 
-test("blocked responses surface an agent error event", async () => {
+test("blocked responses retry once then fail with provider response error", async () => {
   const errors: string[] = [];
+  let calls = 0;
   const provider: ProviderAdapter = {
     id: "blocked",
     async generate(): Promise<ModelResponse> {
+      calls += 1;
       return {
         message: { role: "assistant", content: [] },
         toolCalls: [],
@@ -330,10 +332,19 @@ test("blocked responses surface an agent error event", async () => {
       if (event.type === "error") errors.push(event.message);
     },
   });
-  await runtime.runAgentTurn(
-    "answer",
-    new InMemorySession("s5", "/tmp/ws"),
-    new AbortController().signal,
+  await assert.rejects(
+    runtime.runAgentTurn(
+      "answer",
+      new InMemorySession("s5", "/tmp/ws"),
+      new AbortController().signal,
+    ),
+    /PROVIDER_RESPONSE_ERROR/,
   );
-  assert.deepEqual(errors, ["response blocked by the model provider"]);
+  assert.equal(calls, 2);
+  assert.equal(errors.length, 2);
+  assert.ok(
+    errors.every(
+      (message) => message === "response blocked by the model provider",
+    ),
+  );
 });

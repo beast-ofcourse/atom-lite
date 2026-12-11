@@ -9,7 +9,13 @@ import type {
 import type { ProviderAdapter } from "./types.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
-import { isRetryableStatus, retryDelayMs, delay } from "./retry.js";
+import {
+  isRetryableStatus,
+  retryDelayMs,
+  delay,
+  nextStreamChunk,
+  resolveStreamIdleMs,
+} from "./retry.js";
 import { resolveFinishReason } from "./finish-reason.js";
 import {
   applyRequestId,
@@ -218,7 +224,8 @@ export class OllamaAdapter implements ProviderAdapter {
         k === "options" ||
         k === "keep_alive" ||
         k === "think" ||
-        k === "effort"
+        k === "effort" ||
+        k === "streamIdleMs"
       )
         continue;
       mergedOptions[k] = v;
@@ -406,8 +413,13 @@ export class OllamaAdapter implements ProviderAdapter {
     const toolCalls: ToolCall[] = [];
     let text = "";
     let finalJson: any = null;
+    const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await nextStreamChunk(
+        reader,
+        idleMs,
+        request.signal,
+      );
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
@@ -450,8 +462,15 @@ export class OllamaAdapter implements ProviderAdapter {
     }
     // handle any trailing buffered line
     if (buffer.trim()) {
+      let json: any;
+      let parsedTail = false;
       try {
-        const json = JSON.parse(buffer.trim());
+        json = JSON.parse(buffer.trim());
+        parsedTail = true;
+      } catch {
+        // ignore incomplete tail
+      }
+      if (parsedTail) {
         const chunkThinking = json?.message?.thinking;
         if (chunkThinking) {
           yield { type: "thinking", text: chunkThinking };
@@ -468,8 +487,6 @@ export class OllamaAdapter implements ProviderAdapter {
           });
         }
         if (json?.done) finalJson = json;
-      } catch {
-        // ignore incomplete tail
       }
     }
 
@@ -490,10 +507,10 @@ export class OllamaAdapter implements ProviderAdapter {
         toolCalls: finalCalls.length ? finalCalls : undefined,
       },
       toolCalls: finalCalls,
-      finishReason: resolveFinishReason(
-        finalJson?.done_reason,
-        finalCalls.length > 0,
-      ),
+      finishReason:
+        finalJson === null && finalCalls.length === 0
+          ? "error"
+          : resolveFinishReason(finalJson?.done_reason, finalCalls.length > 0),
       usage,
       metadata: finalJson ?? undefined,
       requestId,

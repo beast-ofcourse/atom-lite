@@ -1662,8 +1662,10 @@ export async function run(args: string[]): Promise<void> {
     activeExtensionSignal = controller.signal;
     const messageCountBefore = session.messages.length;
     const preflightStartedAt = Date.now();
-    const beforeSnapshot = await undoManager.captureBefore(session);
+    let beforeSnapshot: string | undefined;
+    let cancelled = false;
     try {
+      beforeSnapshot = await undoManager.captureBefore(session);
       if (useTools) {
         await mcpManager.syncTools();
         runtime.setTools(currentTools(true));
@@ -1688,7 +1690,9 @@ export async function run(args: string[]): Promise<void> {
         syncGoalPanel();
       }
     } catch (err) {
+      steeringQueue.length = 0;
       if (err instanceof Error && err.message === "USER_CANCELLED") {
+        cancelled = true;
         appendLine("cancelled");
       } else {
         appendLine(
@@ -1707,8 +1711,9 @@ export async function run(args: string[]): Promise<void> {
           // best effort
         }
       }
-      activeTurnController = null;
-      activeExtensionSignal = undefined;
+      if (activeTurnController === controller) activeTurnController = null;
+      if (activeExtensionSignal === controller.signal)
+        activeExtensionSignal = undefined;
       activity.stop();
       if (turnStartedAt > 0) {
         const timing = currentTurnTiming();
@@ -1735,12 +1740,17 @@ export async function run(args: string[]): Promise<void> {
         turnModelMs = 0;
         turnTimingRef.current = undefined;
       }
-      if (messageQueue.length > 0) {
+      if (!cancelled && messageQueue.length > 0) {
         const next = messageQueue.shift()!;
         transcript.add(new Spacer(1));
         transcript.add(new UserBox(`> ${next.text}`));
         tui.requestRender();
-        void runTurn(next.text, next.submittedAt);
+        void runTurn(next.text, next.submittedAt).catch((err) => {
+          appendLine(
+            `atom-lite: ${err instanceof Error ? err.message : String(err)}`,
+            theme.tokens.error,
+          );
+        });
       }
     }
   }
@@ -3934,6 +3944,16 @@ export async function run(args: string[]): Promise<void> {
         theme.tokens.dim,
       );
       tui.requestRender();
+      if (e.status !== "running" && !activeTurnController) {
+        void runTurn("Continue with the background task result.").catch(
+          (err) => {
+            appendLine(
+              `atom-lite: ${err instanceof Error ? err.message : String(err)}`,
+              theme.tokens.error,
+            );
+          },
+        );
+      }
     } else if (e.type === "goal_state" || e.type === "ledger_state") {
       syncGoalPanel();
     } else if (e.type === "compaction_continuation") {
