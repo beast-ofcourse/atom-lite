@@ -1,6 +1,6 @@
 {
   "name": "atom-lite",
-  "version": "0.19.11",
+  "version": "1.0.0",
   "description": "Local-first, model-agnostic coding agent for the terminal",
   "keywords": [
     "ai",

@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.0 — 2026-12-11
+
+### Added
+
+- `web`: suppressed chat mode. A gear button in the sidebar footer opens Settings, where **Suppressed chat** collapses tool calls and thinking behind one animated activity line that starts as soon as you send and cycles playful status words without repeating. Assistant text streams as it arrives; when a text segment starts, the preceding activity collapses into an aligned **Worked for …** row. The choice is stored in browser storage (default off), never changes the session or config, and turning it off restores full tool cards immediately. Approvals and questions still appear as dialogs.
+
+### Fixed
+
+- `agent`: retry counters are now consecutive and reset on progress, so long turns no longer die on their third intermittent empty or overflow response.
+- `providers`: retryable mid-stream drops retry twice with the partial answer persisted instead of discarding everything after the first token; blocked (`finishReason` error) responses retry once then fail loudly instead of settling as a normal answer; clean EOF without a terminal marker is reported as an error instead of a fabricated stop. All provider adapters gain a 120s stream idle timeout.
+- `runtime`: tool results are recorded before todo/goal/LSP writes, tool output is capped centrally, and the session token budget is checked only after pending tools run. Dangling tool calls in resumed history are repaired, extension continuations and repeated identical tool batches are capped, approvals race abort/timeout safely, persona denials become recoverable results, failed compaction is not retried every iteration, oversized single messages are truncated instead of overflowing context, background completions restart an idle agent, and web session flush failures no longer fail a successful turn.
+
+### Performance
+
+- `web`: streaming text appends only the new slice instead of rewriting the full string per frame, collapsed tool output renders on expand instead of on every chunk, scroll handlers skip popover writes when no popover is open, and the suppressed line paint avoids rewriting unchanged text.
+
 ## v0.19.11 — 2026-12-09
 
 ### Changed
