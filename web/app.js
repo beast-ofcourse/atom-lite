@@ -226,9 +226,7 @@ const toolCards = new Map();
 let suppressedChat = false;
 let suppressedLive = null;
 let turnSuppressedOwners = [];
-let turnStartedAt = null;
-let turnAssistantBlocks = [];
-let historyAssistantBlocks = [];
+let clusterStartedAt = null;
 let historySuppressedOwners = [];
 const markdownCache = new Map();
 let historyEvents = [];
@@ -708,9 +706,7 @@ function beginTranscriptView() {
   toolCards.clear();
   stopSuppressedLiveLine();
   turnSuppressedOwners = [];
-  turnStartedAt = null;
-  turnAssistantBlocks = [];
-  historyAssistantBlocks = [];
+  clusterStartedAt = null;
   historySuppressedOwners = [];
   setHome(true);
   clearQueued();
@@ -963,31 +959,13 @@ function assistantBlock() {
 }
 
 function appendAssistantText(text) {
-  const fresh = !assistantNode;
+  if (!assistantNode) collapseSuppressedCluster();
   const body = assistantBlock();
-  if (fresh) {
-    const wrap = body.closest(".msg-assistant");
-    if (wrap) {
-      wrap.classList.add("suppressed-mid-text");
-      turnAssistantBlocks.push(wrap);
-    }
-  }
   body.dataset.raw = (body.dataset.raw ?? "") + text;
   streamSinks.get(body)?.push(text);
 }
 
-function finishSuppressedTurnText() {
-  const blocks = turnAssistantBlocks.filter((el) => el.isConnected);
-  turnAssistantBlocks = [];
-  blocks[blocks.length - 1]?.classList.remove("suppressed-mid-text");
-}
-
-function finishSuppressedHistoryGroup() {
-  const blocks = historyAssistantBlocks;
-  historyAssistantBlocks = [];
-  for (const wrap of blocks.slice(0, -1)) {
-    wrap.classList.add("suppressed-mid-text");
-  }
+function finishSuppressedHistoryCluster() {
   const owners = historySuppressedOwners.filter((el) => el.isConnected);
   historySuppressedOwners = [];
   if (!owners.length) return;
@@ -1146,24 +1124,20 @@ function stopSuppressedLiveLine() {
 }
 
 function trackSuppressedOwner(owner) {
+  if (clusterStartedAt === null) clusterStartedAt = Date.now();
   turnSuppressedOwners.push(owner);
   ensureSuppressedLiveLine(owner);
 }
 
-function collapseSuppressedTurn(elapsedMs) {
+function collapseSuppressedCluster() {
   const owners = turnSuppressedOwners.filter((el) => el.isConnected);
   turnSuppressedOwners = [];
-  const startedAt = turnStartedAt;
-  turnStartedAt = null;
+  const startedAt = clusterStartedAt;
+  clusterStartedAt = null;
   stopSuppressedLiveLine();
   if (!owners.length) return;
 
-  const duration =
-    Number.isFinite(elapsedMs) && elapsedMs > 0
-      ? elapsedMs
-      : startedAt
-        ? Date.now() - startedAt
-        : 0;
+  const duration = startedAt ? Date.now() - startedAt : 0;
 
   const summary = document.createElement("div");
   summary.className = "suppressed-summary";
@@ -1493,7 +1467,7 @@ function appendHistoryEvents(events, closeTail = false) {
   for (const event of events) {
     if (!event || typeof event !== "object") continue;
     if (event.type === "user_message") {
-      finishSuppressedHistoryGroup();
+      finishSuppressedHistoryCluster();
       const text = textFromMessage(messageOf(event));
       if (text) addUserMessage(text, true);
     } else if (event.type === "assistant_message") {
@@ -1505,9 +1479,8 @@ function appendHistoryEvents(events, closeTail = false) {
       }
       const text = textFromMessage(message);
       if (text) {
+        finishSuppressedHistoryCluster();
         const body = assistantBlock();
-        const wrap = body.closest(".msg-assistant");
-        if (wrap) historyAssistantBlocks.push(wrap);
         streamSinks.get(body)?.cancel();
         body.dataset.raw = text;
         body.innerHTML = renderMarkdown(text);
@@ -1525,7 +1498,7 @@ function appendHistoryEvents(events, closeTail = false) {
       finishToolCard(card, event);
     }
   }
-  if (closeTail) finishSuppressedHistoryGroup();
+  if (closeTail) finishSuppressedHistoryCluster();
 }
 
 function loadEarlierHistory() {
@@ -1602,7 +1575,6 @@ function renderReplay(message) {
   // The replay is the only signal that a turn is still running after a
   // reconnect, so mark the turn active before rebuilding its events.
   setTurnActive(true);
-  if (turnStartedAt === null) turnStartedAt = Date.now();
   if (message.truncated) {
     showToast(
       "Reconnect replay was truncated; some live output may be missing.",
@@ -3564,8 +3536,7 @@ function handleMessage(message) {
       endThinkingBlock();
       stopSuppressedLiveLine();
       turnSuppressedOwners = [];
-      turnAssistantBlocks = [];
-      turnStartedAt = Date.now();
+      clusterStartedAt = null;
       lastAssistantActions = null;
       setTurnActive(true);
       clearCompactionNotice();
@@ -3578,8 +3549,7 @@ function handleMessage(message) {
     case "turn_end":
       endAssistantBlock();
       endThinkingBlock();
-      finishSuppressedTurnText();
-      collapseSuppressedTurn(message.elapsedMs);
+      collapseSuppressedCluster();
       finishTurnStats(message);
       if (pendingQuestion) closeQuestion();
       clearQueued();

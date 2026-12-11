@@ -1995,10 +1995,6 @@ body.suppressed-chat .tool-body {
   display: none;
 }
 
-body.suppressed-chat .suppressed-mid-text {
-  display: none;
-}
-
 body.suppressed-chat .thinking details {
   display: none;
 }

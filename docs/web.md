@@ -129,7 +129,7 @@ The configured `ui.theme` seeds the browser theme. `light`, `solarized`, and `an
 
 ## Suppressed chat
 
-The gear button in the sidebar footer opens **Settings**. Turn on **Suppressed chat** to hide tool cards and thinking blocks behind single animated activity lines that cycle through playful status words without repeating. Mid-turn assistant text stays hidden; only the turn's final response shows. When a turn ends, the activity line collapses into one **Worked for …** row aligned with the final response. Turn the setting off and the full tool cards and thinking blocks return immediately, including for calls already in the transcript. The choice is stored in browser storage, defaults to off, and never changes the session or config. Approvals and questions still appear as dialogs.
+The gear button in the sidebar footer opens **Settings**. Turn on **Suppressed chat** to hide tool cards and thinking blocks behind a single animated activity line that cycles through playful status words without repeating. Assistant text streams as it arrives; when a text segment starts, the preceding activity collapses into a **Worked for …** row aligned with the response. Turn the setting off and the full tool cards and thinking blocks return immediately, including for calls already in the transcript. The choice is stored in browser storage, defaults to off, and never changes the session or config. Approvals and questions still appear as dialogs.
 
 > **Note:** Suppressed chat is a view preference for this browser only. The terminal surface is unchanged.
 
