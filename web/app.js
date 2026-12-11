@@ -917,12 +917,18 @@ function assistantBlock() {
     body.className = "msg-body msg-markdown streaming";
     body.dataset.raw = "";
     const token = viewToken;
+    let shownChars = 0;
     streamSinks.set(
       body,
       createPacedText({
         onUpdate(visible) {
           if (token !== viewToken || !body.isConnected) return;
-          body.textContent = visible;
+          if (visible.length < shownChars) {
+            body.textContent = visible;
+          } else if (visible.length > shownChars) {
+            body.append(document.createTextNode(visible.slice(shownChars)));
+          }
+          shownChars = visible.length;
           scrollToEnd();
         },
         onFinalize(raw) {
@@ -1073,13 +1079,17 @@ function createSuppressedLineElement() {
 }
 
 function paintSuppressedLine(parts, raw, elapsedText, filled) {
-  parts.word.textContent = `${raw.charAt(0).toUpperCase()}${raw.slice(1)}…`;
-  parts.elapsedEl.textContent = elapsedText;
+  const wordText = `${raw.charAt(0).toUpperCase()}${raw.slice(1)}…`;
+  if (parts.word.textContent !== wordText) parts.word.textContent = wordText;
+  if (parts.elapsedEl.textContent !== elapsedText) {
+    parts.elapsedEl.textContent = elapsedText;
+  }
   parts.cells.forEach((cell, i) => cell.classList.toggle("is-on", i < filled));
 }
 
-function ensureSuppressedLiveLine(owner) {
+function ensureSuppressedLiveLine(owner, after = false) {
   if (suppressedLive) return;
+  if (clusterStartedAt === null) clusterStartedAt = Date.now();
   const parts = createSuppressedLineElement();
   parts.line.classList.add("suppressed-live-line");
   let current = nextSuppressedWord();
@@ -1087,7 +1097,8 @@ function ensureSuppressedLiveLine(owner) {
   const startedAt = Date.now();
   const render = () => {
     if (!parts.line.isConnected && owner.isConnected) {
-      owner.before(parts.line);
+      if (after) owner.after(parts.line);
+      else owner.before(parts.line);
     }
     const elapsed = Date.now() - startedAt;
     const nextStep = Math.floor(elapsed / SUPPRESSED_WORD_MS);
@@ -1187,12 +1198,18 @@ function showThinking(text) {
     });
     transcriptEl.append(wrap);
     thinkingNode = body;
+    let shownChars = 0;
     streamSinks.set(
       body,
       createPacedText({
         onUpdate(visible) {
           if (token !== viewToken || !body.isConnected) return;
-          body.textContent = visible;
+          if (visible.length < shownChars) {
+            body.textContent = visible;
+          } else if (visible.length > shownChars) {
+            body.append(document.createTextNode(visible.slice(shownChars)));
+          }
+          shownChars = visible.length;
           scrollToEnd();
         },
         onFinalize(raw) {
@@ -1281,6 +1298,7 @@ function toolCard(toolCallId, name, args, status = "running") {
   head.addEventListener("click", () => {
     const collapsed = card.classList.toggle("tool-collapsed");
     head.setAttribute("aria-expanded", String(!collapsed));
+    if (!collapsed) renderToolOutput(card);
   });
   card.append(head, body);
   renderTarget.append(card);
@@ -1300,6 +1318,7 @@ function findToolCard(toolCallId) {
 }
 
 function renderToolOutput(card) {
+  if (card.classList.contains("tool-collapsed")) return;
   const output = card.querySelector(".tool-output");
   if (!output) return;
   let text = card.dataset.outputText ?? "";
@@ -3528,15 +3547,22 @@ function handleMessage(message) {
     case "replay":
       renderReplay(message);
       break;
-    case "user_input":
+    case "user_input": {
       addUserMessage(message.text, true);
+      if (suppressedChat) {
+        const lastMsg = transcriptEl.lastElementChild;
+        if (lastMsg) ensureSuppressedLiveLine(lastMsg, true);
+      }
       break;
+    }
     case "turn_start":
       endAssistantBlock();
       endThinkingBlock();
-      stopSuppressedLiveLine();
-      turnSuppressedOwners = [];
-      clusterStartedAt = null;
+      if (turnSuppressedOwners.length) {
+        stopSuppressedLiveLine();
+        turnSuppressedOwners = [];
+        clusterStartedAt = null;
+      }
       lastAssistantActions = null;
       setTurnActive(true);
       clearCompactionNotice();
@@ -4488,7 +4514,9 @@ transcriptEl.addEventListener(
     // Streaming follows the tail by setting scrollTop, and that fires this
     // handler every frame. The slash menu belongs to the composer, so it must
     // survive transcript scrolling instead of flickering shut.
-    closePopovers(slashMenu.hidden ? null : slashMenu);
+    if (allPopovers().some((popover) => !popover.hidden)) {
+      closePopovers(slashMenu.hidden ? null : slashMenu);
+    }
     const remaining =
       transcriptEl.scrollHeight -
       transcriptEl.scrollTop -
@@ -4499,7 +4527,11 @@ transcriptEl.addEventListener(
 );
 sessionsEl.addEventListener(
   "scroll",
-  () => closePopovers(slashMenu.hidden ? null : slashMenu),
+  () => {
+    if (allPopovers().some((popover) => !popover.hidden)) {
+      closePopovers(slashMenu.hidden ? null : slashMenu);
+    }
+  },
   { passive: true },
 );
 
