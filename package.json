@@ -58,6 +58,7 @@
     "bench:interactive": "npm run build && node scripts/bench-interactive.mjs",
     "bench:web": "npm run build && node scripts/bench-web.mjs",
     "bench:tui:live": "node scripts/bench-tui-live.mjs",
+    "bench:all": "node scripts/bench-all.mjs",
     "start": "npm run build && node dist/cli/main.js",
     "dev": "tsx src/cli/main.ts",
     "format": "prettier --write .",
