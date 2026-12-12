@@ -1,4 +1,16 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "newName exported only",
+      "type": "command",
+      "command": "node -e \"const m=require('./a.js');process.exit(typeof m.newName==='function'&&m.oldName===undefined?0:1)\""
+    },
+    {
+      "name": "b prints newName works",
+      "type": "command",
+      "command": "test \"$(node b.js)\" = \"newName works\""
+    }
+  ]
 }

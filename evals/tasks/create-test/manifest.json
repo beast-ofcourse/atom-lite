@@ -1,4 +1,16 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "test file exists",
+      "type": "fileExists",
+      "path": "tests/add.test.js"
+    },
+    {
+      "name": "tests pass",
+      "type": "command",
+      "command": "node --test"
+    }
+  ]
 }

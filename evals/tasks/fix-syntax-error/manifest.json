@@ -1,4 +1,11 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "prints greeting",
+      "type": "command",
+      "command": "test \"$(node main.js)\" = \"Hello, world\""
+    }
+  ]
 }

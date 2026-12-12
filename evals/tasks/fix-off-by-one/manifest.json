@@ -1,4 +1,11 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "sum is 6",
+      "type": "command",
+      "command": "node -e \"process.exit(require('./src/sum.js')([1,2,3])===6?0:1)\""
+    }
+  ]
 }

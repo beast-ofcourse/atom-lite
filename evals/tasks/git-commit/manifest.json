@@ -1,5 +1,12 @@
 {
   "suite": "regression",
   "referenceSolution": "solution",
-  "initGit": true
+  "initGit": true,
+  "graders": [
+    {
+      "name": "at least two commits",
+      "type": "command",
+      "command": "test $(git log --oneline | wc -l) -ge 2"
+    }
+  ]
 }

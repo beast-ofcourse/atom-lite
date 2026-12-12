@@ -1,4 +1,11 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "null-safe display name",
+      "type": "command",
+      "command": "node -e \"const {getDisplayName}=require('./user.js');process.exit(getDisplayName(null)==='Anonymous'&&getDisplayName(undefined)==='Anonymous'&&getDisplayName({name:'Ada'})==='Ada'?0:1)\""
+    }
+  ]
 }

@@ -1,4 +1,23 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "prints NEW_NAME",
+      "type": "command",
+      "command": "test \"$(node app.js)\" = \"NEW_NAME\""
+    },
+    {
+      "name": "config renamed",
+      "type": "fileNotContains",
+      "path": "config.js",
+      "contains": "OLD_NAME"
+    },
+    {
+      "name": "app renamed",
+      "type": "fileNotContains",
+      "path": "app.js",
+      "contains": "OLD_NAME"
+    }
+  ]
 }

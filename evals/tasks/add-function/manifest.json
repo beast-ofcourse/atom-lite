@@ -1,4 +1,11 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "multiply and add work",
+      "type": "command",
+      "command": "node -e \"const m=require('./math.js');process.exit(m.multiply(3,4)===12&&m.add(1,2)===3?0:1)\""
+    }
+  ]
 }

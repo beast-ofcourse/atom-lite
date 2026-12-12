@@ -1,4 +1,11 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "x is 2",
+      "type": "command",
+      "command": "node -e \"process.exit(JSON.parse(require('fs').readFileSync('config.json','utf8')).x===2?0:1)\""
+    }
+  ]
 }

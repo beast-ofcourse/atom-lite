@@ -1,4 +1,11 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "terminates printing done",
+      "type": "command",
+      "command": "timeout 5 node main.js | grep -q '^done$'"
+    }
+  ]
 }

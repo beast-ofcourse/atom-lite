@@ -1,4 +1,16 @@
 {
   "suite": "regression",
-  "referenceSolution": "solution"
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "hello exists",
+      "type": "fileExists",
+      "path": "hello.txt"
+    },
+    {
+      "name": "hello is exactly hi",
+      "type": "command",
+      "command": "node -e \"process.exit(require('fs').readFileSync('hello.txt','utf8')==='hi'?0:1)\""
+    }
+  ]
 }
