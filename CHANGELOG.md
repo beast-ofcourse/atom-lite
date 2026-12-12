@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## Unreleased
+
+### Changed
+
+- `context`: `cacheMode` now defaults to `explicit`. The system prompt, session memory, and replayed conversation form an append-only stable prefix; goal, ledger, active files, and project instructions move to a trailing section so they no longer invalidate provider prefix caches. Set `context.cacheMode` to `"off"` to keep the original message order; `"automatic"` uses the same cache-stable layout.
+
 ## v1.0.0 — 2026-12-11
 
 ### Added
