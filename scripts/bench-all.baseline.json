@@ -1,0 +1,676 @@
+{
+  "generatedAt": "2026-12-12T06:48:40.441Z",
+  "sourceRevision": "aaf9d47",
+  "dirty": true,
+  "platform": "linux",
+  "arch": "x64",
+  "nodeVersion": "v22.23.1",
+  "build": {
+    "rebuilt": false,
+    "durationMs": null
+  },
+  "floorMs": 178.78,
+  "families": [
+    {
+      "name": "micro",
+      "ok": true,
+      "durationMs": 19488.17
+    },
+    {
+      "name": "tools",
+      "ok": true,
+      "durationMs": 21099.21
+    },
+    {
+      "name": "ttft",
+      "ok": true,
+      "durationMs": 1918.69
+    },
+    {
+      "name": "interactive",
+      "ok": true,
+      "durationMs": 2337.95
+    },
+    {
+      "name": "tui",
+      "ok": true,
+      "durationMs": 545.17
+    },
+    {
+      "name": "web",
+      "ok": true,
+      "durationMs": 919.07
+    }
+  ],
+  "metrics": [
+    {
+      "family": "micro",
+      "name": "empty node process (floor)",
+      "medianMs": 178.78,
+      "p95Ms": 189.21,
+      "runs": 5
+    },
+    {
+      "family": "micro",
+      "name": "import dist/index.js",
+      "medianMs": 293.91,
+      "p95Ms": 299.7,
+      "runs": 3
+    },
+    {
+      "family": "micro",
+      "name": "import dist/agent/loop.js",
+      "medianMs": 130.66,
+      "p95Ms": 143.88,
+      "runs": 3
+    },
+    {
+      "family": "micro",
+      "name": "import dist/tools/index.js",
+      "medianMs": 264.07,
+      "p95Ms": 268.09,
+      "runs": 3
+    },
+    {
+      "family": "micro",
+      "name": "context build 2000 msgs (cold)",
+      "medianMs": 35.2,
+      "p95Ms": 35.2,
+      "runs": 1
+    },
+    {
+      "family": "micro",
+      "name": "context build 2000 msgs (warm)",
+      "medianMs": 2.26,
+      "p95Ms": 4.39,
+      "runs": 7
+    },
+    {
+      "family": "micro",
+      "name": "attribution 2000 msgs",
+      "medianMs": 14.64,
+      "p95Ms": 17.38,
+      "runs": 7
+    },
+    {
+      "family": "micro",
+      "name": "request serialization 2000 msgs",
+      "medianMs": 8.4,
+      "p95Ms": 11.86,
+      "runs": 7
+    },
+    {
+      "family": "micro",
+      "name": "session listing, 30 seeded sessions",
+      "medianMs": 18.96,
+      "p95Ms": 22.23,
+      "runs": 5
+    },
+    {
+      "family": "micro",
+      "name": "session resume (parse one seeded log)",
+      "medianMs": 0.81,
+      "p95Ms": 0.85,
+      "runs": 5
+    },
+    {
+      "family": "micro",
+      "name": "grep needle in fixture repo (120 files)",
+      "medianMs": 12.01,
+      "p95Ms": 12.32,
+      "runs": 5
+    },
+    {
+      "family": "micro",
+      "name": "glob **/*.ts in fixture repo (120 files)",
+      "medianMs": 11.06,
+      "p95Ms": 11.94,
+      "runs": 5
+    },
+    {
+      "family": "micro",
+      "name": "typecheck (tsc --noEmit)",
+      "medianMs": 12972.66,
+      "p95Ms": 12972.66,
+      "runs": 1
+    },
+    {
+      "family": "tools",
+      "name": "read full (tool)",
+      "medianMs": 7.21,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "read full overhead vs readFileSync",
+      "medianMs": 6.33,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 5,
+      "overheadMs": 6.33,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "read 50 lines (tool)",
+      "medianMs": 5.78,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "read partial overhead vs readFileSync",
+      "medianMs": 4.9,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 5,
+      "overheadMs": 4.9,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "write 1 MiB (tool)",
+      "medianMs": 4.48,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "write overhead vs rename",
+      "medianMs": 3.51,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 5,
+      "overheadMs": 3.51,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "edit 1 MiB (tool)",
+      "medianMs": 7.02,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "edit overhead vs read/replace/rename",
+      "medianMs": 2.46,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 5,
+      "overheadMs": 2.46,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "bash (tool)",
+      "medianMs": 7.73,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "bash overhead vs raw shell",
+      "medianMs": 0.06,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 10,
+      "overheadMs": 0.06,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "startup (--version)",
+      "medianMs": 180.81,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 300,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "startup (--list-sessions)",
+      "medianMs": 263.75,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 900,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "startup (one-shot, first output)",
+      "medianMs": 922.68,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 1000,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "startup (one-shot, total)",
+      "medianMs": 897.89,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 2500,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "frame build, 1k components (first)",
+      "medianMs": 0.48,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 16,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "frame build, 1k components (cached)",
+      "medianMs": 0.07,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 16,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "stream append max, 10k lines",
+      "medianMs": 4.16,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 16,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "frame build, 10k streamed lines",
+      "medianMs": 0.04,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 16,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "stream frame, live 200 lines (uncached)",
+      "medianMs": 7.45,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 16,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "thinking frame, 4k sealed lines",
+      "medianMs": 0.61,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 16,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "agent loop gap (240 msg seed)",
+      "medianMs": 0.87,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": 10,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "agent loop gap (240 msg seed) max",
+      "medianMs": 1.63,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": null,
+      "floorMs": null
+    },
+    {
+      "family": "tools",
+      "name": "startup (--version) overhead vs empty node",
+      "medianMs": 2.03,
+      "p95Ms": null,
+      "runs": 15,
+      "budgetMs": null,
+      "overheadMs": 2.03,
+      "floorMs": 178.78
+    },
+    {
+      "family": "ttft",
+      "name": "gemini ttft",
+      "medianMs": 7.45,
+      "p95Ms": null,
+      "runs": 1
+    },
+    {
+      "family": "ttft",
+      "name": "gemini total",
+      "medianMs": 388.43,
+      "p95Ms": null,
+      "runs": 1
+    },
+    {
+      "family": "ttft",
+      "name": "openai ttft",
+      "medianMs": 4.87,
+      "p95Ms": null,
+      "runs": 1
+    },
+    {
+      "family": "ttft",
+      "name": "openai total",
+      "medianMs": 388.4,
+      "p95Ms": null,
+      "runs": 1
+    },
+    {
+      "family": "interactive",
+      "name": "cold wall p50",
+      "medianMs": 8.6,
+      "p95Ms": 9.65,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "cold first token p50",
+      "medianMs": 5,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "cold context build",
+      "medianMs": 1,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "cold serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "cold tool batch",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "long-history wall p50",
+      "medianMs": 8.84,
+      "p95Ms": 9.34,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "long-history first token p50",
+      "medianMs": 5,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "long-history context build",
+      "medianMs": 1,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "long-history serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "long-history tool batch",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 8
+    },
+    {
+      "family": "interactive",
+      "name": "parallel-reads wall p50",
+      "medianMs": 170.23,
+      "p95Ms": 171.22,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "parallel-reads first token p50",
+      "medianMs": 17,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "parallel-reads context build",
+      "medianMs": 2,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "parallel-reads serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "parallel-reads tool batch",
+      "medianMs": 141,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "unchanged-reread wall p50",
+      "medianMs": 23.67,
+      "p95Ms": 24.59,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "unchanged-reread first token p50",
+      "medianMs": 7,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "unchanged-reread context build",
+      "medianMs": 2,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "unchanged-reread serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "unchanged-reread tool batch",
+      "medianMs": 1,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "fast-response-slow-batch wall p50",
+      "medianMs": 156.91,
+      "p95Ms": 157.2,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "fast-response-slow-batch first token p50",
+      "medianMs": 8,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "fast-response-slow-batch context build",
+      "medianMs": 2,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "fast-response-slow-batch serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "fast-response-slow-batch tool batch",
+      "medianMs": 140,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "over-threshold-compaction wall p50",
+      "medianMs": 10.27,
+      "p95Ms": 10.46,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "over-threshold-compaction first token p50",
+      "medianMs": 5,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "over-threshold-compaction context build",
+      "medianMs": 3,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "over-threshold-compaction serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "over-threshold-compaction tool batch",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "many-skills-repo-map wall p50",
+      "medianMs": 13.19,
+      "p95Ms": 13.73,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "many-skills-repo-map first token p50",
+      "medianMs": 5,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "many-skills-repo-map context build",
+      "medianMs": 6,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "many-skills-repo-map serialize",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "interactive",
+      "name": "many-skills-repo-map tool batch",
+      "medianMs": 0,
+      "p95Ms": null,
+      "runs": 5
+    },
+    {
+      "family": "tui",
+      "name": "frame content",
+      "medianMs": 0.544,
+      "p95Ms": 1.209,
+      "runs": 120
+    },
+    {
+      "family": "tui",
+      "name": "frame view-only",
+      "medianMs": 0.065,
+      "p95Ms": 0.132,
+      "runs": 120
+    },
+    {
+      "family": "web",
+      "name": "fetch large HTML",
+      "medianMs": 11.9,
+      "p95Ms": 15.89,
+      "runs": 12
+    },
+    {
+      "family": "web",
+      "name": "fetch plain text",
+      "medianMs": 6.32,
+      "p95Ms": 7.27,
+      "runs": 12
+    },
+    {
+      "family": "web",
+      "name": "search results",
+      "medianMs": 4.3,
+      "p95Ms": 5.35,
+      "runs": 12
+    }
+  ]
+}

@@ -1,27 +1,27 @@
 {
-  "generatedAt": "2026-11-19T08:15:10.076Z",
-  "sourceCommit": "4e8768b",
+  "generatedAt": "2026-12-12T06:49:27.990Z",
+  "sourceCommit": "aaf9d47",
   "cases": [
     {
       "name": "fetch large HTML",
       "iterations": 12,
-      "bytesServed": 2712864,
-      "p50Ms": 14.07,
-      "p95Ms": 17.25
+      "bytesServed": 784476,
+      "p50Ms": 11.36,
+      "p95Ms": 16.98
     },
     {
       "name": "fetch plain text",
       "iterations": 12,
       "bytesServed": 1536000,
-      "p50Ms": 4.04,
-      "p95Ms": 8.29
+      "p50Ms": 5.6,
+      "p95Ms": 7.12
     },
     {
       "name": "search results",
       "iterations": 12,
       "bytesServed": 37152,
-      "p50Ms": 3.25,
-      "p95Ms": 4.13
+      "p50Ms": 4.24,
+      "p95Ms": 5.28
     }
   ]
 }
