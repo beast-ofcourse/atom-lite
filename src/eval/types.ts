@@ -1,0 +1,78 @@
+import type { ProviderAdapter } from "../providers/types.js";
+import type { GraderResult } from "./graders.js";
+import type { EvalMetrics } from "./metrics.js";
+
+export type EvalSuite = "regression" | "capability";
+
+export interface EvalTaskResult {
+  name: string;
+  suite: EvalSuite;
+  pass: boolean;
+  /** Fraction of declared graders that passed (0..1). Legacy: 0 or 1. */
+  score: number;
+  /** Per-grader outcomes. Empty for legacy check-script tasks. */
+  graders: GraderResult[];
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  wallMs: number;
+  error?: string;
+  checkOutput?: string;
+  /** 1-based trial index; present only when the run uses more than one trial. */
+  trialIndex?: number;
+  /** Total trials configured per task; present only when greater than one. */
+  trialCount?: number;
+}
+
+export interface EvalReport {
+  runId: string;
+  suite: EvalSuite | "all";
+  provider: string;
+  model: string;
+  /** Optional label identifying the system prompt variant used for this run. */
+  promptName?: string;
+  startedAt: string;
+  finishedAt: string;
+  tasks: EvalTaskResult[];
+  metrics: EvalMetrics;
+  summary: {
+    total: number;
+    passed: number;
+    failed: number;
+    passRate: number;
+    totalTurns: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    wallMs: number;
+  };
+  baselineComparison?: {
+    previousPassRate: number;
+    deltaPassRate: number;
+    newlyPassing: string[];
+    newlyFailing: string[];
+    /** The suite this comparison was scoped to. */
+    suite: EvalSuite | "all";
+  };
+}
+
+export interface RunEvalOptions {
+  provider: ProviderAdapter;
+  model?: string;
+  tasksDir: string;
+  taskFilter?: string;
+  suite?: EvalSuite;
+  outDir?: string;
+  writeBaseline?: boolean;
+  /** Independent runs per selected task. Defaults to 1 (legacy behavior). */
+  trials?: number;
+  /** Partial limits override; defaults to the harness DEFAULT_LIMITS. */
+  limits?: Partial<import("../types.js").AgentLimits>;
+  /**
+   * Override the system prompt used for every trial. Defaults to the agent's
+   * built-in prompt. Used to compare prompt variants against the same tasks.
+   */
+  systemPrompt?: string;
+  /** Optional label recorded in the report for prompt comparisons. */
+  promptName?: string;
+  onProgress?: (msg: string) => void;
+}
