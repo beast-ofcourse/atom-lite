@@ -1,3 +1,9 @@
+// Contract: incremental attribution matches the legacy full measurement for
+// prefix hash/bytes and per-category totals, flags drift and shrink per
+// session (growth is not drift), and falls back to content attribution when
+// a host hook mutates the outgoing array (push, replacement, in-place
+// content or part-text edits). Pins the ticket-02 regression class: a stale
+// cached prefix served after in-place mutation.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -192,6 +198,23 @@ test("growth of a content array is a shape mismatch and falls back", () => {
   });
 
   const { attribution, prefix } = attributeMessages(messages, "attr-part");
+  assert.equal(prefix, undefined);
+  assert.equal(attribution.history, estimateMessageTokens(target));
+});
+
+test("in-place part text growth is a shape mismatch and falls back", () => {
+  const target = user("original");
+  const messages: Message[] = [system("SYS"), target];
+  remember(messages, ["systemPrompt", "history"], 2);
+  attributeMessages(messages, "attr-text-growth");
+
+  const part = (target.content as Array<{ type: string; text?: string }>)[0];
+  part.text = "host grew this text in place, much longer than the original";
+
+  const { attribution, prefix } = attributeMessages(
+    messages,
+    "attr-text-growth",
+  );
   assert.equal(prefix, undefined);
   assert.equal(attribution.history, estimateMessageTokens(target));
 });

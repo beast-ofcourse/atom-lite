@@ -1,4 +1,5 @@
 import type {
+  Message,
   ModelRequest,
   ModelResponse,
   ModelStreamEvent,
@@ -81,7 +82,25 @@ export interface OllamaConfig {
   supportsVision?: boolean;
 }
 
-function ollamaMessageStamp(m: any): unknown[] | null {
+type OllamaWireMessage =
+  | { role: "system"; content: string }
+  | { role: "user"; content: string; images?: string[] }
+  | {
+      role: "assistant";
+      content: string;
+      tool_calls?: Array<{
+        function: { name: string; arguments: Record<string, unknown> };
+      }>;
+    }
+  | {
+      role: "tool";
+      content: string;
+      tool_name?: string;
+      tool_call_id?: string;
+      images?: string[];
+    };
+
+function ollamaMessageStamp(m: Message): unknown[] | null {
   const stamp: unknown[] = [m.role];
   if (m.role === "system") {
     stamp.push(m.content);
@@ -94,7 +113,11 @@ function ollamaMessageStamp(m: any): unknown[] | null {
     }
     stamp.push(m.content.length);
     for (const part of m.content) {
-      stamp.push(part?.type, part?.text, part?.data);
+      stamp.push(
+        part?.type,
+        part?.type === "text" ? part.text : undefined,
+        part?.type === "image" ? part.data : undefined,
+      );
     }
     return stamp;
   }
@@ -102,7 +125,8 @@ function ollamaMessageStamp(m: any): unknown[] | null {
     const parts = m.content;
     stamp.push(Array.isArray(parts) ? parts.length : -1);
     if (Array.isArray(parts)) {
-      for (const part of parts) stamp.push(part?.type, part?.text);
+      for (const part of parts)
+        stamp.push(part?.type, part?.type === "text" ? part.text : undefined);
     }
     const calls = m.toolCalls;
     stamp.push(Array.isArray(calls) ? calls.length : -1);
@@ -126,7 +150,7 @@ function ollamaMessageStamp(m: any): unknown[] | null {
   return null;
 }
 
-function toOllamaWireMessage(m: any): any {
+function toOllamaWireMessage(m: Message): OllamaWireMessage | Message {
   if (m.role === "system") {
     return { role: "system", content: m.content };
   }
@@ -135,22 +159,22 @@ function toOllamaWireMessage(m: any): any {
       return { role: "user", content: String(m.content ?? "") };
     }
     const content = m.content
-      .map((p: any) => (p?.type === "text" ? p.text : ""))
+      .map((p) => (p?.type === "text" ? p.text : ""))
       .join("");
-    const images = toOllamaImages(
-      m.content.filter((p: any) => p?.type === "image"),
-    );
+    const images = toOllamaImages(m.content.filter((p) => p?.type === "image"));
     return images.length
       ? { role: "user", content, images }
       : { role: "user", content };
   }
   if (m.role === "assistant") {
     const content =
-      m.content?.map((p: any) => (p?.type === "text" ? p.text : "")).join("") ??
-      "";
-    const out: any = { role: "assistant", content };
+      m.content?.map((p) => (p?.type === "text" ? p.text : "")).join("") ?? "";
+    const out: Extract<OllamaWireMessage, { role: "assistant" }> = {
+      role: "assistant",
+      content,
+    };
     if (m.toolCalls?.length) {
-      out.tool_calls = m.toolCalls.map((tc: any) => ({
+      out.tool_calls = m.toolCalls.map((tc) => ({
         function: {
           name: tc.name,
           arguments: tc.arguments ?? {},
@@ -160,7 +184,10 @@ function toOllamaWireMessage(m: any): any {
     return out;
   }
   if (m.role === "tool") {
-    const out: any = { role: "tool", content: m.content };
+    const out: Extract<OllamaWireMessage, { role: "tool" }> = {
+      role: "tool",
+      content: m.content,
+    };
     if (m.name) out.tool_name = m.name;
     if (m.toolCallId) out.tool_call_id = m.toolCallId;
     const images = toOllamaImages(m.images);
@@ -183,7 +210,10 @@ export class OllamaAdapter implements ProviderAdapter {
   private supportsStreamingFlag: boolean;
   private supportsVisionFlag: boolean | undefined;
   private supportsVisionOverride: boolean | undefined;
-  private wireMessageCache = new WeakMap<object, StampedValue<any>>();
+  private wireMessageCache = new WeakMap<
+    object,
+    StampedValue<OllamaWireMessage | Message>
+  >();
   private wireToolsCache?: { stamp: unknown[]; wire: unknown[] };
 
   constructor(config: OllamaConfig) {
@@ -247,7 +277,7 @@ export class OllamaAdapter implements ProviderAdapter {
   // Wire fragments are cached by message identity, validated against a stamp
   // of every field the converter reads, so a host hook that rewrites the
   // request before this call (in place or not) is always honored.
-  private toWireMessage(message: any): any {
+  private toWireMessage(message: Message): OllamaWireMessage | Message {
     if (typeof message !== "object" || message === null) {
       return toOllamaWireMessage(message);
     }
@@ -258,8 +288,10 @@ export class OllamaAdapter implements ProviderAdapter {
     );
   }
 
-  private toOllamaMessages(messages: ModelRequest["messages"]): any[] {
-    return messages.map((m: any) => this.toWireMessage(m));
+  private toOllamaMessages(
+    messages: ModelRequest["messages"],
+  ): Array<OllamaWireMessage | Message> {
+    return messages.map((m) => this.toWireMessage(m));
   }
 
   private toWireTools(tools: ToolDefinition[]): unknown[] {
@@ -355,9 +387,13 @@ export class OllamaAdapter implements ProviderAdapter {
         headers: this.buildHeaders(),
       });
       if (!res.ok) return [this.model];
-      const json = (await res.json()) as any;
+      const json = (await res.json()) as {
+        models?: Array<{ name?: string; model?: string }>;
+      };
       const models = json.models ?? [];
-      const ids = models.map((m: any) => m.name ?? m.model).filter(Boolean);
+      const ids = models
+        .map((m) => m.name ?? m.model)
+        .filter((id): id is string => Boolean(id));
       return ids.length ? ids : [this.model];
     } catch {
       return [this.model];

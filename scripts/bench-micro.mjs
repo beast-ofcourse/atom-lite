@@ -64,12 +64,19 @@ async function benchAsync(fn, runs = 7) {
 
 const metrics = [];
 function record(name, samples, extra = {}) {
+  // Every metric carries its floor and overhead-above-floor consistently:
+  // spawn-based metrics pass the empty-node floor, in-process metrics use a
+  // zero floor (their median is the overhead over doing nothing).
+  const { floorMs: floor = 0, ...rest } = extra;
+  const medianMs = round(median(samples));
   metrics.push({
     name,
-    medianMs: round(median(samples)),
+    medianMs,
     p95Ms: round(p95(samples)),
     runs: samples.length,
-    ...extra,
+    floorMs: round(floor),
+    overheadMs: round(medianMs - floor),
+    ...rest,
   });
 }
 
@@ -78,7 +85,9 @@ const floorSamples = [];
 for (let i = 0; i < RUNS; i++) {
   floorSamples.push(spawnTimed([process.execPath, "-e", ""]).elapsedMs);
 }
-record("empty node process (floor)", floorSamples);
+record("empty node process (floor)", floorSamples, {
+  floorMs: median(floorSamples),
+});
 const floorMs = median(floorSamples);
 
 // Module import time, measured inside the child so spawn cost is excluded.
@@ -107,6 +116,7 @@ const { ContextManager } = await import("../dist/context/manager.js");
 const { attributeMessages } = await import("../dist/context/attribution.js");
 const { serializeBody } = await import("../dist/providers/serialization.js");
 const { JsonlSessionStore } = await import("../dist/sessions/store.js");
+const { formatSessionList } = await import("../dist/sessions/search.js");
 const { grepTool, globTool } = await import("../dist/tools/index.js");
 
 const dir = mkdtempSync(join(tmpdir(), "atom-micro-bench-"));
@@ -181,6 +191,115 @@ try {
     }, RUNS),
   );
 
+  // Large-log listing: 30 logs past the full-parse window (~18MB total)
+  // with rename/directory metadata in the middle of each log. Listing must
+  // find that metadata and carry exact counts; the CLI form also formats
+  // rows (which reads messageCount) without a second read of any log.
+  const largeRoot = join(dir, "large-sessions");
+  mkdirSync(largeRoot, { recursive: true });
+  const largeStore = new JsonlSessionStore({ rootDir: largeRoot });
+  const largeFiller = "filler text ".repeat(30);
+  for (let s = 0; s < 30; s++) {
+    const id = `large-${s}`;
+    const lines = [
+      JSON.stringify({
+        type: "session_started",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        sessionId: id,
+        seq: 1,
+        workspace: "/start",
+        provider: "kilo",
+      }),
+      JSON.stringify({
+        type: "user_message",
+        timestamp: "2026-01-01T00:01:00.000Z",
+        sessionId: id,
+        seq: 2,
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "original question" }],
+        },
+      }),
+    ];
+    let seq = 3;
+    for (let i = 0; i < 700; i++)
+      lines.push(
+        JSON.stringify({
+          type: "assistant_message",
+          timestamp: "2026-01-01T00:10:00.000Z",
+          sessionId: id,
+          seq: seq++,
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: largeFiller }],
+          },
+        }),
+      );
+    lines.push(
+      JSON.stringify({
+        type: "session_renamed",
+        timestamp: "2026-01-01T00:20:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        title: `Mid Title ${s}`,
+      }),
+      JSON.stringify({
+        type: "session_directory_changed",
+        timestamp: "2026-01-01T00:21:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        directory: "/moved",
+      }),
+    );
+    for (let i = 0; i < 700; i++)
+      lines.push(
+        JSON.stringify({
+          type: "assistant_message",
+          timestamp: "2026-01-01T00:25:00.000Z",
+          sessionId: id,
+          seq: seq++,
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: largeFiller }],
+          },
+        }),
+      );
+    lines.push(
+      JSON.stringify({
+        type: "user_message",
+        timestamp: "2026-01-01T00:30:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "last question" }],
+        },
+      }),
+    );
+    writeFileSync(join(largeRoot, `${id}.jsonl`), lines.join("\n") + "\n");
+  }
+  const largeProbe = largeStore.list("/moved");
+  if (
+    largeProbe.length !== 30 ||
+    largeProbe.some(
+      (entry) =>
+        !entry.title.startsWith("Mid Title") ||
+        entry.workspace !== "/moved" ||
+        entry.messageCount !== 1402,
+    )
+  )
+    throw new Error(
+      `large-log listing probe failed: ${JSON.stringify(largeProbe[0])}`,
+    );
+  record(
+    "session listing, 30 large seeded sessions",
+    await benchAsync(() => largeStore.list(), RUNS),
+  );
+  record(
+    "session CLI list, 30 large seeded (counts formatted)",
+    await benchAsync(() => formatSessionList(largeStore.list()), RUNS),
+  );
+
   // Search in a fixture repo.
   const fixture = join(dir, "repo");
   for (let f = 0; f < 120; f++) {
@@ -230,6 +349,7 @@ try {
   ]);
   record("typecheck (tsc --noEmit)", [typecheck.elapsedMs], {
     runs: 1,
+    floorMs,
     ...(typecheck.status !== 0
       ? { error: typecheck.stderr.trim().split("\n")[0] }
       : {}),
@@ -247,6 +367,7 @@ try {
     ]);
     record("build (tsc to temp dir)", [build.elapsedMs], {
       runs: 1,
+      floorMs,
       ...(build.status !== 0
         ? { error: build.stderr.trim().split("\n")[0] }
         : {}),
@@ -269,7 +390,10 @@ if (jsonMode) {
   );
   for (const m of metrics) {
     console.log(
-      `${m.name.padEnd(48)} median ${String(m.medianMs).padStart(9)} ms  p95 ${m.p95Ms} ms  runs ${m.runs}`,
+      `${m.name.padEnd(48)} median ${String(m.medianMs).padStart(9)} ms  p95 ${m.p95Ms} ms  runs ${m.runs}` +
+        (m.floorMs > 0
+          ? `  overhead ${m.overheadMs} ms (floor ${m.floorMs} ms)`
+          : ""),
     );
   }
 }

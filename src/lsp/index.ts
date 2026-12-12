@@ -39,7 +39,10 @@ async function ensureServers(): Promise<ServerModule | undefined> {
       .then((module) => {
         serverModule = module;
       })
-      .catch(() => {});
+      .catch(() => {
+        // Do not memoize the failure: the next use retries the import.
+        serverLoad = undefined;
+      });
     await serverLoad;
   }
   if (serverModule) populateServers(serverModule);

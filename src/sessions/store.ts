@@ -17,16 +17,7 @@ import type { Message } from "../types.js";
 import type { SessionEvent, SessionSummary } from "./events.js";
 import { isMessage, messageToEvent, eventToMessage, nowIso } from "./events.js";
 import { userConfigDir } from "../config/paths.js";
-import {
-  countLogLines,
-  lastEventOfType,
-  lastValidEvent,
-  parseEventLines,
-  readHeadBuffer,
-  readTailBuffer,
-  parseJsonlEvents,
-  recoverTail,
-} from "./recovery.js";
+import { scanLogMetadata, parseJsonlEvents, recoverTail } from "./recovery.js";
 import { acquireSessionLock, type SessionLock } from "./lock.js";
 import {
   sessionMessageCount,
@@ -460,14 +451,8 @@ export class JsonlSession implements Session {
 }
 
 // Logs up to this size are parsed in full for listing (exact, and cheap);
-// larger logs contribute head/tail events plus targeted line extraction, so
-// listing cost stops scaling with total stored bytes.
+// larger logs are scanned raw for metadata and counts in one pass.
 const FULL_PARSE_BYTE_LIMIT = 256 * 1024;
-const HEAD_BYTE_LIMIT = 64 * 1024;
-const TAIL_BYTE_LIMIT = 64 * 1024;
-
-const hasDirectory = (event: SessionEvent): boolean =>
-  typeof event.directory === "string" && event.directory.length > 0;
 
 interface LargeLogSummary {
   workspace: string;
@@ -475,75 +460,53 @@ interface LargeLogSummary {
   createdAt?: string;
   updatedAt?: string;
   title: string;
+  eventCount: number;
+  messageCount: number;
 }
 
-const hasRenameTitle = (event: SessionEvent): boolean =>
-  typeof event.title === "string" && event.title.trim() !== "";
-
-// Metadata contract for logs past the full-parse window: workspace, title,
-// provider, and timestamps come from the head and tail windows (the newest
-// directory change or rename inside either window wins, otherwise the
-// session's starting values). Counts and search text stay exact but are
-// materialized lazily by listSessions, so listing itself reads only the
-// windows.
-function summarizeLargeLog(
-  filePath: string,
-  fallbackUpdatedAt: string,
-): LargeLogSummary {
-  const headBuffer = readHeadBuffer(filePath, HEAD_BYTE_LIMIT);
-  const tailBuffer = readTailBuffer(filePath, TAIL_BYTE_LIMIT);
-  const headEvents = parseEventLines(headBuffer);
-  const started = headEvents.find((event) => event.type === "session_started");
-  const directoryChange =
-    lastEventOfType(tailBuffer, "session_directory_changed", hasDirectory) ??
-    lastEventOfType(headBuffer, "session_directory_changed", hasDirectory);
-  const workspace = directoryChange
-    ? (directoryChange.directory as string)
-    : typeof started?.workspace === "string"
-      ? started.workspace
-      : "";
-  const renamed =
-    lastEventOfType(tailBuffer, "session_renamed", hasRenameTitle) ??
-    lastEventOfType(headBuffer, "session_renamed", hasRenameTitle);
-  const firstUser = headEvents.find((event) => event.type === "user_message");
+// Metadata contract for logs past the full-parse window: one raw scan finds
+// the newest rename/directory change anywhere in the log (never only the
+// head/tail), so listing and resumeLatest agree with a full parse. Search
+// text stays lazy (full parse on demand) because listing does not need it.
+function scanLargeLog(filePath: string): LargeLogSummary {
+  const scanned = scanLogMetadata(readFileSync(filePath));
+  const started = scanned.started;
+  const workspace =
+    typeof scanned.directoryChanged?.directory === "string"
+      ? scanned.directoryChanged.directory
+      : typeof started?.workspace === "string"
+        ? started.workspace
+        : "";
   const title = sessionTitleFromEvents(
-    [firstUser, renamed].filter(
+    [scanned.firstUser, scanned.renamed].filter(
       (event): event is SessionEvent => event !== undefined,
     ),
   );
   return {
     workspace,
-    provider: (started?.provider as string | undefined) ?? "fake",
-    createdAt: headEvents[0]?.timestamp,
-    updatedAt:
-      lastValidEvent(tailBuffer)?.timestamp ??
-      headEvents.at(-1)?.timestamp ??
-      fallbackUpdatedAt,
+    provider: typeof started?.provider === "string" ? started.provider : "fake",
+    createdAt: scanned.createdAt,
+    updatedAt: scanned.updatedAt,
     title,
+    eventCount: scanned.eventCount,
+    messageCount: scanned.messageCount,
   };
 }
 
-/** Workspace and last-event time from the head/tail windows, no full parse. */
+/** Workspace and last-event time for resumeLatest, from the same raw scan. */
 function cheapSessionMeta(
   filePath: string,
   fallbackUpdatedAt: string,
 ): { workspace: string; updatedAt: string } {
-  const headBuffer = readHeadBuffer(filePath, HEAD_BYTE_LIMIT);
-  const tailBuffer = readTailBuffer(filePath, TAIL_BYTE_LIMIT);
-  const directoryChange =
-    lastEventOfType(tailBuffer, "session_directory_changed", hasDirectory) ??
-    lastEventOfType(headBuffer, "session_directory_changed", hasDirectory);
-  let workspace = directoryChange ? (directoryChange.directory as string) : "";
-  if (!workspace) {
-    const started = parseEventLines(headBuffer).find(
-      (event) => event.type === "session_started",
-    );
-    workspace = typeof started?.workspace === "string" ? started.workspace : "";
+  try {
+    const summary = scanLargeLog(filePath);
+    return {
+      workspace: summary.workspace,
+      updatedAt: summary.updatedAt ?? fallbackUpdatedAt,
+    };
+  } catch {
+    return { workspace: "", updatedAt: fallbackUpdatedAt };
   }
-  return {
-    workspace,
-    updatedAt: lastValidEvent(tailBuffer)?.timestamp ?? fallbackUpdatedAt,
-  };
 }
 
 // ---------- Store ----------
@@ -758,7 +721,7 @@ export class JsonlSessionStore {
       if (stat.size > FULL_PARSE_BYTE_LIMIT) {
         let summary: LargeLogSummary;
         try {
-          summary = summarizeLargeLog(filePath, stat.mtime.toISOString());
+          summary = scanLargeLog(filePath);
         } catch {
           summary = {
             workspace: "",
@@ -766,6 +729,8 @@ export class JsonlSessionStore {
             createdAt: undefined,
             updatedAt: stat.mtime.toISOString(),
             title: sessionTitleFromEvents([]),
+            eventCount: 0,
+            messageCount: 0,
           };
         }
         // A workspace-scoped listing only includes logs that prove they belong
@@ -777,54 +742,16 @@ export class JsonlSessionStore {
           workspace: summary.workspace || workspace || "",
           provider: summary.provider,
           createdAt: summary.createdAt,
-          updatedAt: summary.updatedAt,
+          updatedAt: summary.updatedAt ?? stat.mtime.toISOString(),
           filePath,
           title: summary.title,
+          eventCount: summary.eventCount,
+          messageCount: summary.messageCount,
         };
-        // Counts and deep search text stay exact for large logs, but are
-        // materialized only when a consumer reads them (the CLI table reads
-        // messageCount, search reads searchText); a plain listing never pays
-        // for the full-file scan or parse.
-        let counts: { eventCount: number; messageCount: number } | undefined;
-        const loadCounts = () => {
-          counts ??= (() => {
-            try {
-              return countLogLines(readFileSync(filePath));
-            } catch {
-              return { eventCount: 0, messageCount: 0 };
-            }
-          })();
-          return counts;
-        };
+        // Deep search text stays exact for large logs but is materialized only
+        // when a consumer reads it (search reads searchText; the CLI table
+        // reads the counts carried above).
         Object.defineProperties(entry, {
-          eventCount: {
-            enumerable: true,
-            configurable: true,
-            get() {
-              const value = loadCounts().eventCount;
-              Object.defineProperty(entry, "eventCount", {
-                value,
-                enumerable: true,
-                writable: true,
-                configurable: true,
-              });
-              return value;
-            },
-          },
-          messageCount: {
-            enumerable: true,
-            configurable: true,
-            get() {
-              const value = loadCounts().messageCount;
-              Object.defineProperty(entry, "messageCount", {
-                value,
-                enumerable: true,
-                writable: true,
-                configurable: true,
-              });
-              return value;
-            },
-          },
           searchText: {
             enumerable: true,
             configurable: true,

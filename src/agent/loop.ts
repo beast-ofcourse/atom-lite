@@ -10,7 +10,7 @@ import { DEFAULT_LIMITS } from "../types.js";
 import type { Message, AgentLimits, ModelVariant, ToolCall } from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
 import { isRetryableStreamError } from "../providers/retry.js";
-import type { Tool, ToolContext } from "../tools/types.js";
+import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
 import {
   selectProviderTools,
@@ -56,9 +56,24 @@ import type { AtomEvent } from "../extensions/types.js";
 /** The minimal session surface the runtime needs to append state events. */
 type EventSession = Pick<AgentSession, "appendEvent">;
 
-type ExtensionDispatchFn = NonNullable<
-  AgentRuntimeOptions["extensionDispatch"]
->;
+/** Optional handler probe a dispatch function may carry so callers can skip
+ * wrapping entirely when no extension handles an event. */
+export interface ExtensionDispatchProbe {
+  hasHandler?: (event: AtomEvent) => boolean;
+}
+
+type ExtensionDispatchFn = ((
+  event: AtomEvent,
+  payload: unknown,
+) => Promise<unknown[]> | unknown[]) &
+  ExtensionDispatchProbe;
+
+type DispatchDecision = {
+  continue?: unknown;
+  block?: unknown;
+  terminate?: unknown;
+  input?: unknown;
+};
 
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
@@ -163,7 +178,7 @@ export class AgentRuntime {
   private codeModeContext: ToolContext | null = null;
   private codeModeOptionsValue: AgentRuntimeOptions["codeMode"];
   private limits: AgentLimits;
-  private extensionDispatch: AgentRuntimeOptions["extensionDispatch"];
+  private extensionDispatch: ExtensionDispatchFn | undefined;
   private usageLedger: AgentRuntimeOptions["usageLedger"];
   private lockManager: LockManager;
   private steeringQueue: string[] | undefined;
@@ -520,19 +535,15 @@ export class AgentRuntime {
    * handler probe on the dispatch function, assume yes and let the call
    * itself take the fast path. */
   private extensionHasHandler(event: AtomEvent): boolean {
-    const dispatch = this.extensionDispatch as
-      (ExtensionDispatchFn & { hasHandler?: unknown }) | undefined;
+    const dispatch = this.extensionDispatch;
     if (!dispatch) return false;
-    const probe = dispatch.hasHandler;
-    return typeof probe === "function"
-      ? (probe as (event: AtomEvent) => boolean)(event)
-      : true;
+    return dispatch.hasHandler ? dispatch.hasHandler(event) : true;
   }
 
   private dispatchExtension(
     event: AtomEvent,
     payload: unknown,
-  ): Promise<any[]> | any[] | undefined {
+  ): Promise<unknown[]> | unknown[] | undefined {
     if (!this.extensionDispatch || !this.extensionHasHandler(event)) {
       return undefined;
     }
@@ -562,14 +573,14 @@ export class AgentRuntime {
     for (const [name, tool] of this.toolMap) {
       wrapped.set(name, {
         ...tool,
-        execute: async (call: any, ctx2: any) => {
+        execute: async (call: ToolCall, ctx2: ToolContext) => {
           await this.dispatchExtension("tool_execution_start", {
             type: "tool_execution_start",
             toolCallId: call.id,
             name: call.name,
             args: call.arguments,
           });
-          let result: any;
+          let result: ToolResult;
           try {
             result = await tool.execute(call, ctx2);
           } catch (err) {
@@ -689,7 +700,7 @@ export class AgentRuntime {
     let blockReason = "blocked by extension";
     for (const r of dispatchResults ?? []) {
       if (r && typeof r === "object") {
-        const decision = r as { block?: unknown; input?: unknown };
+        const decision = r as DispatchDecision;
         if (decision.block) {
           blocked = true;
           if (typeof decision.block === "string") blockReason = decision.block;
@@ -851,7 +862,7 @@ export class AgentRuntime {
     let overhead = 0;
     let definitionTokens = 0;
     for (const tool of this.tools ?? []) {
-      const definition = (tool as any).definition;
+      const definition = tool.definition;
       if (definition != null) {
         try {
           const tokens = Math.ceil(JSON.stringify(definition).length / 4);
@@ -1743,7 +1754,8 @@ export class AgentRuntime {
             type: "turn_end",
           });
           for (const r of turnResults ?? []) {
-            if (r && r.continue) continued = true;
+            if (r && typeof r === "object" && (r as DispatchDecision).continue)
+              continued = true;
           }
           if (continued && extensionContinuations < 10) {
             extensionContinuations++;
@@ -1755,7 +1767,8 @@ export class AgentRuntime {
             { type: "agent_before_settle" },
           );
           for (const r of settleResults ?? []) {
-            if (r && r.continue) continued = true;
+            if (r && typeof r === "object" && (r as DispatchDecision).continue)
+              continued = true;
           }
           if (continued && extensionContinuations < 10) {
             extensionContinuations++;
@@ -1798,9 +1811,11 @@ export class AgentRuntime {
           }
           for (const r of results ?? []) {
             if (r && typeof r === "object") {
-              if (r.block) blocked.add(call.id);
-              if (r.terminate) terminate = true;
-              if (r.input) call.arguments = r.input;
+              const decision = r as DispatchDecision;
+              if (decision.block) blocked.add(call.id);
+              if (decision.terminate) terminate = true;
+              if (decision.input)
+                call.arguments = decision.input as Record<string, unknown>;
             }
           }
         }

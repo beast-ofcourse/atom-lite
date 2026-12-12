@@ -164,6 +164,8 @@ try {
         medianMs: m.medianMs,
         p95Ms: m.p95Ms,
         runs: m.runs,
+        floorMs: m.floorMs ?? null,
+        overheadMs: m.overheadMs ?? null,
         ...(m.error ? { error: m.error } : {}),
       });
     }
@@ -175,6 +177,7 @@ try {
     const report = parseJson(r.stdout);
     for (const m of report.metrics) {
       const isOverhead = m.name.includes("overhead");
+      const isStartup = m.name.startsWith("startup");
       metrics.push({
         family: "tools",
         name: m.name,
@@ -182,8 +185,12 @@ try {
         p95Ms: null,
         runs: report.runs,
         budgetMs: m.budgetMs ?? null,
-        overheadMs: isOverhead ? m.medianMs : null,
-        floorMs: null,
+        overheadMs: isOverhead
+          ? m.medianMs
+          : isStartup && floorMs !== null
+            ? round(m.medianMs - floorMs)
+            : null,
+        floorMs: isStartup && floorMs !== null ? round(floorMs) : null,
       });
     }
     if (floorMs !== null) {
@@ -215,15 +222,19 @@ try {
         family: "ttft",
         name: `${kind} ttft`,
         medianMs: report[kind].ttftMs,
-        p95Ms: null,
-        runs: 1,
+        p95Ms: report[kind].ttftP95Ms ?? null,
+        runs: report[kind].runs ?? 1,
+        floorMs: null,
+        overheadMs: null,
       });
       metrics.push({
         family: "ttft",
         name: `${kind} total`,
         medianMs: report[kind].totalMs,
-        p95Ms: null,
-        runs: 1,
+        p95Ms: report[kind].totalP95Ms ?? null,
+        runs: report[kind].runs ?? 1,
+        floorMs: null,
+        overheadMs: null,
       });
     }
   });

@@ -22,6 +22,8 @@ A new session stays in memory until its first message, so creating one and quitt
 
 `--list-sessions` and `--search-sessions` print stable tab-separated rows for scripts.
 
+Listing a large log (over 256 KiB) does not parse its message payloads: one raw scan of the log finds the newest rename and directory-change events anywhere in the file, derives the title and workspace from them, and counts events and messages exactly in the same pass — so the `MESSAGES` column and `/sessions` picker stay correct at any log size. Deep search text is parsed only when a search actually reads it. Listing never repairs a torn tail; resume does that.
+
 `/cd` records a `session_directory_changed` event. Resume restores the latest directory from that event, so the session's workspace follows the last directory you used.
 
 Selection events record the provider profile, model, and variant. Resume restores all three in the terminal and in the browser, and shows a notice only when the restored selection differs from the current one. Switching Sessions in the browser restores that Session's variant and broadcasts it to the tab. A new Session starts from the per-model default in `modelVariants`. See [Config](./config.md#modelvariants).

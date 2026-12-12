@@ -34,6 +34,12 @@ A missing path is corrected when one sibling has the same stem with another exte
 
 `AGENTS.md` and `CLAUDE.md` files beside a path you read become project instructions for the session. The walk stops at the workspace root; root-level instruction files are always injected, and duplicates are loaded once.
 
+## Searching
+
+`grep` searches file contents by regular expression and `glob` finds files by pattern. Both accept an optional `path` inside the workspace. `grep` returns matching lines by default (`content`), or matching files (`files_with_matches`) or per-file counts (`count`); `max_results` defaults to 100 for both tools, and output is also bounded by `runtime.maxToolOutputBytes`. In `count` mode per-file counts stay exact: the result cap limits how many files are listed, not the count reported for each one.
+
+By default, searches prune `.git`, `node_modules`, `dist`, and `.next` without walking them. Name the directory in the pattern to search it anyway, for example a glob of `node_modules/**`. Patterns are anchored to the search root: a pattern that starts with a directory name matches relative to `path` (or the workspace), not to the shell's working directory.
+
 ## Web fetch
 
 `webfetch` takes a `url` and optional `format` (`text`, `markdown`, or `html`), `timeout` in seconds, `freshness`, and `extract` (`auto`, `main`, or `full`). Markdown is the default. The tool sends format-specific `Accept` headers and reads the response in bounded chunks, cancelling the stream once the useful-text threshold or `web.fetch.maxBytes` is reached. A body over the byte cap returns `OUTPUT_TRUNCATED: response too large`.
@@ -126,6 +132,8 @@ Use `task` to inspect or control tracked work:
 ## Hash guards
 
 `write` and `edit` accept an optional `expected_hash`. If the file changed since the agent read it, the call returns `FILE_CHANGED_SINCE_READ` instead of overwriting the new content.
+
+`write` and `edit` results carry a display diff capped at 200 lines: a change region longer than that shows the first 100 removed and first 100 added lines with a truncation count, and a file over 200,000 characters shows `(diff too large to display)` instead of a diff.
 
 ## Task ledger
 

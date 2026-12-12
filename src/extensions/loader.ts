@@ -1066,9 +1066,12 @@ export class ExtensionLoader {
 
   /** Pre-resolved idle dispatch result, shared so no-handler dispatch
    * allocates neither a promise nor an array. */
-  private static readonly idleDispatch: Promise<unknown[]> = Promise.resolve(
-    Object.freeze([]) as unknown as unknown[],
-  );
+  private static readonly idleDispatch: Promise<unknown[]> = (() => {
+    const empty: unknown[] = [];
+    // Freeze mutates in place; the declared element type stays unknown[].
+    Object.freeze(empty);
+    return Promise.resolve(empty);
+  })();
 
   /** Whether any loaded extension currently handles `event`. Live check:
    * handlers register/unregister on the registry sets at runtime. */

@@ -176,6 +176,79 @@ test("real extension handler keeps patch, block, and start/end behavior", async 
   }
 });
 
+test("production-shaped dispatch skips execution wrapping without handlers, wraps with them", async () => {
+  const dir = tempDir("atom-lite-loop-probe-");
+  try {
+    async function runTurn(source: string) {
+      writeFileSync(join(dir, "ext.js"), source);
+      const loader = new ExtensionLoader({
+        userDir: dir,
+        agentDir: join(dir, "agent"),
+      });
+      await loader.loadAll();
+      const dispatched: string[] = [];
+      // Shaped exactly as the CLI wires it: delegate to the loader and carry
+      // its handler probe.
+      const dispatch = Object.assign(
+        (event: string, payload: unknown) => {
+          dispatched.push(event);
+          return loader.dispatchEvent(event as never, payload);
+        },
+        {
+          hasHandler: (event: string) => loader.hasEventHandler(event as never),
+        },
+      );
+      const seen: unknown[] = [];
+      const provider = new FakeProvider([
+        { toolCalls: [{ id: "c1", name: "echo", arguments: { text: "hi" } }] },
+        { text: "done" },
+      ]);
+      const runtime = new AgentRuntime({
+        provider,
+        workspace: dir,
+        tools: [echoTool(seen)],
+        codeMode: { enabled: false },
+        extensionDispatch: dispatch as never,
+      });
+      const session = new InMemorySession("s1", dir);
+      assert.equal(
+        await runtime.runAgentTurn("go", session, new AbortController().signal),
+        "done",
+      );
+      assert.deepEqual(seen, [{ text: "hi" }], "tool runs either way");
+      return dispatched;
+    }
+
+    const skipped = await runTurn(
+      "export default (api) => { api.on('tool_call', () => {}); };\n",
+    );
+    assert.ok(skipped.includes("tool_call"), "tool_call still dispatched");
+    assert.equal(
+      skipped.filter((e) => e.startsWith("tool_execution")).length,
+      0,
+      "no start/end dispatch when no handler is registered",
+    );
+
+    const wrapped = await runTurn(
+      [
+        "export default (api) => {",
+        "  api.on('tool_execution_start', () => {});",
+        "  api.on('tool_execution_end', () => {});",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    assert.ok(
+      wrapped.indexOf("tool_execution_start") >= 0 &&
+        wrapped.indexOf("tool_execution_start") <
+          wrapped.indexOf("tool_execution_end"),
+      `start/end wrap the execution: ${wrapped.join(",")}`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("no dispatch configured: tool error surfaces as COMMAND_FAILED result", async () => {
   const dir = tempDir("atom-lite-loop-nodispatch-");
   try {
