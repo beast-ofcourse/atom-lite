@@ -12,6 +12,11 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
 - `context`: `cacheMode` now defaults to `explicit`. The system prompt, session memory, and replayed conversation form an append-only stable prefix; goal, ledger, active files, and project instructions move to a trailing section so they no longer invalidate provider prefix caches. Set `context.cacheMode` to `"off"` to keep the original message order; `"automatic"` uses the same cache-stable layout.
 
+### Performance
+
+- `agent`: tool results now feed back into the next model step without episodic stalls. Crossing the compaction threshold no longer awaits a summarization call mid-turn (compaction still runs at the hard budget limit, when forced, or on provider overflow, and a failed compaction is not retried in the same step); post-batch LSP diagnostics run concurrently under one 1s total budget; extension `tool_execution_update` handlers no longer block the next request (they still settle before the turn ends) and `tool_result` dispatches run concurrently across results. Turn timing now records per-step build time, post-batch tail, request-sent offset, and first-token latency for every model call.
+- `context`: provider-bound builds elide tool results older than the newest eight (full output stays in the session record), so per-step request size stops growing linearly with completed batches. The opt-in repo map no longer re-walks the workspace tree on every build: dependency/VCS/hidden directories are pruned during traversal and unchanged workspaces serve the cached map within a 1s freshness window.
+
 ## v1.0.0 — 2026-12-11
 
 ### Added
