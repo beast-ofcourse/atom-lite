@@ -2,13 +2,13 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  writeFileSync,
   appendFileSync,
   readdirSync,
   statSync,
   truncateSync,
   unlinkSync,
 } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { promises as fsPromises } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -17,7 +17,16 @@ import type { Message } from "../types.js";
 import type { SessionEvent, SessionSummary } from "./events.js";
 import { isMessage, messageToEvent, eventToMessage, nowIso } from "./events.js";
 import { userConfigDir } from "../config/paths.js";
-import { parseJsonlEvents, recoverTail } from "./recovery.js";
+import {
+  countLogLines,
+  lastEventOfType,
+  lastValidEvent,
+  parseEventLines,
+  readHeadBuffer,
+  readTailBuffer,
+  parseJsonlEvents,
+  recoverTail,
+} from "./recovery.js";
 import { acquireSessionLock, type SessionLock } from "./lock.js";
 import {
   sessionMessageCount,
@@ -140,16 +149,6 @@ function ensureDir(dir: string): void {
   }
 }
 
-function ensureFile(path: string): void {
-  if (!existsSync(path)) {
-    try {
-      writeFileSync(path, "", { mode: 0o600 });
-    } catch {
-      writeFileSync(path, "");
-    }
-  }
-}
-
 export class JsonlSession implements Session {
   readonly id: string;
   workspace: string;
@@ -159,7 +158,10 @@ export class JsonlSession implements Session {
   events: SessionEvent[] = [];
   private seq: number;
   private store: any;
-  private writeQueue: Promise<void> = Promise.resolve();
+  private pendingWrites: string[] = [];
+  private drainPromise: Promise<void> | undefined;
+  private handle: FileHandle | undefined;
+  private handleIdentity: { dev: number; ino: number } | undefined;
   private writeError: unknown;
   private lastWriteError: unknown;
   private persisted = false;
@@ -213,31 +215,93 @@ export class JsonlSession implements Session {
   }
 
   private persist(event: SessionEvent): void {
-    this.writeQueue = this.writeQueue
-      .then(async () => {
+    this.pendingWrites.push(JSON.stringify(event) + "\n");
+    if (!this.drainPromise) {
+      // Deferring to a microtask coalesces every event queued synchronously
+      // into one write on the session's single append handle, in order.
+      this.drainPromise = Promise.resolve().then(() => this.drainWrites());
+    }
+  }
+
+  private async drainWrites(): Promise<void> {
+    try {
+      while (this.pendingWrites.length > 0) {
+        const batch = this.pendingWrites.splice(0).join("");
         try {
-          ensureDir(join(this.filePath, ".."));
-          ensureFile(this.filePath);
-          await fsPromises.appendFile(
-            this.filePath,
-            JSON.stringify(event) + "\n",
-            "utf8",
-          );
+          const handle = await this.ensureHandle();
+          await handle.write(batch);
         } catch (err) {
           this.recordWriteError(err);
           console.error(
             "atom-lite: session persist failed:",
             err instanceof Error ? err.message : String(err),
           );
+          await this.dropHandle();
         }
-      })
-      .catch((err) => {
-        this.recordWriteError(err);
-        console.error(
-          "atom-lite: session persist queue failed:",
-          err instanceof Error ? err.message : String(err),
-        );
-      });
+      }
+    } finally {
+      this.drainPromise = undefined;
+      if (this.pendingWrites.length > 0) {
+        this.drainPromise = this.drainWrites();
+      }
+    }
+  }
+
+  private async ensureHandle(): Promise<FileHandle> {
+    if (this.handle) {
+      // One identity check per batch: if the path was replaced (a directory
+      // in its place, a rotated file, or a deleted log) the stale handle
+      // must not silently write to an unlinked inode.
+      let stat;
+      try {
+        stat = statSync(this.filePath);
+      } catch {
+        stat = undefined;
+      }
+      if (!stat) {
+        await this.dropHandle();
+      } else if (!stat.isFile()) {
+        const error = new Error(
+          `EISDIR: illegal operation on a directory, open '${this.filePath}'`,
+        ) as NodeJS.ErrnoException;
+        error.code = "EISDIR";
+        throw error;
+      } else if (
+        !this.handleIdentity ||
+        stat.dev !== this.handleIdentity.dev ||
+        stat.ino !== this.handleIdentity.ino
+      ) {
+        await this.dropHandle();
+      }
+    }
+    if (!this.handle) {
+      ensureDir(dirname(this.filePath));
+      const handle = await fsPromises.open(this.filePath, "a", 0o600);
+      const stat = await handle.stat();
+      this.handle = handle;
+      this.handleIdentity = { dev: stat.dev, ino: stat.ino };
+    }
+    return this.handle;
+  }
+
+  private async dropHandle(): Promise<void> {
+    const handle = this.handle;
+    this.handle = undefined;
+    this.handleIdentity = undefined;
+    if (handle) {
+      try {
+        await handle.close();
+      } catch {
+        // the handle is already broken; reopening is the recovery path
+      }
+    }
+  }
+
+  private closeHandle(): void {
+    const handle = this.handle;
+    this.handle = undefined;
+    this.handleIdentity = undefined;
+    if (handle) void handle.close().catch(() => {});
   }
 
   /**
@@ -270,7 +334,11 @@ export class JsonlSession implements Session {
    * flush resolves once writes succeed again.
    */
   async flush(): Promise<void> {
-    await this.writeQueue;
+    let draining = this.drainPromise;
+    while (draining) {
+      await draining;
+      draining = this.drainPromise;
+    }
     if (this.writeError !== undefined) {
       const error = this.writeError;
       this.writeError = undefined;
@@ -385,9 +453,97 @@ export class JsonlSession implements Session {
 
   /** Release the live-owner lock without ending the session. */
   releaseLock(): void {
+    this.closeHandle();
     this.lock?.release();
     this.lock = undefined;
   }
+}
+
+// Logs up to this size are parsed in full for listing (exact, and cheap);
+// larger logs contribute head/tail events plus targeted line extraction, so
+// listing cost stops scaling with total stored bytes.
+const FULL_PARSE_BYTE_LIMIT = 256 * 1024;
+const HEAD_BYTE_LIMIT = 64 * 1024;
+const TAIL_BYTE_LIMIT = 64 * 1024;
+
+const hasDirectory = (event: SessionEvent): boolean =>
+  typeof event.directory === "string" && event.directory.length > 0;
+
+interface LargeLogSummary {
+  workspace: string;
+  provider: string;
+  createdAt?: string;
+  updatedAt?: string;
+  title: string;
+}
+
+const hasRenameTitle = (event: SessionEvent): boolean =>
+  typeof event.title === "string" && event.title.trim() !== "";
+
+// Metadata contract for logs past the full-parse window: workspace, title,
+// provider, and timestamps come from the head and tail windows (the newest
+// directory change or rename inside either window wins, otherwise the
+// session's starting values). Counts and search text stay exact but are
+// materialized lazily by listSessions, so listing itself reads only the
+// windows.
+function summarizeLargeLog(
+  filePath: string,
+  fallbackUpdatedAt: string,
+): LargeLogSummary {
+  const headBuffer = readHeadBuffer(filePath, HEAD_BYTE_LIMIT);
+  const tailBuffer = readTailBuffer(filePath, TAIL_BYTE_LIMIT);
+  const headEvents = parseEventLines(headBuffer);
+  const started = headEvents.find((event) => event.type === "session_started");
+  const directoryChange =
+    lastEventOfType(tailBuffer, "session_directory_changed", hasDirectory) ??
+    lastEventOfType(headBuffer, "session_directory_changed", hasDirectory);
+  const workspace = directoryChange
+    ? (directoryChange.directory as string)
+    : typeof started?.workspace === "string"
+      ? started.workspace
+      : "";
+  const renamed =
+    lastEventOfType(tailBuffer, "session_renamed", hasRenameTitle) ??
+    lastEventOfType(headBuffer, "session_renamed", hasRenameTitle);
+  const firstUser = headEvents.find((event) => event.type === "user_message");
+  const title = sessionTitleFromEvents(
+    [firstUser, renamed].filter(
+      (event): event is SessionEvent => event !== undefined,
+    ),
+  );
+  return {
+    workspace,
+    provider: (started?.provider as string | undefined) ?? "fake",
+    createdAt: headEvents[0]?.timestamp,
+    updatedAt:
+      lastValidEvent(tailBuffer)?.timestamp ??
+      headEvents.at(-1)?.timestamp ??
+      fallbackUpdatedAt,
+    title,
+  };
+}
+
+/** Workspace and last-event time from the head/tail windows, no full parse. */
+function cheapSessionMeta(
+  filePath: string,
+  fallbackUpdatedAt: string,
+): { workspace: string; updatedAt: string } {
+  const headBuffer = readHeadBuffer(filePath, HEAD_BYTE_LIMIT);
+  const tailBuffer = readTailBuffer(filePath, TAIL_BYTE_LIMIT);
+  const directoryChange =
+    lastEventOfType(tailBuffer, "session_directory_changed", hasDirectory) ??
+    lastEventOfType(headBuffer, "session_directory_changed", hasDirectory);
+  let workspace = directoryChange ? (directoryChange.directory as string) : "";
+  if (!workspace) {
+    const started = parseEventLines(headBuffer).find(
+      (event) => event.type === "session_started",
+    );
+    workspace = typeof started?.workspace === "string" ? started.workspace : "";
+  }
+  return {
+    workspace,
+    updatedAt: lastValidEvent(tailBuffer)?.timestamp ?? fallbackUpdatedAt,
+  };
 }
 
 // ---------- Store ----------
@@ -540,9 +696,34 @@ export class JsonlSessionStore {
   }
 
   resumeLatest(workspace?: string): JsonlSession | undefined {
-    const sessions = this.list(workspace);
-    if (sessions.length === 0) return undefined;
-    return this.resumeSession(sessions[0].id);
+    // Stat-first selection: workspace and recency come from targeted line
+    // reads, so only the winning log is ever parsed in full (by resume).
+    const candidates: Array<{ id: string; updatedAt: string }> = [];
+    let files: string[] = [];
+    try {
+      files = readdirSync(this.rootDir).filter((f) => f.endsWith(".jsonl"));
+    } catch {
+      files = [];
+    }
+    for (const f of files) {
+      const filePath = join(this.rootDir, f);
+      let stat;
+      try {
+        stat = statSync(filePath);
+      } catch {
+        continue;
+      }
+      const fallbackUpdatedAt = stat.mtime.toISOString();
+      const meta = cheapSessionMeta(filePath, fallbackUpdatedAt);
+      if (workspace && meta.workspace !== workspace) continue;
+      candidates.push({
+        id: f.replace(/\.jsonl$/, ""),
+        updatedAt: meta.updatedAt,
+      });
+    }
+    if (candidates.length === 0) return undefined;
+    candidates.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return this.resumeSession(candidates[0].id);
   }
 
   resumeMostRecent(workspace?: string): JsonlSession | undefined {
@@ -568,6 +749,105 @@ export class JsonlSessionStore {
     for (const f of files) {
       const id = f.replace(/\.jsonl$/, "");
       const filePath = join(this.rootDir, f);
+      let stat;
+      try {
+        stat = statSync(filePath);
+      } catch {
+        continue;
+      }
+      if (stat.size > FULL_PARSE_BYTE_LIMIT) {
+        let summary: LargeLogSummary;
+        try {
+          summary = summarizeLargeLog(filePath, stat.mtime.toISOString());
+        } catch {
+          summary = {
+            workspace: "",
+            provider: "fake",
+            createdAt: undefined,
+            updatedAt: stat.mtime.toISOString(),
+            title: sessionTitleFromEvents([]),
+          };
+        }
+        // A workspace-scoped listing only includes logs that prove they belong
+        // to that workspace. A log with no workspace metadata is not offered
+        // anywhere, rather than leaking into every workspace.
+        if (workspace && summary.workspace !== workspace) continue;
+        const entry: SessionSummary = {
+          id,
+          workspace: summary.workspace || workspace || "",
+          provider: summary.provider,
+          createdAt: summary.createdAt,
+          updatedAt: summary.updatedAt,
+          filePath,
+          title: summary.title,
+        };
+        // Counts and deep search text stay exact for large logs, but are
+        // materialized only when a consumer reads them (the CLI table reads
+        // messageCount, search reads searchText); a plain listing never pays
+        // for the full-file scan or parse.
+        let counts: { eventCount: number; messageCount: number } | undefined;
+        const loadCounts = () => {
+          counts ??= (() => {
+            try {
+              return countLogLines(readFileSync(filePath));
+            } catch {
+              return { eventCount: 0, messageCount: 0 };
+            }
+          })();
+          return counts;
+        };
+        Object.defineProperties(entry, {
+          eventCount: {
+            enumerable: true,
+            configurable: true,
+            get() {
+              const value = loadCounts().eventCount;
+              Object.defineProperty(entry, "eventCount", {
+                value,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+              });
+              return value;
+            },
+          },
+          messageCount: {
+            enumerable: true,
+            configurable: true,
+            get() {
+              const value = loadCounts().messageCount;
+              Object.defineProperty(entry, "messageCount", {
+                value,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+              });
+              return value;
+            },
+          },
+          searchText: {
+            enumerable: true,
+            configurable: true,
+            get() {
+              let text = "";
+              try {
+                text = sessionSearchText(parseJsonlEvents(filePath));
+              } catch {
+                text = "";
+              }
+              Object.defineProperty(entry, "searchText", {
+                value: text,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+              });
+              return text;
+            },
+          },
+        });
+        out.push(entry);
+        continue;
+      }
       let events: SessionEvent[] = [];
       try {
         events = parseJsonlEvents(filePath);
@@ -583,12 +863,6 @@ export class JsonlSessionStore {
       // to that workspace. A log with no workspace metadata is not offered
       // anywhere, rather than leaking into every workspace.
       if (workspace && ws !== workspace) continue;
-      let stat;
-      try {
-        stat = statSync(filePath);
-      } catch {
-        continue;
-      }
       out.push({
         id,
         workspace: ws || workspace || "",
