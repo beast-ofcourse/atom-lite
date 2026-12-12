@@ -260,6 +260,7 @@ export async function run(args: string[]): Promise<void> {
   let servePort: number | undefined;
   let shareMode = false;
   let showQr = true;
+  let noBrowser = false;
   const positional: string[] = [];
   const extensionPaths: string[] = [];
   const oneRunNpmSources: string[] = [];
@@ -318,9 +319,11 @@ export async function run(args: string[]): Promise<void> {
       serveMode = true;
     } else if (a === "--no-qr") {
       showQr = false;
+    } else if (a === "--no-browser") {
+      noBrowser = true;
     } else if (a === "--help") {
       process.stdout.write(
-        "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--version] [--help]\n" +
+        "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]\n" +
           "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +
           "atom-lite remove|uninstall <id|source>  remove an installed extension\n" +
           "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]\n" +
@@ -1119,7 +1122,7 @@ export async function run(args: string[]): Promise<void> {
         }),
       ),
       port: servePort ?? 7317,
-      openBrowser: !shareMode,
+      openBrowser: !shareMode && !noBrowser,
       bindHost: shareMode ? "0.0.0.0" : undefined,
       allowedHost: lanAddress,
     });

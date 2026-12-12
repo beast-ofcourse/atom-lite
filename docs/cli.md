@@ -7,7 +7,7 @@ atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID]
           [--list-sessions] [--search-sessions QUERY] [--no-tools] [--json]
           [--mode json] [-p] [--no-session] [--thinking LEVEL]
           [--tools NAMES] [--append-system-prompt FILE]
-          [--theme NAME] [--no-color] [-e SOURCE] [--serve [PORT]] [--version] [--help]
+          [--theme NAME] [--no-color] [-e SOURCE] [--serve [PORT]] [--no-browser] [--version] [--help]
 atom-lite install <source> [flags]
 atom-lite remove|uninstall <id|source>
 atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]
@@ -38,6 +38,7 @@ atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disabl
 | `--serve [PORT]`                  | Serve the browser UI on localhost.                                    |
 | `--share`                         | With `--serve`, bind the UI on the LAN and print a QR code.           |
 | `--no-qr`                         | With `--share`, print the URL without a QR code.                      |
+| `--no-browser`                    | With `--serve`, print the URL without opening a browser.              |
 | `--version`                       | Print the version.                                                    |
 | `--help`                          | Print usage.                                                          |
 

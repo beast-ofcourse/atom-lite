@@ -139,7 +139,12 @@ test("session_end fires on serve shutdown", async () => {
   const marker = join(root, "serve.json");
   child = spawn(
     process.execPath,
-    [join(process.cwd(), "dist", "cli", "main.js"), "--serve", "0"],
+    [
+      join(process.cwd(), "dist", "cli", "main.js"),
+      "--serve",
+      "0",
+      "--no-browser",
+    ],
     {
       cwd: project,
       env: envFor(marker),

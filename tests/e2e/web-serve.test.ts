@@ -232,7 +232,12 @@ class Client {
 function startServer(serverConfigHome = configHome): Promise<string> {
   child = spawn(
     process.execPath,
-    [join(process.cwd(), "dist", "cli", "main.js"), "--serve", "0"],
+    [
+      join(process.cwd(), "dist", "cli", "main.js"),
+      "--serve",
+      "0",
+      "--no-browser",
+    ],
     {
       cwd: project,
       env: {
