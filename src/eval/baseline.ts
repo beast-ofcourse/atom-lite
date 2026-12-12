@@ -77,6 +77,18 @@ export function baselineForSuite(
   };
 }
 
+function groupedPass(
+  tasks: Array<{ name: string; pass: boolean; suite?: EvalSuite }>,
+): Map<string, { pass: boolean; suite?: EvalSuite }> {
+  const grouped = new Map<string, { pass: boolean; suite?: EvalSuite }>();
+  for (const t of tasks) {
+    const entry = grouped.get(t.name);
+    if (entry) entry.pass = entry.pass && t.pass;
+    else grouped.set(t.name, { pass: t.pass, suite: t.suite });
+  }
+  return grouped;
+}
+
 export function snapshotOf(
   report: EvalReport,
   tasks: EvalTaskResult[] = report.tasks,
@@ -84,7 +96,11 @@ export function snapshotOf(
   const passed = tasks.filter((t) => t.pass).length;
   return {
     summary: { passRate: tasks.length ? passed / tasks.length : 0 },
-    tasks: tasks.map((t) => ({ name: t.name, pass: t.pass, suite: t.suite })),
+    tasks: [...groupedPass(tasks).entries()].map(([name, v]) => ({
+      name,
+      pass: v.pass,
+      suite: v.suite,
+    })),
   };
 }
 
@@ -103,13 +119,13 @@ export function compareBaseline(
   newlyPassing: string[];
   newlyFailing: string[];
 } {
-  const prevMap = new Map(baseline.tasks.map((t) => [t.name, t.pass]));
+  const prevMap = groupedPass(baseline.tasks);
   const newlyPassing: string[] = [];
   const newlyFailing: string[] = [];
-  for (const t of current.tasks) {
-    const was = prevMap.get(t.name);
-    if (was === false && t.pass) newlyPassing.push(t.name);
-    if (was === true && !t.pass) newlyFailing.push(t.name);
+  for (const [name, v] of groupedPass(current.tasks)) {
+    const was = prevMap.get(name)?.pass;
+    if (was === false && v.pass) newlyPassing.push(name);
+    if (was === true && !v.pass) newlyFailing.push(name);
   }
   return {
     previousPassRate: baseline.summary.passRate,
