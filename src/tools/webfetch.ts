@@ -352,12 +352,6 @@ function writeArtifact(
   return path;
 }
 
-try {
-  pruneArtifacts(join(userCacheDir(), "web-output"));
-} catch {
-  // Startup cleanup is best effort.
-}
-
 interface FetchOutcome {
   ok: boolean;
   content?: string;

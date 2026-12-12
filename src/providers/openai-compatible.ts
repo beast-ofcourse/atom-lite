@@ -120,6 +120,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     StampedValue<OpenAIWireMessage | Message>
   >();
   private wireToolsCache?: { stamp: unknown[]; wire: unknown[] };
+  private streamOptionsUnsupported = false;
 
   constructor(config: OpenAICompatibleConfig) {
     this.id = config.id;
@@ -136,6 +137,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       this.modelList = (async () => {
         const res = await fetch(`${this.baseUrl}/models`, {
           headers: this.buildHeaders(),
+          signal: AbortSignal.timeout(1500),
         });
         if (!res.ok) return [];
         const json = (await res.json()) as {
@@ -168,7 +170,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     if (contextWindow === undefined) {
       try {
         const root = this.baseUrl.replace(/\/v1\/?$/, "");
-        const res = await fetch(`${root}/api/v0/models`);
+        const host = new URL(root).hostname;
+        if (!["localhost", "127.0.0.1", "::1", "0.0.0.0"].includes(host)) {
+          throw new Error("non-loopback");
+        }
+        const res = await fetch(`${root}/api/v0/models`, {
+          signal: AbortSignal.timeout(1500),
+        });
         if (res.ok) {
           const json = (await res.json()) as {
             data?: ModelListEntry[];
@@ -398,10 +406,12 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       model,
       messages: request.messages.map((m) => this.toWireMessage(m)),
       stream: true,
+    };
+    if (!this.streamOptionsUnsupported) {
       // Ask compatible gateways to send the final usage chunk so the status
       // line can show real context usage instead of cumulative guesses.
-      stream_options: { include_usage: true },
-    };
+      body.stream_options = { include_usage: true };
+    }
     if (request.tools && request.tools.length) {
       body.tools = this.toWireTools(request.tools);
     }
@@ -415,13 +425,23 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     Object.assign(body, opts);
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
-    const post = () =>
-      fetch(url, {
-        method: "POST",
-        headers: this.buildHeaders(requestId, overlay.headers),
-        body: serializeBody(wireBody, request.onSerialized),
-        signal: request.signal,
-      });
+    const post = async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30_000);
+      const onAbort = () => controller.abort();
+      request.signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        return await fetch(url, {
+          method: "POST",
+          headers: this.buildHeaders(requestId, overlay.headers),
+          body: serializeBody(wireBody, request.onSerialized),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+        request.signal?.removeEventListener("abort", onAbort);
+      }
+    };
     let res: Response | undefined;
     try {
       // Retry the initial request on transient failures.
@@ -461,6 +481,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         if (
           /stream_options|include_usage|unknown|unsupported|extra/i.test(text)
         ) {
+          this.streamOptionsUnsupported = true;
           delete wireBody.stream_options;
           res = await post();
         } else {

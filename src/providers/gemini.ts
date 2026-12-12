@@ -377,7 +377,10 @@ export class GeminiAdapter implements ProviderAdapter {
       this.modelList = (async () => {
         const res = await fetch(
           `${this.baseUrl}/v1beta/models?key=${encodeURIComponent(this.apiKey!)}`,
-          { headers: this.buildHeaders() },
+          {
+            headers: this.buildHeaders(),
+            signal: AbortSignal.timeout(1500),
+          },
         );
         if (!res.ok) return [];
         const json = (await res.json()) as {

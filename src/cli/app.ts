@@ -517,6 +517,7 @@ export async function run(args: string[]): Promise<void> {
         }
       },
     });
+    void mcpManager.syncTools().catch(() => {});
   } else {
     mcpManager = {
       onToolsChanged: undefined,
@@ -1048,7 +1049,7 @@ export async function run(args: string[]): Promise<void> {
         "atom-lite: a task argument is ignored in --serve mode; type it in the browser\n",
       );
     }
-    await refreshContextWindow();
+    void refreshContextWindow();
     runtime.setVariants(currentModelCapabilities?.variants ?? []);
     await prepareSessionSelection();
     // Picker values encode provider and model in one string; keep that split
@@ -2499,8 +2500,9 @@ export async function run(args: string[]): Promise<void> {
     }
   }
 
-  // Resolve the initial model's window before the first response.
-  await refreshContextWindow();
+  // Resolve the initial model's window off the startup path; the live
+  // metadata probe updates the runtime window when it lands.
+  void refreshContextWindow();
   applyModelVariantDefault(provider.id, currentModelLabel());
   await prepareSessionSelection();
 

@@ -11,7 +11,7 @@ import {
 } from "./instructions.js";
 import {
   DefaultSkillRegistry,
-  skillCacheSignature,
+  skillCacheSignatureAsync,
 } from "../skills/registry.js";
 import { estimateMessageTokens } from "./budget.js";
 import {
@@ -140,6 +140,7 @@ export class ContextManager {
     signature: string;
     index: string;
   };
+  private systemMessageCache = new Map<string, Message>();
   private instructionState: InstructionBaselineState | null = null;
   private modelContextWindow: number | undefined;
   private compactedThisBuild = false;
@@ -320,7 +321,7 @@ export class ContextManager {
   }
 
   private async skillIndexAsync(workspace: string): Promise<string> {
-    const signature = skillCacheSignature(workspace);
+    const signature = await skillCacheSignatureAsync(workspace);
     const cached = this.skillCache;
     if (cached?.workspace === workspace && cached.signature === signature) {
       return cached.index;
@@ -343,7 +344,26 @@ export class ContextManager {
   invalidateCaches(): void {
     this.instructionCache = undefined;
     this.skillCache = undefined;
+    this.systemMessageCache.clear();
     clearRepoMapCache();
+  }
+
+  private cachedSystemMessage(content: string): Message {
+    const hit = this.systemMessageCache.get(content);
+    if (hit) return hit;
+    if (this.systemMessageCache.size >= 8) this.systemMessageCache.clear();
+    const message: Message = { role: "system", content };
+    this.systemMessageCache.set(content, message);
+    return message;
+  }
+
+  private finishBuild(messages: Message[], total: number): number {
+    if (total <= this.budget()) return total;
+    this.truncateLargestMessage(messages, this.budget());
+    return (
+      messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
+      this.toolTokenOverhead
+    );
   }
 
   setToolTokenOverhead(overhead: number): void {
@@ -1001,9 +1021,12 @@ export class ContextManager {
     const base = this.promptSuffix
       ? `${this.opts.systemPrompt}\n\n${this.promptSuffix}`
       : this.opts.systemPrompt;
-    const systemPrompt = skillIndex ? `${base}\n\n${skillIndex}` : base;
+    const systemPrompt = base;
+    const skillMessages: Message[] = skillIndex
+      ? [this.cachedSystemMessage(skillIndex)]
+      : [];
     const repoMapMessages: Message[] = repoMapText
-      ? [{ role: "system", content: repoMapText }]
+      ? [this.cachedSystemMessage(repoMapText)]
       : [];
 
     this.buildCount++;
@@ -1034,10 +1057,9 @@ export class ContextManager {
     const visibleHistory = this.elideOlderToolResults(workingHistory);
 
     const statics = this.staticMessages();
-    const instructionMessages: Message[] = instructions.map((content) => ({
-      role: "system",
-      content,
-    }));
+    const instructionMessages: Message[] = instructions.map((content) =>
+      this.cachedSystemMessage(content),
+    );
     const memoryMessages: Message[] = this.sessionMemory
       ? [
           {
@@ -1056,7 +1078,7 @@ export class ContextManager {
         ]
       : [];
     const cached = this.opts.cacheMode !== "off";
-    const messages: Message[] = [{ role: "system", content: systemPrompt }];
+    const messages: Message[] = [this.cachedSystemMessage(systemPrompt)];
     const categories: AttributionCategory[] = ["systemPrompt"];
     // Loop instead of spread: very long histories would exceed V8's
     // max-arguments limit in messages.push(...workingHistory).
@@ -1080,6 +1102,10 @@ export class ContextManager {
         messages.push(m);
         categories.push("projectInstructions");
       }
+      for (const m of skillMessages) {
+        messages.push(m);
+        categories.push("staticMessages");
+      }
       this.pushRepoMap(messages, categories, repoMapMessages);
     } else {
       for (const m of statics) {
@@ -1089,6 +1115,10 @@ export class ContextManager {
       for (const m of instructionMessages) {
         messages.push(m);
         categories.push("projectInstructions");
+      }
+      for (const m of skillMessages) {
+        messages.push(m);
+        categories.push("staticMessages");
       }
       for (const m of memoryMessages) {
         messages.push(m);
@@ -1193,11 +1223,7 @@ export class ContextManager {
       (!wasForceCompact && !periodic && !atHardLimit)
     ) {
       this.forceCompact = false;
-      if (total > this.budget())
-        this.truncateLargestMessage(messages, this.budget());
-      this.lastBuildTokens =
-        messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
-        this.toolTokenOverhead;
+      this.lastBuildTokens = this.finishBuild(messages, total);
       this.rememberLayout(messages, categories, prefixEnd, false);
       return messages;
     }
@@ -1217,11 +1243,7 @@ export class ContextManager {
     const older = split.older;
     if (older.length === 0) {
       this.forceCompact = false;
-      if (total > this.budget())
-        this.truncateLargestMessage(messages, this.budget());
-      this.lastBuildTokens =
-        messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
-        this.toolTokenOverhead;
+      this.lastBuildTokens = this.finishBuild(messages, total);
       this.rememberLayout(messages, categories, prefixEnd, false);
       return messages;
     }
@@ -1235,7 +1257,10 @@ export class ContextManager {
     ) {
       const historyStart = cached
         ? 1 + memoryMessages.length
-        : statics.length + instructionMessages.length + memoryMessages.length;
+        : statics.length +
+          instructionMessages.length +
+          skillMessages.length +
+          memoryMessages.length;
       messages.splice(
         historyStart,
         workingHistory.length,
@@ -1278,7 +1303,10 @@ export class ContextManager {
         );
         const historyStart = cached
           ? 1 + memoryMessages.length
-          : statics.length + instructionMessages.length + memoryMessages.length;
+          : statics.length +
+          instructionMessages.length +
+          skillMessages.length +
+          memoryMessages.length;
         messages.splice(
           historyStart,
           workingHistory.length,
@@ -1333,6 +1361,7 @@ export class ContextManager {
             ? 1 + memoryMessages.length
             : statics.length +
               instructionMessages.length +
+              skillMessages.length +
               memoryMessages.length;
           messages.splice(
             historyStart,

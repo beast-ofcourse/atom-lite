@@ -645,6 +645,7 @@ export class OllamaAdapter implements ProviderAdapter {
         method: "POST",
         headers: this.buildHeaders(),
         body: JSON.stringify({ name: this.model }),
+        signal: AbortSignal.timeout(1500),
       });
       if (res.ok) {
         const json = (await res.json()) as any;

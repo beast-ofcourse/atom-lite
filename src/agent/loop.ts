@@ -79,6 +79,7 @@ type DispatchDecision = {
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
 const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
+const LSP_DIAGNOSTICS_GRACE_MS = 500;
 
 /** Fill in synthetic tool results for tool calls left dangling in history. */
 function repairDanglingToolCalls(messages: Message[]): {
@@ -2033,51 +2034,52 @@ export class AgentRuntime {
             );
           });
 
-          try {
-            const perFilePromises = diagnosticTargets.map(
-              async ({ filePath }) => {
-                try {
-                  const diags = await getLspDiagnostics(filePath);
-                  const messages = [...diags.values()]
-                    .flat()
-                    .map((d: any) => d.message);
-                  if (messages.length === 0) return "";
-                  return `\nLSP diagnostics:\n${messages.join("\n")}`;
-                } catch {
-                  return "";
+          const appendAddition = (index: number, addition: string) => {
+            if (!addition) return;
+            const r = diagnosticTargets[index].result;
+            try {
+              r.content = `${r.content}${addition}`;
+              for (let k = session.messages.length - 1; k >= 0; k--) {
+                const message = session.messages[k];
+                if (
+                  message.role === "tool" &&
+                  message.toolCallId === r.toolCallId
+                ) {
+                  message.content += addition;
+                  break;
                 }
-              },
-            );
-            const additions = await Promise.all(
-              perFilePromises.map((promise) =>
-                Promise.race([promise, sharedTimeout]),
-              ),
-            );
-            for (let i = 0; i < diagnosticTargets.length; i++) {
-              const addition = additions[i];
-              if (!addition) continue;
-              const r = diagnosticTargets[i].result;
+              }
+            } catch {
+              // Best effort.
+            }
+          };
+          const all = Promise.all(
+            diagnosticTargets.map(async ({ filePath }, index) => {
               try {
-                r.content = `${r.content}${addition}`;
-                for (let k = session.messages.length - 1; k >= 0; k--) {
-                  const message = session.messages[k];
-                  if (
-                    message.role === "tool" &&
-                    message.toolCallId === r.toolCallId
-                  ) {
-                    message.content += addition;
-                    break;
-                  }
-                }
+                const addition = await Promise.race([
+                  (async () => {
+                    const diags = await getLspDiagnostics(filePath);
+                    const messages = [...diags.values()]
+                      .flat()
+                      .map((d: any) => d.message);
+                    return messages.length === 0
+                      ? ""
+                      : `\nLSP diagnostics:\n${messages.join("\n")}`;
+                  })(),
+                  sharedTimeout,
+                ]);
+                appendAddition(index, addition);
               } catch {
                 // Best effort.
               }
-            }
-          } catch {
-            // Best effort.
-          } finally {
-            clearTimeout(sharedTimer);
-          }
+            }),
+          ).finally(() => clearTimeout(sharedTimer));
+          await Promise.race([
+            all,
+            new Promise((resolve) =>
+              setTimeout(resolve, LSP_DIAGNOSTICS_GRACE_MS),
+            ),
+          ]);
         }
 
         if (budgetExceeded) {

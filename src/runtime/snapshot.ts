@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,19 +28,36 @@ interface RestoreInput {
   workspace?: string;
 }
 
-function runGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
-  return execFileSync("git", args, {
-    cwd,
-    env,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 10_000,
+function runGit(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        env,
+        encoding: "utf8",
+        timeout: 10_000,
+      },
+      (error, stdout) => {
+        if (error) {
+          (error as { stdout?: unknown }).stdout = stdout;
+          reject(error);
+        } else {
+          resolve(stdout);
+        }
+      },
+    );
   });
 }
 
-function tryGit(cwd: string, args: string[]): string {
+async function tryGit(cwd: string, args: string[]): Promise<string> {
   try {
-    return runGit(cwd, args);
+    return await runGit(cwd, args);
   } catch (error: unknown) {
     const stdout = (error as { stdout?: unknown })?.stdout;
     return typeof stdout === "string" ? stdout : "";
@@ -62,15 +79,15 @@ export class Snapshot {
     );
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
     try {
-      runGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
+      await runGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
       try {
         rmSync(tmpIndex, { force: true });
       } catch {
         // tmp file may not exist yet
       }
-      runGit(cwd, ["read-tree", "--empty"], env);
-      runGit(cwd, ["add", "-A"], env);
-      const tree = runGit(cwd, ["write-tree"], env).trim();
+      await runGit(cwd, ["read-tree", "--empty"], env);
+      await runGit(cwd, ["add", "-A"], env);
+      const tree = (await runGit(cwd, ["write-tree"], env)).trim();
       return tree || undefined;
     } catch {
       return undefined;
@@ -99,10 +116,10 @@ export class Snapshot {
         continue;
       }
       try {
-        runGit(cwd, ["restore", "--source", treeId, "--worktree", "--", rel]);
+        await runGit(cwd, ["restore", "--source", treeId, "--worktree", "--", rel]);
       } catch {
         try {
-          runGit(cwd, ["checkout", treeId, "--", rel]);
+          await runGit(cwd, ["checkout", treeId, "--", rel]);
         } catch {
           try {
             rmSync(absolute, { recursive: true, force: true });
@@ -117,7 +134,7 @@ export class Snapshot {
   async diff(input: DiffInput): Promise<SnapshotDiff[]> {
     const args = ["diff", "--no-color", input.from, input.to];
     if (input.paths && input.paths.length > 0) args.push("--", ...input.paths);
-    const output = tryGit(this.workspace, args);
+    const output = await tryGit(this.workspace, args);
     const diffs: SnapshotDiff[] = [];
     for (const chunk of output.split(/(?=^diff --git )/m)) {
       const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(chunk);
@@ -130,7 +147,7 @@ export class Snapshot {
   }
 
   async files(input: FilesInput): Promise<string[]> {
-    return tryGit(this.workspace, ["diff", "--name-only", input.from, input.to])
+    return (await tryGit(this.workspace, ["diff", "--name-only", input.from, input.to]))
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);

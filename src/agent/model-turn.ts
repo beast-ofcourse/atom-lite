@@ -51,6 +51,7 @@ export async function* runModelTurn(
     usage?: TokenUsage;
     requestId?: string;
   }): void => {
+    if (!request.usageLedger) return;
     const { attribution, compacted, prefix } = attributeMessages(
       request.messages,
       request.sessionId,
