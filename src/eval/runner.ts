@@ -36,8 +36,10 @@ import {
   parseBaseline,
   baselineForSuite,
   compareBaseline,
+  PINNED_PROVIDER,
+  PINNED_MODEL,
 } from "./baseline.js";
-import { writeRunArtifacts } from "./artifacts.js";
+import { writeRunArtifacts, writeBaselineSnapshot } from "./artifacts.js";
 import type {
   EvalReport,
   EvalSuite,
@@ -108,9 +110,12 @@ function lastAssistantText(messages: any[]): string {
 }
 
 export function exitCodeForReport(
-  report: Pick<EvalReport, "summary">,
+  report: Pick<EvalReport, "summary" | "baselineComparison">,
   options: { allowFail?: boolean } = {},
 ): number {
+  if (report.baselineComparison && !report.baselineComparison.comparable) {
+    return 2;
+  }
   if (options.allowFail) return 0;
   return report.summary.failed > 0 ? 1 : 0;
 }
@@ -149,6 +154,25 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
   );
 
   const trials = Math.max(1, Math.floor(options.trials ?? 1));
+  if (options.writeBaseline && options.baselineFile) {
+    const refuse = (reason: string): never => {
+      throw new Error(`refusing to write baseline: ${reason}`);
+    };
+    if (trials < 3) refuse(`trials must be at least 3 (got ${trials})`);
+    if (options.taskFilter) refuse("filtered runs cannot write the baseline");
+    const expected = discovered.filter(
+      (n) => !options.suite || suites.get(n) === options.suite,
+    ).length;
+    if (names.length !== expected) {
+      refuse("partial suite run cannot write the baseline");
+    }
+    const providerId = options.provider.id ?? "unknown";
+    if (providerId !== PINNED_PROVIDER || model !== PINNED_MODEL) {
+      refuse(
+        `resolved ${providerId}/${model} does not match pinned ${PINNED_PROVIDER}/${PINNED_MODEL}`,
+      );
+    }
+  }
   const trialTimeoutMs = Math.max(
     1,
     Math.floor(options.trialTimeoutMs ?? DEFAULT_TRIAL_TIMEOUT_MS),
@@ -376,9 +400,11 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
   // Baseline comparison is scoped to the selected suite. A baseline file may
   // hold one snapshot per suite; a legacy flat report is read as a shared
   // fallback so existing baseline files remain readable.
-  const baselinePath = options.outDir
-    ? join(options.outDir, "baseline.json")
-    : null;
+  const baselinePath = options.baselineFile
+    ? resolve(options.baselineFile)
+    : options.outDir
+      ? join(options.outDir, "baseline.json")
+      : null;
   let baselineData: BaselineData = { suites: {} };
   if (baselinePath && existsSyncSafe(baselinePath)) {
     try {
@@ -408,6 +434,14 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
       baselineData,
       selectedSuite,
       writeBaseline: options.writeBaseline,
+      baselinePath: baselinePath ?? join(options.outDir, "baseline.json"),
+    });
+  } else if (options.writeBaseline && baselinePath) {
+    writeBaselineSnapshot({
+      baselinePath,
+      baselineData,
+      report,
+      selectedSuite,
     });
   }
 

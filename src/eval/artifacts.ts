@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { formatGraderLine } from "./graders.js";
 import { snapshotOf } from "./baseline.js";
 import type { BaselineData, BaselineSnapshot } from "./baseline.js";
@@ -12,6 +12,42 @@ interface WriteArtifactsOptions {
   baselineData: BaselineData;
   selectedSuite?: EvalSuite;
   writeBaseline?: boolean;
+  baselinePath: string;
+}
+
+export function writeBaselineSnapshot({
+  baselinePath,
+  baselineData,
+  report,
+  selectedSuite,
+}: {
+  baselinePath: string;
+  baselineData: BaselineData;
+  report: EvalReport;
+  selectedSuite?: EvalSuite;
+}): void {
+  const suites: Partial<Record<EvalSuite, BaselineSnapshot>> = {
+    ...baselineData.suites,
+  };
+  if (selectedSuite) {
+    suites[selectedSuite] = snapshotOf(
+      report,
+      report.tasks.filter((t) => t.suite === selectedSuite),
+    );
+  } else {
+    if (baselineData.legacy) {
+      if (!suites.regression) suites.regression = baselineData.legacy;
+      if (!suites.capability) suites.capability = baselineData.legacy;
+    }
+    for (const suite of ["regression", "capability"] as EvalSuite[]) {
+      const suiteTasks = report.tasks.filter((t) => t.suite === suite);
+      if (suiteTasks.length) {
+        suites[suite] = snapshotOf(report, suiteTasks);
+      }
+    }
+  }
+  mkdirSync(dirname(baselinePath), { recursive: true });
+  writeFileSync(baselinePath, JSON.stringify({ version: 1, suites }, null, 2));
 }
 
 export function writeRunArtifacts({
@@ -21,9 +57,9 @@ export function writeRunArtifacts({
   baselineData,
   selectedSuite,
   writeBaseline,
+  baselinePath,
 }: WriteArtifactsOptions): void {
   const tasks = report.tasks;
-  const baselinePath = join(outDir, "baseline.json");
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "report.json"), JSON.stringify(report, null, 2));
   // per-task logs
@@ -101,37 +137,12 @@ export function writeRunArtifacts({
     JSON.stringify({ runId: report.runId }, null, 2),
   );
 
-  // Writing a baseline is opt-in. With --suite, only that suite's snapshot is
-  // written (other stored suites stay untouched); without it, the legacy
-  // per-suite behavior is preserved for compatibility.
   if (writeBaseline) {
-    const suites: Partial<Record<EvalSuite, BaselineSnapshot>> = {
-      ...baselineData.suites,
-    };
-    if (selectedSuite) {
-      // Scope the write to the selected suite only. A legacy shared baseline
-      // is not promoted into any other suite by a suite-scoped write.
-      suites[selectedSuite] = snapshotOf(
-        report,
-        report.tasks.filter((t) => t.suite === selectedSuite),
-      );
-    } else {
-      // No --suite: keep writing one snapshot per suite present in the run.
-      // A legacy shared baseline seeds any suite without a stored snapshot.
-      if (baselineData.legacy) {
-        if (!suites.regression) suites.regression = baselineData.legacy;
-        if (!suites.capability) suites.capability = baselineData.legacy;
-      }
-      for (const suite of ["regression", "capability"] as EvalSuite[]) {
-        const suiteTasks = report.tasks.filter((t) => t.suite === suite);
-        if (suiteTasks.length) {
-          suites[suite] = snapshotOf(report, suiteTasks);
-        }
-      }
-    }
-    writeFileSync(
+    writeBaselineSnapshot({
       baselinePath,
-      JSON.stringify({ version: 1, suites }, null, 2),
-    );
+      baselineData,
+      report,
+      selectedSuite,
+    });
   }
 }

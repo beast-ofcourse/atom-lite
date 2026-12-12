@@ -57,6 +57,8 @@ export interface EvalReport {
     newlyFailing: string[];
     /** The suite this comparison was scoped to. */
     suite: EvalSuite | "all";
+    comparable: boolean;
+    mismatch?: string[];
   };
 }
 
@@ -68,6 +70,8 @@ export interface RunEvalOptions {
   suite?: EvalSuite;
   outDir?: string;
   writeBaseline?: boolean;
+  /** Explicit baseline file. When set, baseline writes are guarded by the pin rules. */
+  baselineFile?: string;
   /** Independent runs per selected task. Defaults to 1 (legacy behavior). */
   trials?: number;
   /** Per-trial wall-clock timeout in ms. Defaults to DEFAULT_TRIAL_TIMEOUT_MS. */
