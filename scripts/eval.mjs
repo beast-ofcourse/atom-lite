@@ -15,6 +15,8 @@ const { values } = parseArgs({
     task: { type: "string" },
     suite: { type: "string" },
     trials: { type: "string" },
+    jobs: { type: "string" },
+    "trial-timeout-ms": { type: "string" },
     baseline: { type: "boolean", default: false },
     "allow-fail": { type: "boolean", default: false },
     review: { type: "string" },
@@ -68,6 +70,10 @@ const report = await runEval({
   taskFilter: values.task,
   suite: values.suite,
   trials: values.trials ? Number.parseInt(values.trials, 10) : undefined,
+  jobs: values.jobs ? Number.parseInt(values.jobs, 10) : undefined,
+  trialTimeoutMs: values["trial-timeout-ms"]
+    ? Number.parseInt(values["trial-timeout-ms"], 10)
+    : undefined,
   outDir: values.out,
   writeBaseline: values.baseline,
   systemPrompt,
