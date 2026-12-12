@@ -19,7 +19,11 @@ export function discoverTasks(tasksDir: string): string[] {
       continue;
     }
     if (!existsSyncSafe(join(full, "prompt.txt"))) continue;
-    if (!existsSyncSafe(join(full, "check.cjs"))) continue;
+    if (
+      !existsSyncSafe(join(full, "check.cjs")) &&
+      !existsSyncSafe(join(full, "manifest.json"))
+    )
+      continue;
     out.push(name);
   }
   return out.sort();
@@ -58,58 +62,76 @@ export interface TaskManifest {
   referenceSolution?: string;
   /** Optional free-form labels. */
   tags?: string[];
-  /** Optional transcript limits. Declared and parsed, but inert in this slice. */
-  maxTurns?: number;
-  maxToolCalls?: number;
 }
 
-/**
- * Read a task's optional manifest.json. A task without a manifest — or with an
- * unreadable one — is a regression task using the existing check-script flow.
- *
- * `referenceSolution`, `tags`, `maxTurns`, and `maxToolCalls` are optional and
- * inert here: the loader keeps them available to future tooling but grading in
- * this slice reads only `suite` and `graders`. Missing or malformed values are
- * ignored so old manifests keep working unchanged.
- */
 export function loadManifest(taskDir: string): TaskManifest {
-  try {
-    const manifest = JSON.parse(
-      readFileSync(join(taskDir, "manifest.json"), "utf8"),
-    ) as {
-      suite?: unknown;
-      graders?: unknown;
-      referenceSolution?: unknown;
-      tags?: unknown;
-      maxTurns?: unknown;
-      maxToolCalls?: unknown;
-    };
-    const suite: EvalSuite =
-      manifest?.suite === "capability" ? "capability" : "regression";
-    const graders = Array.isArray(manifest?.graders)
-      ? manifest.graders.filter(
-          (g): g is GraderDeclaration =>
-            !!g && typeof g === "object" && typeof g.type === "string",
-        )
-      : [];
-    const optional: Partial<TaskManifest> = {};
-    if (typeof manifest?.referenceSolution === "string") {
-      optional.referenceSolution = manifest.referenceSolution;
+  const name = basename(taskDir);
+  const fail = (reason: string): never => {
+    throw new Error(`task "${name}": invalid manifest: ${reason}`);
+  };
+  const manifestPath = join(taskDir, "manifest.json");
+  if (!existsSyncSafe(manifestPath)) {
+    if (!existsSyncSafe(join(taskDir, "check.cjs"))) {
+      fail("declares no graders and has no check.cjs");
     }
-    if (Array.isArray(manifest?.tags)) {
-      optional.tags = manifest.tags.filter(
-        (tag): tag is string => typeof tag === "string",
-      );
-    }
-    for (const key of ["maxTurns", "maxToolCalls"] as const) {
-      const value = manifest?.[key];
-      if (typeof value === "number" && Number.isFinite(value)) {
-        optional[key] = value;
-      }
-    }
-    return { suite, graders, ...optional };
-  } catch {
-    // no manifest or invalid JSON -> legacy regression behavior
     return { suite: "regression", graders: [] };
   }
+  let manifest: {
+    suite?: unknown;
+    graders?: unknown;
+    referenceSolution?: unknown;
+    tags?: unknown;
+  };
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (err) {
+    throw new Error(
+      `task "${name}": invalid manifest: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    fail("manifest must be a JSON object");
+  }
+  for (const key of ["maxTurns", "maxToolCalls"] as const) {
+    if (key in manifest) {
+      fail(`field ${key} was removed; declare a ${key} grader instead`);
+    }
+  }
+  if (
+    manifest.suite !== undefined &&
+    manifest.suite !== "regression" &&
+    manifest.suite !== "capability"
+  ) {
+    fail(`suite must be "regression" or "capability"`);
+  }
+  const suite: EvalSuite =
+    manifest.suite === "capability" ? "capability" : "regression";
+  let graders: GraderDeclaration[] = [];
+  if (manifest.graders !== undefined) {
+    if (!Array.isArray(manifest.graders)) fail("graders must be an array");
+    const rawGraders = manifest.graders as unknown[];
+    graders = rawGraders.map((g: unknown, i: number) => {
+      if (
+        !g ||
+        typeof g !== "object" ||
+        typeof (g as { type?: unknown }).type !== "string"
+      ) {
+        fail(`grader at index ${i} must have a string type`);
+      }
+      return g as GraderDeclaration;
+    });
+  }
+  if (graders.length === 0 && !existsSyncSafe(join(taskDir, "check.cjs"))) {
+    fail("declares no graders and has no check.cjs");
+  }
+  const optional: Partial<TaskManifest> = {};
+  if (typeof manifest.referenceSolution === "string") {
+    optional.referenceSolution = manifest.referenceSolution;
+  }
+  if (Array.isArray(manifest.tags)) {
+    optional.tags = manifest.tags.filter(
+      (tag): tag is string => typeof tag === "string",
+    );
+  }
+  return { suite, graders, ...optional };
 }
