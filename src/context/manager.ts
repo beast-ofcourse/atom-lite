@@ -1105,17 +1105,20 @@ export class ContextManager {
         }
       }
     }
-    const pressureFromEstimate = total > threshold;
+    // Crossing the compaction trigger only schedules ahead; inline
+    // summarization is reserved for the hard limit, forced compaction,
+    // periodic compaction, and provider-overflow retry.
+    const pressureFromEstimate = total >= currentBudget;
     const pressureFromUsage =
       this.lastReportedUsage !== undefined &&
-      this.lastReportedUsage > threshold;
-    const overThreshold =
+      this.lastReportedUsage >= currentBudget;
+    const atHardLimit =
       (pressureFromEstimate || pressureFromUsage) && workingHistory.length > 1;
 
     const wasForceCompact = this.forceCompact;
     if (
       memoryCoversAllHistory ||
-      (!wasForceCompact && !periodic && !overThreshold)
+      (!wasForceCompact && !periodic && !atHardLimit)
     ) {
       this.forceCompact = false;
       if (total > this.budget())
