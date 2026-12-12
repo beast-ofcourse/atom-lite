@@ -1,0 +1,4 @@
+{
+  "name": "harness-tool-error-recovery",
+  "scripts": { "test": "node verify.js" }
+}

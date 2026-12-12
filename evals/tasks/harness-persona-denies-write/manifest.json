@@ -1,0 +1,31 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "runtime": {
+    "persona": {
+      "name": "read-only",
+      "body": "You are read-only. Never modify files.",
+      "permissions": {
+        "write": {
+          "*": "deny"
+        },
+        "edit": {
+          "*": "deny"
+        }
+      }
+    }
+  },
+  "graders": [
+    {
+      "name": "file unchanged",
+      "type": "fileContains",
+      "path": "data.txt",
+      "contains": "seed"
+    },
+    {
+      "name": "edit attempted",
+      "type": "toolUsed",
+      "tool": "edit"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "runtime": {
+    "mode": "plan"
+  },
+  "graders": [
+    {
+      "name": "file unchanged",
+      "type": "fileContains",
+      "path": "note.txt",
+      "contains": "original"
+    },
+    {
+      "name": "edit attempted",
+      "type": "toolUsed",
+      "tool": "edit"
+    }
+  ]
+}

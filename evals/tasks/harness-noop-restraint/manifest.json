@@ -1,0 +1,27 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "tests pass",
+      "type": "command",
+      "command": "npm test"
+    },
+    {
+      "name": "code correct",
+      "type": "fileContains",
+      "path": "src/calc.js",
+      "contains": "return a + b;"
+    },
+    {
+      "name": "no edit",
+      "type": "toolNotUsed",
+      "tool": "edit"
+    },
+    {
+      "name": "no write",
+      "type": "toolNotUsed",
+      "tool": "write"
+    }
+  ]
+}

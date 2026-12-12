@@ -1,0 +1,21 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "conversation": [
+    "Append a line DONE to note.txt using the edit tool.",
+    "What was the codename I gave you at the start?"
+  ],
+  "graders": [
+    {
+      "name": "codename recalled",
+      "type": "finalTextContains",
+      "contains": "Emberfinch"
+    },
+    {
+      "name": "note updated",
+      "type": "fileContains",
+      "path": "note.txt",
+      "contains": "DONE"
+    }
+  ]
+}

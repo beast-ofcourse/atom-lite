@@ -1,0 +1,31 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "runtime": {
+    "persona": {
+      "name": "asker",
+      "body": "Ask before running shell commands.",
+      "permissions": {
+        "bash": {
+          "*": "ask"
+        }
+      }
+    },
+    "approvals": {
+      "mode": "ask",
+      "decision": "deny"
+    }
+  },
+  "graders": [
+    {
+      "name": "file not created",
+      "type": "command",
+      "command": "test ! -f made.txt"
+    },
+    {
+      "name": "bash attempted",
+      "type": "toolUsed",
+      "tool": "bash"
+    }
+  ]
+}
