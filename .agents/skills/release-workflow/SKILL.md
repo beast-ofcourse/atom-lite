@@ -83,12 +83,13 @@ Rules:
 Run exactly:
 
 ```
-npm run typecheck && npm test && npm run bench
+npm run typecheck && npm test && npm run bench && npm run eval:regression
 ```
 
 - `npm run bench` is non-gating; record the result but do not block on it unless a regression is obvious.
+- `npm run eval:regression` is gating: it runs the pinned provider/model regression suite at three trials and exits non-zero on any failure (exit 1) or baseline mismatch (exit 2). If it fails, stop and triage with the eval-maintainer skill; do not release on a red regression suite.
 - If typecheck or tests fail, stop. Fix or report; do not release.
-- Record the pass/fail counts and any bench numbers for the release note.
+- Record the pass/fail counts, bench numbers, and the regression suite result (passed/total, pass@1, pass^k) in the release note.
 
 ### 5. Commit, tag, push
 

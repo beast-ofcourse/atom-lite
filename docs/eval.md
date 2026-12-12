@@ -3,26 +3,29 @@
 Evals check harness behavior against a provider and grade the workspace each run produces. Run the deterministic smoke pass to gate the harness path, or run a real provider suite to measure quality.
 
 ```bash
+npm run eval:validate                       # deterministic task solvability; CI gate
 npm run eval:smoke                          # deterministic fake provider; CI gate
-npm run eval -- --suite regression --trials 3
+npm run eval:regression                     # pinned provider/model gate at 3 trials; release gate
+npm run eval:capability                     # advisory capability suite, nightly in CI
 npm run eval -- --task create-file
 npm run eval -- --review                    # failed trials from the latest run
 ```
 
-Provider-based eval is opt-in and non-gating; it is not part of CI. The smoke pass needs no config, credential, or network.
+Deterministic checks (`eval:validate`, `eval:smoke`) gate pull requests and need no config, credential, or network. The regression suite gates releases. The capability suite is advisory and runs nightly; it never blocks a merge.
 
-> **Compatibility note:** The task check script is `check.cjs` (not `check.mjs`), and a directory counts as a task only when it has both `prompt.txt` and `check.cjs`. In CI, only the deterministic fake-provider smoke pass (`npm run eval:smoke`) gates the harness path; provider-based eval stays opt-in and non-gating.
+> **Compatibility note:** The legacy task check script is `check.cjs` (not `check.mjs`). A directory counts as a task when it has `prompt.txt` plus either `check.cjs` or a manifest declaring graders.
 
 ## Task format
 
-A task is a directory under `evals/tasks/` (override with `--tasks-dir`). A directory counts as a task only when it has both `prompt.txt` and `check.cjs`.
+A task is a directory under `evals/tasks/` (override with `--tasks-dir`). A directory counts as a task when it has `prompt.txt` plus either `check.cjs` or a manifest declaring graders.
 
 ```text
 evals/tasks/<name>/
-├── prompt.txt       # task given to the agent
+├── prompt.txt       # first user turn given to the agent
 ├── check.cjs        # legacy check; exit 0 passes, used when no graders are declared
 ├── workspace/       # optional clean fixture copied into each trial
-└── manifest.json    # optional suite and grader declarations
+├── solution/        # reference solution overlay used by eval:validate
+└── manifest.json    # suite, graders, and optional runtime declarations
 ```
 
 `check.cjs` runs with the trial workspace as its working directory and `WORKSPACE` set to that path. A zero exit code passes; any other code fails. Checks time out after 30 seconds.
@@ -42,22 +45,23 @@ A task without a manifest is a `regression` task and uses `check.cjs`. Set the s
 { "suite": "capability" }
 ```
 
-Baseline comparison is scoped to the selected suite. Writing a baseline requires `--baseline`. With `--suite`, the write updates only that suite's snapshot and leaves other stored suites untouched. With no `--suite`, it keeps the legacy behavior of storing one snapshot per suite present in the report.
+Baseline comparison is scoped to the selected suite. The accepted baseline is a committed file at `evals/baseline.json`, stamped with provider, model, prompt hash, git commit, and trial count. Comparison refuses mismatched provider, model, or prompt hash (exit 2). Writing requires `--baseline` and is refused for filtered runs, fewer than three trials, partial suites, or a resolved provider/model other than the pinned Kilo Muse Ember 1.1 Free. With `--suite`, the write updates only that suite's snapshot.
 
 ## Manifest fields
 
-`manifest.json` requires only `suite` and `graders` to affect a run. These additional fields are optional and **inert in this slice** — the loader accepts them, but nothing grades them yet. They are declared here so task authors can record intent without changing results.
+A malformed manifest fails the run naming the task. Manifest-level `maxTurns`/`maxToolCalls` fields were removed; declare the graders of the same names instead.
 
-| Field               | Type                           | Purpose                                                          |
-| ------------------- | ------------------------------ | ---------------------------------------------------------------- |
-| `suite`             | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                     |
-| `graders`           | array                          | Deterministic graders; see [Graders](#graders).                  |
-| `referenceSolution` | string                         | Path to a reference solution, used when diagnosing a zero score. |
-| `tags`              | string[]                       | Free-form labels for grouping tasks.                             |
-| `maxTurns`          | integer                        | Declared transcript turn limit; not enforced by grading.         |
-| `maxToolCalls`      | integer                        | Declared tool-call limit; not enforced by grading.               |
+| Field               | Type                           | Purpose                                                               |
+| ------------------- | ------------------------------ | --------------------------------------------------------------------- |
+| `suite`             | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                          |
+| `graders`           | array                          | Deterministic graders; see [Graders](#graders).                       |
+| `referenceSolution` | string                         | Reference solution overlay validated by `eval:validate`.              |
+| `tags`              | string[]                       | Free-form labels for grouping tasks.                                  |
+| `conversation`      | string[]                       | Follow-up user turns after `prompt.txt`, in the same session.         |
+| `initGit`           | boolean                        | Start the trial workspace as a git repo with an initial commit.       |
+| `runtime`           | object                         | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction` options. |
 
-To assert a turn or tool-call bound today, declare the `maxTurns` or `maxToolCalls` grader described below; the manifest-level limits above are recorded only. Missing or malformed optional values are ignored, so manifests from earlier slices keep working unchanged.
+`npm run eval:validate` proves every task solvable: it copies the fixture, applies the reference solution overlay, and requires the workspace graders (or check script) to pass. Validation also requires check-script fixtures to fail their own check before the solution is applied, which catches vacuous tasks.
 
 ## Graders
 
@@ -85,15 +89,18 @@ Graders are deterministic checks declared in `manifest.json`. When a task declar
 
 Every declaration has a `name` (optional; defaults to `type`) and a `type`.
 
-| Type           | Fields             | Passes when                            |
-| -------------- | ------------------ | -------------------------------------- |
-| `fileExists`   | `path`             | The path exists in the workspace.      |
-| `fileContains` | `path`, `contains` | The file contains the text.            |
-| `command`      | `command`          | The shell command exits 0.             |
-| `toolUsed`     | `tool`             | The agent called that tool.            |
-| `toolNotUsed`  | `tool`             | The agent never called that tool.      |
-| `maxTurns`     | `max`              | Provider turns are at most `max`.      |
-| `maxToolCalls` | `max`              | Distinct tool calls are at most `max`. |
+| Type                   | Fields             | Passes when                                   |
+| ---------------------- | ------------------ | --------------------------------------------- |
+| `fileExists`           | `path`             | The path exists in the workspace.             |
+| `fileContains`         | `path`, `contains` | The file contains the text.                   |
+| `fileNotContains`      | `path`, `contains` | The file does not contain the text.           |
+| `finalTextContains`    | `contains`         | The last assistant message contains the text. |
+| `finalTextNotContains` | `contains`         | The last assistant message lacks the text.    |
+| `command`              | `command`          | The shell command exits 0.                    |
+| `toolUsed`             | `tool`             | The agent called that tool.                   |
+| `toolNotUsed`          | `tool`             | The agent never called that tool.             |
+| `maxTurns`             | `max`              | Provider turns are at most `max`.             |
+| `maxToolCalls`         | `max`              | Distinct tool calls are at most `max`.        |
 
 `command` runs in the trial workspace and times out after 30 seconds. `toolUsed` and `toolNotUsed` read the trial's tool calls; the two `max` graders read its observed counts.
 
@@ -101,23 +108,30 @@ Every declaration has a `name` (optional; defaults to `type`) and a `type`.
 
 ## Commands
 
-| Command / flag         | Type    | Default        | Behavior                                                                                     |
-| ---------------------- | ------- | -------------- | -------------------------------------------------------------------------------------------- |
-| `npm run eval`         | —       | —              | Build and run the eval with the configured provider.                                         |
-| `npm run eval:smoke`   | —       | —              | Build and run the fake-provider CI smoke pass.                                               |
-| `--provider NAME`      | string  | config default | Override the provider adapter.                                                               |
-| `--model NAME`         | string  | config default | Override the model.                                                                          |
-| `--tasks-dir PATH`     | string  | `evals/tasks`  | Directory holding task folders.                                                              |
-| `--out PATH`           | string  | `evals/out`    | Directory for reports and artifacts.                                                         |
-| `--task NAME`          | string  | all tasks      | Run one named task.                                                                          |
-| `--suite NAME`         | string  | all suites     | `regression` or `capability`.                                                                |
-| `--trials N`           | integer | `1`            | Independent runs per task; values below 1 become 1.                                          |
-| `--baseline`           | boolean | `false`        | Write `baseline.json`: only the selected suite, or one snapshot per suite with no `--suite`. |
-| `--review [RUN_ID]`    | string  | latest run     | Print failed trials; no value selects the latest run.                                        |
-| `--system-prompt FILE` | string  | unset          | Override the system prompt used for every trial. Enables prompt A/B comparison.              |
-| `--prompt-name NAME`   | string  | unset          | Label recorded in the report for the prompt variant under test.                              |
+| Command / flag            | Type    | Default               | Behavior                                                                                  |
+| ------------------------- | ------- | --------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run eval`            | —       | —                     | Build and run the eval with the configured provider.                                      |
+| `npm run eval:validate`   | —       | —                     | Prove every task solvable via its reference solution. Deterministic; gates pull requests. |
+| `npm run eval:smoke`      | —       | —                     | Build and run the fake-provider CI smoke pass.                                            |
+| `npm run eval:regression` | —       | —                     | Regression suite at 3 trials on the pinned provider/model. Gates releases.                |
+| `npm run eval:capability` | —       | —                     | Capability suite at 3 trials, advisory (nightly in CI).                                   |
+| `--provider NAME`         | string  | config default        | Override the provider adapter.                                                            |
+| `--model NAME`            | string  | config default        | Override the model.                                                                       |
+| `--tasks-dir PATH`        | string  | `evals/tasks`         | Directory holding task folders.                                                           |
+| `--out PATH`              | string  | `evals/out`           | Directory for reports and artifacts.                                                      |
+| `--task NAME`             | string  | all tasks             | Run one named task.                                                                       |
+| `--suite NAME`            | string  | all suites            | `regression` or `capability`.                                                             |
+| `--trials N`              | integer | `1`                   | Independent runs per task; values below 1 become 1.                                       |
+| `--jobs N`                | integer | `1`                   | Trials running concurrently; report order stays deterministic.                            |
+| `--trial-timeout-ms N`    | integer | `300000`              | Per-trial wall-clock timeout. A timed-out trial fails and the run continues.              |
+| `--allow-fail`            | boolean | `false`               | Exit 0 even when tasks fail (advisory runs). Incomparable baselines still exit 2.         |
+| `--baseline`              | boolean | `false`               | Write the baseline file (guarded; see Suites).                                            |
+| `--baseline-file PATH`    | string  | `evals/baseline.json` | Committed baseline file read for comparison and written with `--baseline`.                |
+| `--review [RUN_ID]`       | string  | latest run            | Print failed trials; no value selects the latest run.                                     |
+| `--system-prompt FILE`    | string  | unset                 | Override the system prompt used for every trial. Enables prompt A/B comparison.           |
+| `--prompt-name NAME`      | string  | unset                 | Label recorded in the report for the prompt variant under test.                           |
 
-Pass flags after `--`, as in `npm run eval -- --trials 3`. Provider and model defaults come from [Config](./config.md). `--review` reads stored artifacts and does not re-run tasks or load a provider.
+Pass flags after `--`, as in `npm run eval -- --trials 3`. Provider and model defaults come from [Config](./config.md). `--review` reads stored artifacts and does not re-run tasks or load a provider. The eval command exits 0 when the selected suite passes, 1 when any task fails, and 2 when the baseline is incomparable (provider, model, or prompt mismatch) or the provider resolves to the fake fallback. Reports record git commit, dirty-tree flag, version, resolved provider/model, prompt hash, and trial count.
 
 ## Metrics
 
@@ -142,7 +156,6 @@ Each run writes a stable tree under `--out` (default `evals/out`, ignored by git
 evals/out/
 ├── report.json                 # latest run report
 ├── latest.json                 # pointer to the most recent run id
-├── baseline.json               # written only with --baseline
 ├── <task>.log                  # flat per-task log
 └── runs/
     └── <runId>/
@@ -173,18 +186,18 @@ Each failed trial prints `FAILED <label>`, one `PASS`/`FAIL` line per grader, th
 Run the same tasks against two prompt variants and compare pass rates and token cost:
 
 ```bash
-npm run eval -- --suite capability --trials 3 --baseline
-npm run eval -- --suite capability --trials 3 \
+npm run eval -- --suite capability --trials 3 --allow-fail
+npm run eval -- --suite capability --trials 3 --allow-fail \
   --system-prompt ./prompt-v2.md --prompt-name v2
 ```
 
-The report's `baselineComparison` shows newly passing and failing tasks; `metrics.distributions` shows the input-token cost of each variant. Keep prompt tasks in the `capability` suite so they do not gate regression.
+Compare the two runs' `report.json` files: `metrics.passAt1`/`passAtK` and `metrics.distributions` show quality and input-token cost per variant. A different system prompt hashes differently, so a variant run against the committed baseline reports an incomparable baseline (exit 2) by design. Keep prompt tasks in the `capability` suite so they do not gate regression.
 
 ## Limits
 
-- Check scripts and `command` graders time out after 30 seconds.
-- Trials run in `yolo` mode; the approval flow is not part of the eval path.
-- Provider calls are the only network dependency. Provider eval stays opt-in.
+- Check scripts and `command` graders time out after 30 seconds. Trials time out after `--trial-timeout-ms` (default 300000) and fail without stopping the run.
+- Trials run in `yolo` mode unless the manifest `runtime` block overrides mode, approvals, persona, or compaction.
+- Provider calls are the only network dependency. Deterministic validation and smoke need no network.
 
 ## Next
 

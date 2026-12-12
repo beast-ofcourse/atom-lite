@@ -5,7 +5,7 @@ Local-first, model-agnostic coding agent. See `docs/README.md` for the published
 ## Release workflow (follow exactly)
 
 1. Bump `version` in `package.json` and add a `CHANGELOG.md` entry.
-2. Run `npm run typecheck && npm test && npm run bench` (bench is non-gating).
+2. Run `npm run typecheck && npm test && npm run bench && npm run eval:regression` (bench is non-gating; the regression eval gate is blocking — record its result in the release notes).
 3. Commit, tag, push: `git commit ... && git tag vX.Y.Z && git push origin master --tags`.
 4. Publish to npm directly (do not rely on staged approval; local `npm stage approve` returns 404):
    `npm publish --access public`

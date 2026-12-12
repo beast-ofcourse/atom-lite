@@ -21,7 +21,7 @@ The [public eval documentation](../../../docs/eval.md) is the single source of t
 Work through these steps in order. Do not skip step 4.
 
 1. **Select the suite.** `regression` tasks should always pass and are the baseline target; `capability` tasks are unsolved or unstable and must not rewrite the regression baseline. Pick the suite that matches the failure.
-2. **Run trials.** Run the affected suite with repeated trials so one lucky or unlucky model run does not decide the result. Narrow to a single task while debugging. Gate the harness plumbing with the deterministic fake-provider smoke check; provider eval stays opt-in and non-gating.
+2. **Run trials.** Run the affected suite with repeated trials so one lucky or unlucky model run does not decide the result. Narrow to a single task while debugging. Deterministic checks gate pull requests (`npm run eval:validate`, `npm run eval:smoke`); the regression suite gates releases (`npm run eval:regression`, pinned provider/model, three trials); the capability suite is advisory and runs nightly.
 3. **Classify the failure** as a harness bug, task bug, grader bug, or model gap (see below). Fix the right thing; a genuine model gap stops the loop.
 4. **Read at least one failed transcript before proposing a fix (required).** Use `npm run eval -- --review` to print failed trials, or read the stored `transcript.json` and `graders.json` directly. No fix is proposed from a score or summary line alone.
 5. **Minimize the repro.** Reduce the failing case to the smallest stable task that still fails, so the regression test is small and deterministic.
@@ -55,12 +55,14 @@ Run these from the repository root. Full flag and field reference is on the [eva
 
 | Goal                               | Command                                            |
 | ---------------------------------- | -------------------------------------------------- |
-| Full regression suite              | `npm run eval -- --suite regression`               |
-| Single task                        | `npm run eval -- --task <name>`                    |
-| Repeated trials                    | `npm run eval -- --suite <suite> --trials <n>`     |
-| Review failed trials               | `npm run eval -- --review` (or `--review <runId>`) |
-| Deterministic harness smoke gate   | `npm run eval:smoke`                               |
-| Update a suite baseline explicitly | `npm run eval -- --suite <suite> --baseline`       |
+| Full regression suite (release gate) | `npm run eval:regression`                        |
+| Capability suite (advisory)          | `npm run eval:capability`                        |
+| Single task                          | `npm run eval -- --task <name>`                   |
+| Repeated trials                      | `npm run eval -- --suite <suite> --trials <n>`    |
+| Review failed trials                 | `npm run eval -- --review` (or `--review <runId>`) |
+| Deterministic task validation gate   | `npm run eval:validate`                            |
+| Deterministic harness smoke gate     | `npm run eval:smoke`                               |
+| Update a suite baseline explicitly   | `npm run eval -- --suite <suite> --trials 3 --baseline` |
 
 Artifacts for each run live under `evals/out/runs/<runId>/`: `report.json`, `outcome-snapshot.json`, and one trial directory per trial with `transcript.json` and `graders.json`. `evals/out/latest.json` points at the most recent run.
 
