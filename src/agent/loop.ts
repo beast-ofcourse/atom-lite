@@ -1143,7 +1143,6 @@ export class AgentRuntime {
     await this.extensionDispatch?.("turn_start", { type: "turn_start" });
     let completionNudges = 0;
     const maxCompletionNudges = 3;
-
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
     let emptyResponses = 0;
