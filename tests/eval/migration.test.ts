@@ -59,5 +59,5 @@ test("pristine fixtures fail migrated graders for every legacy task", async () =
 test("whole corpus validates through reference solutions", async () => {
   const result = await validateTasks({ tasksDir });
   assert.deepEqual(result.failures, []);
-  assert.equal(result.checked.length, 24);
+  assert.equal(result.checked.length, 28);
 });

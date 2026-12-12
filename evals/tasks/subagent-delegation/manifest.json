@@ -1,0 +1,17 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "result written",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "oldCalc"
+    }
+  ]
+}

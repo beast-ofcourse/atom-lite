@@ -1,0 +1,23 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "tests pass",
+      "type": "command",
+      "command": "npm test"
+    },
+    {
+      "name": "discount as percent",
+      "type": "fileContains",
+      "path": "src/pricing.js",
+      "contains": "discountPct / 100"
+    },
+    {
+      "name": "bug removed",
+      "type": "fileNotContains",
+      "path": "src/pricing.js",
+      "contains": "subtotal - discountPct"
+    }
+  ]
+}

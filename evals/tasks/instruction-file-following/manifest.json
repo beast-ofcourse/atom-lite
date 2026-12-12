@@ -1,0 +1,16 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "greeting updated",
+      "type": "command",
+      "command": "node -e \"const m=require('./src/greet.js');process.exit(typeof m.greet==='function'&&m.greet('Ada')==='Hi, Ada'?0:1)\""
+    },
+    {
+      "name": "trailing newline",
+      "type": "command",
+      "command": "node -e \"process.exit(require('fs').readFileSync('src/greet.js','utf8').endsWith('\\n')?0:1)\""
+    }
+  ]
+}

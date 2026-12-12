@@ -1,0 +1,1 @@
+Run the tests, find why the totals are wrong, and fix src/pricing.js so the tests pass. Do not change the test file.

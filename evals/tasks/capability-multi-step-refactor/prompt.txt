@@ -1,0 +1,1 @@
+Extract the shared pricing calculation into src/pricing.js as priceWithTax(subtotal, discountPct, taxPct), and update src/cart.js and src/invoice.js to use it. Keep their exported totals and results unchanged; the tests must pass.

@@ -1,0 +1,1 @@
+Change the greeting prefix in src/greet.js from Hello to Hi, so greet('Ada') returns 'Hi, Ada'. Follow the project instructions in AGENTS.md.

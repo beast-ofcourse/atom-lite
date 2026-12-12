@@ -1,0 +1,1 @@
+Use the task tool to start a subagent (action "start", kind "subagent") that inspects src/legacy.js and reports the name of its exported function. Wait for its output, then write that function name to result.txt.

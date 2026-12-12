@@ -1,0 +1,29 @@
+{
+  "suite": "capability",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "tests pass",
+      "type": "command",
+      "command": "npm test"
+    },
+    {
+      "name": "helper exported",
+      "type": "fileContains",
+      "path": "src/pricing.js",
+      "contains": "priceWithTax"
+    },
+    {
+      "name": "cart deduplicated",
+      "type": "fileNotContains",
+      "path": "src/cart.js",
+      "contains": "taxPct / 100"
+    },
+    {
+      "name": "invoice deduplicated",
+      "type": "fileNotContains",
+      "path": "src/invoice.js",
+      "contains": "taxPct / 100"
+    }
+  ]
+}
