@@ -5,15 +5,18 @@ import { homedir } from "node:os";
 import {
   INSTRUCTION_NAMES,
   loadProjectInstructions,
+  loadProjectInstructionsAsync,
   statSignature,
+  statSignatureAsync,
 } from "./instructions.js";
 import {
   DefaultSkillRegistry,
-  skillCacheSignature,
+  skillCacheSignatureAsync,
+  skillDirStampAsync,
 } from "../skills/registry.js";
 import { estimateMessageTokens } from "./budget.js";
 import {
-  buildRepoMap,
+  buildRepoMapAsync,
   clearRepoMapCache,
   type RepoMapOptions,
 } from "./repoMap.js";
@@ -123,12 +126,31 @@ const ELIDED_TOOL_RESULT =
 /** Per-attempt ceiling for a summarizer/native-compaction provider call. */
 const SUMMARIZER_TIMEOUT_MS = 120_000;
 
+/**
+ * How long a completed skill freshness check is reused. The skill-root
+ * directory stamp gates the window: adding or removing a skill bumps its
+ * root directory, so structural changes land on the next build; editing an
+ * existing SKILL.md is picked up when the window expires, the same bound
+ * the repo-map cache has always used. Instruction files are few, so they
+ * keep an exact per-build signature check with no window. The async
+ * per-file sweep is slower per operation than the sync stat it replaced,
+ * so re-statting every skill file on every build would regress
+ * repeated-build cost instead of cutting it.
+ */
+const SKILL_FRESHNESS_WINDOW_MS = 1000;
+
 export class ContextManager {
   private opts: ContextManagerOptions;
   private instructionCache?: { signature: string; text: string[] };
   private discoveredInstructionPaths: string[] = [];
   private promptSuffix: string | null = null;
-  private skillCache?: { workspace: string; signature: string; index: string };
+  private skillCache?: {
+    workspace: string;
+    signature: string;
+    index: string;
+    checkedAt: number;
+    dirStamp: string;
+  };
   private instructionState: InstructionBaselineState | null = null;
   private modelContextWindow: number | undefined;
   private compactedThisBuild = false;
@@ -252,17 +274,31 @@ export class ContextManager {
     return added;
   }
 
-  /** Current instruction text from disk, using the existing stat-signature cache. */
-  getInstructionTexts(workspace: string): string[] {
+  private instructionPaths(workspace: string): {
+    userPath: string;
+    discovered: string[];
+    paths: string[];
+  } {
     const userPath =
       this.opts.userInstructionsPath ?? join(userConfigDir(), "AGENTS.md");
-    const signature =
-      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
-      statSignature([
+    const discovered = [...this.discoveredInstructionPaths];
+    return {
+      userPath,
+      discovered,
+      paths: [
         userPath,
         ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
-        ...this.discoveredInstructionPaths,
-      ]);
+        ...discovered,
+      ],
+    };
+  }
+
+  /** Current instruction text from disk, using the existing stat-signature cache. */
+  getInstructionTexts(workspace: string): string[] {
+    const { userPath, discovered, paths } = this.instructionPaths(workspace);
+    const signature =
+      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
+      statSignature(paths);
     if (this.instructionCache?.signature === signature) {
       return this.instructionCache.text;
     }
@@ -270,10 +306,51 @@ export class ContextManager {
       workspace,
       this.opts.maxProjectInstructionBytes,
       userPath,
-      this.discoveredInstructionPaths,
+      discovered,
     );
     this.instructionCache = { signature, text };
     return text;
+  }
+
+  async getInstructionTextsAsync(workspace: string): Promise<string[]> {
+    const { userPath, discovered, paths } = this.instructionPaths(workspace);
+    const signature =
+      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
+      (await statSignatureAsync(paths));
+    if (this.instructionCache?.signature === signature) {
+      return this.instructionCache.text;
+    }
+    const text = await loadProjectInstructionsAsync(
+      workspace,
+      this.opts.maxProjectInstructionBytes,
+      userPath,
+      discovered,
+    );
+    this.instructionCache = { signature, text };
+    return text;
+  }
+
+  private async skillIndexAsync(workspace: string): Promise<string> {
+    const dirStamp = await skillDirStampAsync(workspace);
+    const now = performance.now();
+    const cached = this.skillCache;
+    if (
+      cached?.workspace === workspace &&
+      cached.dirStamp === dirStamp &&
+      now - cached.checkedAt < SKILL_FRESHNESS_WINDOW_MS
+    ) {
+      return cached.index;
+    }
+    const signature = await skillCacheSignatureAsync(workspace);
+    if (cached?.workspace === workspace && cached.signature === signature) {
+      cached.checkedAt = now;
+      cached.dirStamp = dirStamp;
+      return cached.index;
+    }
+    const registry = await DefaultSkillRegistry.createAsync(workspace);
+    const index = registry.indexText();
+    this.skillCache = { workspace, signature, index, checkedAt: now, dirStamp };
+    return index;
   }
 
   setInstructionState(state: InstructionBaselineState | null): void {
@@ -931,39 +1008,22 @@ export class ContextManager {
       this.opts.model,
       typeof (this.opts.provider as any).compact === "function",
     );
-    const instructions = this.instructionState
-      ? renderedInstructionTexts(this.instructionState)
-      : this.getInstructionTexts(workspace);
-
-    const skillSignature = skillCacheSignature(workspace);
-    let skillIndex: string;
-    if (
-      this.skillCache?.workspace === workspace &&
-      this.skillCache.signature === skillSignature
-    ) {
-      skillIndex = this.skillCache.index;
-    } else {
-      const registry = new DefaultSkillRegistry(workspace);
-      skillIndex = registry.indexText();
-      this.skillCache = {
-        workspace,
-        signature: skillSignature,
-        index: skillIndex,
-      };
-    }
+    // Freshness checks run async and in parallel: the build already awaits,
+    // and a sync sweep would stall the event loop (and renderer) every turn.
+    const [instructions, skillIndex, repoMapText] = await Promise.all([
+      this.instructionState
+        ? Promise.resolve(renderedInstructionTexts(this.instructionState))
+        : this.getInstructionTextsAsync(workspace),
+      this.skillIndexAsync(workspace),
+      // The repo map is a trailing system message, never part of the base
+      // system prompt, so the prompt-cache prefix stays stable. Injected
+      // from the same computation in normal and compacted builds below.
+      buildRepoMapAsync(workspace, this.opts.repoMap, estimateMessageTokens),
+    ]);
     const base = this.promptSuffix
       ? `${this.opts.systemPrompt}\n\n${this.promptSuffix}`
       : this.opts.systemPrompt;
     const systemPrompt = skillIndex ? `${base}\n\n${skillIndex}` : base;
-
-    // The repo map is a trailing system message, never part of the base system
-    // prompt, so the prompt-cache prefix stays stable. It is injected from the
-    // same computation in both the normal and compacted builds below.
-    const repoMapText = buildRepoMap(
-      workspace,
-      this.opts.repoMap,
-      estimateMessageTokens,
-    );
     const repoMapMessages: Message[] = repoMapText
       ? [{ role: "system", content: repoMapText }]
       : [];
