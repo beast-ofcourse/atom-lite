@@ -175,7 +175,7 @@ export const ContextConfigSchema = z
       .nullable()
       .default(null),
     /** Prompt-cache prefix layout: off keeps today's message order. */
-    cacheMode: z.enum(["off", "automatic", "explicit"]).default("off"),
+    cacheMode: z.enum(["off", "automatic", "explicit"]).default("explicit"),
     /** Bounded, deterministic repo map injected as trailing context. */
     repoMap: RepoMapConfigSchema.prefault({}),
   })

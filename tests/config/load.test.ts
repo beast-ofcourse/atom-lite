@@ -427,3 +427,20 @@ test("web config with an unknown key falls back with a warning", () => {
   assert.equal((cfg as any).web.fetch.cacheTtlSeconds, 300);
   assert.ok(warnings.some((w) => w.includes("bogus")));
 });
+
+test("fresh config resolves cacheMode explicit; explicit user off is honored", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const fresh = loadConfig({
+    projectRoot: dir,
+    userConfigPath: join(dir, "nope.json"),
+  });
+  assert.equal(fresh.context.cacheMode, "explicit");
+
+  const userConfigPath = join(dir, "user-config.json");
+  writeFileSync(
+    userConfigPath,
+    JSON.stringify({ context: { cacheMode: "off" } }),
+  );
+  const userOff = loadConfig({ projectRoot: dir, userConfigPath });
+  assert.equal(userOff.context.cacheMode, "off");
+});

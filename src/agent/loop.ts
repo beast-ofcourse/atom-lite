@@ -4,6 +4,7 @@ import type {
   ContextUsage,
   SessionEventLike,
   TurnTiming,
+  TurnStepTiming,
 } from "./types.js";
 import { DEFAULT_LIMITS } from "../types.js";
 import type { Message, AgentLimits, ModelVariant, ToolCall } from "../types.js";
@@ -56,6 +57,7 @@ type EventSession = Pick<AgentSession, "appendEvent">;
 
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
+const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
 
 /** Fill in synthetic tool results for tool calls left dangling in history. */
 function repairDanglingToolCalls(messages: Message[]): {
@@ -1035,6 +1037,8 @@ export class AgentRuntime {
     let firstTokenMs: number | null = null;
     let firstToolStartMs: number | null = null;
     let toolBatchMs = 0;
+    let lastBatchEndedAt: number | null = null;
+    const steps: TurnStepTiming[] = [];
     let inputTokens = 0;
     let cachedInputTokens = 0;
     let outputTokens = 0;
@@ -1111,6 +1115,7 @@ export class AgentRuntime {
         firstToolStartMs,
         toolBatchMs,
         postTurnMs,
+        steps,
         fixedPromptTokens: systemTokens + toolDefinitionTokens,
         historyTokens,
         toolResultTokens,
@@ -1139,8 +1144,6 @@ export class AgentRuntime {
     await this.extensionDispatch?.("turn_start", { type: "turn_start" });
     let completionNudges = 0;
     const maxCompletionNudges = 3;
-    let compactionRetries = 0;
-    const maxCompactionRetries = 1;
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
     let emptyResponses = 0;
@@ -1154,15 +1157,36 @@ export class AgentRuntime {
     let budgetExceeded = false;
     let truncationContinuations = 0;
     let answerPrefix = "";
+    const pendingUpdates: Promise<unknown>[] = [];
+    const drainPendingUpdates = async (): Promise<void> => {
+      if (pendingUpdates.length === 0) return;
+      const pending = pendingUpdates.splice(0);
+      if (signal.aborted) return;
+      const pendingDispatch = Promise.all(pending);
+      let onAbort!: () => void;
+      const aborted = new Promise<void>((resolve) => {
+        onAbort = resolve;
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      try {
+        await Promise.race([pendingDispatch, aborted]);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    const dispatchAgentSettled = async (): Promise<void> => {
+      await drainPendingUpdates();
+      await this.extensionDispatch?.("agent_settled", {
+        type: "agent_settled",
+      });
+    };
     try {
       while (true) {
         // Pause is a goal status enforced between iterations. In-flight tool
         // calls and the current iteration have already finished by this point.
         if (this.goalStore.status === "paused") {
           this.onEvent?.({ type: "goal_state", goal: this.goalStore.get() });
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return "GOAL_PAUSED";
         }
 
@@ -1193,12 +1217,15 @@ export class AgentRuntime {
           }
         }
         const buildStartedAt = Date.now();
+        const postBatchTailMs =
+          lastBatchEndedAt === null ? 0 : buildStartedAt - lastBatchEndedAt;
         const messages = await this.contextManager.build(
           this.workspace,
           session.messages,
           signal,
         );
-        contextBuildMs += Date.now() - buildStartedAt;
+        const buildMs = Date.now() - buildStartedAt;
+        contextBuildMs += buildMs;
         turnMessages = messages;
         this.lastBuiltMessages = messages;
         this.warmer?.start();
@@ -1207,13 +1234,8 @@ export class AgentRuntime {
           messages,
         });
         const failure = this.contextManager.consumeCompactionFailure();
-        // A failed compaction must not strand the turn: retry once with a
-        // forced compact before falling back to the current context.
-        if (failure && compactionRetries < maxCompactionRetries) {
-          compactionRetries++;
-          this.contextManager.setForceCompact(true);
-          continue;
-        }
+        // A failed compaction must not strand the turn; proceed with the
+        // trimmed/current context rather than re-summarizing in this step.
         if (failure) {
           this.onEvent?.({
             type: "context_compaction_failed",
@@ -1274,6 +1296,13 @@ export class AgentRuntime {
         modelCalls += 1;
         const requestStartedAt = Date.now();
         if (firstRequestAt === null) firstRequestAt = requestStartedAt;
+        const step: TurnStepTiming = {
+          buildMs,
+          postBatchTailMs,
+          requestSentOffsetMs: requestStartedAt - turnStartedAt,
+          firstTokenMs: null,
+        };
+        steps.push(step);
         try {
           for await (const ev of runModelTurn({
             provider: this.provider,
@@ -1293,12 +1322,14 @@ export class AgentRuntime {
             },
           })) {
             if (
-              firstTokenMs === null &&
+              step.firstTokenMs === null &&
               (ev.type === "assistant_delta" ||
                 ev.type === "assistant_text" ||
                 (ev.type === "final" && !streamedText))
             ) {
-              firstTokenMs = Date.now() - requestStartedAt;
+              const callFirstTokenMs = Date.now() - requestStartedAt;
+              step.firstTokenMs = callFirstTokenMs;
+              if (firstTokenMs === null) firstTokenMs = callFirstTokenMs;
             }
             if (ev.type === "thinking_delta") {
               thinkingBuffer += ev.text;
@@ -1419,7 +1450,6 @@ export class AgentRuntime {
           } else {
             emptyResponses = 0;
             overflowRetries = 0;
-            compactionRetries = 0;
             streamRetries = 0;
             errorRetries = 0;
           }
@@ -1581,9 +1611,7 @@ export class AgentRuntime {
             });
             continue;
           }
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           if (budgetExceeded) return "TOKEN_BUDGET_REACHED";
           return answerPrefix + text;
         }
@@ -1613,8 +1641,7 @@ export class AgentRuntime {
         }
 
         // Tool callbacks are synchronous: collect their dispatch promises here
-        // and await them after the batch so no update handler outlives the turn.
-        const pendingUpdates: Promise<unknown>[] = [];
+        // and await them at turn settle so no update handler outlives the turn.
         const ctx = {
           workspace: this.workspace,
           mode: this.mode,
@@ -1642,17 +1669,17 @@ export class AgentRuntime {
               stream,
               text,
             });
-            pendingUpdates.push(
-              Promise.resolve().then(() =>
-                this.extensionDispatch?.("tool_execution_update", {
-                  type: "tool_execution_update",
-                  toolCallId: call.id,
-                  name: call.name,
-                  stream,
-                  text,
-                }),
-              ),
+            const updateDispatch = Promise.resolve().then(() =>
+              this.extensionDispatch?.("tool_execution_update", {
+                type: "tool_execution_update",
+                toolCallId: call.id,
+                name: call.name,
+                stream,
+                text,
+              }),
             );
+            pendingUpdates.push(updateDispatch);
+            updateDispatch.catch(() => {});
           },
         };
         this.codeModeContext = ctx;
@@ -1739,13 +1766,11 @@ export class AgentRuntime {
                 isError: true,
               } as any);
             }
+            lastBatchEndedAt = Date.now();
             repeatCount = 0;
             lastBatchSignature = null;
-            await Promise.all(pendingUpdates);
             if (repeatedBlocks >= 2) {
-              await this.extensionDispatch?.("agent_settled", {
-                type: "agent_settled",
-              });
+              await dispatchAgentSettled();
               return answerPrefix + text;
             }
             continue;
@@ -1774,31 +1799,32 @@ export class AgentRuntime {
           this.bashConcurrency,
         );
         toolBatchMs += Date.now() - batchStartedAt;
-        await Promise.all(pendingUpdates);
 
         const resultMap = new Map<string, any>();
         for (const r of blockedResults.values()) resultMap.set(r.toolCallId, r);
-        for (const r of execResults) {
-          // Emit tool_result event and allow patches.
-          const payload: any = {
-            type: "tool_result",
-            toolCallId: r.toolCallId,
-            name: r.name,
-            content: r.content,
-            details: r.details,
-            structuredContent: r.structuredContent,
-            isError: r.isError,
-            usage: r.usage,
-          };
-          await this.extensionDispatch?.("tool_result", payload);
-          r.content = payload.content ?? r.content;
-          r.details = payload.details ?? r.details;
-          r.structuredContent =
-            payload.structuredContent ?? r.structuredContent;
-          r.isError = payload.isError ?? r.isError;
-          r.usage = payload.usage ?? r.usage;
-          resultMap.set(r.toolCallId, r);
-        }
+        await Promise.all(
+          execResults.map(async (r) => {
+            // Emit tool_result event and allow patches.
+            const payload: any = {
+              type: "tool_result",
+              toolCallId: r.toolCallId,
+              name: r.name,
+              content: r.content,
+              details: r.details,
+              structuredContent: r.structuredContent,
+              isError: r.isError,
+              usage: r.usage,
+            };
+            await this.extensionDispatch?.("tool_result", payload);
+            r.content = payload.content ?? r.content;
+            r.details = payload.details ?? r.details;
+            r.structuredContent =
+              payload.structuredContent ?? r.structuredContent;
+            r.isError = payload.isError ?? r.isError;
+            r.usage = payload.usage ?? r.usage;
+            resultMap.set(r.toolCallId, r);
+          }),
+        );
 
         const orderedResults = toolCalls
           .map((c: any) => resultMap.get(c.id))
@@ -1814,10 +1840,10 @@ export class AgentRuntime {
           }
           recorder.recordToolResult(r);
         }
+        lastBatchEndedAt = Date.now();
 
         emptyResponses = 0;
         overflowRetries = 0;
-        compactionRetries = 0;
         streamRetries = 0;
         errorRetries = 0;
 
@@ -1833,23 +1859,58 @@ export class AgentRuntime {
           this.emitGoalState();
         }
 
-        for (const r of execResults) {
+        const diagnosticTargets = execResults.flatMap((r) => {
           const call = toolCalls.find((c) => c.id === r.toolCallId);
           const callPath = call?.arguments?.path;
           if (
-            call &&
-            (call.name === "write" || call.name === "edit") &&
-            typeof callPath === "string"
+            !call ||
+            (call.name !== "write" && call.name !== "edit") ||
+            typeof callPath !== "string"
           ) {
-            try {
-              const diags = await getLspDiagnostics(
-                path.resolve(this.workspace, callPath),
-              );
-              const messages = [...diags.values()]
-                .flat()
-                .map((d: any) => d.message);
-              if (messages.length > 0) {
-                const addition = `\nLSP diagnostics:\n${messages.join("\n")}`;
+            return [];
+          }
+          return [
+            {
+              result: r,
+              filePath: path.resolve(this.workspace, callPath),
+            },
+          ];
+        });
+
+        if (diagnosticTargets.length > 0) {
+          let sharedTimer: ReturnType<typeof setTimeout> | undefined;
+          const sharedTimeout = new Promise<string>((resolve) => {
+            sharedTimer = setTimeout(
+              () => resolve(""),
+              LSP_DIAGNOSTICS_TOTAL_BUDGET_MS,
+            );
+          });
+
+          try {
+            const perFilePromises = diagnosticTargets.map(
+              async ({ filePath }) => {
+                try {
+                  const diags = await getLspDiagnostics(filePath);
+                  const messages = [...diags.values()]
+                    .flat()
+                    .map((d: any) => d.message);
+                  if (messages.length === 0) return "";
+                  return `\nLSP diagnostics:\n${messages.join("\n")}`;
+                } catch {
+                  return "";
+                }
+              },
+            );
+            const additions = await Promise.all(
+              perFilePromises.map((promise) =>
+                Promise.race([promise, sharedTimeout]),
+              ),
+            );
+            for (let i = 0; i < diagnosticTargets.length; i++) {
+              const addition = additions[i];
+              if (!addition) continue;
+              const r = diagnosticTargets[i].result;
+              try {
                 r.content = `${r.content}${addition}`;
                 for (let k = session.messages.length - 1; k >= 0; k--) {
                   const message = session.messages[k];
@@ -1861,17 +1922,19 @@ export class AgentRuntime {
                     break;
                   }
                 }
+              } catch {
+                // Best effort.
               }
-            } catch {
-              // Best effort.
             }
+          } catch {
+            // Best effort.
+          } finally {
+            clearTimeout(sharedTimer);
           }
         }
 
         if (budgetExceeded) {
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return "TOKEN_BUDGET_REACHED";
         }
 
@@ -1884,18 +1947,14 @@ export class AgentRuntime {
             (r: any) => r?.details?.questionDismissed === true,
           )
         ) {
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return answerPrefix + text;
         }
 
         this.backgroundTasks.drainCompleted();
 
         if (terminate) {
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return answerPrefix + text;
         }
       }
@@ -1903,6 +1962,7 @@ export class AgentRuntime {
       return "TASK_BUDGET_REACHED";
     } finally {
       if (signal.aborted) this.backgroundTasks.cancelAll();
+      await drainPendingUpdates();
       const postTurnStartedAt = Date.now();
       try {
         await session.flush?.();

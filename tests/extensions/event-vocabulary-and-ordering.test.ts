@@ -23,10 +23,23 @@ import { TurnRecorder } from "../../dist/agent/turn-recorder.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 import { bashTool } from "../../dist/tools/index.js";
+import type { Tool } from "../../dist/tools/types.js";
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "atom-lite-events-"));
 }
+
+const emitTool: Tool = {
+  definition: {
+    name: "emit",
+    description: "emit output",
+    parameters: { type: "object", properties: {} },
+  },
+  async execute(call, ctx) {
+    ctx.onToolOutput?.(call, "stdout", "chunk");
+    return { toolCallId: call.id, name: call.name, content: "ok" };
+  },
+};
 
 test("a fake turn emits every typed turn event", async () => {
   const dir = tempDir();
@@ -178,6 +191,255 @@ test("tool_execution_update handler settles before the turn advances", async () 
 
     release();
     assert.equal(await pending, "done");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a slow tool_execution_update handler does not delay the next provider request but settles before the turn", async () => {
+  const dir = tempDir();
+  try {
+    const requestSentAt: number[] = [];
+    let updatePending = false;
+    let updateFinishedAt = 0;
+    let secondRequestWhileUpdatePending = false;
+    const provider = new FakeProvider([], {
+      respond() {
+        requestSentAt.push(Date.now());
+        if (requestSentAt.length === 1) {
+          return {
+            toolCalls: [{ id: "c1", name: "emit", arguments: {} }],
+          };
+        }
+        if (requestSentAt.length === 2) {
+          secondRequestWhileUpdatePending = updatePending;
+        }
+        return { text: "done" };
+      },
+    });
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [emitTool],
+      mode: "yolo",
+      extensionDispatch: async (event) => {
+        if (event === "tool_execution_update") {
+          updatePending = true;
+          await new Promise<void>((resolve) => setTimeout(resolve, 200));
+          updatePending = false;
+          updateFinishedAt = Date.now();
+        }
+        return [];
+      },
+    });
+
+    const result = await runtime.runAgentTurn(
+      "go",
+      new InMemorySession("s1", dir),
+      new AbortController().signal,
+    );
+
+    assert.equal(result, "done");
+    assert.equal(secondRequestWhileUpdatePending, true);
+    assert.ok(updateFinishedAt > 0, "slow update handler never ran");
+    assert.ok(
+      requestSentAt[1]! < updateFinishedAt,
+      `second request waited for update handler: request=${requestSentAt[1]} updateFinished=${updateFinishedAt}`,
+    );
+    assert.equal(updatePending, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("slow tool_result handlers run concurrently; per-result patches apply and recorded order stays in tool-call order", async () => {
+  const dir = tempDir();
+  try {
+    const provider = new FakeProvider([
+      {
+        toolCalls: [
+          { id: "c1", name: "emit", arguments: {} },
+          { id: "c2", name: "emit", arguments: {} },
+        ],
+      },
+      { text: "done" },
+    ]);
+    let c1Finished = false;
+    let c2StartedBeforeC1Finished = false;
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [emitTool],
+      mode: "yolo",
+      extensionDispatch: async (event, payload) => {
+        if (event !== "tool_result") return [];
+        const id = payload.toolCallId as string;
+        if (id === "c1") {
+          await new Promise<void>((resolve) => setTimeout(resolve, 200));
+          c1Finished = true;
+        } else if (id === "c2") {
+          c2StartedBeforeC1Finished = !c1Finished;
+        }
+        payload.content = `patched:${id}`;
+        payload.details = { id };
+        payload.structuredContent = { id };
+        payload.isError = false;
+        payload.usage = { id };
+        return [];
+      },
+    });
+    const session = new InMemorySession("s1", dir);
+
+    const result = await runtime.runAgentTurn(
+      "go",
+      session,
+      new AbortController().signal,
+    );
+
+    assert.equal(result, "done");
+    assert.equal(c2StartedBeforeC1Finished, true);
+    const toolMessages = session.messages.filter(
+      (message) => message.role === "tool",
+    );
+    assert.deepEqual(
+      toolMessages.map((message) => message.toolCallId),
+      ["c1", "c2"],
+    );
+    assert.deepEqual(
+      toolMessages.map((message) => message.content),
+      ["patched:c1", "patched:c2"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("blocked results merge with concurrent exec results in tool-call order; terminate still returns", async () => {
+  const dir = tempDir();
+  try {
+    const provider = new FakeProvider([
+      {
+        toolCalls: [
+          { id: "c1", name: "emit", arguments: {} },
+          { id: "c2", name: "emit", arguments: {} },
+          { id: "c3", name: "emit", arguments: {} },
+        ],
+      },
+      { text: "unused" },
+    ]);
+    let agentSettled = false;
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [emitTool],
+      mode: "yolo",
+      extensionDispatch: async (event, payload) => {
+        if (event === "agent_settled") {
+          agentSettled = true;
+          return [];
+        }
+        if (event === "tool_call") {
+          if (payload.toolCallId === "c1") return [{ block: true }];
+          if (payload.toolCallId === "c3") return [{ terminate: true }];
+          return [];
+        }
+        if (event === "tool_result") {
+          payload.content = `patched:${payload.toolCallId}`;
+        }
+        return [];
+      },
+    });
+    const session = new InMemorySession("s1", dir);
+
+    const result = await runtime.runAgentTurn(
+      "go",
+      session,
+      new AbortController().signal,
+    );
+
+    assert.equal(typeof result, "string");
+    assert.equal(agentSettled, true);
+    assert.equal(provider.calls, 1);
+    const toolMessages = session.messages.filter(
+      (message) => message.role === "tool",
+    );
+    assert.deepEqual(
+      toolMessages.map((message) => message.toolCallId),
+      ["c1", "c2", "c3"],
+    );
+    assert.equal(toolMessages[0]?.role, "tool");
+    if (toolMessages[0]?.role === "tool") {
+      assert.equal(toolMessages[0].content, "blocked by extension");
+      assert.equal(toolMessages[0].isError, true);
+    }
+    assert.deepEqual(
+      toolMessages
+        .filter((message) => message.role === "tool")
+        .slice(1)
+        .map((message) => message.content),
+      ["patched:c2", "patched:c3"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cancelled turns reject promptly without waiting for pending tool_execution_update dispatches", async () => {
+  const dir = tempDir();
+  try {
+    let updateStarted!: () => void;
+    const updateStartedPromise = new Promise<void>((resolve) => {
+      updateStarted = resolve;
+    });
+    let releaseUpdate!: () => void;
+    const updateGate = new Promise<void>((resolve) => {
+      releaseUpdate = resolve;
+    });
+    const provider = new FakeProvider([
+      { toolCalls: [{ id: "c1", name: "emit", arguments: {} }] },
+      { text: "unused" },
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [emitTool],
+      mode: "yolo",
+      extensionDispatch: async (event) => {
+        if (event === "tool_execution_update") {
+          updateStarted();
+          await updateGate;
+        }
+        return [];
+      },
+    });
+    const controller = new AbortController();
+    const pending = runtime.runAgentTurn(
+      "go",
+      new InMemorySession("s1", dir),
+      controller.signal,
+    );
+
+    await updateStartedPromise;
+    controller.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await assert.rejects(
+        Promise.race([
+          pending,
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("cancelled turn waited for update")),
+              500,
+            );
+          }),
+        ]),
+        /USER_CANCELLED/,
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+      releaseUpdate();
+      await pending.catch(() => {});
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
