@@ -51,9 +51,14 @@ import { computeUsageCost } from "../usage/ledger.js";
 import { TurnRecorder } from "./turn-recorder.js";
 import type { AgentPersona } from "../agents/registry.js";
 import { composePersonaSystemPrompt } from "../agents/persona.js";
+import type { AtomEvent } from "../extensions/types.js";
 
 /** The minimal session surface the runtime needs to append state events. */
 type EventSession = Pick<AgentSession, "appendEvent">;
+
+type ExtensionDispatchFn = NonNullable<
+  AgentRuntimeOptions["extensionDispatch"]
+>;
 
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
@@ -64,6 +69,24 @@ function repairDanglingToolCalls(messages: Message[]): {
   messages: Message[];
   changed: boolean;
 } {
+  let dangling = false;
+  for (let i = 0; i < messages.length && !dangling; i++) {
+    const message = messages[i];
+    if (message.role !== "assistant") continue;
+    const calls = message.toolCalls ?? [];
+    if (calls.length === 0) continue;
+    const answered = new Set<string>();
+    let j = i + 1;
+    while (j < messages.length) {
+      const toolMessage = messages[j];
+      if (toolMessage.role !== "tool") break;
+      answered.add(toolMessage.toolCallId);
+      j++;
+    }
+    if (calls.some((call) => !answered.has(call.id))) dangling = true;
+    else i = j - 1;
+  }
+  if (!dangling) return { messages, changed: false };
   const repaired: Message[] = [];
   let changed = false;
   for (let i = 0; i < messages.length; i++) {
@@ -163,6 +186,19 @@ export class AgentRuntime {
   private goalStoreInjected: boolean;
   private warmer: CacheWarmer | null = null;
   private lastBuiltMessages: Message[] | null = null;
+  private toolsetVersion = 0;
+  private toolDefinitionTokens = 0;
+  private providerToolsCache: {
+    version: number;
+    surface: CodeModeSurface;
+    source: AgentRuntimeOptions["tools"];
+    tools: AgentRuntimeOptions["tools"];
+  } | null = null;
+  private dispatchToolMapCache: {
+    version: number;
+    toolMap: Map<string, AgentRuntimeOptions["tools"][number]>;
+    map: Map<string, AgentRuntimeOptions["tools"][number]>;
+  } | null = null;
 
   constructor(options: AgentRuntimeOptions) {
     this.provider = options.provider;
@@ -460,7 +496,107 @@ export class AgentRuntime {
 
   /** Tools offered to the model directly; hidden tools stay callable from Code Mode scripts. */
   providerTools(): AgentRuntimeOptions["tools"] {
-    return selectProviderTools(this.tools, this.codeModeSurface());
+    const surface = this.codeModeSurface();
+    const cache = this.providerToolsCache;
+    if (
+      cache &&
+      cache.version === this.toolsetVersion &&
+      cache.surface === surface &&
+      cache.source === this.tools
+    ) {
+      return cache.tools;
+    }
+    const tools = selectProviderTools(this.tools, surface);
+    this.providerToolsCache = {
+      version: this.toolsetVersion,
+      surface,
+      source: this.tools,
+      tools,
+    };
+    return tools;
+  }
+
+  /** Whether the configured dispatch has a handler for `event`. Absent a
+   * handler probe on the dispatch function, assume yes and let the call
+   * itself take the fast path. */
+  private extensionHasHandler(event: AtomEvent): boolean {
+    const dispatch = this.extensionDispatch as
+      (ExtensionDispatchFn & { hasHandler?: unknown }) | undefined;
+    if (!dispatch) return false;
+    const probe = dispatch.hasHandler;
+    return typeof probe === "function"
+      ? (probe as (event: AtomEvent) => boolean)(event)
+      : true;
+  }
+
+  private dispatchExtension(
+    event: AtomEvent,
+    payload: unknown,
+  ): Promise<any[]> | any[] | undefined {
+    if (!this.extensionDispatch || !this.extensionHasHandler(event)) {
+      return undefined;
+    }
+    return this.extensionDispatch(event, payload);
+  }
+
+  /** Tool map emitting tool_execution_start/end, memoized per toolset
+   * version. Returns the bare tool map when dispatch cannot observe
+   * executions, so no wrappers are built in that case. */
+  private dispatchToolMap(): Map<string, AgentRuntimeOptions["tools"][number]> {
+    if (
+      !this.extensionDispatch ||
+      (!this.extensionHasHandler("tool_execution_start") &&
+        !this.extensionHasHandler("tool_execution_end"))
+    ) {
+      return this.toolMap;
+    }
+    const cache = this.dispatchToolMapCache;
+    if (
+      cache &&
+      cache.version === this.toolsetVersion &&
+      cache.toolMap === this.toolMap
+    ) {
+      return cache.map;
+    }
+    const wrapped = new Map(this.toolMap);
+    for (const [name, tool] of this.toolMap) {
+      wrapped.set(name, {
+        ...tool,
+        execute: async (call: any, ctx2: any) => {
+          await this.dispatchExtension("tool_execution_start", {
+            type: "tool_execution_start",
+            toolCallId: call.id,
+            name: call.name,
+            args: call.arguments,
+          });
+          let result: any;
+          try {
+            result = await tool.execute(call, ctx2);
+          } catch (err) {
+            result = {
+              toolCallId: call.id,
+              name: call.name,
+              content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+              isError: true,
+            };
+          }
+          await this.dispatchExtension("tool_execution_end", {
+            type: "tool_execution_end",
+            toolCallId: call.id,
+            name: call.name,
+            result,
+            isError: result?.isError,
+          });
+          return result;
+        },
+      });
+    }
+    this.dispatchToolMapCache = {
+      version: this.toolsetVersion,
+      toolMap: this.toolMap,
+      map: wrapped,
+    };
+    return wrapped;
   }
 
   codeModeSurface(): CodeModeSurface {
@@ -514,7 +650,7 @@ export class AgentRuntime {
         name,
         args: { ...modelArgs },
       });
-      await this.extensionDispatch?.("tool_execution_start", {
+      await this.dispatchExtension("tool_execution_start", {
         type: "tool_execution_start",
         toolCallId: innerId,
         name,
@@ -533,7 +669,7 @@ export class AgentRuntime {
         isError,
         details: result.details,
       });
-      await this.extensionDispatch?.("tool_execution_end", {
+      await this.dispatchExtension("tool_execution_end", {
         type: "tool_execution_end",
         toolCallId: innerId,
         name,
@@ -542,10 +678,7 @@ export class AgentRuntime {
       });
     };
     await emitInnerStart();
-    const dispatchResults = await this.extensionDispatch?.(
-      "tool_call",
-      payload,
-    );
+    const dispatchResults = await this.dispatchExtension("tool_call", payload);
     // In-place payload mutation and returned `input` both rewrite the inner call.
     if (payload.input && payload.input !== call.arguments) {
       call.arguments = payload.input as Record<string, unknown>;
@@ -590,7 +723,7 @@ export class AgentRuntime {
       isError: result.isError,
       usage: result.usage,
     };
-    await this.extensionDispatch?.("tool_result", resultPayload);
+    await this.dispatchExtension("tool_result", resultPayload);
     result.content = resultPayload.content ?? result.content;
     result.isError = resultPayload.isError ?? result.isError;
     await emitInnerEnd(
@@ -715,15 +848,33 @@ export class AgentRuntime {
   }
 
   private refreshToolTokenOverhead(): void {
-    const overhead = (this.tools ?? []).reduce((sum, tool: any) => {
-      try {
-        return (
-          sum + Math.ceil(JSON.stringify(tool.definition ?? tool).length / 4)
-        );
-      } catch {
-        return sum;
+    let overhead = 0;
+    let definitionTokens = 0;
+    for (const tool of this.tools ?? []) {
+      const definition = (tool as any).definition;
+      if (definition != null) {
+        try {
+          const tokens = Math.ceil(JSON.stringify(definition).length / 4);
+          overhead += tokens;
+          definitionTokens += tokens;
+        } catch {
+          // An unserializable definition contributes no overhead.
+        }
+      } else {
+        try {
+          overhead += Math.ceil(JSON.stringify(tool).length / 4);
+        } catch {
+          // As above.
+        }
+        try {
+          definitionTokens += Math.ceil(JSON.stringify(definition).length / 4);
+        } catch {
+          // Timing attribution counted nothing for a missing definition.
+        }
       }
-    }, 0);
+    }
+    this.toolDefinitionTokens = definitionTokens;
+    this.toolsetVersion += 1;
     this.contextManager.setToolTokenOverhead?.(overhead);
   }
 
@@ -990,8 +1141,10 @@ export class AgentRuntime {
   /** Freeze the first instruction set, record later changes, and render state. */
   private syncInstructionBaseline(
     session: Pick<AgentSession, "events" | "appendEvent">,
+    texts?: string[],
   ): InstructionBaselineState {
-    const texts = this.contextManager.getInstructionTexts(this.workspace);
+    const instructionTexts =
+      texts ?? this.contextManager.getInstructionTexts(this.workspace);
     const seq = (session.events?.length ?? 0) + 1;
     const stored = latestEvent(session, "instruction_baseline");
     let state: InstructionBaselineState;
@@ -1002,10 +1155,10 @@ export class AgentRuntime {
     ) {
       state = stored as unknown as InstructionBaselineState;
     } else {
-      state = initialBaseline(texts, seq);
+      state = initialBaseline(instructionTexts, seq);
       this.persistInstructionBaseline(state, session);
     }
-    const next = recordInstructionChange(state, texts, seq);
+    const next = recordInstructionChange(state, instructionTexts, seq);
     if (next !== state) {
       state = next;
       this.persistInstructionBaseline(state, session);
@@ -1065,7 +1218,18 @@ export class AgentRuntime {
     if (repaired.changed) {
       session.messages.splice(0, session.messages.length, ...repaired.messages);
     }
-    let instructionState = this.syncInstructionBaseline(session);
+    let syncedInstructionCache: InstructionBaselineState | null = null;
+    let syncedInstructionTexts: string[] | null = null;
+    const syncInstructions = (): InstructionBaselineState => {
+      const texts = this.contextManager.getInstructionTexts(this.workspace);
+      if (syncedInstructionCache && syncedInstructionTexts === texts) {
+        return syncedInstructionCache;
+      }
+      syncedInstructionCache = this.syncInstructionBaseline(session, texts);
+      syncedInstructionTexts = texts;
+      return syncedInstructionCache;
+    };
+    let instructionState = syncInstructions();
 
     this.turnIndex += 1;
     // Resolve a per-turn correlation id once and reuse it for every model
@@ -1084,13 +1248,7 @@ export class AgentRuntime {
     const emitTurnTiming = (): void => {
       if (emittedTiming) return;
       emittedTiming = true;
-      const toolDefinitionTokens = this.tools.reduce((sum, tool) => {
-        try {
-          return sum + Math.ceil(JSON.stringify(tool.definition).length / 4);
-        } catch {
-          return sum;
-        }
-      }, 0);
+      const toolDefinitionTokens = this.toolDefinitionTokens;
       const systemTokens = turnMessages
         .filter((message) => message.role === "system")
         .reduce((sum, message) => sum + estimateMessageTokens(message), 0);
@@ -1141,7 +1299,7 @@ export class AgentRuntime {
       content: [{ type: "text", text: input }],
     });
 
-    await this.extensionDispatch?.("turn_start", { type: "turn_start" });
+    await this.dispatchExtension("turn_start", { type: "turn_start" });
     let completionNudges = 0;
     const maxCompletionNudges = 3;
     let overflowRetries = 0;
@@ -1176,7 +1334,7 @@ export class AgentRuntime {
     };
     const dispatchAgentSettled = async (): Promise<void> => {
       await drainPendingUpdates();
-      await this.extensionDispatch?.("agent_settled", {
+      await this.dispatchExtension("agent_settled", {
         type: "agent_settled",
       });
     };
@@ -1205,7 +1363,7 @@ export class AgentRuntime {
           throw new Error("USER_CANCELLED");
         }
 
-        instructionState = this.syncInstructionBaseline(session);
+        instructionState = syncInstructions();
         this.syncStaticContext(
           completionNudges > 0 && this.todoStore.openCount() > 0,
           this.activeFiles(session),
@@ -1229,7 +1387,7 @@ export class AgentRuntime {
         turnMessages = messages;
         this.lastBuiltMessages = messages;
         this.warmer?.start();
-        await this.extensionDispatch?.("context_build", {
+        await this.dispatchExtension("context_build", {
           type: "context_build",
           messages,
         });
@@ -1269,14 +1427,19 @@ export class AgentRuntime {
               }),
             });
           }
+          const foldedTexts = this.contextManager.getInstructionTexts(
+            this.workspace,
+          );
           const folded = foldInstructionBaseline(
             instructionState,
-            this.contextManager.getInstructionTexts(this.workspace),
+            foldedTexts,
             (session.events?.length ?? 0) + 1,
           );
           this.persistInstructionBaseline(folded, session);
           this.contextManager.setInstructionState(folded);
           instructionState = folded;
+          syncedInstructionCache = folded;
+          syncedInstructionTexts = foldedTexts;
           this.mirrorContinuation(
             this.contextManager.consumeCompactionContinuation(),
             session,
@@ -1286,11 +1449,13 @@ export class AgentRuntime {
         let response: any;
         let streamedText = "";
         let thinkingBuffer = "";
-        await this.extensionDispatch?.("before_provider_request", {
-          type: "before_provider_request",
-          messages,
-          tools: this.providerTools().map((t) => t.definition),
-        });
+        if (this.extensionHasHandler("before_provider_request")) {
+          await this.dispatchExtension("before_provider_request", {
+            type: "before_provider_request",
+            messages,
+            tools: this.providerTools().map((t) => t.definition),
+          });
+        }
         const providerTools = this.providerTools();
         let modelError: unknown;
         modelCalls += 1;
@@ -1425,7 +1590,7 @@ export class AgentRuntime {
         if (response) {
           response.thinkingLevel = this.reasoning;
         }
-        await this.extensionDispatch?.("after_provider_response", {
+        await this.dispatchExtension("after_provider_response", {
           type: "after_provider_response",
           response,
         });
@@ -1574,7 +1739,7 @@ export class AgentRuntime {
         if (toolCalls.length === 0) {
           // turn_end / agent_before_settle continuation handling.
           let continued = false;
-          const turnResults = await this.extensionDispatch?.("turn_end", {
+          const turnResults = await this.dispatchExtension("turn_end", {
             type: "turn_end",
           });
           for (const r of turnResults ?? []) {
@@ -1585,7 +1750,7 @@ export class AgentRuntime {
             continue;
           }
           continued = false;
-          const settleResults = await this.extensionDispatch?.(
+          const settleResults = await this.dispatchExtension(
             "agent_before_settle",
             { type: "agent_before_settle" },
           );
@@ -1626,7 +1791,7 @@ export class AgentRuntime {
             name: call.name,
             input: call.arguments,
           };
-          const results = await this.extensionDispatch?.("tool_call", payload);
+          const results = await this.dispatchExtension("tool_call", payload);
           // Apply in-place mutation.
           if (payload.input && payload.input !== call.arguments) {
             call.arguments = payload.input;
@@ -1669,8 +1834,9 @@ export class AgentRuntime {
               stream,
               text,
             });
+            if (!this.extensionDispatch) return;
             const updateDispatch = Promise.resolve().then(() =>
-              this.extensionDispatch?.("tool_execution_update", {
+              this.dispatchExtension("tool_execution_update", {
                 type: "tool_execution_update",
                 toolCallId: call.id,
                 name: call.name,
@@ -1684,40 +1850,7 @@ export class AgentRuntime {
         };
         this.codeModeContext = ctx;
 
-        // Wrapped tool map emits tool_execution_start/end.
-        const wrappedToolMap = new Map(this.toolMap);
-        for (const [name, tool] of this.toolMap) {
-          wrappedToolMap.set(name, {
-            ...tool,
-            execute: async (call: any, ctx2: any) => {
-              await this.extensionDispatch?.("tool_execution_start", {
-                type: "tool_execution_start",
-                toolCallId: call.id,
-                name: call.name,
-                args: call.arguments,
-              });
-              let result: any;
-              try {
-                result = await tool.execute(call, ctx2);
-              } catch (err) {
-                result = {
-                  toolCallId: call.id,
-                  name: call.name,
-                  content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-                  isError: true,
-                };
-              }
-              await this.extensionDispatch?.("tool_execution_end", {
-                type: "tool_execution_end",
-                toolCallId: call.id,
-                name: call.name,
-                result,
-                isError: result?.isError,
-              });
-              return result;
-            },
-          });
-        }
+        const wrappedToolMap = this.dispatchToolMap();
 
         const blockedResults = new Map<string, any>();
         for (const call of toolCalls) {
@@ -1730,13 +1863,13 @@ export class AgentRuntime {
             isError: true,
           };
           blockedResults.set(call.id, r);
-          await this.extensionDispatch?.("tool_execution_start", {
+          await this.dispatchExtension("tool_execution_start", {
             type: "tool_execution_start",
             toolCallId: call.id,
             name: call.name,
             args: call.arguments,
           });
-          await this.extensionDispatch?.("tool_execution_end", {
+          await this.dispatchExtension("tool_execution_end", {
             type: "tool_execution_end",
             toolCallId: call.id,
             name: call.name,
@@ -1815,7 +1948,7 @@ export class AgentRuntime {
               isError: r.isError,
               usage: r.usage,
             };
-            await this.extensionDispatch?.("tool_result", payload);
+            await this.dispatchExtension("tool_result", payload);
             r.content = payload.content ?? r.content;
             r.details = payload.details ?? r.details;
             r.structuredContent =
