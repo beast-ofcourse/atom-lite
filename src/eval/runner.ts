@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { VERSION } from "../version.js";
 import { AgentRuntime } from "../agent/loop.js";
+import type { ApprovalContext } from "../runtime/approvals.js";
 import { InMemorySession } from "../sessions/store.js";
 import {
   readTool,
@@ -28,7 +29,7 @@ import {
 import { runGraders, runCheck, formatGraderLine } from "./graders.js";
 import type { GraderResult } from "./graders.js";
 import type { BaselineData } from "./baseline.js";
-import type { TaskManifest } from "./tasks.js";
+import type { TaskManifest, EvalRuntimeDeclaration } from "./tasks.js";
 import { computeMetrics } from "./metrics.js";
 import {
   parseBaseline,
@@ -98,6 +99,19 @@ export function exitCodeForReport(
   return report.summary.failed > 0 ? 1 : 0;
 }
 
+function approvalContextFor(
+  decl: NonNullable<EvalRuntimeDeclaration["approvals"]>,
+): ApprovalContext {
+  const decision = decl.decision ?? "deny";
+  return {
+    mode: decl.mode,
+    handler: async () => decision,
+    isTrusted: () => decl.mode === "trusted",
+    trustSession: () => {},
+    nonInteractive: false,
+  };
+}
+
 export const DEFAULT_TRIAL_TIMEOUT_MS = 300000;
 
 export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
@@ -161,13 +175,30 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     let error: string | undefined;
     let session: any = null;
     const t0 = Date.now();
+    const rt = manifests.get(name)?.runtime;
     try {
       const runtime = new AgentRuntime({
         provider: options.provider,
         model,
         workspace: tmp,
         tools: BUILTIN_TOOLS,
-        mode: "yolo",
+        mode: rt?.mode ?? "yolo",
+        persona: rt?.persona
+          ? {
+              name: rt.persona.name,
+              description: "",
+              mode: "primary" as const,
+              permissions: rt.persona.permissions ?? {},
+              body: rt.persona.body,
+              source: "bundled" as const,
+              path: "",
+              temperature: rt.persona.temperature,
+            }
+          : undefined,
+        approvals: rt?.approvals ? approvalContextFor(rt.approvals) : undefined,
+        compactionStrategy: rt?.compaction?.strategy,
+        keepTokens: rt?.compaction?.keepTokens,
+        buffer: rt?.compaction?.buffer,
         limits: options.limits,
         systemPrompt: options.systemPrompt,
         onEvent: (e: any) => {
