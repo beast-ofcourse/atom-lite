@@ -72,6 +72,7 @@ export const FILE_KINDS = {
     probe: { route: "media", headers: { Range: "bytes=0-0" } },
   },
   markdown: { label: "Markdown", probe: { route: "file" } },
+  html: { label: "HTML", probe: { route: "file" } },
   pdf: { label: "PDF", probe: { route: "file" } },
   document: { label: "Word document", probe: { route: "download" } },
   spreadsheet: { label: "Spreadsheet", probe: { route: "download" } },
@@ -121,6 +122,7 @@ export function fileKind(path, contentType = "") {
     ext === ".mdx"
   )
     return "markdown";
+  if (type === "text/html" || ext === ".html" || ext === ".htm") return "html";
   const office = OFFICE_MIME_KINDS.get(type) ?? OFFICE_EXTENSION_KINDS.get(ext);
   if (office) return office;
   return isTextFile(path, type) ? "text" : "none";

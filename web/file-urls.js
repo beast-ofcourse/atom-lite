@@ -13,3 +13,7 @@ export function downloadUrl(path, token) {
 export function imageUrl(path, token) {
   return guardedUrl("image", path, token);
 }
+
+export function fileUrl(path, token) {
+  return guardedUrl("file", path, token);
+}

@@ -380,6 +380,30 @@ function normalizeHost(hostname: string): string {
  * server (localhost CSRF), and a rebound DNS name must not slip past the Host
  * check.
  */
+const NULL_ORIGIN_SUBRESOURCES = new Set([
+  "/image",
+  "/media",
+  "/file",
+  "/download",
+]);
+
+// Sandboxed frames (the HTML preview) have an opaque origin, which browsers
+// serialize as "null". Their subresource loads carry the run token in the
+// query string, so allow only token-bearing GETs to read-only file routes;
+// every cookie-authenticated, mutating, or upgrade request stays refused.
+function isNullOriginSubresource(req: IncomingMessage): boolean {
+  if (req.method !== "GET") return false;
+  try {
+    const url = new URL(req.url ?? "", "http://127.0.0.1");
+    return (
+      NULL_ORIGIN_SUBRESOURCES.has(url.pathname) &&
+      Boolean(url.searchParams.get("token"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function createHostCheck(allowedHost?: string) {
   const extra = allowedHost ? normalizeHost(allowedHost) : "";
   return (req: IncomingMessage): boolean => {
@@ -393,6 +417,7 @@ function createHostCheck(allowedHost?: string) {
     }
     const origin = req.headers.origin;
     if (origin) {
+      if (origin === "null" && isNullOriginSubresource(req)) return true;
       let originHost = "";
       try {
         originHost = normalizeHost(new URL(origin).hostname);

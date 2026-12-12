@@ -700,6 +700,43 @@ test("requests with a foreign origin or host are rejected", async () => {
   }
 });
 
+// Reason: the HTML preview frame is sandboxed, so its origin serializes as
+// "null" and the browser refuses to parse it as a host. Token-bearing GETs to
+// read-only file routes pass; everything else from a null origin is refused.
+test("null-origin token subresources pass, other null-origin requests fail", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "web-null-origin-ws-"));
+  writeFileSync(join(workspace, "note.txt"), "hello");
+  const built = buildRuntime([], { workspace });
+  const server = await start(built);
+  try {
+    const fileUrl = new URL("/file", server.url);
+    fileUrl.searchParams.set("token", server.token);
+    fileUrl.searchParams.set("path", "note.txt");
+    const ok = await fetch(fileUrl, { headers: { Origin: "null" } });
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), "hello");
+
+    const page = await fetch(`${server.url}`, {
+      headers: { Origin: "null" },
+    });
+    assert.equal(page.status, 403);
+
+    const write = await fetch(fileUrl, {
+      method: "PUT",
+      headers: { Origin: "null", "content-type": "application/json" },
+      body: JSON.stringify({ revision: "x", content: "y" }),
+    });
+    assert.equal(write.status, 403);
+
+    const noToken = new URL("/file", server.url);
+    noToken.searchParams.set("path", "note.txt");
+    const refused = await fetch(noToken, { headers: { Origin: "null" } });
+    assert.equal(refused.status, 403);
+  } finally {
+    await server.close();
+  }
+});
+
 // Reason: share mode publishes one HTTPS hostname. That host and its Origin
 // are accepted; every other host stays forbidden, and the token still gates
 // access.

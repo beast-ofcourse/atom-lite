@@ -1,5 +1,5 @@
 import { drawIcon, element, icon } from "./dom.js";
-import { imageUrl, mediaUrl } from "./file-urls.js";
+import { fileUrl, imageUrl, mediaUrl } from "./file-urls.js";
 
 const ZOOM_STEP = 1.25;
 const MEDIA_MAX_BYTES = 256 * 1024 * 1024;
@@ -254,4 +254,180 @@ export function createMarkdownPreview({ file, deps, source }) {
     }
   }
   return { element: page };
+}
+
+const IMAGE_REF = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+const MEDIA_REF =
+  /\.(mp4|webm|mov|mkv|avi|mpeg|mpg|ogv|mp3|wav|ogg|oga|opus|m4a|aac|flac|weba)$/i;
+const EXTERNAL_REF = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
+
+function resolveWorkspaceRef(ref, baseDir) {
+  const value = ref.trim();
+  if (
+    !value ||
+    value.startsWith("#") ||
+    EXTERNAL_REF.test(value) ||
+    /^(data|blob|mailto|tel|javascript):/i.test(value)
+  ) {
+    return null;
+  }
+  const pathPart = value.split(/[?#]/)[0];
+  if (!pathPart) return null;
+  const segments = pathPart.startsWith("/")
+    ? []
+    : baseDir
+      ? baseDir.split("/")
+      : [];
+  for (const raw of pathPart.split("/")) {
+    if (!raw || raw === ".") continue;
+    if (raw === "..") {
+      if (!segments.length) return null;
+      segments.pop();
+      continue;
+    }
+    try {
+      segments.push(decodeURIComponent(raw));
+    } catch {
+      segments.push(raw);
+    }
+  }
+  return segments.join("/");
+}
+
+function refUrl(ref, baseDir, deps) {
+  const resolved = resolveWorkspaceRef(ref, baseDir);
+  if (!resolved) return null;
+  if (IMAGE_REF.test(resolved)) return imageUrl(resolved, deps.token);
+  if (MEDIA_REF.test(resolved)) return mediaUrl(resolved, deps.token);
+  return fileUrl(resolved, deps.token);
+}
+
+function rewriteCssUrls(css, baseDir, deps) {
+  return css.replace(/url\((['"]?)([^)'"]*)\1\)/g, (match, quote, ref) => {
+    const url = refUrl(ref, baseDir, deps);
+    return url ? `url(${quote}${url}${quote})` : match;
+  });
+}
+
+export function createHtmlPreview({ file, deps, name }) {
+  const wrap = element("div", "files-html-preview");
+  const frame = element("iframe", "files-html-frame");
+  frame.title = name;
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.referrerPolicy = "no-referrer";
+
+  const loading = element("div", "files-media-loading");
+  loading.setAttribute("role", "status");
+  loading.append(icon("file", "icon"), element("span", "", "Loading preview…"));
+  wrap.append(frame, loading);
+
+  const controller = new AbortController();
+  const baseDir = file.path.includes("/")
+    ? file.path.slice(0, file.path.lastIndexOf("/"))
+    : "";
+
+  function setAttr(el, attr, value) {
+    const url = value ? refUrl(value, baseDir, deps) : null;
+    if (url) el.setAttribute(attr, url);
+  }
+
+  function setSrcset(el) {
+    const value = el.getAttribute("srcset");
+    if (!value || /data:/i.test(value)) return;
+    const rewritten = value
+      .split(",")
+      .map((candidate) => {
+        const parts = candidate.trim().split(/\s+/);
+        const url = refUrl(parts[0], baseDir, deps);
+        return url ? [url, ...parts.slice(1)].join(" ") : candidate.trim();
+      })
+      .join(", ");
+    el.setAttribute("srcset", rewritten);
+  }
+
+  async function build() {
+    const doc = new DOMParser().parseFromString(
+      file.content ?? "",
+      "text/html",
+    );
+    for (const img of doc.querySelectorAll("img")) {
+      setAttr(img, "src", img.getAttribute("src"));
+      setSrcset(img);
+    }
+    for (const source of doc.querySelectorAll("source")) {
+      setAttr(source, "src", source.getAttribute("src"));
+      setSrcset(source);
+    }
+    for (const video of doc.querySelectorAll("video")) {
+      setAttr(video, "src", video.getAttribute("src"));
+      setAttr(video, "poster", video.getAttribute("poster"));
+    }
+    for (const audio of doc.querySelectorAll("audio")) {
+      setAttr(audio, "src", audio.getAttribute("src"));
+    }
+    for (const script of doc.querySelectorAll("script[src]")) {
+      setAttr(script, "src", script.getAttribute("src"));
+    }
+    for (const style of doc.querySelectorAll("style")) {
+      style.textContent = rewriteCssUrls(
+        style.textContent ?? "",
+        baseDir,
+        deps,
+      );
+    }
+    const stylesheets = [
+      ...doc.querySelectorAll('link[rel="stylesheet"][href]'),
+    ];
+    for (const link of stylesheets) {
+      const cssPath = resolveWorkspaceRef(
+        link.getAttribute("href") ?? "",
+        baseDir,
+      );
+      if (!cssPath) continue;
+      try {
+        const response = await deps.request(
+          `/file?path=${encodeURIComponent(cssPath)}`,
+          { signal: controller.signal },
+        );
+        if (!response.ok) continue;
+        const css = await response.text();
+        const cssDir = cssPath.includes("/")
+          ? cssPath.slice(0, cssPath.lastIndexOf("/"))
+          : "";
+        const style = doc.createElement("style");
+        style.textContent = rewriteCssUrls(css, cssDir, deps);
+        link.replaceWith(style);
+      } catch {
+        /* fall through to the rewritten link below */
+      }
+    }
+    for (const link of doc.querySelectorAll("link[href]")) {
+      setAttr(link, "href", link.getAttribute("href"));
+    }
+    for (const anchor of doc.querySelectorAll("a[href]")) {
+      setAttr(anchor, "href", anchor.getAttribute("href"));
+    }
+    const origin = window.location.origin;
+    const meta = doc.createElement("meta");
+    meta.setAttribute("http-equiv", "Content-Security-Policy");
+    meta.setAttribute(
+      "content",
+      `default-src 'none'; script-src 'unsafe-inline' ${origin}; ` +
+        `style-src 'unsafe-inline'; img-src ${origin} data:; ` +
+        `media-src ${origin}; font-src ${origin} data:; ` +
+        `connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'`,
+    );
+    doc.head.prepend(meta);
+    if (controller.signal.aborted || !wrap.isConnected) return;
+    loading.remove();
+    frame.srcdoc = `<!doctype html>${doc.documentElement.outerHTML}`;
+  }
+
+  void build();
+  return {
+    element: wrap,
+    destroy() {
+      controller.abort();
+    },
+  };
 }

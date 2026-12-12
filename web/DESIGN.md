@@ -528,7 +528,11 @@ guarded `/media` endpoint, and video adds a fullscreen control and double-click
 entry. `Ctrl/Cmd+Shift+F` fullscreens the active preview and Escape leaves
 fullscreen before it closes the dock. Markdown reuses the transcript renderer
 with HTML disabled, safe links, highlighted fences, and Mermaid diagrams, with
-a `Source` toggle. PDF previews use the vendored engine loaded on first use.
+a `Source` toggle. HTML renders in a sandboxed `srcdoc` frame with scripts
+enabled; workspace-local stylesheets are inlined and images and media rewritten
+to the guarded routes, while an injected CSP blocks external subresources,
+connections, and forms. `Source` shows the highlighted markup, and HTML has no
+edit control. PDF previews use the vendored engine loaded on first use.
 DOCX, XLSX, and PPTX previews render paged pages, a sheet grid, and slides with
 navigation and zoom; pinned engines load lazily from the token-guarded,
 same-origin `/engine` route, one worker per format, and the worker ends with

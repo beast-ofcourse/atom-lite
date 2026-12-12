@@ -3,6 +3,7 @@ import { recordWorkspacePath, startPathDrag } from "./file-drag.js";
 import { noPreviewCard, formatSize } from "./file-card.js";
 import { fileKind, kindLabel, languageForPath } from "./file-kind.js";
 import {
+  createHtmlPreview,
   createImagePreview,
   createMarkdownPreview,
   createMediaPreview,
@@ -168,6 +169,7 @@ export function createFilesPane(deps, tab) {
     file: null,
     editing: false,
     markdownSource: false,
+    htmlSource: false,
   };
 
   const registry = openTabs.get(deps) ?? new Map();
@@ -495,12 +497,17 @@ export function createFilesPane(deps, tab) {
   }
 
   function updateActions() {
+    const kind = state.file?.kind;
+    const showingSource =
+      kind === "html" ? state.htmlSource : state.markdownSource;
     sourceButton.hidden =
-      state.editing || !state.file || state.file.kind !== "markdown";
-    sourceButton.textContent = state.markdownSource ? "Preview" : "Source";
+      state.editing || (kind !== "markdown" && kind !== "html");
+    sourceButton.textContent = showingSource ? "Preview" : "Source";
     sourceButton.setAttribute(
       "aria-label",
-      state.markdownSource ? "Show rendered Markdown" : "Show Markdown source",
+      showingSource
+        ? `Show rendered ${kind === "html" ? "HTML" : "Markdown"}`
+        : `Show ${kind === "html" ? "HTML" : "Markdown"} source`,
     );
     editButton.hidden = state.editing || state.file?.kind !== "text";
     saveButton.hidden = !state.editing;
@@ -663,6 +670,18 @@ export function createFilesPane(deps, tab) {
         });
         body.append(delegate.element);
         break;
+      case "html":
+        if (state.htmlSource) {
+          body.append(renderHighlighted(file));
+        } else {
+          delegate = createHtmlPreview({
+            file,
+            deps,
+            name: baseName(file.path),
+          });
+          body.append(delegate.element);
+        }
+        break;
       case "pdf":
       case "document":
       case "spreadsheet":
@@ -756,7 +775,8 @@ export function createFilesPane(deps, tab) {
   cancelButton.addEventListener("click", cancelEdit);
   saveButton.addEventListener("click", () => void saveEdit());
   sourceButton.addEventListener("click", () => {
-    state.markdownSource = !state.markdownSource;
+    if (state.file?.kind === "html") state.htmlSource = !state.htmlSource;
+    else state.markdownSource = !state.markdownSource;
     updateActions();
     renderBody();
   });
@@ -796,6 +816,7 @@ export function createFilesPane(deps, tab) {
     disposeDelegate();
     state.editing = false;
     state.markdownSource = false;
+    state.htmlSource = false;
     updateActions();
     setStatus("Loading…");
     showMessage("Loading…", "", "empty");
@@ -851,7 +872,11 @@ export function createFilesPane(deps, tab) {
         content: "",
         kind: fileKind(path, contentType),
       };
-      if (file.kind === "text" || file.kind === "markdown") {
+      if (
+        file.kind === "text" ||
+        file.kind === "markdown" ||
+        file.kind === "html"
+      ) {
         file.content = await response.text();
       }
       if (id !== loadId || destroyed) return;
