@@ -1,13 +1,9 @@
 import path from "node:path";
 import type { Config } from "../config/schema.js";
-import {
-  builtinServers,
-  configToServer,
-  matchesExtension,
-  resolveRoot,
-} from "./server.js";
-import { LspClient } from "./client.js";
-import type { LspClientHandle, LspServerInfo } from "./types.js";
+import type { LspServerInfo } from "./types.js";
+
+type LspClient = InstanceType<typeof import("./client.js").LspClient>;
+type ServerModule = typeof import("./server.js");
 
 let enabled = false;
 let workspace = process.cwd();
@@ -15,6 +11,56 @@ const servers: LspServerInfo[] = [];
 const clients = new Map<string, LspClient>();
 const broken = new Set<string>();
 const inFlight = new Map<string, Promise<LspClient | undefined>>();
+
+// The server definitions and client machinery load on first enabled use so
+// importing this module (as the agent loop and tools do) stays cheap.
+let lspConfig: Config["lsp"];
+let serverModule: ServerModule | undefined;
+let serverLoad: Promise<void> | undefined;
+let clientModule: typeof import("./client.js") | undefined;
+
+function populateServers(module: ServerModule): void {
+  servers.length = 0;
+  for (const server of module.builtinServers()) {
+    if (!lspConfig?.servers?.[server.id]?.disabled) servers.push(server);
+  }
+  for (const [id, cfg] of Object.entries(lspConfig?.servers ?? {})) {
+    if (cfg.disabled) continue;
+    const existing = servers.findIndex((s) => s.id === id);
+    const converted = module.configToServer(id, cfg);
+    if (existing >= 0) servers[existing] = converted;
+    else servers.push(converted);
+  }
+}
+
+async function ensureServers(): Promise<ServerModule | undefined> {
+  if (!serverModule) {
+    serverLoad ??= import("./server.js")
+      .then((module) => {
+        serverModule = module;
+      })
+      .catch(() => {
+        // Do not memoize the failure: the next use retries the import.
+        serverLoad = undefined;
+      });
+    await serverLoad;
+  }
+  if (serverModule) populateServers(serverModule);
+  return serverModule;
+}
+
+async function ensureClientModule(): Promise<
+  typeof import("./client.js") | undefined
+> {
+  if (!clientModule) {
+    try {
+      clientModule = await import("./client.js");
+    } catch {
+      return undefined;
+    }
+  }
+  return clientModule;
+}
 
 export function initLsp(config: Config, ws: string): void {
   // Best-effort cleanup of any previously started clients.
@@ -27,17 +73,8 @@ export function initLsp(config: Config, ws: string): void {
   servers.length = 0;
   enabled = Boolean(config.lsp?.enabled);
   workspace = path.resolve(ws || process.cwd());
-  if (!enabled) return;
-  for (const server of builtinServers()) {
-    if (!config.lsp?.servers?.[server.id]?.disabled) servers.push(server);
-  }
-  for (const [id, cfg] of Object.entries(config.lsp?.servers ?? {})) {
-    if (cfg.disabled) continue;
-    const existing = servers.findIndex((s) => s.id === id);
-    const converted = configToServer(id, cfg);
-    if (existing >= 0) servers[existing] = converted;
-    else servers.push(converted);
-  }
+  lspConfig = config.lsp;
+  if (enabled) void ensureServers();
 }
 
 export function lspEnabled(): boolean {
@@ -50,10 +87,12 @@ function clientKey(serverId: string, root: string): string {
 
 async function getClient(filePath: string): Promise<LspClient | undefined> {
   if (!enabled) return undefined;
+  const serverApi = await ensureServers();
+  if (!serverApi) return undefined;
   const resolvedPath = path.resolve(filePath);
   for (const server of servers) {
-    if (!matchesExtension(server, resolvedPath)) continue;
-    const root = resolveRoot(server, resolvedPath, workspace);
+    if (!serverApi.matchesExtension(server, resolvedPath)) continue;
+    const root = serverApi.resolveRoot(server, resolvedPath, workspace);
     if (!root) continue;
     const key = clientKey(server.id, root);
     if (broken.has(key)) continue;
@@ -63,7 +102,12 @@ async function getClient(filePath: string): Promise<LspClient | undefined> {
     if (running) return running;
     const task = (async () => {
       try {
-        const client = new LspClient(server, root);
+        const clientApi = await ensureClientModule();
+        if (!clientApi) {
+          broken.add(key);
+          return undefined;
+        }
+        const client = new clientApi.LspClient(server, root);
         await client.ready.catch(() => {});
         await client.touchFile(resolvedPath).catch(() => {});
         if (!client.readyResolved) {

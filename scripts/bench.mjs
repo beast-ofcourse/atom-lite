@@ -34,6 +34,7 @@ import {
   LOOP_GAP_SEED_MESSAGES,
 } from "./loop-gap-scenario.mjs";
 
+const jsonMode = process.argv.includes("--json");
 const RUNS = Math.max(3, Number(process.env.BENCH_RUNS ?? 15));
 const ROOT = join(import.meta.dirname, "..");
 const dir = mkdtempSync(join(tmpdir(), "atom-bench-"));
@@ -74,9 +75,11 @@ const bigEdit = big.slice(0, 4096) + "NEEDLE" + big.slice(4096 + 6);
 const editSource = join(dir, "edit-source.txt");
 writeFileSync(editSource, bigEdit);
 
-console.log(
-  `atom-lite bench (${RUNS} runs, ${(big.length / 1024).toFixed(0)} KiB file)\n`,
-);
+if (!jsonMode) {
+  console.log(
+    `atom-lite bench (${RUNS} runs, ${(big.length / 1024).toFixed(0)} KiB file)\n`,
+  );
+}
 
 // --- tool overhead ---------------------------------------------------------
 const rawRead = await bench(() => readFileSync(bigPath));
@@ -289,6 +292,26 @@ record(loopGapName, median(loopGapPerRunMedians), "ms", LOOP_GAP_BUDGET_MS);
 record(`${loopGapName} max`, Math.max(...loopGapAll), "ms", null);
 
 // --- report ----------------------------------------------------------------
+if (jsonMode) {
+  console.log(
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        runs: RUNS,
+        metrics: results.map((r) => ({
+          name: r.name,
+          medianMs: Number(r.value.toFixed(2)),
+          unit: r.unit,
+          budgetMs: r.budget,
+        })),
+      },
+      null,
+      2,
+    ),
+  );
+  rmSync(dir, { recursive: true, force: true });
+  process.exit(0);
+}
 const pad = (s, n) => String(s).padEnd(n);
 const num = (v) => (v >= 10 ? v.toFixed(1) : v.toFixed(2));
 console.log(pad("metric", 42) + pad("value", 12) + "budget");

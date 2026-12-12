@@ -157,7 +157,6 @@ const scenarios = [
         ],
         responses: [
           { toolCalls: calls, usage: usage(1400, 30) },
-          { text: "early", usage: usage(6000, 10, 4000) },
           { text: "done", usage: usage(9000, 10, 7000) },
         ],
       };
@@ -198,7 +197,6 @@ const scenarios = [
           ],
           usage: usage(1300, 20),
         },
-        { text: "early", usage: usage(6000, 10, 4000) },
         { text: "done", usage: usage(7000, 10, 5000) },
       ],
     }),

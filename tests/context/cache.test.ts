@@ -61,6 +61,9 @@ test("skill index is cached and invalidated by mtime", async () => {
   );
   assert.match(text(await cm.build(dir, [])), /demo: alpha skill/);
 
+  // Skill content edits reuse the check inside the 1s freshness window
+  // (same bound as the repo-map cache); structural changes are immediate.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
   writeFileSync(
     skillFile,
     "---\nname: demo\ndescription: beta skill\n---\nbody\n",

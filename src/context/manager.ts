@@ -5,7 +5,9 @@ import { homedir } from "node:os";
 import {
   INSTRUCTION_NAMES,
   loadProjectInstructions,
+  loadProjectInstructionsAsync,
   statSignature,
+  statSignatureAsync,
 } from "./instructions.js";
 import {
   DefaultSkillRegistry,
@@ -13,7 +15,7 @@ import {
 } from "../skills/registry.js";
 import { estimateMessageTokens } from "./budget.js";
 import {
-  buildRepoMap,
+  buildRepoMapAsync,
   clearRepoMapCache,
   type RepoMapOptions,
 } from "./repoMap.js";
@@ -123,12 +125,21 @@ const ELIDED_TOOL_RESULT =
 /** Per-attempt ceiling for a summarizer/native-compaction provider call. */
 const SUMMARIZER_TIMEOUT_MS = 120_000;
 
+// No skill freshness window: an edited, added, or removed SKILL.md must land
+// on the next build. The exact sync signature measured faster than the async
+// stat sweep at ~150 skills (2.1ms vs 3.6ms), so the per-build check uses it;
+// only a signature change pays for a registry rescan.
+
 export class ContextManager {
   private opts: ContextManagerOptions;
   private instructionCache?: { signature: string; text: string[] };
   private discoveredInstructionPaths: string[] = [];
   private promptSuffix: string | null = null;
-  private skillCache?: { workspace: string; signature: string; index: string };
+  private skillCache?: {
+    workspace: string;
+    signature: string;
+    index: string;
+  };
   private instructionState: InstructionBaselineState | null = null;
   private modelContextWindow: number | undefined;
   private compactedThisBuild = false;
@@ -252,17 +263,31 @@ export class ContextManager {
     return added;
   }
 
-  /** Current instruction text from disk, using the existing stat-signature cache. */
-  getInstructionTexts(workspace: string): string[] {
+  private instructionPaths(workspace: string): {
+    userPath: string;
+    discovered: string[];
+    paths: string[];
+  } {
     const userPath =
       this.opts.userInstructionsPath ?? join(userConfigDir(), "AGENTS.md");
-    const signature =
-      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
-      statSignature([
+    const discovered = [...this.discoveredInstructionPaths];
+    return {
+      userPath,
+      discovered,
+      paths: [
         userPath,
         ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
-        ...this.discoveredInstructionPaths,
-      ]);
+        ...discovered,
+      ],
+    };
+  }
+
+  /** Current instruction text from disk, using the existing stat-signature cache. */
+  getInstructionTexts(workspace: string): string[] {
+    const { userPath, discovered, paths } = this.instructionPaths(workspace);
+    const signature =
+      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
+      statSignature(paths);
     if (this.instructionCache?.signature === signature) {
       return this.instructionCache.text;
     }
@@ -270,10 +295,40 @@ export class ContextManager {
       workspace,
       this.opts.maxProjectInstructionBytes,
       userPath,
-      this.discoveredInstructionPaths,
+      discovered,
     );
     this.instructionCache = { signature, text };
     return text;
+  }
+
+  async getInstructionTextsAsync(workspace: string): Promise<string[]> {
+    const { userPath, discovered, paths } = this.instructionPaths(workspace);
+    const signature =
+      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
+      (await statSignatureAsync(paths));
+    if (this.instructionCache?.signature === signature) {
+      return this.instructionCache.text;
+    }
+    const text = await loadProjectInstructionsAsync(
+      workspace,
+      this.opts.maxProjectInstructionBytes,
+      userPath,
+      discovered,
+    );
+    this.instructionCache = { signature, text };
+    return text;
+  }
+
+  private async skillIndexAsync(workspace: string): Promise<string> {
+    const signature = skillCacheSignature(workspace);
+    const cached = this.skillCache;
+    if (cached?.workspace === workspace && cached.signature === signature) {
+      return cached.index;
+    }
+    const registry = await DefaultSkillRegistry.createAsync(workspace);
+    const index = registry.indexText();
+    this.skillCache = { workspace, signature, index };
+    return index;
   }
 
   setInstructionState(state: InstructionBaselineState | null): void {
@@ -931,39 +986,22 @@ export class ContextManager {
       this.opts.model,
       typeof (this.opts.provider as any).compact === "function",
     );
-    const instructions = this.instructionState
-      ? renderedInstructionTexts(this.instructionState)
-      : this.getInstructionTexts(workspace);
-
-    const skillSignature = skillCacheSignature(workspace);
-    let skillIndex: string;
-    if (
-      this.skillCache?.workspace === workspace &&
-      this.skillCache.signature === skillSignature
-    ) {
-      skillIndex = this.skillCache.index;
-    } else {
-      const registry = new DefaultSkillRegistry(workspace);
-      skillIndex = registry.indexText();
-      this.skillCache = {
-        workspace,
-        signature: skillSignature,
-        index: skillIndex,
-      };
-    }
+    // Freshness checks run async and in parallel: the build already awaits,
+    // and a sync sweep would stall the event loop (and renderer) every turn.
+    const [instructions, skillIndex, repoMapText] = await Promise.all([
+      this.instructionState
+        ? Promise.resolve(renderedInstructionTexts(this.instructionState))
+        : this.getInstructionTextsAsync(workspace),
+      this.skillIndexAsync(workspace),
+      // The repo map is a trailing system message, never part of the base
+      // system prompt, so the prompt-cache prefix stays stable. Injected
+      // from the same computation in normal and compacted builds below.
+      buildRepoMapAsync(workspace, this.opts.repoMap, estimateMessageTokens),
+    ]);
     const base = this.promptSuffix
       ? `${this.opts.systemPrompt}\n\n${this.promptSuffix}`
       : this.opts.systemPrompt;
     const systemPrompt = skillIndex ? `${base}\n\n${skillIndex}` : base;
-
-    // The repo map is a trailing system message, never part of the base system
-    // prompt, so the prompt-cache prefix stays stable. It is injected from the
-    // same computation in both the normal and compacted builds below.
-    const repoMapText = buildRepoMap(
-      workspace,
-      this.opts.repoMap,
-      estimateMessageTokens,
-    );
     const repoMapMessages: Message[] = repoMapText
       ? [{ role: "system", content: repoMapText }]
       : [];

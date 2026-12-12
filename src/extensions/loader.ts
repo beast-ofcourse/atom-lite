@@ -901,9 +901,18 @@ export class ExtensionLoader {
   /**
    * Deliver a host-owned event to every loaded extension, awaiting each
    * handler. Single dispatch seam for turn and host events; a rejecting
-   * handler is contained as `extension_error` instead of escaping.
+   * handler is contained as `extension_error` instead of escaping. With no
+   * handler registered this returns a shared already-resolved result.
    */
-  async dispatchEvent(event: AtomEvent, payload?: unknown): Promise<unknown[]> {
+  dispatchEvent(event: AtomEvent, payload?: unknown): Promise<unknown[]> {
+    if (!this.hasEventHandler(event)) return ExtensionLoader.idleDispatch;
+    return this.dispatchToHandlers(event, payload);
+  }
+
+  private async dispatchToHandlers(
+    event: AtomEvent,
+    payload?: unknown,
+  ): Promise<unknown[]> {
     const results: unknown[] = [];
     for (const loaded of this.loadedExtensions()) {
       const handlers = loaded.registries.handlers.get(event);
@@ -1053,6 +1062,26 @@ export class ExtensionLoader {
         `error\t${event.extensionId}\t${event.method ?? "unknown"}\t${event.phase ?? "reject"}\t${event.error ?? ""}${event.stack ? `\t${event.stack.split("\n")[0]}` : ""}`,
     );
     return `${base}\nboundary errors:\n${errorLines.join("\n")}`;
+  }
+
+  /** Pre-resolved idle dispatch result, shared so no-handler dispatch
+   * allocates neither a promise nor an array. */
+  private static readonly idleDispatch: Promise<unknown[]> = (() => {
+    const empty: unknown[] = [];
+    // Freeze mutates in place; the declared element type stays unknown[].
+    Object.freeze(empty);
+    return Promise.resolve(empty);
+  })();
+
+  /** Whether any loaded extension currently handles `event`. Live check:
+   * handlers register/unregister on the registry sets at runtime. */
+  hasEventHandler(event: AtomEvent): boolean {
+    for (const loaded of this.extensions) {
+      if (loaded.status !== "loaded") continue;
+      const handlers = loaded.registries.handlers.get(event);
+      if (handlers && handlers.size > 0) return true;
+    }
+    return false;
   }
 
   async notifySessionEnd(): Promise<void> {

@@ -3,6 +3,7 @@ import type {
   ModelResponse,
   ModelStreamEvent,
   ToolCall,
+  ToolDefinition,
   TokenUsage,
   Message,
 } from "../types.js";
@@ -23,7 +24,14 @@ import {
   resolveRequestId,
 } from "./http-headers.js";
 import { parseGeminiUsage } from "./usage.js";
-import { serializeBody } from "./serialization.js";
+import {
+  collectValueRefs,
+  serializeBody,
+  stampedValue,
+  stampsEqual,
+  valueStamp,
+  type StampedValue,
+} from "./serialization.js";
 import {
   mergeVariantBody,
   variantOverlay,
@@ -66,71 +74,133 @@ export interface GeminiConfig {
   supportsVision?: boolean;
 }
 
-function toGeminiContents(messages: Message[]): {
-  systemInstruction?: any;
-  contents: any[];
-} {
-  const systemParts: any[] = [];
-  const contents: any[] = [];
-  for (const m of messages) {
-    if (m.role === "system") {
-      systemParts.push({ text: m.content });
-      continue;
+type GeminiWire =
+  | { kind: "system"; part: { text: string } }
+  | {
+      kind: "content";
+      content: {
+        role: string;
+        parts: Array<Record<string, unknown>>;
+        _state?: unknown;
+      };
     }
-    if (m.role === "user") {
-      contents.push({
+  | { kind: "skip" };
+
+interface GeminiModelEntry {
+  name?: string;
+  inputTokenLimit?: unknown;
+}
+
+function geminiMessageStamp(m: Message): unknown[] | null {
+  const stamp: unknown[] = [m.role];
+  if (m.role === "system") {
+    stamp.push(m.content);
+    return stamp;
+  }
+  if (m.role === "user") {
+    const parts = m.content;
+    stamp.push(Array.isArray(parts) ? parts.length : -1);
+    if (Array.isArray(parts)) {
+      for (const part of parts) {
+        stamp.push(
+          part?.type,
+          part?.type === "text" ? part.text : undefined,
+          part?.type === "image" ? part.mime : undefined,
+          part?.type === "image" ? part.data : undefined,
+        );
+      }
+    }
+    return stamp;
+  }
+  if (m.role === "assistant") {
+    const parts = m.content;
+    stamp.push(Array.isArray(parts) ? parts.length : -1);
+    if (Array.isArray(parts)) {
+      for (const part of parts)
+        stamp.push(part?.type, part?.type === "text" ? part.text : undefined);
+    }
+    const calls = m.toolCalls;
+    stamp.push(Array.isArray(calls) ? calls.length : -1);
+    if (Array.isArray(calls)) {
+      for (const tc of calls) {
+        stamp.push(tc?.name);
+        if (!collectValueRefs(tc?.arguments ?? {}, stamp)) return null;
+      }
+    }
+    const state = m.providerState;
+    stamp.push(state);
+    if (state !== null && state !== undefined) {
+      if (!collectValueRefs(state, stamp)) return null;
+    }
+    return stamp;
+  }
+  if (m.role === "tool") {
+    stamp.push(m.name, m.content);
+    const images = m.images;
+    stamp.push(Array.isArray(images) ? images.length : -1);
+    if (Array.isArray(images)) {
+      for (const image of images) stamp.push(image?.mime, image?.data);
+    }
+    return stamp;
+  }
+  return stamp;
+}
+
+function toGeminiWire(m: Message): GeminiWire {
+  if (m.role === "system") {
+    return { kind: "system", part: { text: m.content } };
+  }
+  if (m.role === "user") {
+    return {
+      kind: "content",
+      content: {
         role: "user",
-        parts: m.content.map((p: any) =>
+        parts: m.content.map((p) =>
           p.type === "text"
             ? { text: p.text }
             : { inlineData: { mimeType: p.mime, data: p.data } },
         ),
-      });
-      continue;
-    }
-    if (m.role === "assistant") {
-      const parts: any[] = [];
-      const text =
-        m.content
-          ?.map((p: any) => (p.type === "text" ? p.text : ""))
-          .join("") ?? "";
-      if (text) parts.push({ text });
-      if (m.toolCalls?.length) {
-        for (const tc of m.toolCalls) {
-          parts.push({
-            functionCall: { name: tc.name, args: tc.arguments ?? {} },
-          });
-        }
+      },
+    };
+  }
+  if (m.role === "assistant") {
+    const parts: Array<Record<string, unknown>> = [];
+    const text =
+      m.content?.map((p) => (p.type === "text" ? p.text : "")).join("") ?? "";
+    if (text) parts.push({ text });
+    if (m.toolCalls?.length) {
+      for (const tc of m.toolCalls) {
+        parts.push({
+          functionCall: { name: tc.name, args: tc.arguments ?? {} },
+        });
       }
-      // preserve provider state if present
-      const state = (m as any).providerState;
-      contents.push({
+    }
+    // preserve provider state if present
+    const state = m.providerState;
+    return {
+      kind: "content",
+      content: {
         role: "model",
         parts,
         ...(state ? { _state: state } : {}),
-      });
-      continue;
-    }
-    if (m.role === "tool") {
-      const parts: any[] = [
-        {
-          functionResponse: {
-            name: m.name,
-            response: { result: m.content },
-          },
-        },
-      ];
-      for (const img of m.images ?? []) {
-        parts.push({ inlineData: { mimeType: img.mime, data: img.data } });
-      }
-      contents.push({ role: "function", parts });
-      continue;
-    }
+      },
+    };
   }
-  const systemInstruction = systemParts.length
-    ? { parts: systemParts }
-    : undefined;
-  return { systemInstruction, contents };
+  if (m.role === "tool") {
+    const parts: Array<Record<string, unknown>> = [
+      {
+        functionResponse: {
+          name: m.name,
+          response: { result: m.content },
+        },
+      },
+    ];
+    for (const img of m.images ?? []) {
+      parts.push({ inlineData: { mimeType: img.mime, data: img.data } });
+    }
+    return { kind: "content", content: { role: "function", parts } };
+  }
+  return { kind: "skip" };
 }
 
 export class GeminiAdapter implements ProviderAdapter {
@@ -141,7 +211,9 @@ export class GeminiAdapter implements ProviderAdapter {
   private headers: Record<string, string>;
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
-  private modelList?: Promise<any[]>;
+  private modelList?: Promise<GeminiModelEntry[]>;
+  private wireMessageCache = new WeakMap<object, StampedValue<GeminiWire>>();
+  private wireToolsCache?: { stamp: unknown[]; wire: unknown[] };
 
   constructor(config: GeminiConfig) {
     this.id = config.id;
@@ -168,6 +240,59 @@ export class GeminiAdapter implements ProviderAdapter {
     return merged;
   }
 
+  // Wire content is cached by message identity, validated against a stamp of
+  // every field the converter reads, so a host hook that rewrites the request
+  // before this call (in place or not) is always honored.
+  private toWireMessage(message: Message): GeminiWire {
+    if (typeof message !== "object" || message === null) {
+      return toGeminiWire(message);
+    }
+    const stamp = geminiMessageStamp(message);
+    if (stamp === null) return toGeminiWire(message);
+    return stampedValue(this.wireMessageCache, message, stamp, () =>
+      toGeminiWire(message),
+    );
+  }
+
+  private toGeminiContents(messages: Message[]): {
+    systemInstruction?: any;
+    contents: any[];
+  } {
+    const systemParts: any[] = [];
+    const contents: any[] = [];
+    for (const m of messages) {
+      const wire = this.toWireMessage(m);
+      if (wire.kind === "system") systemParts.push(wire.part);
+      else if (wire.kind === "content") contents.push(wire.content);
+    }
+    const systemInstruction = systemParts.length
+      ? { parts: systemParts }
+      : undefined;
+    return { systemInstruction, contents };
+  }
+
+  private toWireTools(tools: ToolDefinition[]): unknown[] {
+    const stamp = valueStamp(tools);
+    if (
+      stamp !== null &&
+      this.wireToolsCache &&
+      stampsEqual(this.wireToolsCache.stamp, stamp)
+    ) {
+      return this.wireToolsCache.wire;
+    }
+    const wire = [
+      {
+        functionDeclarations: tools.map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        })),
+      },
+    ];
+    if (stamp !== null) this.wireToolsCache = { stamp, wire };
+    return wire;
+  }
+
   /** Shared request body for generate() and stream(). */
   private buildBody(
     request: ModelRequest,
@@ -189,15 +314,7 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     }
     if (request.tools && request.tools.length) {
-      body.tools = [
-        {
-          functionDeclarations: request.tools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            parameters: t.parameters,
-          })),
-        },
-      ];
+      body.tools = this.toWireTools(request.tools);
     }
     return mergeVariantBody(body, overlay.body);
   }
@@ -254,7 +371,7 @@ export class GeminiAdapter implements ProviderAdapter {
     return res;
   }
 
-  private fetchModelList(): Promise<any[]> {
+  private fetchModelList(): Promise<GeminiModelEntry[]> {
     if (!this.apiKey) return Promise.resolve([]);
     if (!this.modelList) {
       this.modelList = (async () => {
@@ -263,7 +380,9 @@ export class GeminiAdapter implements ProviderAdapter {
           { headers: this.buildHeaders() },
         );
         if (!res.ok) return [];
-        const json = (await res.json()) as any;
+        const json = (await res.json()) as {
+          models?: GeminiModelEntry[];
+        };
         return json.models ?? [];
       })().catch(() => []);
     }
@@ -274,7 +393,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const models = await this.fetchModelList();
     if (!models.length) this.modelList = undefined;
     const ids = models
-      .map((m: any) => (m.name ?? "").replace(/^models\//, ""))
+      .map((m) => (m.name ?? "").replace(/^models\//, ""))
       .filter(Boolean);
     return ids.length ? ids : [this.model];
   }
@@ -283,7 +402,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const models = await this.fetchModelList();
     if (!models.length) this.modelList = undefined;
     const entry = models.find(
-      (m: any) => (m.name ?? "").replace(/^models\//, "") === this.model,
+      (m) => (m.name ?? "").replace(/^models\//, "") === this.model,
     );
     const limit = entry?.inputTokenLimit;
     return {
@@ -302,7 +421,9 @@ export class GeminiAdapter implements ProviderAdapter {
 
   async generate(request: ModelRequest): Promise<ModelResponse> {
     if (!this.apiKey) throw new Error("PROVIDER_AUTH_FAILED: missing API key");
-    const { systemInstruction, contents } = toGeminiContents(request.messages);
+    const { systemInstruction, contents } = this.toGeminiContents(
+      request.messages,
+    );
     const overlay = variantOverlay(request);
     const body = this.buildBody(request, systemInstruction, contents, overlay);
     const requestId = resolveRequestId(request.requestId);
@@ -358,7 +479,9 @@ export class GeminiAdapter implements ProviderAdapter {
 
   async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
     if (!this.apiKey) throw new Error("PROVIDER_AUTH_FAILED: missing API key");
-    const { systemInstruction, contents } = toGeminiContents(request.messages);
+    const { systemInstruction, contents } = this.toGeminiContents(
+      request.messages,
+    );
     const overlay = variantOverlay(request);
     const body = this.buildBody(request, systemInstruction, contents, overlay);
     const requestId = resolveRequestId(request.requestId);

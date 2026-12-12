@@ -24,6 +24,7 @@ import {
   readFileSync,
   existsSync,
   realpathSync,
+  readdirSync,
   statSync,
 } from "node:fs";
 import { execSync, spawn } from "node:child_process";
@@ -34,8 +35,8 @@ import {
 } from "../runtime/background-tasks.js";
 import { UndoManager } from "../runtime/undo.js";
 import { redactSecrets } from "../security/redaction.js";
-import { openSearchablePicker, type PickerItem } from "./picker.js";
-import { openCommandPalette, type PaletteItem } from "./palette.js";
+import type { PickerItem } from "./picker.js";
+import type { PaletteItem } from "./palette.js";
 import { openUrl } from "./open-url.js";
 import {
   bareCommandName,
@@ -51,20 +52,9 @@ import {
   type Theme,
   markdownThemeFor,
 } from "./theme.js";
-import { SecretInput } from "./secret-input.js";
-import { SelectionEditor } from "./selection-editor.js";
-import { StatusLine } from "./status-line.js";
-import { ConfigWarning } from "./config-warning.js";
-import { Footer } from "./footer.js";
-import { GoalPanel } from "./goal-panel.js";
 import { purgeOrphanCheckpoints } from "../runtime/legacy-checkpoint-purge.js";
 import { Activity, SPINNER_FRAMES } from "./activity.js";
-import { formatTurnStats } from "./turn-stats.js";
-import { ToolBox } from "./tool-box.js";
-import { UserBox } from "./user-box.js";
-import { ApprovalPrompt, type ApprovalDecision } from "./approval-prompt.js";
-import { QuestionPromptView } from "./question-prompt.js";
-import { Banner } from "./banner.js";
+import type { ApprovalDecision } from "./approval-prompt.js";
 import { formatTokens, knownVisionModel } from "../providers/context-window.js";
 import {
   DEFAULT_VARIANT_ID,
@@ -78,19 +68,11 @@ import {
   variantIds,
   variantStatus,
 } from "./variant-controls.js";
-import { startRemoteCatalogRefresh } from "../providers/remote-catalog.js";
 import { exitHeadless } from "./headless-exit.js";
 import { runSessionListRequest } from "./session-list.js";
 import type { WebModel } from "../web/protocol.js";
 import { getUsageBreakdown } from "../usage/ledger.js";
-import {
-  STREAM_LIVE_LINES,
-  STREAM_SEAL_BATCH,
-  StreamText,
-} from "./stream-text.js";
-import { ThinkingBlock } from "./thinking-block.js";
-import { initLsp, shutdownLsp } from "../lsp/index.js";
-import { Transcript } from "./transcript.js";
+
 import { AgentRuntime } from "../agent/loop.js";
 import { FileUsageLedger } from "../usage/ledger.js";
 import { DefaultAgentRegistry } from "../agents/registry.js";
@@ -102,11 +84,10 @@ import {
 } from "../sessions/store.js";
 import { SessionLockError } from "../sessions/lock.js";
 import { randomUUID } from "node:crypto";
-import {
+import type {
   ExtensionLoader,
-  type StagedExtensionSet,
+  StagedExtensionSet,
 } from "../extensions/loader.js";
-import { createDefaultExtensionUI, DialogBoundary } from "../extensions/ui.js";
 import type { ExtensionUICallbacks } from "../extensions/ui.js";
 import { resolveModelTools } from "../extensions/tool-adapter.js";
 import { describeScopes } from "../extensions/manifest.js";
@@ -118,7 +99,6 @@ import {
   trustProject,
   untrustProject,
 } from "../extensions/trust.js";
-import { ProjectTrustPrompt } from "./trust-prompt.js";
 import {
   formatSessionSearch,
   searchSessions,
@@ -153,12 +133,7 @@ import {
   lspReferencesTool,
   lspSymbolsTool,
 } from "../tools/index.js";
-import {
-  McpManager,
-  formatMcpStatus,
-  formatMcpDoctor,
-  createMcpTools,
-} from "../mcp/index.js";
+import type { McpManager } from "../mcp/index.js";
 import { createProvider } from "../providers/factory.js";
 import { rewritePrompt } from "../prompt-rewrite.js";
 import { setHeader } from "../providers/http-headers.js";
@@ -173,15 +148,7 @@ import {
   type ProviderPreset,
 } from "../providers/catalog.js";
 import { ContextManager } from "../context/manager.js";
-import {
-  ProcessTerminal,
-  isKeyRelease,
-  isKeyRepeat,
-  Key,
-  matchesKey,
-} from "@earendil-works/pi-tui";
-import { installEditorKeybindings } from "./editor-keybindings.js";
-import { createMainRow } from "./main-layout.js";
+
 import type { QuestionContext, QuestionOutcome } from "../runtime/questions.js";
 
 /**
@@ -240,7 +207,6 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
-  installEditorKeybindings();
   let providerOverride: string | undefined;
   let modelOverride: string | undefined;
   let jsonMode = false;
@@ -348,6 +314,10 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
+  void import("../providers/remote-catalog.js")
+    .then((module) => module.startRemoteCatalogRefresh())
+    .catch(() => {});
+
   const configWarnings: string[] = [];
   let config = loadConfig({
     onWarning: (message) => configWarnings.push(message),
@@ -379,17 +349,20 @@ export async function run(args: string[]): Promise<void> {
   const baseSystemPrompt = appendedSystemPrompt
     ? `${DEFAULT_SYSTEM_PROMPT}\n\n${appendedSystemPrompt.trim()}`
     : DEFAULT_SYSTEM_PROMPT;
-  startRemoteCatalogRefresh();
-  initLsp(config, process.cwd());
+  let lspApi: typeof import("../lsp/index.js") | undefined;
+  if (config.lsp?.enabled) {
+    lspApi = await import("../lsp/index.js");
+    lspApi.initLsp(config, process.cwd());
+  }
   const shutdownLspOnce = () => {
-    void shutdownLsp();
+    void lspApi?.shutdownLsp();
   };
   process.on("exit", shutdownLspOnce);
   // Modes that own a long-running loop (serve) install a hook so shutdown
   // waits for their final events before the process exits.
   let shutdownHook: (() => Promise<void>) | undefined;
   const signalShutdown = () => {
-    void shutdownLsp()
+    void (lspApi?.shutdownLsp() ?? Promise.resolve())
       .finally(() => Promise.resolve(shutdownHook?.()))
       .finally(() => process.exit(0));
   };
@@ -521,16 +494,51 @@ export async function run(args: string[]): Promise<void> {
   }
 
   const mcpServers = (config.mcpServers ?? {}) as Record<string, unknown>;
-  const mcpManager = new McpManager({
-    servers: mcpServers as any,
-    onEvent: (event) => {
-      try {
-        (session as any)?.appendEvent?.(event);
-      } catch {
-        // Observability must not break the session.
-      }
-    },
-  });
+  let mcpApi: typeof import("../mcp/index.js") | undefined;
+  type McpManagerLike = Pick<
+    McpManager,
+    | "status"
+    | "serverNames"
+    | "syncTools"
+    | "setEnabled"
+    | "reconnect"
+    | "close"
+  > & { onToolsChanged?: McpManager["onToolsChanged"] };
+  let mcpManager: McpManagerLike;
+  if (Object.keys(mcpServers).length > 0) {
+    mcpApi = await import("../mcp/index.js");
+    mcpManager = new mcpApi.McpManager({
+      servers: mcpServers as any,
+      onEvent: (event) => {
+        try {
+          (session as any)?.appendEvent?.(event);
+        } catch {
+          // Observability must not break the session.
+        }
+      },
+    });
+  } else {
+    mcpManager = {
+      onToolsChanged: undefined,
+      status: () => [],
+      serverNames: () => [],
+      syncTools: async () => [],
+      setEnabled: async (name: string) => {
+        throw new Error(`Unknown MCP server: ${name}`);
+      },
+      reconnect: async (name?: string) => {
+        if (name !== undefined) throw new Error(`Unknown MCP server: ${name}`);
+        return [];
+      },
+      close: async () => {},
+    };
+  }
+  const formatMcpStatus = (statuses: ReturnType<McpManager["status"]>) =>
+    mcpApi ? mcpApi.formatMcpStatus(statuses) : "MCP servers: none configured";
+  const formatMcpDoctor = (statuses: ReturnType<McpManager["status"]>) =>
+    mcpApi
+      ? mcpApi.formatMcpDoctor(statuses)
+      : ["  mcp:", "    none configured"];
 
   const extensionUICallbacks: ExtensionUICallbacks = {};
   const extensionProviderNames = new Set<string>();
@@ -557,61 +565,176 @@ export async function run(args: string[]): Promise<void> {
   const strictCliSources =
     extensionPaths.length + oneRunNpmSources.length + oneRunGitSources.length >
     0;
-  const extensionLoader = new ExtensionLoader({
-    cliPaths: extensionPaths,
-    oneRunNpmSources,
-    oneRunGitSources,
-    strictCliSources,
-    cwd: process.cwd(),
-    agentDir: defaultAgentDir(),
-    userDir: join(userConfigDir(), "extensions"),
-    projectDir: process.cwd(),
-    hasUI: interactive,
-    session,
-    uiFactory: (registries, ctx) =>
-      createDefaultExtensionUI(registries, ctx, extensionUICallbacks),
-    onLifecycleEvent: (event) => {
-      if (event.type !== "extension_error") return;
-      const where = event.method ? ` ${event.method}` : "";
-      process.stderr.write(
-        `atom-lite: extension ${event.extensionId}${where}: ${event.error ?? "error"}\n`,
-      );
-    },
-    host: {
-      signal: () => activeExtensionSignal,
-      onToolOutput: (stream, text) => {
-        try {
-          (session as any)?.appendEvent?.({
-            type: "tool_output",
-            toolCallId: "pi.exec",
-            name: "pi.exec",
-            stream,
-            text,
-          });
-        } catch {
-          // Observability must not break a running extension.
+  const buildExtensionLoader = async (): Promise<ExtensionLoader> => {
+    const [
+      { ExtensionLoader: RealExtensionLoader },
+      { createDefaultExtensionUI },
+    ] = await Promise.all([
+      import("../extensions/loader.js"),
+      import("../extensions/ui.js"),
+    ]);
+    return new RealExtensionLoader({
+      cliPaths: extensionPaths,
+      oneRunNpmSources,
+      oneRunGitSources,
+      strictCliSources,
+      cwd: process.cwd(),
+      agentDir: defaultAgentDir(),
+      userDir: join(userConfigDir(), "extensions"),
+      projectDir: process.cwd(),
+      hasUI: interactive,
+      session,
+      uiFactory: (registries, ctx) =>
+        createDefaultExtensionUI(registries, ctx, extensionUICallbacks),
+      onLifecycleEvent: (event) => {
+        if (event.type !== "extension_error") return;
+        const where = event.method ? ` ${event.method}` : "";
+        process.stderr.write(
+          `atom-lite: extension ${event.extensionId}${where}: ${event.error ?? "error"}\n`,
+        );
+      },
+      host: {
+        signal: () => activeExtensionSignal,
+        onToolOutput: (stream, text) => {
+          try {
+            (session as any)?.appendEvent?.({
+              type: "tool_output",
+              toolCallId: "pi.exec",
+              name: "pi.exec",
+              stream,
+              text,
+            });
+          } catch {
+            // Observability must not break a running extension.
+          }
+        },
+      },
+      onProviderUnregistered: (name) => {
+        // The bridged provider lives only in memory. Drop it from every host
+        // selection source in the same call as the API unregister.
+        delete (config.providers as Record<string, unknown>)[name];
+        modelCache.delete(name);
+        extensionProviderNames.delete(name);
+        if (provider.id === name) {
+          const fallback = availableProviderNames(config).find(
+            (candidate) => candidate !== name,
+          );
+          if (fallback) {
+            void switchToModel(
+              fallback,
+              String(profileConfig(fallback)?.model ?? "default"),
+            );
+          }
         }
       },
-    },
-    onProviderUnregistered: (name) => {
-      // The bridged provider lives only in memory. Drop it from every host
-      // selection source in the same call as the API unregister.
-      delete (config.providers as Record<string, unknown>)[name];
-      modelCache.delete(name);
-      extensionProviderNames.delete(name);
-      if (provider.id === name) {
-        const fallback = availableProviderNames(config).find(
-          (candidate) => candidate !== name,
-        );
-        if (fallback) {
-          void switchToModel(
-            fallback,
-            String(profileConfig(fallback)?.model ?? "default"),
-          );
+    });
+  };
+  let realExtensionLoader: ExtensionLoader | undefined;
+  const hasExtensionCandidates = ((): boolean => {
+    if (strictCliSources) return true;
+    if (Object.keys(config.extensions?.installed ?? {}).length > 0) return true;
+    const dirs = [
+      join(process.cwd(), ".pi", "extensions"),
+      join(defaultAgentDir(), "extensions"),
+      join(userConfigDir(), "extensions"),
+      join(process.cwd(), ".atom-lite", "extensions"),
+    ];
+    if (
+      dirs.some((dir) => {
+        try {
+          return existsSync(dir) && readdirSync(dir).length > 0;
+        } catch {
+          return true;
         }
-      }
-    },
-  });
+      })
+    )
+      return true;
+    return (
+      existsSync(join(defaultAgentDir(), "settings.json")) ||
+      existsSync(join(process.cwd(), ".pi", "settings.json"))
+    );
+  })();
+  type ExtensionLoaderLike = Pick<
+    ExtensionLoader,
+    | "discover"
+    | "loadAll"
+    | "reportTopLevelError"
+    | "loadedExtensions"
+    | "list"
+    | "processedCount"
+    | "dispatchEvent"
+    | "hasEventHandler"
+    | "notifySessionEnd"
+    | "runBounded"
+    | "report"
+    | "doctor"
+    | "doctorJson"
+    | "stageExtensions"
+    | "commitStaged"
+  >;
+  let extensionLoader: ExtensionLoaderLike;
+  if (hasExtensionCandidates) {
+    realExtensionLoader = await buildExtensionLoader();
+    extensionLoader = realExtensionLoader;
+  } else {
+    const topLevelErrors: { method: string; message: string; stack: string }[] =
+      [];
+    extensionLoader = {
+      discover: () => realExtensionLoader?.discover() ?? [],
+      loadAll: async () => (await realExtensionLoader?.loadAll()) ?? [],
+      reportTopLevelError: (error: unknown, method: string) => {
+        if (realExtensionLoader) {
+          realExtensionLoader.reportTopLevelError(error, method);
+          return;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        const stack =
+          error instanceof Error ? (error.stack ?? message) : message;
+        topLevelErrors.push({ method, message, stack });
+        process.stderr.write(
+          `atom-lite: extension ${method} failed: ${message}\n`,
+        );
+      },
+      loadedExtensions: () => realExtensionLoader?.loadedExtensions() ?? [],
+      list: () => realExtensionLoader?.list() ?? [],
+      processedCount: () => realExtensionLoader?.processedCount() ?? 0,
+      dispatchEvent: async (event: AtomEvent, payload?: unknown) =>
+        realExtensionLoader?.dispatchEvent(event, payload) ?? [],
+      hasEventHandler: (event: AtomEvent) =>
+        realExtensionLoader?.hasEventHandler(event) ?? false,
+      notifySessionEnd: async () => {
+        await realExtensionLoader?.notifySessionEnd();
+      },
+      runBounded: async <T>(
+        meta: Parameters<ExtensionLoader["runBounded"]>[0],
+        fn: () => T | Promise<T>,
+        options?: Parameters<ExtensionLoader["runBounded"]>[2],
+      ): Promise<T | undefined> =>
+        realExtensionLoader
+          ? realExtensionLoader.runBounded(meta, fn, options)
+          : undefined,
+      report: () => realExtensionLoader?.report() ?? [],
+      doctor: () => {
+        if (realExtensionLoader) return realExtensionLoader.doctor();
+        const base = "No extensions discovered.";
+        if (topLevelErrors.length === 0) return base;
+        const errorLines = topLevelErrors.map(
+          ({ method, message, stack }) =>
+            `error\tapp\t${method}\treject\t${message}\t${stack.split("\n")[0]}`,
+        );
+        return `${base}\nboundary errors:\n${errorLines.join("\n")}`;
+      },
+      doctorJson: () =>
+        realExtensionLoader ? realExtensionLoader.doctorJson() : "[]",
+      stageExtensions: async () => {
+        realExtensionLoader ??= await buildExtensionLoader();
+        return realExtensionLoader.stageExtensions();
+      },
+      commitStaged: async (staged: StagedExtensionSet) => {
+        await realExtensionLoader?.commitStaged(staged);
+      },
+    };
+  }
   const pendingTrust = extensionLoader
     .discover()
     .filter(
@@ -681,7 +804,13 @@ export async function run(args: string[]): Promise<void> {
     const tools = resolveModelTools({
       builtInTools,
       loader: extensionLoader,
-      mcpTools: includeMcp ? createMcpTools(mcpManager) : [],
+      // createMcpTools requires the concrete class (private fields), which
+      // the no-servers stub cannot be; the stub path never reaches it
+      // because mcpApi is undefined then.
+      mcpTools:
+        includeMcp && mcpApi
+          ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
+          : [],
       useTools,
     });
     return toolAllowlist.size > 0
@@ -700,12 +829,21 @@ export async function run(args: string[]): Promise<void> {
         : { result, sessionId },
     );
   };
-  const extensionDispatch = (event: AtomEvent, payload: any) => {
-    if (jsonEventStream && event === "message_end" && payload?.message) {
-      writeStreamRecord({ type: "message_end", message: payload.message });
-    }
-    return extensionLoader.dispatchEvent(event, payload);
-  };
+  const extensionDispatch = Object.assign(
+    (event: AtomEvent, payload: unknown) => {
+      const message =
+        typeof payload === "object" && payload !== null
+          ? (payload as { message?: unknown }).message
+          : undefined;
+      if (jsonEventStream && event === "message_end" && message) {
+        writeStreamRecord({ type: "message_end", message });
+      }
+      return extensionLoader.dispatchEvent(event, payload);
+    },
+    {
+      hasHandler: (event: AtomEvent) => extensionLoader.hasEventHandler(event),
+    },
+  );
 
   /**
    * Persist a model switch with the ephemeral flag for bridged providers and
@@ -1232,16 +1370,68 @@ export async function run(args: string[]): Promise<void> {
   }
 
   // ---- Interactive TUI (first-class) ----
-  const {
-    TuiAltScreen,
-    Text,
-    Editor,
-    Container,
-    Spacer,
-    ScrollView,
-    VStack,
-    Markdown,
-  } = await import("@earendil-works/pi-tui");
+  const [
+    {
+      TuiAltScreen,
+      Text,
+      Editor,
+      Container,
+      Spacer,
+      ScrollView,
+      VStack,
+      Markdown,
+      ProcessTerminal,
+      isKeyRelease,
+      isKeyRepeat,
+      Key,
+      matchesKey,
+    },
+    { openSearchablePicker },
+    { openCommandPalette },
+    { SecretInput },
+    { SelectionEditor },
+    { StatusLine },
+    { ConfigWarning },
+    { Footer },
+    { GoalPanel },
+    { ToolBox },
+    { UserBox },
+    { ApprovalPrompt },
+    { QuestionPromptView },
+    { Banner },
+    { StreamText, STREAM_LIVE_LINES, STREAM_SEAL_BATCH },
+    { ThinkingBlock },
+    { Transcript },
+    { createMainRow },
+    { ProjectTrustPrompt },
+    { installEditorKeybindings },
+    { DialogBoundary },
+    { formatTurnStats },
+  ] = await Promise.all([
+    import("@earendil-works/pi-tui"),
+    import("./picker.js"),
+    import("./palette.js"),
+    import("./secret-input.js"),
+    import("./selection-editor.js"),
+    import("./status-line.js"),
+    import("./config-warning.js"),
+    import("./footer.js"),
+    import("./goal-panel.js"),
+    import("./tool-box.js"),
+    import("./user-box.js"),
+    import("./approval-prompt.js"),
+    import("./question-prompt.js"),
+    import("./banner.js"),
+    import("./stream-text.js"),
+    import("./thinking-block.js"),
+    import("./transcript.js"),
+    import("./main-layout.js"),
+    import("./trust-prompt.js"),
+    import("./editor-keybindings.js"),
+    import("../extensions/ui.js"),
+    import("./turn-stats.js"),
+  ]);
+  installEditorKeybindings();
 
   const mouseEnabled = shouldEnableMouse({
     interactive,
@@ -1506,14 +1696,14 @@ export async function run(args: string[]): Promise<void> {
     }
   }
 
-  let thinkingText: ThinkingBlock | null = null;
+  let thinkingText: InstanceType<typeof ThinkingBlock> | null = null;
   let showThinking = config.ui.showThinking;
   let expandTools = false;
   let uiModalOpen = false;
   let closeActiveOverlay: (() => void) | undefined;
   const dialogBoundary = new DialogBoundary();
-  const toolBoxes: ToolBox[] = [];
-  const toolBoxesById = new Map<string, ToolBox>();
+  const toolBoxes: InstanceType<typeof ToolBox>[] = [];
+  const toolBoxesById = new Map<string, InstanceType<typeof ToolBox>>();
 
   /**
    * Close whichever modal overlay owns the keyboard. Callers that clear the
@@ -3102,7 +3292,7 @@ export async function run(args: string[]): Promise<void> {
       void closeInteractiveSession(
         extensionLoader,
         () =>
-          shutdownLsp().finally(() =>
+          (lspApi?.shutdownLsp() ?? Promise.resolve()).finally(() =>
             mcpManager.close().finally(() => {
               tui.stop();
             }),

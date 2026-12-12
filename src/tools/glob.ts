@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import * as fs from "node:fs";
 import { resolve, relative } from "node:path";
 import { spawn } from "node:child_process";
 import { isWithinWorkspace } from "../security/paths.js";
+import { searchHasExcludedDir, searchRgExcludeArgs } from "./grep.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -16,6 +17,87 @@ const ArgsSchema = z
   .strict();
 
 const MAX_RESULTS = 100;
+
+let rgUnavailablePath: string | null = null;
+
+interface RipgrepFilesResult {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  error?: Error;
+  unavailable?: boolean;
+}
+
+function runRipgrepFiles(
+  args: string[],
+  cwd?: string,
+): Promise<RipgrepFilesResult> {
+  return new Promise<RipgrepFilesResult>((resolvePromise) => {
+    const child = spawn("rg", args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const outChunks: string[] = [];
+    const errChunks: string[] = [];
+    let killed = false;
+    let settled = false;
+    const timer = setTimeout(() => {
+      killed = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    }, 30000);
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    let outLen = 0;
+    let errLen = 0;
+    child.stdout?.on("data", (c: string) => {
+      if (outLen < 10 * 1024 * 1024) {
+        outChunks.push(c);
+        outLen += c.length;
+      }
+    });
+    child.stderr?.on("data", (c: string) => {
+      if (errLen < 1024 * 1024) {
+        errChunks.push(c);
+        errLen += c.length;
+      }
+    });
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({
+        stdout: outChunks.join(""),
+        stderr: errChunks.join(""),
+        code: null,
+        error: err,
+        unavailable: (err as NodeJS.ErrnoException).code === "ENOENT",
+      });
+    });
+    child.on("close", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killed) {
+        resolvePromise({
+          stdout: outChunks.join(""),
+          stderr: errChunks.join(""),
+          code: null,
+          error: new Error("rg timed out"),
+        });
+      } else {
+        resolvePromise({
+          stdout: outChunks.join(""),
+          stderr: errChunks.join(""),
+          code: child.exitCode,
+        });
+      }
+    });
+  });
+}
 
 export const globTool: Tool = {
   definition: {
@@ -68,81 +150,42 @@ export const globTool: Tool = {
       };
     }
 
-    // Try ripgrep --files for speed.
-    const rgResult = await new Promise<{
-      stdout: string;
-      stderr: string;
-      code: number | null;
-      error?: Error;
-    }>((resolvePromise) => {
-      const child = spawn("rg", ["--hidden", "--files", "-g", pattern, root], {
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const outChunks: string[] = [];
-      const errChunks: string[] = [];
-      let killed = false;
-      let settled = false;
-      const timer = setTimeout(() => {
-        killed = true;
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
-      }, 30000);
-      child.stdout?.setEncoding("utf8");
-      child.stderr?.setEncoding("utf8");
-      let outLen = 0;
-      let errLen = 0;
-      child.stdout?.on("data", (c: string) => {
-        if (outLen < 10 * 1024 * 1024) {
-          outChunks.push(c);
-          outLen += c.length;
-        }
-      });
-      child.stderr?.on("data", (c: string) => {
-        if (errLen < 1024 * 1024) {
-          errChunks.push(c);
-          errLen += c.length;
-        }
-      });
-      child.on("error", (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolvePromise({
-          stdout: outChunks.join(""),
-          stderr: errChunks.join(""),
-          code: null,
-          error: err,
-        });
-      });
-      child.on("close", () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (killed) {
-          resolvePromise({
-            stdout: outChunks.join(""),
-            stderr: errChunks.join(""),
-            code: null,
-            error: new Error("rg timed out"),
-          });
-        } else {
-          resolvePromise({
-            stdout: outChunks.join(""),
-            stderr: errChunks.join(""),
-            code: child.exitCode,
-          });
-        }
-      });
-    });
+    // Try ripgrep --files for speed. A missing ripgrep is probed once per
+    // PATH value: after one ENOENT the spawn is skipped for this process.
+    const pathEnv = process.env.PATH ?? "";
+    const rgMissing =
+      rgUnavailablePath !== null && rgUnavailablePath === pathEnv;
+    // Anchored globs match relative to the process cwd, so list files from
+    // the root itself when it is a directory. Exclusions come after the
+    // pattern glob so they win over broad whitelists like **/*.
+    let spawnCwd: string | undefined;
+    let searchArg = root;
+    try {
+      if (statSync(root).isDirectory()) {
+        spawnCwd = root;
+        searchArg = ".";
+      }
+    } catch {
+      // fall through with the absolute root
+    }
+    const rgArgs = [
+      "--hidden",
+      "--files",
+      "-g",
+      pattern,
+      ...searchRgExcludeArgs(pattern),
+      searchArg,
+    ];
+    const rgResult = rgMissing
+      ? undefined
+      : await runRipgrepFiles(rgArgs, spawnCwd);
 
-    const res = {
-      stdout: rgResult.stdout,
-      stderr: rgResult.stderr,
-      code: rgResult.code,
-      error: rgResult.error,
+    if (rgResult?.unavailable) rgUnavailablePath = pathEnv;
+    const res = rgResult ?? {
+      stdout: "",
+      stderr: "",
+      code: null,
+      error: new Error("rg unavailable"),
     };
 
     let matches: string[];
@@ -150,7 +193,11 @@ export const globTool: Tool = {
       // Fallback to Node fs.globSync.
       try {
         matches = (fs as any).globSync(pattern, { cwd: root }) as string[];
-        matches = matches.map((m: string) => resolve(root, m));
+        matches = matches
+          .map((m: string) => resolve(root, m))
+          .filter(
+            (m: string) => !searchHasExcludedDir(relative(root, m), pattern),
+          );
       } catch (err) {
         return {
           toolCallId: call.id,
