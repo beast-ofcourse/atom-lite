@@ -1,6 +1,9 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { VERSION } from "../version.js";
 import { AgentRuntime } from "../agent/loop.js";
 import { InMemorySession } from "../sessions/store.js";
 import {
@@ -66,6 +69,34 @@ const BUILTIN_TOOLS = [
   todoTool,
   goalTool,
 ];
+
+function gitStamp(): { gitCommit: string | null; gitDirty: boolean | null } {
+  try {
+    const commit = spawnSync("git", ["rev-parse", "HEAD"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    if (commit.status !== 0) return { gitCommit: null, gitDirty: null };
+    const status = spawnSync("git", ["status", "--porcelain"], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    return {
+      gitCommit: commit.stdout.trim(),
+      gitDirty: status.status === 0 ? status.stdout.trim().length > 0 : null,
+    };
+  } catch {
+    return { gitCommit: null, gitDirty: null };
+  }
+}
+
+export function exitCodeForReport(
+  report: Pick<EvalReport, "summary">,
+  options: { allowFail?: boolean } = {},
+): number {
+  if (options.allowFail) return 0;
+  return report.summary.failed > 0 ? 1 : 0;
+}
 
 export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
   const model = options.model ?? (options.provider as any)?.model ?? "default";
@@ -233,6 +264,12 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     promptName: options.promptName,
     startedAt,
     finishedAt,
+    ...gitStamp(),
+    version: VERSION,
+    promptHash: createHash("sha256")
+      .update(options.systemPrompt ?? "atom-lite:builtin")
+      .digest("hex"),
+    trials,
     tasks,
     metrics: computeMetrics(tasks),
     summary: {

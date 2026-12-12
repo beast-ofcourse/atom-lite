@@ -33,6 +33,11 @@ export interface EvalReport {
   promptName?: string;
   startedAt: string;
   finishedAt: string;
+  gitCommit: string | null;
+  gitDirty: boolean | null;
+  version: string;
+  promptHash: string;
+  trials: number;
   tasks: EvalTaskResult[];
   metrics: EvalMetrics;
   summary: {

@@ -2,7 +2,8 @@
 import { parseArgs } from "node:util";
 import { loadConfig } from "../dist/config/load.js";
 import { createProvider } from "../dist/providers/factory.js";
-import { runEval, reviewEval } from "../dist/eval/runner.js";
+import { runEval, reviewEval, exitCodeForReport } from "../dist/eval/runner.js";
+import { FakeProvider } from "../dist/providers/fake.js";
 import { join } from "node:path";
 
 const { values } = parseArgs({
@@ -15,6 +16,7 @@ const { values } = parseArgs({
     suite: { type: "string" },
     trials: { type: "string" },
     baseline: { type: "boolean", default: false },
+    "allow-fail": { type: "boolean", default: false },
     review: { type: "string" },
     "system-prompt": { type: "string" },
     "prompt-name": { type: "string" },
@@ -39,6 +41,12 @@ if (values.review !== undefined) {
 
 const config = loadConfig();
 const provider = createProvider(config, values.provider, values.model);
+if (provider instanceof FakeProvider) {
+  console.error(
+    "atom-lite: refusing to run evals with the fake provider; configure a real provider profile (see --provider).",
+  );
+  process.exit(2);
+}
 
 let systemPrompt;
 if (values["system-prompt"]) {
@@ -69,3 +77,4 @@ const report = await runEval({
 
 console.log(JSON.stringify(report.summary, null, 2));
 console.log(`report written to ${values.out}/report.json`);
+process.exit(exitCodeForReport(report, { allowFail: values["allow-fail"] }));
