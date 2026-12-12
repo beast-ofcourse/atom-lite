@@ -11,8 +11,7 @@ import {
 } from "./instructions.js";
 import {
   DefaultSkillRegistry,
-  skillCacheSignatureAsync,
-  skillDirStampAsync,
+  skillCacheSignature,
 } from "../skills/registry.js";
 import { estimateMessageTokens } from "./budget.js";
 import {
@@ -126,18 +125,10 @@ const ELIDED_TOOL_RESULT =
 /** Per-attempt ceiling for a summarizer/native-compaction provider call. */
 const SUMMARIZER_TIMEOUT_MS = 120_000;
 
-/**
- * How long a completed skill freshness check is reused. The skill-root
- * directory stamp gates the window: adding or removing a skill bumps its
- * root directory, so structural changes land on the next build; editing an
- * existing SKILL.md is picked up when the window expires, the same bound
- * the repo-map cache has always used. Instruction files are few, so they
- * keep an exact per-build signature check with no window. The async
- * per-file sweep is slower per operation than the sync stat it replaced,
- * so re-statting every skill file on every build would regress
- * repeated-build cost instead of cutting it.
- */
-const SKILL_FRESHNESS_WINDOW_MS = 1000;
+// No skill freshness window: an edited, added, or removed SKILL.md must land
+// on the next build. The exact sync signature measured faster than the async
+// stat sweep at ~150 skills (2.1ms vs 3.6ms), so the per-build check uses it;
+// only a signature change pays for a registry rescan.
 
 export class ContextManager {
   private opts: ContextManagerOptions;
@@ -148,8 +139,6 @@ export class ContextManager {
     workspace: string;
     signature: string;
     index: string;
-    checkedAt: number;
-    dirStamp: string;
   };
   private instructionState: InstructionBaselineState | null = null;
   private modelContextWindow: number | undefined;
@@ -331,25 +320,14 @@ export class ContextManager {
   }
 
   private async skillIndexAsync(workspace: string): Promise<string> {
-    const dirStamp = await skillDirStampAsync(workspace);
-    const now = performance.now();
+    const signature = skillCacheSignature(workspace);
     const cached = this.skillCache;
-    if (
-      cached?.workspace === workspace &&
-      cached.dirStamp === dirStamp &&
-      now - cached.checkedAt < SKILL_FRESHNESS_WINDOW_MS
-    ) {
-      return cached.index;
-    }
-    const signature = await skillCacheSignatureAsync(workspace);
     if (cached?.workspace === workspace && cached.signature === signature) {
-      cached.checkedAt = now;
-      cached.dirStamp = dirStamp;
       return cached.index;
     }
     const registry = await DefaultSkillRegistry.createAsync(workspace);
     const index = registry.indexText();
-    this.skillCache = { workspace, signature, index, checkedAt: now, dirStamp };
+    this.skillCache = { workspace, signature, index };
     return index;
   }
 

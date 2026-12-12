@@ -1,3 +1,8 @@
+// Contract: freshness on the context-build path — an edited, newly created,
+// or removed instruction file or SKILL.md lands on the next build (skills
+// have no reuse window), while the repo map keeps its 1s freshness window
+// and lands after it. Pins the ticket-08 regression class: async freshness
+// checks serving stale instruction/skill/repo-map text indefinitely.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -144,18 +149,17 @@ test("loadProjectInstructionsAsync returns the same texts as the sync loader", a
   assert.deepEqual(asyncTexts, sync);
 });
 
-// Editing an existing SKILL.md lands when the 1s freshness window expires
-// (same bound as the repo-map cache); adding/removing a skill is next build.
-test("a changed skill file appears after the freshness window", async () => {
+// Editing an existing SKILL.md lands on the next build; adding/removing a
+// skill does too. No freshness window may delay the pickup.
+test("a changed skill file appears on the next build", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-fresh-skill-"));
   const file = writeSkill(dir, "alpha", "fresh-alpha", "first description");
   const cm = manager(dir);
   assert.match(text(await cm.build(dir, [])), /fresh-alpha: first description/);
 
-  await new Promise((resolve) => setTimeout(resolve, 1100));
   writeFileSync(
     file,
-    "---\nname: fresh-alpha\ndescription: second description\n---\nbody\n",
+    "---\nname: fresh-alpha\ndescription: second description, longer\n---\nbody\n",
   );
   touchFuture(file);
   const built = text(await cm.build(dir, []));
@@ -216,32 +220,30 @@ test("buildRepoMapAsync produces the same map as the sync builder", async () => 
   clearRepoMapCache();
 });
 
-test("a changed source file appears in the repo map on a later build", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "atom-fresh-repomap-"));
-  const file = join(dir, "api.ts");
-  writeFileSync(file, "export function beforeFn() {}\n");
-  const cm = manager(dir, REPO_ON);
-  assert.match(text(await cm.build(dir, [])), /beforeFn/);
+// The repo-map cache keeps its 1s freshness window. Both expiry scenarios
+// share one wait so the file stays inside its per-file time budget.
+test("changed and deleted source files appear in the repo map after the freshness window", async () => {
+  const changedDir = mkdtempSync(join(tmpdir(), "atom-fresh-repomap-"));
+  const changedFile = join(changedDir, "api.ts");
+  writeFileSync(changedFile, "export function beforeFn() {}\n");
+  const cm = manager(changedDir, REPO_ON);
+  assert.match(text(await cm.build(changedDir, [])), /beforeFn/);
+
+  const deletedDir = mkdtempSync(join(tmpdir(), "atom-fresh-repomap-del-"));
+  writeFileSync(join(deletedDir, "api.ts"), "export function keptFn() {}\n");
+  writeFileSync(join(deletedDir, "gone.ts"), "export function goneFn() {}\n");
+  clearRepoMapCache();
+  assert.match(await buildRepoMapAsync(deletedDir, REPO_ON), /goneFn/);
 
   await new Promise((resolve) => setTimeout(resolve, 1100));
-  writeFileSync(file, "export function afterFn() {}\n");
-  touchFuture(file);
-  const built = text(await cm.build(dir, []));
+  writeFileSync(changedFile, "export function afterFn() {}\n");
+  touchFuture(changedFile);
+  const built = text(await cm.build(changedDir, []));
   assert.match(built, /afterFn/);
   assert.doesNotMatch(built, /beforeFn/);
-});
 
-test("a deleted source file leaves the repo map on a later build", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "atom-fresh-repomap-del-"));
-  const file = join(dir, "api.ts");
-  writeFileSync(file, "export function keptFn() {}\n");
-  writeFileSync(join(dir, "gone.ts"), "export function goneFn() {}\n");
-  clearRepoMapCache();
-  assert.match(await buildRepoMapAsync(dir, REPO_ON), /goneFn/);
-
-  await new Promise((resolve) => setTimeout(resolve, 1100));
-  rmSync(join(dir, "gone.ts"));
-  const map = await buildRepoMapAsync(dir, REPO_ON);
+  rmSync(join(deletedDir, "gone.ts"));
+  const map = await buildRepoMapAsync(deletedDir, REPO_ON);
   assert.match(map, /keptFn/);
   assert.doesNotMatch(map, /goneFn/);
   clearRepoMapCache();

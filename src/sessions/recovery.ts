@@ -1,11 +1,4 @@
-import {
-  closeSync,
-  fstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  existsSync,
-} from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import type { SessionEvent } from "./events.js";
 
 export interface RecoveredTail {
@@ -87,99 +80,6 @@ function parseEventLine(line: string): SessionEvent | undefined {
 }
 
 /**
- * Parse events from complete lines in `buffer` starting at `startOffset`,
- * stopping at the first invalid line (the same valid-prefix rule as
- * {@link recoverTail}). Used on head/tail windows of large logs so listing
- * never parses lines it does not need.
- */
-export function parseEventLines(
-  buffer: Buffer,
-  startOffset = 0,
-): SessionEvent[] {
-  const events: SessionEvent[] = [];
-  let offset = startOffset;
-  while (offset < buffer.length) {
-    const newline = buffer.indexOf(NEWLINE, offset);
-    const end = newline === -1 ? buffer.length : newline;
-    const line = buffer.subarray(offset, end).toString("utf8");
-    if (line.trim()) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        break;
-      }
-      if (parsed && typeof parsed === "object") {
-        events.push(parsed as SessionEvent);
-      }
-    }
-    if (newline === -1) break;
-    offset = newline + 1;
-  }
-  return events;
-}
-
-function eventAtIndex(buffer: Buffer, index: number): SessionEvent | undefined {
-  const lineStart = buffer.lastIndexOf(NEWLINE, index - 1) + 1;
-  const newline = buffer.indexOf(NEWLINE, index);
-  const lineEnd = newline === -1 ? buffer.length : newline;
-  return parseEventLine(buffer.subarray(lineStart, lineEnd).toString("utf8"));
-}
-
-/**
- * First parseable event of `type` in the log. Candidates are located with a
- * native byte search and verified by parsing their whole line, so content
- * that merely mentions the type name is skipped.
- */
-export function firstEventOfType(
-  buffer: Buffer,
-  type: string,
-  accept?: (event: SessionEvent) => boolean,
-): SessionEvent | undefined {
-  const needle = `"${type}"`;
-  let from = 0;
-  for (;;) {
-    const index = buffer.indexOf(needle, from);
-    if (index === -1) return undefined;
-    const event = eventAtIndex(buffer, index);
-    if (event?.type === type && (!accept || accept(event))) return event;
-    from = index + needle.length;
-  }
-}
-
-/** Last parseable event of `type`; see {@link firstEventOfType}. */
-export function lastEventOfType(
-  buffer: Buffer,
-  type: string,
-  accept?: (event: SessionEvent) => boolean,
-): SessionEvent | undefined {
-  const needle = `"${type}"`;
-  let from = buffer.length;
-  while (from > 0) {
-    const index = buffer.lastIndexOf(needle, from - 1);
-    if (index === -1) return undefined;
-    const event = eventAtIndex(buffer, index);
-    if (event?.type === type && (!accept || accept(event))) return event;
-    from = index;
-  }
-  return undefined;
-}
-
-/** First non-blank line decoded as an event, if it is valid. */
-export function firstValidEvent(buffer: Buffer): SessionEvent | undefined {
-  let offset = 0;
-  while (offset < buffer.length) {
-    const newline = buffer.indexOf(NEWLINE, offset);
-    const end = newline === -1 ? buffer.length : newline;
-    const line = buffer.subarray(offset, end).toString("utf8");
-    if (line.trim()) return parseEventLine(line);
-    if (newline === -1) break;
-    offset = newline + 1;
-  }
-  return undefined;
-}
-
-/**
  * Newest parseable event in the log. A torn final line is walked past,
  * mirroring how {@link recoverTail} keeps the valid prefix.
  */
@@ -209,59 +109,6 @@ const MESSAGE_EVENT_TYPES = new Set([
   "system_message",
 ]);
 
-/** First `byteLimit` bytes of a log; empty when the file cannot be opened. */
-export function readHeadBuffer(filePath: string, byteLimit: number): Buffer {
-  let fd: number;
-  try {
-    fd = openSync(filePath, "r");
-  } catch {
-    return Buffer.alloc(0);
-  }
-  try {
-    const buffer = Buffer.alloc(byteLimit);
-    let offset = 0;
-    while (offset < byteLimit) {
-      const read = readSync(fd, buffer, offset, byteLimit - offset, offset);
-      if (read === 0) break;
-      offset += read;
-    }
-    return buffer.subarray(0, offset);
-  } finally {
-    closeSync(fd);
-  }
-}
-
-/** Last `byteLimit` bytes of a log; empty when the file cannot be opened. */
-export function readTailBuffer(filePath: string, byteLimit: number): Buffer {
-  let fd: number;
-  try {
-    fd = openSync(filePath, "r");
-  } catch {
-    return Buffer.alloc(0);
-  }
-  try {
-    const size = fstatSync(fd).size;
-    const length = Math.min(size, byteLimit);
-    const start = size - length;
-    const buffer = Buffer.alloc(length);
-    let offset = 0;
-    while (offset < length) {
-      const read = readSync(
-        fd,
-        buffer,
-        offset,
-        length - offset,
-        start + offset,
-      );
-      if (read === 0) break;
-      offset += read;
-    }
-    return buffer.subarray(0, offset);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 function isBlankLine(buffer: Buffer, start: number, end: number): boolean {
   for (let i = start; i < end; i++) {
     const byte = buffer[i];
@@ -290,37 +137,92 @@ function messageTypeOfLine(
   return buffer.subarray(valueStart, pos).toString("utf8");
 }
 
-/**
- * Exact line and message-event counts without parsing event payloads: each
- * line's leading `"type"` value is read from the raw bytes (the event type
- * key precedes any nested content in logs this store writes). An
- * unterminated final line counts only when it is a complete event.
- */
-export function countLogLines(buffer: Buffer): {
+export interface ScannedLogMetadata {
   eventCount: number;
   messageCount: number;
-} {
+  started?: SessionEvent;
+  firstUser?: SessionEvent;
+  renamed?: SessionEvent;
+  directoryChanged?: SessionEvent;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/**
+ * One raw pass over a whole log for listing: counts every line and captures
+ * the metadata events listing needs, wherever they sit in the log. Only
+ * matching lines are JSON-parsed (plus the first/last lines for timestamps),
+ * so payload lines are never parsed.
+ */
+export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
   let eventCount = 0;
   let messageCount = 0;
+  let started: SessionEvent | undefined;
+  let firstUser: SessionEvent | undefined;
+  let renamed: SessionEvent | undefined;
+  let directoryChanged: SessionEvent | undefined;
+  let createdAt: string | undefined;
+  const parseCounted = (
+    start: number,
+    end: number,
+  ): SessionEvent | undefined => {
+    const event = parseEventLine(buffer.subarray(start, end).toString("utf8"));
+    return event && typeof event.type === "string" ? event : undefined;
+  };
   let offset = 0;
   while (offset < buffer.length) {
     const newline = buffer.indexOf(NEWLINE, offset);
     const end = newline === -1 ? buffer.length : newline;
     if (!isBlankLine(buffer, offset, end)) {
-      const counted =
-        newline !== -1 ||
-        parseEventLine(buffer.subarray(offset, end).toString("utf8")) !==
-          undefined;
+      const counted = newline !== -1 || parseCounted(offset, end) !== undefined;
       if (counted) {
         eventCount++;
         const type = messageTypeOfLine(buffer, offset, end);
         if (type !== undefined && MESSAGE_EVENT_TYPES.has(type)) {
           messageCount++;
         }
+        if (createdAt === undefined) {
+          const first = parseCounted(offset, end);
+          if (typeof first?.timestamp === "string") createdAt = first.timestamp;
+        }
+        if (
+          type === "session_started" ||
+          type === "user_message" ||
+          type === "session_renamed" ||
+          type === "session_directory_changed"
+        ) {
+          const event = parseCounted(offset, end);
+          if (event?.type === type) {
+            if (type === "session_started") started ??= event;
+            else if (type === "user_message") firstUser ??= event;
+            else if (
+              type === "session_renamed" &&
+              typeof event.title === "string" &&
+              event.title.trim() !== ""
+            )
+              renamed = event;
+            else if (
+              type === "session_directory_changed" &&
+              typeof event.directory === "string" &&
+              event.directory.length > 0
+            )
+              directoryChanged = event;
+          }
+        }
       }
     }
     if (newline === -1) break;
     offset = newline + 1;
   }
-  return { eventCount, messageCount };
+  const updatedAt = lastValidEvent(buffer)?.timestamp;
+  return {
+    eventCount,
+    messageCount,
+    started,
+    firstUser,
+    renamed,
+    directoryChanged,
+    createdAt,
+    updatedAt: typeof updatedAt === "string" ? updatedAt : undefined,
+  };
 }

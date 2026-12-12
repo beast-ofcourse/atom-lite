@@ -75,11 +75,23 @@ export interface GeminiConfig {
 }
 
 type GeminiWire =
-  | { kind: "system"; part: any }
-  | { kind: "content"; content: any }
+  | { kind: "system"; part: { text: string } }
+  | {
+      kind: "content";
+      content: {
+        role: string;
+        parts: Array<Record<string, unknown>>;
+        _state?: unknown;
+      };
+    }
   | { kind: "skip" };
 
-function geminiMessageStamp(m: any): unknown[] | null {
+interface GeminiModelEntry {
+  name?: string;
+  inputTokenLimit?: unknown;
+}
+
+function geminiMessageStamp(m: Message): unknown[] | null {
   const stamp: unknown[] = [m.role];
   if (m.role === "system") {
     stamp.push(m.content);
@@ -90,7 +102,12 @@ function geminiMessageStamp(m: any): unknown[] | null {
     stamp.push(Array.isArray(parts) ? parts.length : -1);
     if (Array.isArray(parts)) {
       for (const part of parts) {
-        stamp.push(part?.type, part?.text, part?.mime, part?.data);
+        stamp.push(
+          part?.type,
+          part?.type === "text" ? part.text : undefined,
+          part?.type === "image" ? part.mime : undefined,
+          part?.type === "image" ? part.data : undefined,
+        );
       }
     }
     return stamp;
@@ -99,7 +116,8 @@ function geminiMessageStamp(m: any): unknown[] | null {
     const parts = m.content;
     stamp.push(Array.isArray(parts) ? parts.length : -1);
     if (Array.isArray(parts)) {
-      for (const part of parts) stamp.push(part?.type, part?.text);
+      for (const part of parts)
+        stamp.push(part?.type, part?.type === "text" ? part.text : undefined);
     }
     const calls = m.toolCalls;
     stamp.push(Array.isArray(calls) ? calls.length : -1);
@@ -137,7 +155,7 @@ function toGeminiWire(m: Message): GeminiWire {
       kind: "content",
       content: {
         role: "user",
-        parts: m.content.map((p: any) =>
+        parts: m.content.map((p) =>
           p.type === "text"
             ? { text: p.text }
             : { inlineData: { mimeType: p.mime, data: p.data } },
@@ -146,10 +164,9 @@ function toGeminiWire(m: Message): GeminiWire {
     };
   }
   if (m.role === "assistant") {
-    const parts: any[] = [];
+    const parts: Array<Record<string, unknown>> = [];
     const text =
-      m.content?.map((p: any) => (p.type === "text" ? p.text : "")).join("") ??
-      "";
+      m.content?.map((p) => (p.type === "text" ? p.text : "")).join("") ?? "";
     if (text) parts.push({ text });
     if (m.toolCalls?.length) {
       for (const tc of m.toolCalls) {
@@ -159,7 +176,7 @@ function toGeminiWire(m: Message): GeminiWire {
       }
     }
     // preserve provider state if present
-    const state = (m as any).providerState;
+    const state = m.providerState;
     return {
       kind: "content",
       content: {
@@ -170,7 +187,7 @@ function toGeminiWire(m: Message): GeminiWire {
     };
   }
   if (m.role === "tool") {
-    const parts: any[] = [
+    const parts: Array<Record<string, unknown>> = [
       {
         functionResponse: {
           name: m.name,
@@ -194,7 +211,7 @@ export class GeminiAdapter implements ProviderAdapter {
   private headers: Record<string, string>;
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
-  private modelList?: Promise<any[]>;
+  private modelList?: Promise<GeminiModelEntry[]>;
   private wireMessageCache = new WeakMap<object, StampedValue<GeminiWire>>();
   private wireToolsCache?: { stamp: unknown[]; wire: unknown[] };
 
@@ -354,7 +371,7 @@ export class GeminiAdapter implements ProviderAdapter {
     return res;
   }
 
-  private fetchModelList(): Promise<any[]> {
+  private fetchModelList(): Promise<GeminiModelEntry[]> {
     if (!this.apiKey) return Promise.resolve([]);
     if (!this.modelList) {
       this.modelList = (async () => {
@@ -363,7 +380,9 @@ export class GeminiAdapter implements ProviderAdapter {
           { headers: this.buildHeaders() },
         );
         if (!res.ok) return [];
-        const json = (await res.json()) as any;
+        const json = (await res.json()) as {
+          models?: GeminiModelEntry[];
+        };
         return json.models ?? [];
       })().catch(() => []);
     }
@@ -374,7 +393,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const models = await this.fetchModelList();
     if (!models.length) this.modelList = undefined;
     const ids = models
-      .map((m: any) => (m.name ?? "").replace(/^models\//, ""))
+      .map((m) => (m.name ?? "").replace(/^models\//, ""))
       .filter(Boolean);
     return ids.length ? ids : [this.model];
   }
@@ -383,7 +402,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const models = await this.fetchModelList();
     if (!models.length) this.modelList = undefined;
     const entry = models.find(
-      (m: any) => (m.name ?? "").replace(/^models\//, "") === this.model,
+      (m) => (m.name ?? "").replace(/^models\//, "") === this.model,
     );
     const limit = entry?.inputTokenLimit;
     return {

@@ -1,3 +1,9 @@
+// Contract: provider request serialization caching — wire fragments cached
+// per message stamp must produce bodies identical to uncached conversion,
+// honor host-hook rewrites of messages and tools made before the provider
+// call, and never serve a stale fragment for mutated input. Pins the
+// ticket-07 regression class: incremental serialization diverging from the
+// wire format a fresh conversion would produce.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

@@ -90,6 +90,8 @@ Criteria may span multiple lines. Statement and criteria are user-owned; the mod
 
 `/mcp` with no arguments opens the MCP picker. Use Up/Down to select a server and Space to enable or disable it. The status line shows a `⠋ connecting…` or `⠋ disconnecting…` spinner until the change finishes, then shows the new state. The toggle is saved to your user config. Enter closes the picker and Escape cancels. `/mcp reconnect <server>` reconnects one server; `/mcp reconnect` reconnects all of them.
 
+The skill index in the system prompt refreshes on every context build: editing, adding, or removing a `SKILL.md` changes the next build's index, with no reload needed. `/reload` still rescans extensions and personas from disk.
+
 ## Appearance
 
 | Command                            | Behavior                                    |

@@ -495,7 +495,16 @@ export async function run(args: string[]): Promise<void> {
 
   const mcpServers = (config.mcpServers ?? {}) as Record<string, unknown>;
   let mcpApi: typeof import("../mcp/index.js") | undefined;
-  let mcpManager: McpManager;
+  type McpManagerLike = Pick<
+    McpManager,
+    | "status"
+    | "serverNames"
+    | "syncTools"
+    | "setEnabled"
+    | "reconnect"
+    | "close"
+  > & { onToolsChanged?: McpManager["onToolsChanged"] };
+  let mcpManager: McpManagerLike;
   if (Object.keys(mcpServers).length > 0) {
     mcpApi = await import("../mcp/index.js");
     mcpManager = new mcpApi.McpManager({
@@ -522,7 +531,7 @@ export async function run(args: string[]): Promise<void> {
         return [];
       },
       close: async () => {},
-    } as unknown as McpManager;
+    };
   }
   const formatMcpStatus = (statuses: ReturnType<McpManager["status"]>) =>
     mcpApi ? mcpApi.formatMcpStatus(statuses) : "MCP servers: none configured";
@@ -645,7 +654,25 @@ export async function run(args: string[]): Promise<void> {
       existsSync(join(process.cwd(), ".pi", "settings.json"))
     );
   })();
-  let extensionLoader: ExtensionLoader;
+  type ExtensionLoaderLike = Pick<
+    ExtensionLoader,
+    | "discover"
+    | "loadAll"
+    | "reportTopLevelError"
+    | "loadedExtensions"
+    | "list"
+    | "processedCount"
+    | "dispatchEvent"
+    | "hasEventHandler"
+    | "notifySessionEnd"
+    | "runBounded"
+    | "report"
+    | "doctor"
+    | "doctorJson"
+    | "stageExtensions"
+    | "commitStaged"
+  >;
+  let extensionLoader: ExtensionLoaderLike;
   if (hasExtensionCandidates) {
     realExtensionLoader = await buildExtensionLoader();
     extensionLoader = realExtensionLoader;
@@ -654,9 +681,7 @@ export async function run(args: string[]): Promise<void> {
       [];
     extensionLoader = {
       discover: () => realExtensionLoader?.discover() ?? [],
-      loadAll: async () => {
-        await realExtensionLoader?.loadAll();
-      },
+      loadAll: async () => (await realExtensionLoader?.loadAll()) ?? [],
       reportTopLevelError: (error: unknown, method: string) => {
         if (realExtensionLoader) {
           realExtensionLoader.reportTopLevelError(error, method);
@@ -675,16 +700,19 @@ export async function run(args: string[]): Promise<void> {
       processedCount: () => realExtensionLoader?.processedCount() ?? 0,
       dispatchEvent: async (event: AtomEvent, payload?: unknown) =>
         realExtensionLoader?.dispatchEvent(event, payload) ?? [],
+      hasEventHandler: (event: AtomEvent) =>
+        realExtensionLoader?.hasEventHandler(event) ?? false,
       notifySessionEnd: async () => {
         await realExtensionLoader?.notifySessionEnd();
       },
-      runBounded: (
+      runBounded: async <T>(
         meta: Parameters<ExtensionLoader["runBounded"]>[0],
-        fn: Parameters<ExtensionLoader["runBounded"]>[1],
+        fn: () => T | Promise<T>,
         options?: Parameters<ExtensionLoader["runBounded"]>[2],
-      ) =>
-        realExtensionLoader?.runBounded(meta, fn, options) ??
-        Promise.resolve(undefined),
+      ): Promise<T | undefined> =>
+        realExtensionLoader
+          ? realExtensionLoader.runBounded(meta, fn, options)
+          : undefined,
       report: () => realExtensionLoader?.report() ?? [],
       doctor: () => {
         if (realExtensionLoader) return realExtensionLoader.doctor();
@@ -705,7 +733,7 @@ export async function run(args: string[]): Promise<void> {
       commitStaged: async (staged: StagedExtensionSet) => {
         await realExtensionLoader?.commitStaged(staged);
       },
-    } as unknown as ExtensionLoader;
+    };
   }
   const pendingTrust = extensionLoader
     .discover()
@@ -776,7 +804,13 @@ export async function run(args: string[]): Promise<void> {
     const tools = resolveModelTools({
       builtInTools,
       loader: extensionLoader,
-      mcpTools: includeMcp && mcpApi ? mcpApi.createMcpTools(mcpManager) : [],
+      // createMcpTools requires the concrete class (private fields), which
+      // the no-servers stub cannot be; the stub path never reaches it
+      // because mcpApi is undefined then.
+      mcpTools:
+        includeMcp && mcpApi
+          ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
+          : [],
       useTools,
     });
     return toolAllowlist.size > 0
@@ -795,12 +829,21 @@ export async function run(args: string[]): Promise<void> {
         : { result, sessionId },
     );
   };
-  const extensionDispatch = (event: AtomEvent, payload: any) => {
-    if (jsonEventStream && event === "message_end" && payload?.message) {
-      writeStreamRecord({ type: "message_end", message: payload.message });
-    }
-    return extensionLoader.dispatchEvent(event, payload);
-  };
+  const extensionDispatch = Object.assign(
+    (event: AtomEvent, payload: unknown) => {
+      const message =
+        typeof payload === "object" && payload !== null
+          ? (payload as { message?: unknown }).message
+          : undefined;
+      if (jsonEventStream && event === "message_end" && message) {
+        writeStreamRecord({ type: "message_end", message });
+      }
+      return extensionLoader.dispatchEvent(event, payload);
+    },
+    {
+      hasHandler: (event: AtomEvent) => extensionLoader.hasEventHandler(event),
+    },
+  );
 
   /**
    * Persist a model switch with the ephemeral flag for bridged providers and

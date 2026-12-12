@@ -143,6 +143,92 @@ test("large-log summaries match a full parse without parsing every line", () => 
   }
 });
 
+test("large-log listing finds rename and directory change in the middle of the log", () => {
+  const { dir, store } = makeStore();
+  try {
+    const id = "mid-big";
+    let seq = 1;
+    const lines: string[] = [
+      line({
+        type: "session_started",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        workspace: "/start",
+        provider: "kilo",
+      }),
+      line({
+        type: "user_message",
+        timestamp: "2026-01-01T00:01:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "original question" }],
+        },
+      }),
+    ];
+    const before = fillerBlock(id, seq, 900);
+    lines.push(...before.lines);
+    seq = before.nextSeq;
+    lines.push(
+      line({
+        type: "session_renamed",
+        timestamp: "2026-01-01T00:20:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        title: "Renamed Mid Log Title",
+      }),
+      line({
+        type: "session_directory_changed",
+        timestamp: "2026-01-01T00:21:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        directory: "/moved-mid",
+      }),
+    );
+    const after = fillerBlock(id, seq, 900);
+    lines.push(...after.lines);
+    seq = after.nextSeq;
+    lines.push(
+      line({
+        type: "user_message",
+        timestamp: "2026-01-01T00:30:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "last question" }],
+        },
+      }),
+    );
+    writeFileSync(join(dir, `${id}.jsonl`), lines.join("\n") + "\n");
+    assert.ok(
+      statSync(join(dir, `${id}.jsonl`)).size > 256 * 1024,
+      "seeded log exceeds the full-parse window",
+    );
+
+    const [summary] = store.list("/moved-mid");
+    assert.ok(summary, "mid-log directory change scopes the listing");
+    assert.equal(summary.workspace, "/moved-mid");
+    assert.equal(summary.title, "Renamed Mid Log Title");
+    assert.equal(summary.eventCount, seq - 1);
+    assert.equal(summary.messageCount, 1802);
+    assert.equal(store.list("/start").length, 0);
+
+    const resumed = store.resumeLatest("/moved-mid");
+    assert.ok(resumed, "resumeLatest follows the mid-log directory change");
+    try {
+      assert.equal(resumed.id, id);
+      assert.equal(resumed.workspace, "/moved-mid");
+    } finally {
+      resumed.releaseLock();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("large-log listing reports the valid prefix of a torn tail", () => {
   const { dir, store } = makeStore();
   try {

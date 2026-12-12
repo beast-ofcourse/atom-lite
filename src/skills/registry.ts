@@ -91,19 +91,6 @@ export async function skillCacheSignatureAsync(
   return perDir.flat().join("|");
 }
 
-/** Directory stamp of the skill roots; changes when a skill dir is added or removed. */
-export async function skillDirStampAsync(workspace: string): Promise<string> {
-  const dirs = skillSearchDirs(workspace);
-  const stamps = await Promise.all(
-    dirs.map((d) =>
-      statAsync(d.dir)
-        .then((st) => `${d.dir}:${st.mtimeMs}:${st.size}`)
-        .catch(() => `${d.dir}:-`),
-    ),
-  );
-  return stamps.join("|");
-}
-
 function parseFrontmatter(text: string): {
   name?: string;
   description?: string;
