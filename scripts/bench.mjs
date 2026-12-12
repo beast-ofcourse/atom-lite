@@ -28,6 +28,11 @@ import { defaultShell } from "../dist/security/process.js";
 import { Transcript } from "../dist/cli/transcript.js";
 import { StreamText } from "../dist/cli/stream-text.js";
 import { ThinkingBlock } from "../dist/cli/thinking-block.js";
+import {
+  measureLoopGap,
+  LOOP_GAP_BUDGET_MS,
+  LOOP_GAP_SEED_MESSAGES,
+} from "./loop-gap-scenario.mjs";
 
 const RUNS = Math.max(3, Number(process.env.BENCH_RUNS ?? 15));
 const ROOT = join(import.meta.dirname, "..");
@@ -266,6 +271,22 @@ const thinkingFrame = await bench(() => {
   return thinking.render(120);
 });
 record("thinking frame, 4k sealed lines", thinkingFrame, "ms", 16);
+
+// --- agent loop gap ---------------------------------------------------------
+const loopGapName = `agent loop gap (${LOOP_GAP_SEED_MESSAGES} msg seed)`;
+
+for (let i = 0; i < Math.min(3, RUNS); i++) {
+  await measureLoopGap({ workspace: ROOT });
+}
+const loopGapAll = [];
+const loopGapPerRunMedians = [];
+for (let i = 0; i < RUNS; i++) {
+  const { gaps } = await measureLoopGap({ workspace: ROOT });
+  loopGapAll.push(...gaps);
+  loopGapPerRunMedians.push(median(gaps));
+}
+record(loopGapName, median(loopGapPerRunMedians), "ms", LOOP_GAP_BUDGET_MS);
+record(`${loopGapName} max`, Math.max(...loopGapAll), "ms", null);
 
 // --- report ----------------------------------------------------------------
 const pad = (s, n) => String(s).padEnd(n);
