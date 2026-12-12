@@ -94,5 +94,5 @@ export async function measureLoopGap({
     if (nextRequestStartedAt === undefined) break;
     gaps.push(nextRequestStartedAt - toolReturnedAt[i]);
   }
-  return { gaps, requestCount: requestStartedAt.length };
+  return { gaps };
 }
