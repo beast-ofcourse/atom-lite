@@ -225,10 +225,19 @@ function identifierSet(source: string): Set<string> {
 interface CachedMap {
   signature: string;
   text: string;
+  checkedAt: number;
+  optionsKey: string;
 }
 
 /** Process-lifetime cache, keyed by workspace so workspaces never bleed into each other. */
 const cache = new Map<string, CachedMap>();
+
+/** Short freshness window before directory and per-file state are rechecked. */
+const CACHE_FRESHNESS_MS = 1000;
+
+function optionsKey(options: RepoMapOptions): string {
+  return `${options.enabled}:${options.maxTokens}:${options.maxFiles}`;
+}
 
 /** Drop every cached repo map so the next build rescans the workspace. */
 export function clearRepoMapCache(): void {
@@ -250,16 +259,42 @@ export function buildRepoMap(
 ): string {
   try {
     if (!options.enabled || options.maxTokens <= 0) return "";
+    const cached = cache.get(workspace);
+    const cacheOptionsKey = optionsKey(options);
+    const now = performance.now();
+    if (
+      cached &&
+      cached.optionsKey === cacheOptionsKey &&
+      now - cached.checkedAt < CACHE_FRESHNESS_MS
+    )
+      return cached.text;
+
     const files = collectFiles(workspace, options.maxFiles);
     const signature = fileSignature(workspace, files, options);
-    const cached = cache.get(workspace);
-    if (cached && cached.signature === signature) return cached.text;
+    if (
+      cached &&
+      cached.optionsKey === cacheOptionsKey &&
+      cached.signature === signature
+    ) {
+      cached.checkedAt = now;
+      return cached.text;
+    }
+
     const text = render(workspace, files, options.maxTokens, estimate);
-    cache.set(workspace, { signature, text });
+    cache.set(workspace, {
+      signature,
+      text,
+      checkedAt: now,
+      optionsKey: cacheOptionsKey,
+    });
     return text;
   } catch {
     return "";
   }
+}
+
+function isSkippedDirectory(name: string): boolean {
+  return name.startsWith(".") || SKIP_DIRECTORIES.has(name);
 }
 
 function collectFiles(workspace: string, maxFiles: number): string[] {
@@ -268,7 +303,7 @@ function collectFiles(workspace: string, maxFiles: number): string[] {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        visit(join(dir, entry.name), rel);
+        if (!isSkippedDirectory(entry.name)) visit(join(dir, entry.name), rel);
       } else if (
         entry.isFile() &&
         SOURCE_EXTENSIONS.has(extname(entry.name).toLowerCase())
