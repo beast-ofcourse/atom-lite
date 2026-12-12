@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContextManager } from "../../dist/context/manager.js";
 import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
+import { skillCacheSignature } from "../../dist/skills/registry.js";
 
 const VALID_SUMMARY = SUMMARY_HEADINGS.map((h) => `${h}\n- value`).join("\n\n");
 
@@ -127,4 +128,127 @@ test("a transient provider failure is retried once", async () => {
   assert.equal(requests.length, 2);
   assert.equal(cm.consumeCompactionFailure(), null);
   assert.match(cm.getSessionMemory() ?? "", /## Objective/);
+});
+
+function hardLimitManager(dir: string, summarizerCalls: { count: number }) {
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 1000,
+    reserveOutputTokens: 0,
+    compactAtPercent: 50,
+    maxProjectInstructionBytes: 30000,
+    provider: {
+      id: "test-provider",
+      generate: async () => {
+        summarizerCalls.count++;
+        return {
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: VALID_SUMMARY }],
+          },
+          toolCalls: [],
+          finishReason: "stop",
+        };
+      },
+    } as any,
+    model: "test-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+    compactionStrategy: "summary",
+  });
+  (cm as any).skillCache = {
+    workspace: dir,
+    signature: skillCacheSignature(dir),
+    index: "",
+  };
+  return cm;
+}
+
+function sizedHistory(count: number, size = 400): any[] {
+  return Array.from({ length: count }, (_, i) => ({
+    role: i % 2 === 0 ? "user" : "assistant",
+    content: [{ type: "text", text: `message ${i} ${"x".repeat(size)}` }],
+  }));
+}
+
+test("threshold-triggered compaction defers below the hard limit", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-defer-"));
+  const summarizerCalls = { count: 0 };
+  const cm = hardLimitManager(dir, summarizerCalls);
+  const history = sizedHistory(6);
+
+  const built = await cm.build(dir, history);
+
+  assert.equal(summarizerCalls.count, 0, "no summarizer call below hard limit");
+  assert.equal(cm.consumeCompaction(), false);
+  assert.ok(Array.isArray(built) && built.length > 0, "usable message list");
+  assert.ok(JSON.stringify(built).includes("message 0"));
+  assert.ok(JSON.stringify(built).includes("message 5"));
+});
+
+test("compaction still happens at the hard limit", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-hard-"));
+  const summarizerCalls = { count: 0 };
+  const cm = hardLimitManager(dir, summarizerCalls);
+  const history = sizedHistory(9);
+
+  await cm.build(dir, history);
+
+  assert.ok(summarizerCalls.count > 0, "summarizer called at hard limit");
+  assert.equal(cm.consumeCompaction(), true);
+  const checkpoint = cm.getLastCompactionCheckpoint();
+  assert.ok(checkpoint);
+  assert.equal(checkpoint.coveredCount + checkpoint.keptCount, history.length);
+  assert.equal(cm.getSessionMemory(), VALID_SUMMARY);
+});
+
+test("forced compaction still compacts below the hard limit", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-force-"));
+  const summarizerCalls = { count: 0 };
+  const cm = hardLimitManager(dir, summarizerCalls);
+  cm.setForceCompact(true);
+
+  await cm.build(dir, sizedHistory(4));
+
+  assert.ok(summarizerCalls.count > 0, "forced compaction summarizes");
+  assert.equal(cm.consumeCompaction(), true);
+});
+
+test("periodic compaction still compacts below the hard limit", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-periodic-"));
+  const summarizerCalls = { count: 0 };
+  const periodic = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 1000,
+    reserveOutputTokens: 0,
+    compactAtPercent: 50,
+    maxProjectInstructionBytes: 30000,
+    compactEveryNTurns: 1,
+    provider: {
+      id: "test-provider",
+      generate: async () => {
+        summarizerCalls.count++;
+        return {
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: VALID_SUMMARY }],
+          },
+          toolCalls: [],
+          finishReason: "stop",
+        };
+      },
+    } as any,
+    model: "test-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+    compactionStrategy: "summary",
+  });
+  (periodic as any).skillCache = {
+    workspace: dir,
+    signature: skillCacheSignature(dir),
+    index: "",
+  };
+
+  await periodic.build(dir, sizedHistory(4));
+
+  assert.ok(summarizerCalls.count > 0, "periodic compaction summarizes");
+  assert.equal(periodic.consumeCompaction(), true);
 });

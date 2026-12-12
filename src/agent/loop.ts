@@ -1143,8 +1143,7 @@ export class AgentRuntime {
     await this.extensionDispatch?.("turn_start", { type: "turn_start" });
     let completionNudges = 0;
     const maxCompletionNudges = 3;
-    let compactionRetries = 0;
-    const maxCompactionRetries = 1;
+
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
     let emptyResponses = 0;
@@ -1214,13 +1213,8 @@ export class AgentRuntime {
           messages,
         });
         const failure = this.contextManager.consumeCompactionFailure();
-        // A failed compaction must not strand the turn: retry once with a
-        // forced compact before falling back to the current context.
-        if (failure && compactionRetries < maxCompactionRetries) {
-          compactionRetries++;
-          this.contextManager.setForceCompact(true);
-          continue;
-        }
+        // A failed compaction must not strand the turn; proceed with the
+        // trimmed/current context rather than re-summarizing in this step.
         if (failure) {
           this.onEvent?.({
             type: "context_compaction_failed",
@@ -1435,7 +1429,6 @@ export class AgentRuntime {
           } else {
             emptyResponses = 0;
             overflowRetries = 0;
-            compactionRetries = 0;
             streamRetries = 0;
             errorRetries = 0;
           }
@@ -1835,7 +1828,6 @@ export class AgentRuntime {
 
         emptyResponses = 0;
         overflowRetries = 0;
-        compactionRetries = 0;
         streamRetries = 0;
         errorRetries = 0;
 

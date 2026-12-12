@@ -147,7 +147,7 @@ test("agent loop forwards streamed bash output and tool diffs", async () => {
   assert.deepEqual(writeResult.diff, ["+ hi"]);
 });
 
-test("agent loop retries a failed compaction and still completes", async () => {
+test("agent loop proceeds after a failed compaction", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const contextManager = new ContextManager({
     systemPrompt: "system",
@@ -174,7 +174,7 @@ test("agent loop retries a failed compaction and still completes", async () => {
   const session = new InMemorySession("s1", dir);
   session.messages = Array.from({ length: 20 }, (_, i) => ({
     role: i % 2 === 0 ? "user" : "assistant",
-    content: [{ type: "text", text: `message ${i} ${"x".repeat(40)}` }],
+    content: [{ type: "text", text: `message ${i} ${"x".repeat(400)}` }],
   })) as any;
   const events: any[] = [];
   (runtime as any).onEvent = (e: any) => events.push(e);
@@ -591,4 +591,55 @@ test("repeated plain requests leave the task ledger empty", async () => {
   await runtime.runAgentTurn(longInput, session, new AbortController().signal);
   await runtime.runAgentTurn(longInput, session, new AbortController().signal);
   assert.equal(todoStore.list().length, 0);
+});
+
+test("a failed compaction does not double-summarize in one step", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-no-double-"));
+  let summarizerCalls = 0;
+  const contextManager = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: null,
+    reserveOutputTokens: 10,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider: {
+      id: "failing-summarizer",
+      generate: async () => {
+        summarizerCalls++;
+        throw new Error("compaction boom");
+      },
+    } as any,
+    model: "failing-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  contextManager.setForceCompact(true);
+  const provider = new FakeProvider([{ text: "done" }]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [],
+    contextManager,
+  });
+  const session = new InMemorySession("s1", dir);
+  session.messages = Array.from({ length: 4 }, (_, i) => ({
+    role: i % 2 === 0 ? "user" : "assistant",
+    content: [{ type: "text", text: `message ${i}` }],
+  })) as any;
+  const events: any[] = [];
+  (runtime as any).onEvent = (e: any) => events.push(e);
+
+  const result = await runtime.runAgentTurn(
+    "go",
+    session,
+    new AbortController().signal,
+  );
+
+  assert.equal(result, "done");
+  // One compaction attempt per step: `summarize` retries once internally on a
+  // transient provider failure; a failed compaction is not re-run for the step.
+  assert.equal(summarizerCalls, 2);
+  assert.equal(
+    events.filter((e) => e.type === "context_compaction_failed").length,
+    1,
+  );
 });
