@@ -54,7 +54,7 @@
     "build:fast": "node --disable-warning=ExperimentalWarning scripts/build-fast.mjs",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile .typecheck.tsbuildinfo -p tsconfig.json",
     "lint": "npm run typecheck",
-    "test": "npm run build:fast && node --test",
+    "test": "npm run build:fast && node --test \"tests/**/*.test.ts\" \"tests/**/*.test.mjs\"",
     "bench": "npm run build:fast && node scripts/bench.mjs",
     "bench:interactive": "npm run build:fast && node scripts/bench-interactive.mjs",
     "bench:web": "npm run build:fast && node scripts/bench-web.mjs",
