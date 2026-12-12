@@ -57,6 +57,7 @@ type EventSession = Pick<AgentSession, "appendEvent">;
 
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
+const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 300;
 
 /** Fill in synthetic tool results for tool calls left dangling in history. */
 function repairDanglingToolCalls(messages: Message[]): {
@@ -1842,23 +1843,58 @@ export class AgentRuntime {
           this.emitGoalState();
         }
 
-        for (const r of execResults) {
+        const diagnosticTargets = execResults.flatMap((r) => {
           const call = toolCalls.find((c) => c.id === r.toolCallId);
           const callPath = call?.arguments?.path;
           if (
-            call &&
-            (call.name === "write" || call.name === "edit") &&
-            typeof callPath === "string"
+            !call ||
+            (call.name !== "write" && call.name !== "edit") ||
+            typeof callPath !== "string"
           ) {
-            try {
-              const diags = await getLspDiagnostics(
-                path.resolve(this.workspace, callPath),
-              );
-              const messages = [...diags.values()]
-                .flat()
-                .map((d: any) => d.message);
-              if (messages.length > 0) {
-                const addition = `\nLSP diagnostics:\n${messages.join("\n")}`;
+            return [];
+          }
+          return [
+            {
+              result: r,
+              filePath: path.resolve(this.workspace, callPath),
+            },
+          ];
+        });
+
+        if (diagnosticTargets.length > 0) {
+          let sharedTimer: ReturnType<typeof setTimeout> | undefined;
+          const sharedTimeout = new Promise<string>((resolve) => {
+            sharedTimer = setTimeout(
+              () => resolve(""),
+              LSP_DIAGNOSTICS_TOTAL_BUDGET_MS,
+            );
+          });
+
+          try {
+            const perFilePromises = diagnosticTargets.map(
+              async ({ filePath }) => {
+                try {
+                  const diags = await getLspDiagnostics(filePath);
+                  const messages = [...diags.values()]
+                    .flat()
+                    .map((d: any) => d.message);
+                  if (messages.length === 0) return "";
+                  return `\nLSP diagnostics:\n${messages.join("\n")}`;
+                } catch {
+                  return "";
+                }
+              },
+            );
+            const additions = await Promise.all(
+              perFilePromises.map((promise) =>
+                Promise.race([promise, sharedTimeout]),
+              ),
+            );
+            for (let i = 0; i < diagnosticTargets.length; i++) {
+              const addition = additions[i];
+              if (!addition) continue;
+              const r = diagnosticTargets[i].result;
+              try {
                 r.content = `${r.content}${addition}`;
                 for (let k = session.messages.length - 1; k >= 0; k--) {
                   const message = session.messages[k];
@@ -1870,10 +1906,14 @@ export class AgentRuntime {
                     break;
                   }
                 }
+              } catch {
+                // Best effort.
               }
-            } catch {
-              // Best effort.
             }
+          } catch {
+            // Best effort.
+          } finally {
+            clearTimeout(sharedTimer);
           }
         }
 
