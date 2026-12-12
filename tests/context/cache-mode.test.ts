@@ -167,8 +167,12 @@ test("ledger records report stable prefix size/hash and flag prefix drift", asyn
   assert.equal(records[2].prefix.changed, true);
 });
 
-test("caching mode validates under the strict config schema and defaults to off", () => {
-  assert.equal(ConfigSchema.parse({}).context.cacheMode, "off");
+test("caching mode validates under the strict config schema and defaults to explicit", () => {
+  assert.equal(ConfigSchema.parse({}).context.cacheMode, "explicit");
+  assert.equal(
+    ConfigSchema.parse({ context: { cacheMode: "off" } }).context.cacheMode,
+    "off",
+  );
   assert.equal(
     ConfigSchema.parse({ context: { cacheMode: "automatic" } }).context
       .cacheMode,
