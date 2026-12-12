@@ -14,6 +14,7 @@ import { ContextManager } from "../../dist/context/manager.js";
 import { estimateMessageTokens } from "../../dist/context/budget.js";
 import {
   buildRepoMap,
+  clearRepoMapCache,
   DEFAULT_REPO_MAP_OPTIONS,
   type RepoMapOptions,
 } from "../../dist/context/repoMap.js";
@@ -98,7 +99,7 @@ test("TypeScript and JavaScript definitions appear with path, line number, and s
 });
 
 // Reason: spec (lines 5-6, 25, 84-86) — unchanged workspaces reuse cached text byte-for-byte; an edit invalidates it.
-test("unchanged files give byte-identical map text; an edit changes it", async () => {
+test("unchanged files give byte-identical map text; an edit changes it after freshness", async () => {
   const dir = mkdtempSync(join(tmpdir(), "repo-map-cache-"));
   const file = join(dir, "api.ts");
   writeFileSync(file, "export function alpha() {}\n");
@@ -108,6 +109,7 @@ test("unchanged files give byte-identical map text; an edit changes it", async (
   const second = await cm.build(dir, []);
   assert.equal(mapText(second), mapText(first));
 
+  await new Promise((resolve) => setTimeout(resolve, 1100));
   writeFileSync(file, "export function charlie() {}\n");
   const third = await cm.build(dir, []);
   assert.match(mapText(third), /charlie/);
@@ -123,12 +125,14 @@ test("the cache key uses modification time and size", async () => {
   assert.match(mapText(await cm.build(dir, [])), /alpha/);
 
   // Same size, newer mtime: the edit must be detected.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
   writeFileSync(file, "export function bravo() {}\n");
   const future = new Date(Date.now() + 5000);
   utimesSync(file, future, future);
   assert.match(mapText(await cm.build(dir, [])), /bravo/);
 
   // Same mtime, different size: the edit must also be detected.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
   writeFileSync(file, "export function delta() { extra }\n");
   utimesSync(file, future, future);
   assert.match(mapText(await cm.build(dir, [])), /delta/);
@@ -724,4 +728,112 @@ test("cross-file usage outranks a high-signal file with isolated definitions", a
     central < config,
     `expected usage-central core.ts ahead of high-signal config:\n${map}`,
   );
+});
+
+// Reason: ticket 05 — repeated unchanged builds reuse cache without re-walking or re-statting files.
+test("repeated unchanged builds reuse cache without re-walking or re-statting files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "repo-map-repeat-"));
+  const sourceDir = join(dir, "src");
+  mkdirSync(sourceDir);
+  for (let i = 0; i < 250; i++) {
+    writeFileSync(join(sourceDir, `f${i}.ts`), `export function fn${i}() {}\n`);
+  }
+  const noiseDir = join(dir, "node_modules");
+  mkdirSync(noiseDir);
+  for (let i = 0; i < 250; i++) {
+    writeFileSync(
+      join(noiseDir, `dep${i}.ts`),
+      `export function dep${i}() {}\n`,
+    );
+  }
+
+  clearRepoMapCache();
+  const opts = settings({ maxFiles: 400 });
+
+  const firstStart = performance.now();
+  const first = buildRepoMap(dir, opts);
+  const firstMs = performance.now() - firstStart;
+  assert.ok(first.length > 0);
+
+  const repeats = 20;
+  const repeatedStart = performance.now();
+  for (let i = 0; i < repeats; i++) {
+    assert.equal(buildRepoMap(dir, opts), first);
+  }
+  const repeatedMs = performance.now() - repeatedStart;
+
+  assert.ok(
+    repeatedMs < firstMs,
+    `repeated unchanged calls should reuse cache: first=${firstMs.toFixed(1)}ms repeated=${repeatedMs.toFixed(1)}ms`,
+  );
+  clearRepoMapCache();
+});
+
+// Reason: ticket 05 — skipped dependency, build-output, VCS, hidden, and scratch directories are not descended.
+test("collection does not descend into skipped dependency, build-output, VCS, hidden, or scratch directories", () => {
+  const dir = mkdtempSync(join(tmpdir(), "repo-map-prune-"));
+  const skippedDirs = [
+    "node_modules",
+    "bower_components",
+    "vendor",
+    "dist",
+    "build",
+    "out",
+    "target",
+    ".git",
+    ".hidden",
+    ".scratch",
+    "CVS",
+    "scratch",
+    "tmp",
+  ];
+  const unlocked: string[] = [];
+
+  try {
+    for (const name of skippedDirs) {
+      const skippedDir = join(dir, name);
+      mkdirSync(skippedDir);
+      writeFileSync(
+        join(skippedDir, "inside.ts"),
+        "export function insideDef() {}\n",
+      );
+      chmodSync(skippedDir, 0);
+      unlocked.push(skippedDir);
+    }
+    writeFileSync(join(dir, "keep.ts"), "export function keptDef() {}\n");
+
+    clearRepoMapCache();
+    const map = buildRepoMap(dir, settings());
+
+    assert.match(map, /keptDef/);
+    assert.doesNotMatch(map, /insideDef/);
+  } finally {
+    for (const skippedDir of unlocked) chmodSync(skippedDir, 0o755);
+    clearRepoMapCache();
+  }
+});
+
+// Reason: ticket 05 — a source-file change refreshes within the freshness bound.
+test("a source-file change refreshes within the freshness bound", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "repo-map-freshness-"));
+  const file = join(dir, "api.ts");
+  writeFileSync(file, "export function alpha() {}\n");
+
+  clearRepoMapCache();
+  assert.match(buildRepoMap(dir, settings()), /alpha/);
+
+  writeFileSync(file, "export function charlie() {}\n");
+  const started = Date.now();
+  let map = "";
+  while (Date.now() - started < 3000) {
+    map = buildRepoMap(dir, settings());
+    if (map.includes("charlie") && !map.includes("alpha")) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  assert.match(map, /charlie/);
+  assert.doesNotMatch(map, /alpha/);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed < 3000, `change not picked up within bound: ${elapsed}ms`);
+  clearRepoMapCache();
 });
