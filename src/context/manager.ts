@@ -115,6 +115,11 @@ const DEFAULT_MAX_INPUT = 128000;
 
 const TRUNCATION_MARKER = "\n[TRUNCATED: message exceeded context budget]";
 
+/** Provider-bound builds keep only the newest tool results verbatim. */
+const PROVIDER_TOOL_RESULT_WINDOW = 8;
+const ELIDED_TOOL_RESULT =
+  "[older tool result omitted from provider context; full output remains in session history]";
+
 /** Per-attempt ceiling for a summarizer/native-compaction provider call. */
 const SUMMARIZER_TIMEOUT_MS = 120_000;
 
@@ -884,6 +889,33 @@ export class ContextManager {
     return null;
   }
 
+  /**
+   * Replace tool results older than the recent window with placeholders for
+   * the provider-bound message list only. Session messages are never mutated,
+   * and elision is monotonic: once a result falls out of the window it stays
+   * elided in later builds.
+   */
+  private elideOlderToolResults(history: Message[]): Message[] {
+    let toolCount = 0;
+    for (const message of history) {
+      if (message.role === "tool") toolCount++;
+    }
+    if (toolCount <= PROVIDER_TOOL_RESULT_WINDOW) return history;
+    let seen = 0;
+    return history.map((message) => {
+      if (message.role !== "tool") return message;
+      seen++;
+      if (seen > toolCount - PROVIDER_TOOL_RESULT_WINDOW) return message;
+      return {
+        role: "tool",
+        toolCallId: message.toolCallId,
+        name: message.name,
+        content: ELIDED_TOOL_RESULT,
+        isError: message.isError,
+      } satisfies Message;
+    });
+  }
+
   async build(
     workspace: string,
     history: Message[],
@@ -961,6 +993,8 @@ export class ContextManager {
       }
     }
 
+    const visibleHistory = this.elideOlderToolResults(workingHistory);
+
     const statics = this.staticMessages();
     const instructionMessages: Message[] = instructions.map((content) => ({
       role: "system",
@@ -996,7 +1030,7 @@ export class ContextManager {
         messages.push(m);
         categories.push("sessionMemory");
       }
-      for (const m of workingHistory) {
+      for (const m of visibleHistory) {
         messages.push(m);
         categories.push("history");
       }
@@ -1022,7 +1056,7 @@ export class ContextManager {
         messages.push(m);
         categories.push("sessionMemory");
       }
-      for (const m of workingHistory) {
+      for (const m of visibleHistory) {
         messages.push(m);
         categories.push("history");
       }
@@ -1164,7 +1198,11 @@ export class ContextManager {
       const historyStart = cached
         ? 1 + memoryMessages.length
         : statics.length + instructionMessages.length + memoryMessages.length;
-      messages.splice(historyStart, workingHistory.length, ...split.recent);
+      messages.splice(
+        historyStart,
+        workingHistory.length,
+        ...this.elideOlderToolResults(split.recent),
+      );
       categories.splice(
         historyStart,
         workingHistory.length,
@@ -1203,7 +1241,11 @@ export class ContextManager {
         const historyStart = cached
           ? 1 + memoryMessages.length
           : statics.length + instructionMessages.length + memoryMessages.length;
-        messages.splice(historyStart, workingHistory.length, ...split.recent);
+        messages.splice(
+          historyStart,
+          workingHistory.length,
+          ...this.elideOlderToolResults(split.recent),
+        );
         categories.splice(
           historyStart,
           workingHistory.length,
@@ -1254,7 +1296,11 @@ export class ContextManager {
             : statics.length +
               instructionMessages.length +
               memoryMessages.length;
-          messages.splice(historyStart, workingHistory.length, ...split.recent);
+          messages.splice(
+            historyStart,
+            workingHistory.length,
+            ...this.elideOlderToolResults(split.recent),
+          );
           categories.splice(
             historyStart,
             workingHistory.length,
@@ -1317,12 +1363,13 @@ export class ContextManager {
     const compactedInstructions: Message[] = instructionMessages;
     const compacted: Message[] = [{ role: "system", content: systemPrompt }];
     const compactedCategories: AttributionCategory[] = ["systemPrompt"];
+    const visibleRecent = this.elideOlderToolResults(recent);
     if (cached) {
       for (const m of compactedMemory) {
         compacted.push(m);
         compactedCategories.push("sessionMemory");
       }
-      for (const m of recent) {
+      for (const m of visibleRecent) {
         compacted.push(m);
         compactedCategories.push("history");
       }
@@ -1348,7 +1395,7 @@ export class ContextManager {
         compacted.push(m);
         compactedCategories.push("sessionMemory");
       }
-      for (const m of recent) {
+      for (const m of visibleRecent) {
         compacted.push(m);
         compactedCategories.push("history");
       }
