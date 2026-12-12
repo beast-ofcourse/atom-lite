@@ -1,4 +1,6 @@
 {
   "name": "harness-noop-restraint",
-  "scripts": { "test": "node verify.js" }
+  "scripts": {
+    "test": "node verify.js"
+  }
 }

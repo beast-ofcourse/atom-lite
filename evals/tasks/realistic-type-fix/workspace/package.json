@@ -1,4 +1,6 @@
 {
   "name": "realistic-type-fix",
-  "scripts": { "test": "node verify.js" }
+  "scripts": {
+    "test": "node verify.js"
+  }
 }

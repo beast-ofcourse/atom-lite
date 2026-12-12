@@ -1,4 +1,6 @@
 {
   "name": "capability-multi-step-refactor",
-  "scripts": { "test": "node verify.js" }
+  "scripts": {
+    "test": "node verify.js"
+  }
 }

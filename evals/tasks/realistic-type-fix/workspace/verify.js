@@ -5,6 +5,9 @@ const cases = [
   [priceCart([], 10, 10), 0],
 ];
 for (const [got, want] of cases) {
-  if (got !== want) { console.error("fail", got, want); process.exit(1); }
+  if (got !== want) {
+    console.error("fail", got, want);
+    process.exit(1);
+  }
 }
 console.log("pass");
