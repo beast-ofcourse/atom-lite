@@ -70,6 +70,10 @@ export interface RunEvalOptions {
   writeBaseline?: boolean;
   /** Independent runs per selected task. Defaults to 1 (legacy behavior). */
   trials?: number;
+  /** Per-trial wall-clock timeout in ms. Defaults to DEFAULT_TRIAL_TIMEOUT_MS. */
+  trialTimeoutMs?: number;
+  /** Max trials running concurrently. Defaults to 1 (sequential). */
+  jobs?: number;
   /** Partial limits override; defaults to the harness DEFAULT_LIMITS. */
   limits?: Partial<import("../types.js").AgentLimits>;
   /**

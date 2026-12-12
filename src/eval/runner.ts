@@ -98,6 +98,8 @@ export function exitCodeForReport(
   return report.summary.failed > 0 ? 1 : 0;
 }
 
+export const DEFAULT_TRIAL_TIMEOUT_MS = 300000;
+
 export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
   const model = options.model ?? (options.provider as any)?.model ?? "default";
   const tasksDir = resolve(options.tasksDir);
@@ -116,144 +118,174 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
       (!options.suite || suites.get(n) === options.suite),
   );
 
-  const tasks: EvalTaskResult[] = [];
-  const taskMessages: any[] = [];
-  let totalTurns = 0;
-  let totalInput = 0;
-  let totalOutput = 0;
-  const runStart = Date.now();
   const trials = Math.max(1, Math.floor(options.trials ?? 1));
+  const trialTimeoutMs = Math.max(
+    1,
+    Math.floor(options.trialTimeoutMs ?? DEFAULT_TRIAL_TIMEOUT_MS),
+  );
+  const jobs = Math.max(1, Math.floor(options.jobs ?? 1));
+  const worklist = names.flatMap((name) =>
+    Array.from({ length: trials }, (_, i) => ({ name, trial: i + 1 })),
+  );
+  const results: EvalTaskResult[] = new Array(worklist.length);
+  const messagesByIndex: any[][] = new Array(worklist.length);
+  const runStart = Date.now();
 
-  for (const name of names) {
+  async function runOne(
+    name: string,
+    trial: number,
+    index: number,
+  ): Promise<void> {
     const taskDir = join(tasksDir, name);
     const prompt = readFileSync(join(taskDir, "prompt.txt"), "utf8").trim();
     const workspaceSrc = join(taskDir, "workspace");
     const checkPath = join(taskDir, "check.cjs");
+    options.onProgress?.(
+      trials > 1 ? `task: ${name} (trial ${trial}/${trials})` : `task: ${name}`,
+    );
+    // Each trial gets its own fresh workspace copied from the fixture, with
+    // shared state and stale git history stripped from the copy.
+    const tmp = mkdtempSync(join(tmpdir(), `eval-${name}-`));
+    try {
+      copyFixture(workspaceSrc, tmp);
+    } catch {
+      // ignore
+    }
 
-    for (let trial = 1; trial <= trials; trial++) {
-      options.onProgress?.(
-        trials > 1
-          ? `task: ${name} (trial ${trial}/${trials})`
-          : `task: ${name}`,
-      );
-      // Each trial gets its own fresh workspace copied from the fixture, with
-      // shared state and stale git history stripped from the copy.
-      const tmp = mkdtempSync(join(tmpdir(), `eval-${name}-`));
-      try {
-        copyFixture(workspaceSrc, tmp);
-      } catch {
-        // ignore
-      }
-
-      let turns = 0;
-      let inputTokens = 0;
-      let outputTokens = 0;
-      let toolCallCount = 0;
-      const toolNames: string[] = [];
-      const seenToolCalls = new Set<string>();
-      let error: string | undefined;
-      let session: any = null;
-      const t0 = Date.now();
-      try {
-        const runtime = new AgentRuntime({
-          provider: options.provider,
-          model,
-          workspace: tmp,
-          tools: BUILTIN_TOOLS,
-          mode: "yolo",
-          limits: options.limits,
-          systemPrompt: options.systemPrompt,
-          onEvent: (e: any) => {
-            if (e?.type === "usage") {
-              turns += 1;
-              inputTokens += e.input ?? 0;
-              outputTokens += e.output ?? 0;
+    let turns = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let toolCallCount = 0;
+    const toolNames: string[] = [];
+    const seenToolCalls = new Set<string>();
+    let error: string | undefined;
+    let session: any = null;
+    const t0 = Date.now();
+    try {
+      const runtime = new AgentRuntime({
+        provider: options.provider,
+        model,
+        workspace: tmp,
+        tools: BUILTIN_TOOLS,
+        mode: "yolo",
+        limits: options.limits,
+        systemPrompt: options.systemPrompt,
+        onEvent: (e: any) => {
+          if (e?.type === "usage") {
+            turns += 1;
+            inputTokens += e.input ?? 0;
+            outputTokens += e.output ?? 0;
+          }
+          if (e?.type === "tool_call") {
+            // The runtime and its turn recorder both emit tool_call for one
+            // call; dedupe by id so tool-usage graders count calls once.
+            const callId = e.toolCallId ?? e.id;
+            const key =
+              callId != null ? String(callId) : `anon-${toolNames.length}`;
+            if (!seenToolCalls.has(key)) {
+              seenToolCalls.add(key);
+              toolNames.push(e.name);
+              toolCallCount += 1;
             }
-            if (e?.type === "tool_call") {
-              // The runtime and its turn recorder both emit tool_call for one
-              // call; dedupe by id so tool-usage graders count calls once.
-              const callId = e.toolCallId ?? e.id;
-              const key =
-                callId != null ? String(callId) : `anon-${toolNames.length}`;
-              if (!seenToolCalls.has(key)) {
-                seenToolCalls.add(key);
-                toolNames.push(e.name);
-                toolCallCount += 1;
-              }
-            }
-          },
-        });
-        session = new InMemorySession(
-          trials > 1 ? `eval-${name}-trial-${trial}` : `eval-${name}`,
-          tmp,
-          options.provider.id ?? "fake",
-        );
-        const result = await runtime.runAgentTurn(
-          prompt,
-          session,
-          new AbortController().signal,
-        );
-        if (typeof result === "string" && result === "TOKEN_BUDGET_REACHED") {
-          error = "TOKEN_BUDGET_REACHED";
-        }
-      } catch (err) {
-        error = err instanceof Error ? err.message : String(err);
-      }
-      const wallMs = Date.now() - t0;
-
-      const declaredGraders = manifests.get(name)?.graders ?? [];
-      let graders: GraderResult[] = [];
-      let score: number;
-      let pass: boolean;
-      let checkOutput = "";
-      if (declaredGraders.length > 0) {
-        graders = await runGraders(declaredGraders, {
-          workspace: tmp,
-          toolNames,
-          toolCallCount,
-          turns,
-        });
-        score = graders.filter((g) => g.pass).length / graders.length;
-        pass = score === 1;
-        checkOutput = graders.map(formatGraderLine).join("\n");
-      } else if (!error) {
-        const r = await runCheck(checkPath, tmp);
-        pass = r.code === 0;
-        score = pass ? 1 : 0;
-        checkOutput = r.output;
-        if (!pass && !checkOutput) checkOutput = `check exited ${r.code}`;
-      } else {
-        pass = false;
-        score = 0;
-        checkOutput = error;
-      }
-
-      tasks.push({
-        name,
-        suite: suites.get(name) ?? "regression",
-        pass,
-        score,
-        graders,
-        turns,
-        inputTokens,
-        outputTokens,
-        wallMs,
-        error,
-        checkOutput,
-        ...(trials > 1 ? { trialIndex: trial, trialCount: trials } : {}),
+          }
+        },
       });
-      taskMessages.push(session ? session.messages : []);
-      totalTurns += turns;
-      totalInput += inputTokens;
-      totalOutput += outputTokens;
-
+      session = new InMemorySession(
+        trials > 1 ? `eval-${name}-trial-${trial}` : `eval-${name}`,
+        tmp,
+        options.provider.id ?? "fake",
+      );
+      const controller = new AbortController();
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const timeoutPromise = new Promise<never>((_, rejectPromise) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          rejectPromise(new Error(`trial timeout after ${trialTimeoutMs}ms`));
+        }, trialTimeoutMs);
+      });
+      let result: unknown;
       try {
-        rmSync(tmp, { recursive: true, force: true });
-      } catch {
-        /* ignore */
+        result = await Promise.race([
+          runtime.runAgentTurn(prompt, session, controller.signal),
+          timeoutPromise,
+        ]);
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
+      if (typeof result === "string" && result === "TOKEN_BUDGET_REACHED") {
+        error = "TOKEN_BUDGET_REACHED";
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    const wallMs = Date.now() - t0;
+
+    const declaredGraders = manifests.get(name)?.graders ?? [];
+    let graders: GraderResult[] = [];
+    let score: number;
+    let pass: boolean;
+    let checkOutput = "";
+    if (declaredGraders.length > 0) {
+      graders = await runGraders(declaredGraders, {
+        workspace: tmp,
+        toolNames,
+        toolCallCount,
+        turns,
+      });
+      score = graders.filter((g) => g.pass).length / graders.length;
+      pass = score === 1;
+      checkOutput = graders.map(formatGraderLine).join("\n");
+    } else if (!error) {
+      const r = await runCheck(checkPath, tmp);
+      pass = r.code === 0;
+      score = pass ? 1 : 0;
+      checkOutput = r.output;
+      if (!pass && !checkOutput) checkOutput = `check exited ${r.code}`;
+    } else {
+      pass = false;
+      score = 0;
+      checkOutput = error;
+    }
+
+    results[index] = {
+      name,
+      suite: suites.get(name) ?? "regression",
+      pass,
+      score,
+      graders,
+      turns,
+      inputTokens,
+      outputTokens,
+      wallMs,
+      error,
+      checkOutput,
+      ...(trials > 1 ? { trialIndex: trial, trialCount: trials } : {}),
+    };
+    messagesByIndex[index] = session ? session.messages : [];
+
+    try {
+      rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      /* ignore */
     }
   }
+
+  let nextIndex = 0;
+  async function worker(): Promise<void> {
+    while (nextIndex < worklist.length) {
+      const index = nextIndex++;
+      const item = worklist[index];
+      await runOne(item.name, item.trial, index);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(jobs, worklist.length) }, () => worker()),
+  );
+  const tasks = results;
+  const taskMessages = messagesByIndex;
+  const totalTurns = tasks.reduce((sum, t) => sum + t.turns, 0);
+  const totalInput = tasks.reduce((sum, t) => sum + t.inputTokens, 0);
+  const totalOutput = tasks.reduce((sum, t) => sum + t.outputTokens, 0);
 
   const finishedAt = new Date().toISOString();
   const report: EvalReport = {
