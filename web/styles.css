@@ -2369,6 +2369,145 @@ body.is-empty .home {
   height: 18px;
 }
 
+#rewrite-button {
+  position: relative;
+}
+
+.rewrite-pixels i {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rewrite-pixels i:nth-child(1) {
+  top: 2px;
+  left: 2px;
+}
+
+.rewrite-pixels i:nth-child(2) {
+  top: 2px;
+  right: 2px;
+}
+
+.rewrite-pixels i:nth-child(3) {
+  right: 2px;
+  bottom: 2px;
+}
+
+.rewrite-pixels i:nth-child(4) {
+  bottom: 2px;
+  left: 2px;
+}
+
+#rewrite-button.rewriting {
+  color: var(--warn);
+  opacity: 1;
+  cursor: progress;
+}
+
+#rewrite-button.rewriting .icon {
+  animation: rewrite-flicker 640ms steps(2, end) infinite;
+}
+
+#rewrite-button.rewriting .rewrite-pixels i {
+  animation: rewrite-chase 640ms steps(1, end) infinite;
+}
+
+#rewrite-button.rewriting .rewrite-pixels i:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+#rewrite-button.rewriting .rewrite-pixels i:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+#rewrite-button.rewriting .rewrite-pixels i:nth-child(4) {
+  animation-delay: 480ms;
+}
+
+#rewrite-button.rewrite-ok {
+  color: var(--ok);
+  opacity: 1;
+}
+
+#rewrite-button.rewrite-ok .icon {
+  animation: rewrite-pop 450ms steps(3, end) 1;
+}
+
+#rewrite-button.rewrite-ok .rewrite-pixels i {
+  opacity: 1;
+}
+
+#rewrite-button.rewrite-failed {
+  color: var(--danger);
+  opacity: 1;
+}
+
+#rewrite-button.rewrite-failed .icon {
+  animation: rewrite-shake 400ms steps(1, end) 1;
+}
+
+#rewrite-button.rewrite-failed .rewrite-pixels i {
+  opacity: 0.9;
+}
+
+@keyframes rewrite-flicker {
+  0%,
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 0.55;
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes rewrite-chase {
+  0%,
+  24% {
+    opacity: 1;
+  }
+  25%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes rewrite-pop {
+  0% {
+    transform: scale(1);
+  }
+  33% {
+    transform: scale(1.18);
+  }
+  66% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes rewrite-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+  75% {
+    transform: translateX(-1px);
+  }
+}
+
 .composer-chips {
   display: flex;
   align-items: center;
@@ -3786,6 +3925,19 @@ body.is-empty .home {
   .mic.listening::after {
     animation: none;
     opacity: 0.55;
+  }
+
+  #rewrite-button.rewriting .icon,
+  #rewrite-button.rewrite-ok .icon,
+  #rewrite-button.rewrite-failed .icon {
+    animation: none;
+  }
+
+  #rewrite-button.rewriting .rewrite-pixels i,
+  #rewrite-button.rewrite-ok .rewrite-pixels i,
+  #rewrite-button.rewrite-failed .rewrite-pixels i {
+    animation: none;
+    opacity: 0.9;
   }
 
   .suppressed-dots::before,

@@ -239,6 +239,7 @@ const SpeechRecognitionCtor =
 let recognition = null;
 let listening = false;
 let rewriting = false;
+let rewriteFlashTimer = null;
 let speechBase = "";
 let speechFinal = "";
 let speechInterim = "";
@@ -665,11 +666,49 @@ function syncSendState() {
   rewriteButton.disabled =
     readOnly || rewriting || inputEl.value.trim().length === 0;
   rewriteButton.setAttribute("aria-busy", String(rewriting));
+  rewriteButton.classList.toggle("rewriting", rewriting);
+  if (
+    !rewriteButton.classList.contains("rewrite-ok") &&
+    !rewriteButton.classList.contains("rewrite-failed")
+  ) {
+    const label = rewriting ? "Rewriting prompt" : "Rewrite prompt";
+    rewriteButton.setAttribute("aria-label", label);
+    rewriteButton.title = rewriting
+      ? "Rewriting prompt…"
+      : "Rewrite prompt (Shift+Tab)";
+  }
+}
+
+function clearRewriteFlash() {
+  if (rewriteFlashTimer) {
+    clearTimeout(rewriteFlashTimer);
+    rewriteFlashTimer = null;
+  }
+  rewriteButton.classList.remove("rewrite-ok", "rewrite-failed");
+}
+
+function flashRewrite(kind) {
+  clearRewriteFlash();
+  const failed = kind === "failed";
+  rewriteButton.classList.toggle("rewrite-ok", !failed);
+  rewriteButton.classList.toggle("rewrite-failed", failed);
+  const label = failed ? "Rewrite failed" : "Prompt rewritten";
+  rewriteButton.setAttribute("aria-label", label);
+  rewriteButton.title = failed ? "Rewrite failed — try again" : label;
+  rewriteFlashTimer = setTimeout(
+    () => {
+      rewriteFlashTimer = null;
+      rewriteButton.classList.remove("rewrite-ok", "rewrite-failed");
+      syncSendState();
+    },
+    failed ? 1200 : 900,
+  );
 }
 
 function requestRewrite() {
   const draft = inputEl.value;
   if (readOnly || rewriting || draft.trim().length === 0) return;
+  clearRewriteFlash();
   rewriting = true;
   syncSendState();
   send({ type: "rewrite_prompt", draft });
@@ -702,6 +741,9 @@ function beginTranscriptView() {
     scrollFrame = null;
   }
   closePopovers();
+  rewriting = false;
+  clearRewriteFlash();
+  syncSendState();
   transcriptEl.replaceChildren();
   toolCards.clear();
   stopSuppressedLiveLine();
@@ -3663,17 +3705,21 @@ function handleMessage(message) {
     case "notice":
       showToast(message.message, "info");
       break;
-    case "prompt_rewritten":
+    case "prompt_rewritten": {
       rewriting = false;
-      if (inputEl.value === message.draft) {
+      const applied = inputEl.value === message.draft;
+      if (applied) {
         inputEl.value = message.text;
         resizeInput();
         inputEl.focus();
+        flashRewrite("ok");
       }
       syncSendState();
       break;
+    }
     case "prompt_rewrite_failed":
       rewriting = false;
+      flashRewrite("failed");
       syncSendState();
       showToast(message.message, "error");
       break;

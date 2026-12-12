@@ -374,6 +374,13 @@ becomes the stop control: the glyph changes to a square and a quiet 1.8s ring
 pulse marks the active state. Clicking it stops the turn, as does Escape and
 `/stop`; Enter in the textarea still queues a steering message. Reduced motion
 keeps a static ring instead of the pulse.
+The bulb button rewrites the draft through the hidden prompt-engineer model.
+While it runs, the bulb turns `--warn`, flickers in stepped increments, and four
+square pixels chase clockwise around it; the label reads "Rewriting prompt" and
+`aria-busy` is set. A successful rewrite flashes `--ok` with a stepped pop for
+900ms, and a failure flashes `--danger` with a stepped shake for 1.2s beside the
+error toast, before the button returns to idle. Reduced motion keeps the state
+colours and static pixels with no chase, flicker, pop, or shake.
 Disabled send uses `--send-disabled` and keeps its shape. Queued steering
 messages appear above the composer as small `Queued` rows.
 
@@ -675,8 +682,11 @@ messages` boundary. Loading more preserves scroll position. Markdown HTML and
   tool-card lookups are cached, Mermaid diagrams render only near the viewport,
   and live blocks opt out of `content-visibility` containment.
 - Motion explains state: the stream caret, the live thinking rail, the send
-  and mic ring pulses, and the user-triggered disclosure settle are the whole
-  vocabulary. No section reveals, stagger, bounce, or parallax.
+  and mic ring pulses, the rewrite button's stepped pixel chase, and the
+  user-triggered disclosure settle are the whole vocabulary. No section reveals,
+  stagger, bounce, or parallax. The rewrite chase is the one stepped timing in
+  the system: square pixels and `steps()` cuts carry its 8-bit character
+  instead of smooth easing.
 - New surfaces add a token before adding a one-off value.
 
 ## Audit record
