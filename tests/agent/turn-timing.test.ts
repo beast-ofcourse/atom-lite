@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import type { AgentEvent, TurnTiming } from "../../dist/agent/types.js";
-import { FakeProvider } from "../../dist/providers/fake.js";
+import { FakeProvider, type FakeResponse } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 
 function timings(events: readonly AgentEvent[]): TurnTiming[] {
@@ -175,4 +175,87 @@ test("host phases and the first answer token are measured", async () => {
     timing.firstTokenMs !== null && timing.firstTokenMs >= 50,
     `first token ${timing.firstTokenMs}ms must follow the thinking delta`,
   );
+});
+
+test("a multi-step turn records one per-call timing entry per model call, in call order", async () => {
+  // Spec: per-step turn timing for every model call; pins entry count,
+  // ordering, per-call first-token latency, and additive field presence.
+  const dir = mkdtempSync(join(tmpdir(), "timing-steps-"));
+  const events: AgentEvent[] = [];
+  const stepCount = 3;
+  const scripted: FakeResponse[] = [];
+  for (let i = 0; i < stepCount; i++) {
+    scripted.push({
+      toolCalls: [{ id: `call-${i + 1}`, name: "noop", arguments: {} }],
+    });
+  }
+  scripted.push({ text: "done" });
+  const provider = new FakeProvider(scripted, {
+    stream: true,
+    firstTokenDelayMs: 1,
+  });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [
+      {
+        definition: { name: "noop", description: "noop", parameters: {} },
+        execute: async (call) => ({
+          toolCallId: call.id,
+          name: call.name,
+          content: "ok",
+        }),
+      },
+    ],
+  });
+  runtime.setEventSink((event) => events.push(event));
+  const session = new InMemorySession("s", dir);
+
+  await runtime.runAgentTurn("run", session, new AbortController().signal);
+
+  const timing = timings(events)[0];
+  const modelCalls = stepCount + 1;
+  assert.equal(timing.modelCalls, modelCalls);
+  assert.equal(typeof timing.contextBuildMs, "number");
+  assert.equal(typeof timing.serializeMs, "number");
+  assert.equal(typeof timing.toolBatchMs, "number");
+  assert.equal(typeof timing.postTurnMs, "number");
+
+  const steps = timing.steps;
+  assert.ok(Array.isArray(steps), "per-step entries are present");
+  assert.equal(steps.length, modelCalls, "one entry per model call");
+  assert.equal(steps.length, timing.modelCalls);
+
+  let previousRequestSentOffset = -1;
+  for (const [index, step] of steps.entries()) {
+    assert.equal(typeof step.buildMs, "number");
+    assert.ok(step.buildMs >= 0);
+    assert.equal(typeof step.postBatchTailMs, "number");
+    assert.ok(step.postBatchTailMs >= 0);
+    assert.equal(typeof step.requestSentOffsetMs, "number");
+    assert.ok(step.requestSentOffsetMs >= previousRequestSentOffset);
+    previousRequestSentOffset = step.requestSentOffsetMs;
+    assert.ok(
+      step.firstTokenMs !== null && step.firstTokenMs >= 0,
+      `call ${index + 1} must record first-token latency`,
+    );
+  }
+  assert.equal(
+    steps[0].postBatchTailMs,
+    0,
+    "first iteration has no batch tail",
+  );
+  for (const step of steps.slice(1)) {
+    assert.ok(step.postBatchTailMs >= 0);
+  }
+  // First-token latency is recorded for later calls, not only the first.
+  assert.ok(steps.slice(1).every((step) => step.firstTokenMs !== null));
+  assert.equal(timing.firstTokenMs, steps[0].firstTokenMs);
+
+  const persisted = session.events.find(
+    (event) => event.type === "turn_timing",
+  );
+  assert.ok(persisted, "timing record is persisted");
+  const persistedTiming = (persisted as { timing: typeof timing }).timing;
+  assert.equal(persistedTiming.steps?.length, modelCalls);
 });

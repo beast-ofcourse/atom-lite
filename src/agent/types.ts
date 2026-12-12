@@ -12,6 +12,14 @@ import type { UsageLedger } from "../usage/ledger.js";
 import type { AtomEvent } from "../extensions/types.js";
 import type { LockManager } from "../runtime/locks.js";
 
+/** Timing for one model call within a turn. Contains no prompt, tool, or answer text. */
+export interface TurnStepTiming {
+  buildMs: number;
+  postBatchTailMs: number;
+  requestSentOffsetMs: number;
+  firstTokenMs: number | null;
+}
+
 /** One turn's timing and spend. Contains no prompt, tool, or answer text. */
 export interface TurnTiming {
   turnId: number;
@@ -26,6 +34,7 @@ export interface TurnTiming {
   firstToolStartMs: number | null;
   toolBatchMs: number;
   postTurnMs: number;
+  steps: TurnStepTiming[];
   fixedPromptTokens: number;
   historyTokens: number;
   toolResultTokens: number;

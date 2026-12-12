@@ -4,6 +4,7 @@ import type {
   ContextUsage,
   SessionEventLike,
   TurnTiming,
+  TurnStepTiming,
 } from "./types.js";
 import { DEFAULT_LIMITS } from "../types.js";
 import type { Message, AgentLimits, ModelVariant, ToolCall } from "../types.js";
@@ -1035,6 +1036,8 @@ export class AgentRuntime {
     let firstTokenMs: number | null = null;
     let firstToolStartMs: number | null = null;
     let toolBatchMs = 0;
+    let lastBatchEndedAt: number | null = null;
+    const steps: TurnStepTiming[] = [];
     let inputTokens = 0;
     let cachedInputTokens = 0;
     let outputTokens = 0;
@@ -1111,6 +1114,7 @@ export class AgentRuntime {
         firstToolStartMs,
         toolBatchMs,
         postTurnMs,
+        steps,
         fixedPromptTokens: systemTokens + toolDefinitionTokens,
         historyTokens,
         toolResultTokens,
@@ -1193,12 +1197,15 @@ export class AgentRuntime {
           }
         }
         const buildStartedAt = Date.now();
+        const postBatchTailMs =
+          lastBatchEndedAt === null ? 0 : buildStartedAt - lastBatchEndedAt;
         const messages = await this.contextManager.build(
           this.workspace,
           session.messages,
           signal,
         );
-        contextBuildMs += Date.now() - buildStartedAt;
+        const buildMs = Date.now() - buildStartedAt;
+        contextBuildMs += buildMs;
         turnMessages = messages;
         this.lastBuiltMessages = messages;
         this.warmer?.start();
@@ -1274,6 +1281,13 @@ export class AgentRuntime {
         modelCalls += 1;
         const requestStartedAt = Date.now();
         if (firstRequestAt === null) firstRequestAt = requestStartedAt;
+        const step: TurnStepTiming = {
+          buildMs,
+          postBatchTailMs,
+          requestSentOffsetMs: requestStartedAt - turnStartedAt,
+          firstTokenMs: null,
+        };
+        steps.push(step);
         try {
           for await (const ev of runModelTurn({
             provider: this.provider,
@@ -1293,12 +1307,14 @@ export class AgentRuntime {
             },
           })) {
             if (
-              firstTokenMs === null &&
+              step.firstTokenMs === null &&
               (ev.type === "assistant_delta" ||
                 ev.type === "assistant_text" ||
                 (ev.type === "final" && !streamedText))
             ) {
-              firstTokenMs = Date.now() - requestStartedAt;
+              const callFirstTokenMs = Date.now() - requestStartedAt;
+              step.firstTokenMs = callFirstTokenMs;
+              if (firstTokenMs === null) firstTokenMs = callFirstTokenMs;
             }
             if (ev.type === "thinking_delta") {
               thinkingBuffer += ev.text;
@@ -1739,6 +1755,7 @@ export class AgentRuntime {
                 isError: true,
               } as any);
             }
+            lastBatchEndedAt = Date.now();
             repeatCount = 0;
             lastBatchSignature = null;
             await Promise.all(pendingUpdates);
@@ -1814,6 +1831,7 @@ export class AgentRuntime {
           }
           recorder.recordToolResult(r);
         }
+        lastBatchEndedAt = Date.now();
 
         emptyResponses = 0;
         overflowRetries = 0;
