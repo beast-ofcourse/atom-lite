@@ -3541,16 +3541,18 @@ export async function run(args: string[]): Promise<void> {
 
     for (const command of commandRegistry.list()) {
       const hint = command.argumentHint ? ` ${command.argumentHint}` : "";
-      items.push({
-        id: `command:${command.name}`,
-        label: `/${command.name}${hint}`,
-        description: command.description,
-        category: command.category,
-        keywords: command.aliases,
-        action: async () => {
-          await commandRegistry.dispatch(`/${command.name}`, commandContext);
-        },
-      });
+      for (const name of [command.name, ...(command.aliases ?? [])]) {
+        items.push({
+          id: `command:${name}`,
+          label: `/${name}${hint}`,
+          description: command.description,
+          category: command.category,
+          keywords: command.aliases,
+          action: async () => {
+            await commandRegistry.dispatch(`/${name}`, commandContext);
+          },
+        });
+      }
     }
 
     const profiles = new Set([

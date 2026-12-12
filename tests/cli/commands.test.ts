@@ -152,6 +152,7 @@ test("help output is grouped by category and derived from the registry", () => {
   assert.match(help, /\/theme \[auto\|dark\|light\|ansi\]/);
   assert.match(help, /Skills/);
   assert.match(help, /\/review \[prompt\]\s+review code/);
+  assert.match(help, /\/exit \(aliases: \/quit, \/q\)\s+exit atom-lite/);
 });
 
 test("autocomplete is generated from the same registry", () => {
@@ -159,8 +160,16 @@ test("autocomplete is generated from the same registry", () => {
   const autocomplete = registry.autocomplete();
   assert.deepEqual(
     autocomplete.map((entry) => entry.name),
-    registry.list().map((command) => command.name),
+    registry
+      .list()
+      .flatMap((command) => [command.name, ...(command.aliases ?? [])]),
   );
+  for (const alias of ["quit", "q"]) {
+    assert.equal(
+      autocomplete.find((entry) => entry.name === alias)?.description,
+      "exit atom-lite",
+    );
+  }
   const theme = autocomplete.find((entry) => entry.name === "theme");
   assert.equal(theme?.argumentHint, "[auto|dark|light|ansi]");
 });

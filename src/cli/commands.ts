@@ -240,7 +240,10 @@ export class CommandRegistry {
       lines.push(`  ${category}`);
       for (const command of commands) {
         const hint = command.argumentHint ? ` ${command.argumentHint}` : "";
-        const label = `    /${command.name}${hint}`;
+        const aliases = command.aliases?.length
+          ? ` (aliases: ${command.aliases.map((alias) => `/${alias}`).join(", ")})`
+          : "";
+        const label = `    /${command.name}${hint}${aliases}`;
         lines.push(
           label.length >= 30
             ? `${label} ${command.description}`
@@ -251,13 +254,20 @@ export class CommandRegistry {
     return lines.join("\n");
   }
 
-  /** Autocomplete entries derive from the same registry. */
+  /** Autocomplete entries derive from the same registry, aliases included. */
   autocomplete(): SlashCommand[] {
-    return this.ordered.map((command) => ({
-      name: command.name,
-      description: command.description,
-      argumentHint: command.argumentHint,
-    }));
+    return this.ordered.flatMap((command) => [
+      {
+        name: command.name,
+        description: command.description,
+        argumentHint: command.argumentHint,
+      },
+      ...(command.aliases ?? []).map((alias) => ({
+        name: alias,
+        description: command.description,
+        argumentHint: command.argumentHint,
+      })),
+    ]);
   }
 
   /**
