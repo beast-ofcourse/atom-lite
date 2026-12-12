@@ -1,6 +1,7 @@
 assets/
 node_modules/
 dist/
+.typecheck.tsbuildinfo
 .scratch/
 # Eval run artifacts are local evidence and must not be committed.
 evals/out/
