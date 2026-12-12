@@ -3,6 +3,7 @@ import type {
   ModelResponse,
   ModelStreamEvent,
   ToolCall,
+  ToolDefinition,
   TokenUsage,
   ModelInfo,
 } from "../types.js";
@@ -22,7 +23,14 @@ import {
   mergeHeaders,
   resolveRequestId,
 } from "./http-headers.js";
-import { serializeBody } from "./serialization.js";
+import {
+  collectValueRefs,
+  serializeBody,
+  stampedValue,
+  stampsEqual,
+  valueStamp,
+  type StampedValue,
+} from "./serialization.js";
 import {
   mergeVariantBody,
   variantOverlay,
@@ -73,6 +81,95 @@ export interface OllamaConfig {
   supportsVision?: boolean;
 }
 
+function ollamaMessageStamp(m: any): unknown[] | null {
+  const stamp: unknown[] = [m.role];
+  if (m.role === "system") {
+    stamp.push(m.content);
+    return stamp;
+  }
+  if (m.role === "user") {
+    if (!Array.isArray(m.content)) {
+      stamp.push(m.content);
+      return stamp;
+    }
+    stamp.push(m.content.length);
+    for (const part of m.content) {
+      stamp.push(part?.type, part?.text, part?.data);
+    }
+    return stamp;
+  }
+  if (m.role === "assistant") {
+    const parts = m.content;
+    stamp.push(Array.isArray(parts) ? parts.length : -1);
+    if (Array.isArray(parts)) {
+      for (const part of parts) stamp.push(part?.type, part?.text);
+    }
+    const calls = m.toolCalls;
+    stamp.push(Array.isArray(calls) ? calls.length : -1);
+    if (Array.isArray(calls)) {
+      for (const tc of calls) {
+        stamp.push(tc?.name);
+        if (!collectValueRefs(tc?.arguments ?? {}, stamp)) return null;
+      }
+    }
+    return stamp;
+  }
+  if (m.role === "tool") {
+    stamp.push(m.content, m.name, m.toolCallId);
+    const images = m.images;
+    stamp.push(Array.isArray(images) ? images.length : -1);
+    if (Array.isArray(images)) {
+      for (const image of images) stamp.push(image?.data);
+    }
+    return stamp;
+  }
+  return null;
+}
+
+function toOllamaWireMessage(m: any): any {
+  if (m.role === "system") {
+    return { role: "system", content: m.content };
+  }
+  if (m.role === "user") {
+    if (!Array.isArray(m.content)) {
+      return { role: "user", content: String(m.content ?? "") };
+    }
+    const content = m.content
+      .map((p: any) => (p?.type === "text" ? p.text : ""))
+      .join("");
+    const images = toOllamaImages(
+      m.content.filter((p: any) => p?.type === "image"),
+    );
+    return images.length
+      ? { role: "user", content, images }
+      : { role: "user", content };
+  }
+  if (m.role === "assistant") {
+    const content =
+      m.content?.map((p: any) => (p?.type === "text" ? p.text : "")).join("") ??
+      "";
+    const out: any = { role: "assistant", content };
+    if (m.toolCalls?.length) {
+      out.tool_calls = m.toolCalls.map((tc: any) => ({
+        function: {
+          name: tc.name,
+          arguments: tc.arguments ?? {},
+        },
+      }));
+    }
+    return out;
+  }
+  if (m.role === "tool") {
+    const out: any = { role: "tool", content: m.content };
+    if (m.name) out.tool_name = m.name;
+    if (m.toolCallId) out.tool_call_id = m.toolCallId;
+    const images = toOllamaImages(m.images);
+    if (images.length) out.images = images;
+    return out;
+  }
+  return m;
+}
+
 export class OllamaAdapter implements ProviderAdapter {
   readonly id: string;
   private baseUrl: string;
@@ -86,6 +183,8 @@ export class OllamaAdapter implements ProviderAdapter {
   private supportsStreamingFlag: boolean;
   private supportsVisionFlag: boolean | undefined;
   private supportsVisionOverride: boolean | undefined;
+  private wireMessageCache = new WeakMap<object, StampedValue<any>>();
+  private wireToolsCache?: { stamp: unknown[]; wire: unknown[] };
 
   constructor(config: OllamaConfig) {
     this.id = config.id ?? "ollama";
@@ -145,51 +244,43 @@ export class OllamaAdapter implements ProviderAdapter {
       : this.model;
   }
 
+  // Wire fragments are cached by message identity, validated against a stamp
+  // of every field the converter reads, so a host hook that rewrites the
+  // request before this call (in place or not) is always honored.
+  private toWireMessage(message: any): any {
+    if (typeof message !== "object" || message === null) {
+      return toOllamaWireMessage(message);
+    }
+    const stamp = ollamaMessageStamp(message);
+    if (stamp === null) return toOllamaWireMessage(message);
+    return stampedValue(this.wireMessageCache, message, stamp, () =>
+      toOllamaWireMessage(message),
+    );
+  }
+
   private toOllamaMessages(messages: ModelRequest["messages"]): any[] {
-    return messages.map((m: any) => {
-      if (m.role === "system") {
-        return { role: "system", content: m.content };
-      }
-      if (m.role === "user") {
-        if (!Array.isArray(m.content)) {
-          return { role: "user", content: String(m.content ?? "") };
-        }
-        const content = m.content
-          .map((p: any) => (p?.type === "text" ? p.text : ""))
-          .join("");
-        const images = toOllamaImages(
-          m.content.filter((p: any) => p?.type === "image"),
-        );
-        return images.length
-          ? { role: "user", content, images }
-          : { role: "user", content };
-      }
-      if (m.role === "assistant") {
-        const content =
-          m.content
-            ?.map((p: any) => (p?.type === "text" ? p.text : ""))
-            .join("") ?? "";
-        const out: any = { role: "assistant", content };
-        if (m.toolCalls?.length) {
-          out.tool_calls = m.toolCalls.map((tc: any) => ({
-            function: {
-              name: tc.name,
-              arguments: tc.arguments ?? {},
-            },
-          }));
-        }
-        return out;
-      }
-      if (m.role === "tool") {
-        const out: any = { role: "tool", content: m.content };
-        if (m.name) out.tool_name = m.name;
-        if (m.toolCallId) out.tool_call_id = m.toolCallId;
-        const images = toOllamaImages(m.images);
-        if (images.length) out.images = images;
-        return out;
-      }
-      return m;
-    });
+    return messages.map((m: any) => this.toWireMessage(m));
+  }
+
+  private toWireTools(tools: ToolDefinition[]): unknown[] {
+    const stamp = valueStamp(tools);
+    if (
+      stamp !== null &&
+      this.wireToolsCache &&
+      stampsEqual(this.wireToolsCache.stamp, stamp)
+    ) {
+      return this.wireToolsCache.wire;
+    }
+    const wire = tools.map((t) => ({
+      type: "function",
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      },
+    }));
+    if (stamp !== null) this.wireToolsCache = { stamp, wire };
+    return wire;
   }
 
   private buildBody(
@@ -203,14 +294,7 @@ export class OllamaAdapter implements ProviderAdapter {
       stream,
     };
     if (request.tools && request.tools.length) {
-      body.tools = request.tools.map((t) => ({
-        type: "function",
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters,
-        },
-      }));
+      body.tools = this.toWireTools(request.tools);
     }
 
     // Merge options: constructor defaults + request.options (flat or nested).
