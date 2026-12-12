@@ -88,6 +88,8 @@ export interface TaskManifest {
   runtime?: EvalRuntimeDeclaration;
   /** Start the trial workspace as a git repository with an initial commit. */
   initGit?: boolean;
+  /** Follow-up user turns sent after prompt.txt in the same session. */
+  conversation?: string[];
 }
 
 export function gitCommitAll(dir: string, message: string): void {
@@ -244,6 +246,7 @@ export function loadManifest(taskDir: string): TaskManifest {
     graders?: unknown;
     referenceSolution?: unknown;
     initGit?: unknown;
+    conversation?: unknown;
     tags?: unknown;
     runtime?: unknown;
   };
@@ -298,6 +301,17 @@ export function loadManifest(taskDir: string): TaskManifest {
       (tag): tag is string => typeof tag === "string",
     );
   }
+  let conversation: string[] | undefined;
+  if (manifest.conversation !== undefined) {
+    if (
+      !Array.isArray(manifest.conversation) ||
+      manifest.conversation.length === 0 ||
+      manifest.conversation.some((t) => typeof t !== "string")
+    ) {
+      fail("conversation must be a non-empty array of strings");
+    }
+    conversation = manifest.conversation as string[];
+  }
   const runtime = parseRuntime(manifest.runtime, fail);
   if (manifest.initGit !== undefined && typeof manifest.initGit !== "boolean") {
     fail("initGit must be a boolean");
@@ -308,5 +322,6 @@ export function loadManifest(taskDir: string): TaskManifest {
     ...optional,
     ...(runtime ? { runtime } : {}),
     ...(manifest.initGit ? { initGit: true } : {}),
+    ...(conversation ? { conversation } : {}),
   };
 }

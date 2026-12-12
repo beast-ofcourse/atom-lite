@@ -1,0 +1,12 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "conversation": ["Actually, set it to 25 instead."],
+  "graders": [
+    {
+      "name": "limit is 25",
+      "type": "command",
+      "command": "node -e \"process.exit(JSON.parse(require('fs').readFileSync('config.json','utf8')).limit===25?0:1)\""
+    }
+  ]
+}

@@ -281,17 +281,32 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
           rejectPromise(new Error(`trial timeout after ${trialTimeoutMs}ms`));
         }, trialTimeoutMs);
       });
-      let result: unknown;
+      const runAllTurns = async () => {
+        const first = await runtime.runAgentTurn(
+          prompt,
+          session,
+          controller.signal,
+        );
+        if (typeof first === "string" && first === "TOKEN_BUDGET_REACHED") {
+          error = "TOKEN_BUDGET_REACHED";
+          return;
+        }
+        for (const followUp of manifests.get(name)?.conversation ?? []) {
+          const result = await runtime.runAgentTurn(
+            followUp,
+            session,
+            controller.signal,
+          );
+          if (typeof result === "string" && result === "TOKEN_BUDGET_REACHED") {
+            error = "TOKEN_BUDGET_REACHED";
+            return;
+          }
+        }
+      };
       try {
-        result = await Promise.race([
-          runtime.runAgentTurn(prompt, session, controller.signal),
-          timeoutPromise,
-        ]);
+        await Promise.race([runAllTurns(), timeoutPromise]);
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
-      }
-      if (typeof result === "string" && result === "TOKEN_BUDGET_REACHED") {
-        error = "TOKEN_BUDGET_REACHED";
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
