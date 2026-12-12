@@ -4,8 +4,7 @@ import {
   readFile as readFileAsync,
   stat as statAsync,
 } from "node:fs/promises";
-import { join, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { homedir } from "node:os";
 
 export interface Skill {
@@ -23,14 +22,7 @@ export interface SkillRegistry {
 function skillSearchDirs(
   workspace: string,
 ): Array<{ dir: string; scope: "global" | "project" }> {
-  const bundledDir = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "..",
-    "skills",
-  );
   return [
-    { dir: bundledDir, scope: "global" },
     { dir: join(homedir(), ".agents", "skills"), scope: "global" },
     { dir: join(workspace, ".agents", "skills"), scope: "project" },
   ];
@@ -185,14 +177,9 @@ async function scanDirAsync(
   return skills.filter((s): s is Skill => s !== null);
 }
 
-function mergeSkills(
-  bundled: Skill[],
-  global: Skill[],
-  project: Skill[],
-): Skill[] {
+function mergeSkills(global: Skill[], project: Skill[]): Skill[] {
   // project overrides global on name collision
   const map = new Map<string, Skill>();
-  for (const s of bundled) map.set(s.name, s);
   for (const s of global) map.set(s.name, s);
   for (const s of project) map.set(s.name, s);
   return [...map.values()];
@@ -209,22 +196,17 @@ export class DefaultSkillRegistry implements SkillRegistry {
         return mergeSkills(
           scanDir(dirs[0].dir, dirs[0].scope),
           scanDir(dirs[1].dir, dirs[1].scope),
-          scanDir(dirs[2].dir, dirs[2].scope),
         );
       })();
   }
 
   static async createAsync(workspace: string): Promise<DefaultSkillRegistry> {
     const dirs = skillSearchDirs(workspace);
-    const [bundled, global, project] = await Promise.all([
+    const [global, project] = await Promise.all([
       scanDirAsync(dirs[0].dir, dirs[0].scope),
       scanDirAsync(dirs[1].dir, dirs[1].scope),
-      scanDirAsync(dirs[2].dir, dirs[2].scope),
     ]);
-    return new DefaultSkillRegistry(
-      workspace,
-      mergeSkills(bundled, global, project),
-    );
+    return new DefaultSkillRegistry(workspace, mergeSkills(global, project));
   }
 
   list(): Skill[] {

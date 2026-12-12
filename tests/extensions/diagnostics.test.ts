@@ -149,7 +149,6 @@ test("doctor --json reports a broken extension with stack and only real APIs", a
 
 const DOC_FILES = [
   "docs/extensions.md",
-  "skills/atom-lite-extensions/SKILL.md",
   ".agents/skills/atom-lite-extensions/SKILL.md",
 ];
 

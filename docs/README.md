@@ -39,7 +39,6 @@ Atom-lite is a local-first coding agent. These pages cover installation, daily u
 - [Evals](./eval.md) — task format, suites, graders, commands, metrics, artifacts, transcript review.
 - [Agent workflow](./agents/issue-tracker.md) — local issue tracker conventions.
 - [Domain notes](./agents/domain.md) — vocabulary and documentation rules for agents.
-- [Release workflow](../AGENTS.md) — versioning, publishing, GitHub releases.
 - [Security policy](../SECURITY.md) — supported versions and private reporting.
 
 Architecture decision records are private to maintainers and ignored by git. Do not link to them from published docs.

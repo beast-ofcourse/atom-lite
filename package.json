@@ -42,7 +42,6 @@
     "dist",
     "web",
     "CHANGELOG.md",
-    "skills",
     "agents"
   ],
   "publishConfig": {
@@ -67,8 +66,6 @@
     "docs:check": "node scripts/check-docs.mjs",
     "matrix:generate": "node scripts/generate-compatibility-matrix.mjs",
     "packaging:lua:check": "node scripts/check-lua-packaging.mjs",
-    "skills:sync": "node scripts/sync-skills.mjs",
-    "skills:check": "node scripts/sync-skills.mjs --check",
     "prepack": "npm run build",
     "prepublishOnly": "npm run typecheck && npm test && npm run packaging:lua:check",
     "eval": "npm run build && node scripts/eval.mjs",

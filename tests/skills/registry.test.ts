@@ -64,8 +64,6 @@ test("indexText lists skills for the system prompt", () => {
   const text = reg.indexText();
   assert.match(text, /Available skills:/);
   assert.match(text, /- alpha: first/);
-  // Bundled skills (shipped in the repo's skills/ dir) are always present.
-  assert.ok(reg.list().some((s) => s.name === "caveman"));
 });
 
 test("skillCacheSignature changes when a project skill file changes", () => {
