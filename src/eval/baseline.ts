@@ -3,6 +3,23 @@ import type { EvalReport, EvalSuite, EvalTaskResult } from "./types.js";
 export const PINNED_PROVIDER = "kilo";
 export const PINNED_MODEL = "meta/muse-ember-1.1:free";
 
+export function resolveEvalPin(
+  config: {
+    providers?: Record<string, unknown>;
+    defaultProvider?: string;
+  },
+  providerArg?: string,
+  modelArg?: string,
+): { provider?: string; model?: string } {
+  if (providerArg || modelArg) {
+    return { provider: providerArg, model: modelArg };
+  }
+  if (config.providers?.[PINNED_PROVIDER]) {
+    return { provider: PINNED_PROVIDER, model: PINNED_MODEL };
+  }
+  return {};
+}
+
 export interface BaselineMeta {
   provider: string;
   model: string;
@@ -212,9 +229,8 @@ export function compareBaseline(
     if (baseline.meta.provider !== current.provider) mismatch.push("provider");
     if (baseline.meta.model !== current.model) mismatch.push("model");
     if (
-      baseline.meta.promptHash &&
-      current.promptHash &&
-      baseline.meta.promptHash !== current.promptHash
+      !baseline.meta.promptHash ||
+      (current.promptHash && baseline.meta.promptHash !== current.promptHash)
     ) {
       mismatch.push("promptHash");
     }

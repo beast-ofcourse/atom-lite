@@ -74,7 +74,7 @@
     "eval": "npm run build && node scripts/eval.mjs",
     "eval:smoke": "npm run build && node scripts/eval-smoke.mjs",
     "eval:validate": "npm run build && node scripts/eval-validate.mjs",
-    "eval:regression": "npm run build && node scripts/eval.mjs --suite regression --trials 3 --jobs 2",
+    "eval:regression": "npm run build && node scripts/eval.mjs --suite regression --trials 3",
     "eval:capability": "npm run build && node scripts/eval.mjs --suite capability --trials 3 --jobs 2 --allow-fail"
   },
   "engines": {

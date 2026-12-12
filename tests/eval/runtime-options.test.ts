@@ -1,3 +1,4 @@
+// Contract: manifest runtime mode/persona/approvals reach the agent runtime.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

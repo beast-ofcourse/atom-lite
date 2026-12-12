@@ -124,16 +124,16 @@ function parseRuntime(
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     fail("runtime must be an object");
   }
-  const rt = raw as Record<string, unknown>;
+  const runtimeRaw = raw as Record<string, unknown>;
   const decl: EvalRuntimeDeclaration = {};
-  if (rt.mode !== undefined) {
-    if (rt.mode !== "plan" && rt.mode !== "yolo") {
+  if (runtimeRaw.mode !== undefined) {
+    if (runtimeRaw.mode !== "plan" && runtimeRaw.mode !== "yolo") {
       fail(`runtime mode must be "plan" or "yolo"`);
     }
-    decl.mode = rt.mode;
+    decl.mode = runtimeRaw.mode;
   }
-  if (rt.approvals !== undefined) {
-    const ap = rt.approvals as Record<string, unknown>;
+  if (runtimeRaw.approvals !== undefined) {
+    const ap = runtimeRaw.approvals as Record<string, unknown>;
     if (!ap || typeof ap !== "object" || Array.isArray(ap)) {
       fail("runtime approvals must be an object");
     }
@@ -153,27 +153,34 @@ function parseRuntime(
       decision: ap.decision as "approve" | "deny" | "trust-session" | undefined,
     };
   }
-  if (rt.persona !== undefined) {
-    const pe = rt.persona as Record<string, unknown>;
-    if (!pe || typeof pe !== "object" || Array.isArray(pe)) {
+  if (runtimeRaw.persona !== undefined) {
+    const personaRaw = runtimeRaw.persona as Record<string, unknown>;
+    if (
+      !personaRaw ||
+      typeof personaRaw !== "object" ||
+      Array.isArray(personaRaw)
+    ) {
       fail("runtime persona must be an object");
     }
-    if (typeof pe.name !== "string" || typeof pe.body !== "string") {
+    if (
+      typeof personaRaw.name !== "string" ||
+      typeof personaRaw.body !== "string"
+    ) {
       fail("runtime persona requires string name and body");
     }
     let permissions:
       Record<string, Record<string, PermissionDecision>> | undefined;
-    if (pe.permissions !== undefined) {
+    if (personaRaw.permissions !== undefined) {
       if (
-        !pe.permissions ||
-        typeof pe.permissions !== "object" ||
-        Array.isArray(pe.permissions)
+        !personaRaw.permissions ||
+        typeof personaRaw.permissions !== "object" ||
+        Array.isArray(personaRaw.permissions)
       ) {
         fail("runtime persona permissions must be an object");
       }
       permissions = {};
       for (const [tool, rules] of Object.entries(
-        pe.permissions as Record<string, unknown>,
+        personaRaw.permissions as Record<string, unknown>,
       )) {
         if (!rules || typeof rules !== "object" || Array.isArray(rules)) {
           fail(`runtime persona permissions for "${tool}" must be an object`);
@@ -197,33 +204,51 @@ function parseRuntime(
       }
     }
     decl.persona = {
-      name: pe.name,
-      body: pe.body,
+      name: personaRaw.name,
+      body: personaRaw.body,
       permissions,
       temperature:
-        typeof pe.temperature === "number" ? pe.temperature : undefined,
+        typeof personaRaw.temperature === "number"
+          ? personaRaw.temperature
+          : undefined,
     };
   }
-  if (rt.compaction !== undefined) {
-    const co = rt.compaction as Record<string, unknown>;
-    if (!co || typeof co !== "object" || Array.isArray(co)) {
+  if (runtimeRaw.compaction !== undefined) {
+    const compactionRaw = runtimeRaw.compaction as Record<string, unknown>;
+    if (
+      !compactionRaw ||
+      typeof compactionRaw !== "object" ||
+      Array.isArray(compactionRaw)
+    ) {
       fail("runtime compaction must be an object");
     }
     if (
-      co.strategy !== undefined &&
-      co.strategy !== "auto" &&
-      co.strategy !== "summary" &&
-      co.strategy !== "native"
+      compactionRaw.strategy !== undefined &&
+      compactionRaw.strategy !== "auto" &&
+      compactionRaw.strategy !== "summary" &&
+      compactionRaw.strategy !== "native"
     ) {
       fail(`runtime compaction strategy is invalid`);
     }
-    if (co.keepTokens !== undefined && typeof co.keepTokens !== "number") {
+    if (
+      compactionRaw.keepTokens !== undefined &&
+      typeof compactionRaw.keepTokens !== "number"
+    ) {
       fail("runtime compaction keepTokens must be a number");
     }
+    if (
+      compactionRaw.buffer !== undefined &&
+      compactionRaw.buffer !== null &&
+      typeof compactionRaw.buffer !== "string" &&
+      typeof compactionRaw.buffer !== "number"
+    ) {
+      fail("runtime compaction buffer must be a string, number, or null");
+    }
     decl.compaction = {
-      strategy: co.strategy as "auto" | "summary" | "native" | undefined,
-      keepTokens: co.keepTokens as number | undefined,
-      buffer: co.buffer as string | number | null | undefined,
+      strategy: compactionRaw.strategy as
+        "auto" | "summary" | "native" | undefined,
+      keepTokens: compactionRaw.keepTokens as number | undefined,
+      buffer: compactionRaw.buffer as string | number | null | undefined,
     };
   }
   return decl;
@@ -286,7 +311,16 @@ export function loadManifest(taskDir: string): TaskManifest {
       ) {
         fail(`grader at index ${i} must have a string type`);
       }
-      return g as GraderDeclaration;
+      const raw = g as Record<string, unknown>;
+      const decl: GraderDeclaration = {
+        name: typeof raw.name === "string" ? raw.name : "",
+        type: raw.type as GraderDeclaration["type"],
+      };
+      for (const key of ["path", "contains", "command", "tool"] as const) {
+        if (typeof raw[key] === "string") decl[key] = raw[key] as string;
+      }
+      if (typeof raw.max === "number") decl.max = raw.max;
+      return decl;
     });
   }
   if (graders.length === 0 && !existsSyncSafe(join(taskDir, "check.cjs"))) {

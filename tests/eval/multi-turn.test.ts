@@ -1,3 +1,4 @@
+// Contract: follow-up turns run in the same session/workspace; invalid declarations fail.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

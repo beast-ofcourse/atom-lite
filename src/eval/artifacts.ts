@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { formatGraderLine } from "./graders.js";
+import { formatGraderLine, trialLabel } from "./graders.js";
 import { snapshotOf } from "./baseline.js";
 import type { BaselineData, BaselineSnapshot } from "./baseline.js";
 import type { EvalReport, EvalSuite } from "./types.js";
@@ -62,7 +62,6 @@ export function writeRunArtifacts({
   const tasks = report.tasks;
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "report.json"), JSON.stringify(report, null, 2));
-  // per-task logs
   tasks.forEach((t, i) => {
     const transcript = (taskMessages[i] ?? [])
       .map((m: any) => JSON.stringify(m))
@@ -107,8 +106,7 @@ export function writeRunArtifacts({
     ),
   );
   tasks.forEach((t, i) => {
-    const label =
-      (t.trialCount ?? 1) > 1 ? `${t.name}--trial-${t.trialIndex}` : t.name;
+    const label = trialLabel(t);
     const trialDir = join(trialsRoot, label);
     mkdirSync(trialDir, { recursive: true });
     writeFileSync(

@@ -1,3 +1,4 @@
+// Regression: malformed manifests fail naming the task instead of degrading silently.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

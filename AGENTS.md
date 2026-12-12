@@ -34,7 +34,7 @@ Use the `atom-lite-docs` skill (`.agents/skills/atom-lite-docs/SKILL.md`) for an
 
 ### Eval maintainer skill
 
-Use the `eval-maintainer` skill (`.agents/skills/eval-maintainer/SKILL.md`) for eval work: running a suite or repeated trials, triaging a failure, reviewing a failed transcript, adding or strengthening a task or grader, or fixing harness drift. It owns the diagnose → fix → add regression task → re-run loop and points to the public eval documentation as the source of truth.
+Use the `eval-maintainer` skill (`.agents/skills/eval-maintainer/SKILL.md`) for eval work: verifying harness-surface changes (prompt, tools, agent loop, runner) before claiming them done, triaging a failure, reviewing a failed transcript, adding/promoting/demoting tasks or graders, updating the baseline, and release-gate preparation. It owns the verify-a-change and improve-evals modes and points to the public eval documentation, `docs/eval.md`, as the source of truth.
 
 ### Git skill
 

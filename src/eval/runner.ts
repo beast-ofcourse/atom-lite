@@ -48,7 +48,7 @@ import type {
 } from "./types.js";
 
 export { computeMetrics } from "./metrics.js";
-export { compareBaseline } from "./baseline.js";
+export { compareBaseline, resolveEvalPin } from "./baseline.js";
 export { reviewEval } from "./review.js";
 export type {
   EvalSuite,
@@ -426,8 +426,10 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
       baselineData = parseBaseline(
         JSON.parse(readFileSync(baselinePath, "utf8")),
       );
-    } catch {
-      // no usable baseline; keep the empty container
+    } catch (err) {
+      throw new Error(
+        `invalid baseline file ${baselinePath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
   const suiteFlag = options.suite as EvalSuite | "all" | undefined;
@@ -439,6 +441,18 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
       ...compareBaseline(report, previousBaseline),
       suite: selectedSuite ?? "all",
     };
+  }
+
+  if (options.writeBaseline && baselinePath) {
+    const providerErrored = tasks.filter(
+      (t) => t.error && /RATE_LIMIT|PROVIDER_/i.test(t.error),
+    ).length;
+    const allErrored = tasks.length > 0 && tasks.every((t) => t.error);
+    if (providerErrored > 0 || allErrored) {
+      throw new Error(
+        `refusing to write baseline: ${providerErrored} trial(s) errored at the provider`,
+      );
+    }
   }
 
   if (options.outDir) {

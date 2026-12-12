@@ -1,3 +1,4 @@
+// Flow: scripted realistic fix and instruction-file following pass end to end.
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -33,7 +34,7 @@ test("realistic fix: test fails, edit fixes discount, tests pass", async () => {
             id: "e1",
             name: "edit",
             arguments: {
-              path: "src/pricing.js",
+              path: "src/pricing.ts",
               old_string: "const discounted = subtotal - discountPct;",
               new_string:
                 "const discounted = subtotal * (1 - discountPct / 100);",

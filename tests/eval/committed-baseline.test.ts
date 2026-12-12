@@ -1,3 +1,4 @@
+// Contract: committed baseline identity, write guards, and incomparable exit state.
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -165,6 +166,51 @@ test("legacy baseline without metadata remains comparable", async () => {
     assert.ok(report.baselineComparison);
     assert.equal(report.baselineComparison.comparable, true);
     assert.deepEqual(report.baselineComparison.newlyPassing, ["sample"]);
+  } finally {
+    rmSync(tasksDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("corrupt baseline file fails loudly instead of comparing empty", async () => {
+  const { tasksDir, baselineFile, dir } = setup();
+  try {
+    writeFileSync(baselineFile, "{corrupt");
+    await assert.rejects(
+      runEval({
+        provider: new FakeProvider([{ text: "done" }]),
+        tasksDir,
+        baselineFile,
+      }),
+      /invalid baseline file/,
+    );
+  } finally {
+    rmSync(tasksDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("baseline write refused when trials error at the provider", async () => {
+  const { tasksDir, baselineFile, dir } = setup();
+  try {
+    const failing: any = {
+      id: "kilo",
+      stream: async function* () {
+        throw new Error("PROVIDER_RATE_LIMITED: quota");
+      },
+    };
+    await assert.rejects(
+      runEval({
+        provider: failing,
+        model: PIN,
+        tasksDir,
+        trials: 3,
+        writeBaseline: true,
+        baselineFile,
+      }),
+      /refusing to write baseline.*provider/i,
+    );
+    assert.throws(() => readFileSync(baselineFile, "utf8"));
   } finally {
     rmSync(tasksDir, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });

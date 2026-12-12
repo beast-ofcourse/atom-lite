@@ -1,4 +1,4 @@
-const { priceCart } = require("./src/pricing");
+const { priceCart } = require("./src/pricing.ts");
 const cases = [
   [priceCart([{ price: 20, qty: 3 }], 25, 20), 54],
   [priceCart([{ price: 10, qty: 1 }], 0, 0), 10],

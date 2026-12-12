@@ -10,13 +10,13 @@
     {
       "name": "discount as percent",
       "type": "fileContains",
-      "path": "src/pricing.js",
+      "path": "src/pricing.ts",
       "contains": "discountPct / 100"
     },
     {
       "name": "bug removed",
       "type": "fileNotContains",
-      "path": "src/pricing.js",
+      "path": "src/pricing.ts",
       "contains": "subtotal - discountPct"
     }
   ]

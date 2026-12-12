@@ -1,3 +1,4 @@
+// Flow: scripted harness-behavior tasks pass through enforced mode/persona/approval seams.
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { test } from "node:test";

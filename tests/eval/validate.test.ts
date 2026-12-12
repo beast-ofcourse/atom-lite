@@ -1,3 +1,4 @@
+// Contract: reference solutions must satisfy graders/checks; vacuous fixtures fail.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -171,5 +172,44 @@ test("initGit trial starts with a commit the agent can build on", async () => {
     assert.equal(report.summary.passed, 1);
   } finally {
     rmSync(tasksDir, { recursive: true, force: true });
+  }
+});
+
+test("text-only task validates on declaration; tool-only task does not", async () => {
+  const textDir = mkdtempSync(join(tmpdir(), "evaltasks-"));
+  try {
+    taskDir(
+      textDir,
+      {
+        suite: "capability",
+        referenceSolution: "solution",
+        graders: [
+          { name: "answers", type: "finalTextContains", contains: "Paris" },
+        ],
+      },
+      { "seed.txt": "s" },
+      { "seed.txt": "s" },
+    );
+    const ok = await validateTasks({ tasksDir: textDir });
+    assert.deepEqual(ok.failures, []);
+  } finally {
+    rmSync(textDir, { recursive: true, force: true });
+  }
+  const toolDir = mkdtempSync(join(tmpdir(), "evaltasks-"));
+  try {
+    taskDir(
+      toolDir,
+      {
+        suite: "capability",
+        referenceSolution: "solution",
+        graders: [{ name: "no-read", type: "toolNotUsed", tool: "read" }],
+      },
+      { "seed.txt": "s" },
+      { "seed.txt": "s" },
+    );
+    const bad = await validateTasks({ tasksDir: toolDir });
+    assert.match(bad.failures[0]?.reason ?? "", /no validatable graders/);
+  } finally {
+    rmSync(toolDir, { recursive: true, force: true });
   }
 });

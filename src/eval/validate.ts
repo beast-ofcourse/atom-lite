@@ -46,6 +46,15 @@ async function validateOne(taskDir: string, manifest: TaskManifest) {
   const validatable = manifest.graders.filter((g) =>
     VALIDATABLE_GRADERS.has(g.type),
   );
+  if (validatable.length === 0 && manifest.graders.length > 0) {
+    const hasTextOutcome = manifest.graders.some(
+      (g) =>
+        g.type === "finalTextContains" || g.type === "finalTextNotContains",
+    );
+    if (!hasTextOutcome) {
+      throw new Error("no validatable graders and no final-text grader");
+    }
+  }
   const tmp = mkdtempSync(join(tmpdir(), "eval-validate-"));
   try {
     copyFixture(join(taskDir, "workspace"), tmp);

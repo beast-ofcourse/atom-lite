@@ -51,17 +51,17 @@ Baseline comparison is scoped to the selected suite. The accepted baseline is a 
 
 A malformed manifest fails the run naming the task. Manifest-level `maxTurns`/`maxToolCalls` fields were removed; declare the graders of the same names instead.
 
-| Field               | Type                           | Purpose                                                               |
-| ------------------- | ------------------------------ | --------------------------------------------------------------------- |
-| `suite`             | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                          |
-| `graders`           | array                          | Deterministic graders; see [Graders](#graders).                       |
-| `referenceSolution` | string                         | Reference solution overlay validated by `eval:validate`.              |
-| `tags`              | string[]                       | Free-form labels for grouping tasks.                                  |
-| `conversation`      | string[]                       | Follow-up user turns after `prompt.txt`, in the same session.         |
-| `initGit`           | boolean                        | Start the trial workspace as a git repo with an initial commit.       |
-| `runtime`           | object                         | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction` options. |
+| Field               | Type                           | Purpose                                                                                                                                 |
+| ------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `suite`             | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                                                                                            |
+| `graders`           | array                          | Deterministic graders; see [Graders](#graders).                                                                                         |
+| `referenceSolution` | string                         | Reference solution overlay validated by `eval:validate`.                                                                                |
+| `tags`              | string[]                       | Free-form labels for grouping tasks.                                                                                                    |
+| `conversation`      | string[]                       | Follow-up user turns after `prompt.txt`, in the same session.                                                                           |
+| `initGit`           | boolean                        | Start the trial workspace as a git repo with an initial commit.                                                                         |
+| `runtime`           | object                         | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction` options (compaction passes through; no corpus task forces compaction yet). |
 
-`npm run eval:validate` proves every task solvable: it copies the fixture, applies the reference solution overlay, and requires the workspace graders (or check script) to pass. Validation also requires check-script fixtures to fail their own check before the solution is applied, which catches vacuous tasks.
+`npm run eval:validate` proves every task solvable: it copies the fixture, applies the reference solution overlay, and requires the workspace graders (or check script) to pass. Validation also requires check-script fixtures to fail their own check before the solution is applied, which catches vacuous tasks. Tasks whose assertions are final-text only validate on declaration; their text graders run in real trials, not against the overlay.
 
 ## Graders
 

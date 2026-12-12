@@ -2,7 +2,12 @@
 import { parseArgs } from "node:util";
 import { loadConfig } from "../dist/config/load.js";
 import { createProvider } from "../dist/providers/factory.js";
-import { runEval, reviewEval, exitCodeForReport } from "../dist/eval/runner.js";
+import {
+  runEval,
+  reviewEval,
+  exitCodeForReport,
+  resolveEvalPin,
+} from "../dist/eval/runner.js";
 import { FakeProvider } from "../dist/providers/fake.js";
 import { join } from "node:path";
 
@@ -43,7 +48,8 @@ if (values.review !== undefined) {
 }
 
 const config = loadConfig();
-const provider = createProvider(config, values.provider, values.model);
+const pin = resolveEvalPin(config, values.provider, values.model);
+const provider = createProvider(config, pin.provider, pin.model);
 if (provider instanceof FakeProvider) {
   console.error(
     "atom-lite: refusing to run evals with the fake provider; configure a real provider profile (see --provider).",
@@ -65,8 +71,9 @@ if (values["system-prompt"]) {
 const report = await runEval({
   provider,
   model:
+    pin.model ??
     values.model ??
-    config.providers?.[values.provider ?? config.defaultProvider]?.model,
+    config.providers?.[pin.provider ?? config.defaultProvider]?.model,
   tasksDir: values["tasks-dir"],
   taskFilter: values.task,
   suite: values.suite,

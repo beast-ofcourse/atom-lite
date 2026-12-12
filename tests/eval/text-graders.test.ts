@@ -1,3 +1,4 @@
+// Contract: final-text and negative file graders pass and fail on outcomes.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

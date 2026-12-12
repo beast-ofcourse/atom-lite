@@ -36,16 +36,11 @@ export function formatGraderLine(g: GraderResult): string {
   return `${g.pass ? "PASS" : "FAIL"} ${g.name}: ${g.reason}`;
 }
 
-export function runCheck(
-  checkPath: string,
-  cwd: string,
-  timeoutMs = 30000,
+function collectOutput(
+  child: ReturnType<typeof spawn>,
+  timeoutMs: number,
 ): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn("node", [checkPath], {
-      cwd,
-      env: { ...process.env, WORKSPACE: cwd },
-    });
     let out = "";
     let err = "";
     child.stdout?.on("data", (c: Buffer) => {
@@ -72,42 +67,42 @@ export function runCheck(
   });
 }
 
+export function runCheck(
+  checkPath: string,
+  cwd: string,
+  timeoutMs = 30000,
+): Promise<{ code: number; output: string }> {
+  return collectOutput(
+    spawn("node", [checkPath], {
+      cwd,
+      env: { ...process.env, WORKSPACE: cwd },
+    }),
+    timeoutMs,
+  );
+}
+
 /** Run a shell command in the workspace; used by `command` graders. */
 function runCommand(
   command: string,
   cwd: string,
   timeoutMs = 30000,
 ): Promise<{ code: number; output: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, {
+  return collectOutput(
+    spawn(command, {
       cwd,
       shell: true,
       env: { ...process.env, WORKSPACE: cwd },
-    });
-    let out = "";
-    let err = "";
-    child.stdout?.on("data", (c: Buffer) => {
-      out += c.toString("utf8");
-    });
-    child.stderr?.on("data", (c: Buffer) => {
-      err += c.toString("utf8");
-    });
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        /* ignore */
-      }
-    }, timeoutMs);
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ code: code ?? 1, output: (out + err).trim() });
-    });
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      resolve({ code: 1, output: String(e) });
-    });
-  });
+    }),
+    timeoutMs,
+  );
+}
+
+export function trialLabel(t: {
+  name: string;
+  trialIndex?: number;
+  trialCount?: number;
+}): string {
+  return (t.trialCount ?? 1) > 1 ? `${t.name}--trial-${t.trialIndex}` : t.name;
 }
 
 interface GraderContext {

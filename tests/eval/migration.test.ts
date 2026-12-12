@@ -1,3 +1,4 @@
+// Flow: pristine fixtures fail migrated graders; the whole corpus validates.
 import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

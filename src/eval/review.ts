@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { formatGraderLine } from "./graders.js";
+import { formatGraderLine, trialLabel } from "./graders.js";
 import type { GraderResult } from "./graders.js";
 import type { EvalReport } from "./types.js";
 
@@ -79,10 +79,7 @@ export async function reviewEval(
   const failed: ReviewedFailure[] = [];
   for (const task of report.tasks) {
     if (task.pass) continue;
-    const label =
-      (task.trialCount ?? 1) > 1
-        ? `${task.name}--trial-${task.trialIndex}`
-        : task.name;
+    const label = trialLabel(task);
     const trialDir = join(runDir, "trials", label);
     const transcript = readJson<any[]>(join(trialDir, "transcript.json")) ?? [];
     const detail = readJson<{

@@ -1,3 +1,4 @@
+// Contract: exit codes, report stamps, fake-provider refusal, grouped baseline diffs.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -147,4 +148,18 @@ test("eval script refuses fake provider fallback with exit 2", () => {
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("resolveEvalPin prefers explicit flags, then the pin, then defaults", async () => {
+  const { resolveEvalPin } = await import("../../dist/eval/runner.js");
+  assert.deepEqual(resolveEvalPin({ providers: { kilo: {} } }, "other", "m"), {
+    provider: "other",
+    model: "m",
+  });
+  assert.deepEqual(resolveEvalPin({ providers: { kilo: {} } }), {
+    provider: "kilo",
+    model: "meta/muse-ember-1.1:free",
+  });
+  assert.deepEqual(resolveEvalPin({ providers: {} }), {});
+  assert.deepEqual(resolveEvalPin({}), {});
 });
