@@ -1,4 +1,5 @@
-const { getDisplayName } = require("./user");
+const { join } = require("node:path");
+const { getDisplayName } = require(join(process.cwd(), "user.js"));
 let ok = true;
 if (getDisplayName(null) !== "Anonymous") {
   console.error("null case failed");

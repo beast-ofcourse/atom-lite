@@ -72,7 +72,8 @@
     "prepack": "npm run build",
     "prepublishOnly": "npm run typecheck && npm test && npm run packaging:lua:check",
     "eval": "npm run build && node scripts/eval.mjs",
-    "eval:smoke": "npm run build && node scripts/eval-smoke.mjs"
+    "eval:smoke": "npm run build && node scripts/eval-smoke.mjs",
+    "eval:validate": "npm run build && node scripts/eval-validate.mjs"
   },
   "engines": {
     "node": ">=22.19"

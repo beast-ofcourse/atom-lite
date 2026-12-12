@@ -25,6 +25,7 @@ import {
   loadManifest,
   copyFixture,
   existsSyncSafe,
+  initGitWorkspace,
 } from "./tasks.js";
 import { runGraders, runCheck, formatGraderLine } from "./graders.js";
 import type { GraderResult } from "./graders.js";
@@ -164,6 +165,13 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
       copyFixture(workspaceSrc, tmp);
     } catch {
       // ignore
+    }
+    if (manifests.get(name)?.initGit) {
+      try {
+        initGitWorkspace(tmp);
+      } catch {
+        // ignore
+      }
     }
 
     let turns = 0;

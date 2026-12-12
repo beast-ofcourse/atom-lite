@@ -38,6 +38,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Eval task validation (reference solutions)
+        run: npm run eval:validate
+
       - name: Eval harness smoke (fake provider)
         run: npm run eval:smoke
 

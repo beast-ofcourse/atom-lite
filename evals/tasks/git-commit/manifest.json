@@ -1,0 +1,5 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "initGit": true
+}

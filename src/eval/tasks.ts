@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { cpSync, readdirSync, statSync, readFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import type { EvalSuite } from "./types.js";
@@ -85,6 +86,32 @@ export interface TaskManifest {
   tags?: string[];
   /** Optional runtime variation (mode, approvals, persona, compaction). */
   runtime?: EvalRuntimeDeclaration;
+  /** Start the trial workspace as a git repository with an initial commit. */
+  initGit?: boolean;
+}
+
+export function gitCommitAll(dir: string, message: string): void {
+  execFileSync("git", ["add", "-A"], { cwd: dir, stdio: "ignore" });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=eval",
+      "-c",
+      "user.email=eval@localhost",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      message,
+    ],
+    { cwd: dir, stdio: "ignore" },
+  );
+}
+
+export function initGitWorkspace(dir: string): void {
+  execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "ignore" });
+  gitCommitAll(dir, "initial");
 }
 
 function parseRuntime(
@@ -216,6 +243,7 @@ export function loadManifest(taskDir: string): TaskManifest {
     suite?: unknown;
     graders?: unknown;
     referenceSolution?: unknown;
+    initGit?: unknown;
     tags?: unknown;
     runtime?: unknown;
   };
@@ -271,5 +299,14 @@ export function loadManifest(taskDir: string): TaskManifest {
     );
   }
   const runtime = parseRuntime(manifest.runtime, fail);
-  return { suite, graders, ...optional, ...(runtime ? { runtime } : {}) };
+  if (manifest.initGit !== undefined && typeof manifest.initGit !== "boolean") {
+    fail("initGit must be a boolean");
+  }
+  return {
+    suite,
+    graders,
+    ...optional,
+    ...(runtime ? { runtime } : {}),
+    ...(manifest.initGit ? { initGit: true } : {}),
+  };
 }

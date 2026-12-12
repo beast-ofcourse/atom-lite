@@ -1,4 +1,5 @@
-const m = require("./math.js");
+const { join } = require("node:path");
+const m = require(join(process.cwd(), "math.js"));
 if (typeof m.multiply !== "function") {
   console.error("multiply not exported");
   process.exit(1);
