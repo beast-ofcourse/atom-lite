@@ -1,19 +1,19 @@
 {
-  "sourceCommit": "1b26a93",
+  "sourceCommit": "aaf9d47-dirty",
   "seeded": 900,
   "deltas": 120,
   "width": 120,
   "height": 36,
-  "liveWindow": 200,
+  "liveWindow": 40,
   "content": {
-    "p50Ms": 0.361,
-    "p95Ms": 1.541,
-    "maxMs": 19.548
+    "p50Ms": 0.553,
+    "p95Ms": 1.264,
+    "maxMs": 16.555
   },
   "viewOnly": {
-    "p50Ms": 0.044,
-    "p95Ms": 0.143,
-    "maxMs": 0.686
+    "p50Ms": 0.052,
+    "p95Ms": 0.138,
+    "maxMs": 0.503
   },
-  "children": 902
+  "children": 392
 }

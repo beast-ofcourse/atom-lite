@@ -70,7 +70,7 @@ async function measure(adapter, label, _port, print = true) {
     }
   }
   const total = performance.now() - started;
-  if (print) {
+  if (print && !process.argv.includes("--json")) {
     console.log(
       `${label.padEnd(20)} ttft ${ttft.toFixed(1).padStart(7)} ms   ` +
         `total ${total.toFixed(1).padStart(7)} ms   chars ${text.length}`,
@@ -105,7 +105,21 @@ const openai = await withServer("openai", (port, print) =>
   ),
 );
 
-console.log(
-  `\nfirst-delta gap: gemini ${(gemini.total - gemini.ttft).toFixed(1)} ms, ` +
-    `openai ${(openai.total - openai.ttft).toFixed(1)} ms (paced body length)`,
-);
+if (process.argv.includes("--json")) {
+  const round = (v) => Number(v.toFixed(2));
+  console.log(
+    JSON.stringify(
+      {
+        gemini: { ttftMs: round(gemini.ttft), totalMs: round(gemini.total) },
+        openai: { ttftMs: round(openai.ttft), totalMs: round(openai.total) },
+      },
+      null,
+      2,
+    ),
+  );
+} else {
+  console.log(
+    `\nfirst-delta gap: gemini ${(gemini.total - gemini.ttft).toFixed(1)} ms, ` +
+      `openai ${(openai.total - openai.ttft).toFixed(1)} ms (paced body length)`,
+  );
+}

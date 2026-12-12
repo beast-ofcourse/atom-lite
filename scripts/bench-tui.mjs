@@ -11,7 +11,9 @@ import {
 import { ThinkingBlock } from "../dist/cli/thinking-block.js";
 import { Transcript } from "../dist/cli/transcript.js";
 
-execSync("npm run build", { stdio: "ignore" });
+if (process.env.BENCH_SKIP_BUILD !== "1") {
+  execSync("npm run build", { stdio: "ignore" });
+}
 
 const output = process.argv[2] ?? "scripts/bench-tui.results.json";
 const width = 120;
