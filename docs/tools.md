@@ -78,7 +78,7 @@ In plan mode `execute` is admitted, but every inner tool call is still gated by 
 
 ### Surface mode
 
-`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In `"execute"` mode the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
+`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"hybrid"` keeps `execute`, `edit`, `write`, `bash`, and the session tools direct; bulk read tools are callable only from a script. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In the catalog modes (`"hybrid"` and `"execute"`) the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
 
 ### Tool paths
 

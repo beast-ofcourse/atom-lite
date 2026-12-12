@@ -19,6 +19,7 @@ async function runScript(
   mode: "plan" | "yolo",
   code: string,
   tools = [readTool, writeTool],
+  codeModeMode?: string,
 ) {
   const dir = dirWithFiles({ "a.txt": "hello\n" });
   const provider = new FakeProvider([
@@ -30,6 +31,7 @@ async function runScript(
     workspace: dir,
     tools,
     mode,
+    ...(codeModeMode ? { codeMode: { mode: codeModeMode as any } } : {}),
   });
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("go", session, new AbortController().signal);
@@ -60,6 +62,27 @@ test("plan mode: mutating inner call is refused, names tool, explains switch, fa
   assert.match(content, /"write"/, "names the blocked tool");
   assert.match(content, /yolo/, "explains how to switch modes");
   assert.equal(existsSync(join(dir, "b.txt")), false, "write never ran");
+});
+
+test("plan mode + hybrid: script read succeeds, script write refused", async () => {
+  const readOnly = await runScript(
+    "plan",
+    "const r = await tools.read({ path: 'a.txt' }); return r;",
+    [readTool, writeTool],
+    "hybrid",
+  );
+  assert.equal(readOnly.execMsg!.isError, false);
+  assert.match(readOnly.execMsg!.content, /hello/);
+
+  const mutating = await runScript(
+    "plan",
+    "await tools.write({ path: 'b.txt', content: 'x' }); return 'ok';",
+    [readTool, writeTool],
+    "hybrid",
+  );
+  assert.equal(mutating.execMsg!.isError, true);
+  assert.match(mutating.execMsg!.content, /Plan mode is active/);
+  assert.equal(existsSync(join(mutating.dir, "b.txt")), false);
 });
 
 test("yolo mode: read and write scripts behave as today", async () => {

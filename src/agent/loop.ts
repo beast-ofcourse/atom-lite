@@ -13,6 +13,7 @@ import { isRetryableStreamError } from "../providers/retry.js";
 import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
 import {
+  normalizeCodeModeSurface,
   selectProviderTools,
   type CodeModeSurface,
 } from "../codemode/selection.js";
@@ -612,8 +613,7 @@ export class AgentRuntime {
 
   codeModeSurface(): CodeModeSurface {
     if (this.codeModeOptionsValue?.enabled === false) return "direct";
-    const mode = this.codeModeOptionsValue?.mode;
-    return mode === "execute" || mode === "hybrid" ? mode : "direct";
+    return normalizeCodeModeSurface(this.codeModeOptionsValue?.mode);
   }
 
   getCodeModeContext(): ToolContext | null {

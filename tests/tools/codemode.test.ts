@@ -266,5 +266,8 @@ test("Code Mode is listed as a model tool", () => {
     (tool: any) => tool.definition.name === "execute",
   );
   assert.match(execute.definition.description, /multi-file scans/);
-  assert.match(execute.definition.description, /Keep a single read/);
+  assert.match(
+    execute.definition.description,
+    /Keep single calls direct when offered directly/,
+  );
 });

@@ -12,7 +12,11 @@ import {
   catalogCacheKey,
   type CatalogToolInput,
 } from "../codemode/catalog.js";
-import { hiddenTools, type CodeModeSurface } from "../codemode/selection.js";
+import {
+  hiddenTools,
+  normalizeCodeModeSurface,
+  type CodeModeSurface,
+} from "../codemode/selection.js";
 import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
 
 export interface CodeModeLimits {
@@ -264,7 +268,7 @@ export function createCodeModeTool(
     (tool) => tool.definition.name !== "execute",
   );
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
-  const mode: CodeModeSurface = limits.mode ?? "direct";
+  const mode: CodeModeSurface = normalizeCodeModeSurface(limits.mode);
   // `timeoutMs` is the foreground wait budget; it never kills a script.
   const waitMs = limits.timeoutMs ?? 120000;
   const codeModeLimits = {
@@ -453,6 +457,11 @@ export function createCodeModeTool(
       return;
     }
     const hidden = hiddenTools(atomTools, mode);
+    if (hidden.length === 0) {
+      catalogMemo = undefined;
+      runtime.setCodeModeCatalog(null);
+      return;
+    }
     const catalogTools: CatalogToolInput[] = hidden.map((tool) => ({
       name: tool.definition.name,
       description: tool.definition.description ?? "",
@@ -478,7 +487,7 @@ export function createCodeModeTool(
       description:
         "Run JavaScript in a confined Code Mode runtime to orchestrate multiple Atom Lite tools in one execution. " +
         "Use it when intermediate results can stay in-script: multi-file scans, filtered grep/glob hits, parallel independent calls, loops, pagination, aggregation, and verified batch edits. " +
-        "Keep a single read, search, edit, or shell call direct, and stay direct when each result decides the next step. " +
+        "Keep single calls direct when offered directly, and stay direct when each result decides the next step. " +
         "Write plain JavaScript; intermediate tool results stay inside the runtime and only the final result is returned. " +
         "Dotted or `__` tool names become nested namespaces. Call tools as `await tools.<name>({ ... })`, " +
         "in parallel with `Promise.allSettled`. " +

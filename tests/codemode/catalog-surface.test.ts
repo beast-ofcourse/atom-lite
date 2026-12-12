@@ -169,6 +169,62 @@ test("hybrid mode: a script can call a hidden built-in tool end to end", async (
   assert.ok(toolResult.content.includes("hello"), toolResult.content);
 });
 
+test("unknown mode from a programmatic caller falls back to direct everywhere", async () => {
+  const captured: Captured[] = [];
+  const rt = makeRuntime({
+    mode: "bogus" as any,
+    tools: [readTool, editTool],
+    captured,
+  });
+  await rt.runAgentTurn(
+    "hi",
+    new InMemorySession("s", "."),
+    new AbortController().signal,
+  );
+  const { tools, system } = captured[0]!;
+  assert.ok(tools.includes("read"), tools.join(","));
+  assert.ok(tools.includes("edit"), tools.join(","));
+  assert.ok(tools.includes("execute"), tools.join(","));
+  assert.ok(!system.includes("Code Mode tools"), system.slice(0, 2000));
+  assert.ok(!system.includes("Catalog-first"), system.slice(0, 2000));
+});
+
+test("hybrid mode with only direct tools appends no empty catalog", async () => {
+  const captured: Captured[] = [];
+  const rt = makeRuntime({ mode: "hybrid", tools: [editTool], captured });
+  await rt.runAgentTurn(
+    "hi",
+    new InMemorySession("s", "."),
+    new AbortController().signal,
+  );
+  const { tools, system } = captured[0]!;
+  assert.ok(tools.includes("edit"), tools.join(","));
+  assert.ok(tools.includes("execute"), tools.join(","));
+  assert.ok(!system.includes("Code Mode tools"), system.slice(0, 2000));
+  assert.ok(
+    !system.includes("Hybrid Code Mode is active"),
+    system.slice(0, 2000),
+  );
+});
+
+test("hybrid mode catalogs an explicitly direct-exposure tool for scripts", async () => {
+  const directExt = {
+    ...readTool,
+    definition: { ...readTool.definition, name: "ext_direct" },
+    exposure: "direct",
+  };
+  const captured: Captured[] = [];
+  const rt = makeRuntime({ mode: "hybrid", tools: [directExt], captured });
+  await rt.runAgentTurn(
+    "hi",
+    new InMemorySession("s", "."),
+    new AbortController().signal,
+  );
+  const { tools, system } = captured[0]!;
+  assert.ok(!tools.includes("ext_direct"), tools.join(","));
+  assert.ok(system.includes("tools.ext_direct"), system.slice(0, 2000));
+});
+
 test("execute mode carries a signature for every hidden tool in system text, not full schemas in the tool list", async () => {
   const captured: Captured[] = [];
   const rt = makeRuntime({ mode: "execute", captured });

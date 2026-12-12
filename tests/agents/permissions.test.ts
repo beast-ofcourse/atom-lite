@@ -129,7 +129,7 @@ test("default system prompt routes multi-step work through Code Mode", () => {
   assert.match(DEFAULT_SYSTEM_PROMPT, /one script replaces several/);
   assert.match(
     DEFAULT_SYSTEM_PROMPT,
-    /Keep a single read, search, edit, or shell command direct/,
+    /Keep single calls direct when the tool is offered directly/,
   );
   assert.match(DEFAULT_SYSTEM_PROMPT, /Promise\.allSettled/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /background:true.*do not poll/);

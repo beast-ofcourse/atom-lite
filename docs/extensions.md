@@ -325,7 +325,7 @@ keeps its definition, annotations, and exposure.
 
 `exposure` on a registered tool controls where it is visible:
 
-- `direct` — visible to the model directly and callable from a script.
+- `direct` — visible to the model directly and callable from a script. The `hybrid` and `execute` Code Mode surfaces override this and catalog the tool for scripts instead.
 - `codemode` — never in the direct tool list; callable only from a script, where it appears in the catalog.
 - `hidden` — in neither the direct list nor the catalog; still reachable by commands and other tools.
 - `model-only` and `deferred` — keep today's direct behaviour.

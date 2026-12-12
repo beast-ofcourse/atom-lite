@@ -1,6 +1,11 @@
 /** Code Mode surface modes. */
 export type CodeModeSurface = "direct" | "hybrid" | "execute";
 
+/** Unknown surface values (programmatic callers) fall back to `direct` everywhere. */
+export function normalizeCodeModeSurface(mode: unknown): CodeModeSurface {
+  return mode === "hybrid" || mode === "execute" ? mode : "direct";
+}
+
 /** Session/UI tools that stay directly callable even in catalog-first mode. */
 export const CODE_MODE_DIRECT_TOOLS = new Set([
   "question",
@@ -24,11 +29,12 @@ export interface SelectableTool {
   readonly exposure?: string;
 }
 
-/** Tools offered to the model directly; in execute mode only `execute` + session tools. */
+/** Tools offered directly; catalog modes restrict the list to `execute` plus an allowlist. */
 export function selectProviderTools<T extends SelectableTool>(
   tools: readonly T[],
   mode: CodeModeSurface,
 ): T[] {
+  mode = normalizeCodeModeSurface(mode);
   const visible = tools.filter((tool) => {
     const exposure = tool.exposure ?? "direct";
     if (exposure === "hidden" || exposure === "codemode") return false;
@@ -54,6 +60,7 @@ export function hiddenTools<T extends SelectableTool>(
   tools: readonly T[],
   mode: CodeModeSurface,
 ): T[] {
+  mode = normalizeCodeModeSurface(mode);
   if (mode === "direct") return [];
   const direct =
     mode === "hybrid" ? HYBRID_DIRECT_TOOLS : CODE_MODE_DIRECT_TOOLS;

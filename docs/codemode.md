@@ -36,20 +36,21 @@ return reads.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
 `runtime.codeMode.mode` selects the surface:
 
 - `direct` (default) — every tool is offered directly, plus `execute`.
+- `hybrid` — `execute`, `edit`, `write`, `bash`, and the session tools stay direct; bulk read tools (`read`, `grep`, `glob`, `webfetch`, `websearch`, LSP, MCP/extension tools) are reachable only from a script and listed in the system prompt catalog.
 - `execute` — catalog-first: the model is offered `execute`, `question`, `task`, `todo`, and `goal`. Every other tool is reachable only from a script and listed in the system prompt catalog.
 
-Switching is one configuration value, so the two surfaces can be compared on the same tasks.
+Switching is one configuration value, so the surfaces can be compared on the same tasks.
 
 ## Catalog and `search`
 
-In execute mode the catalog lists each hidden tool's TypeScript signature grouped by namespace, budgeted to roughly 2000 tokens and cached against the tool inventory. Dotted names and `__` separators form nested namespaces (`mcp__server__tool` and `mcp.server.tool` are both `tools.mcp.server.tool`).
+In the catalog modes (`hybrid` and `execute`) the catalog lists each hidden tool's TypeScript signature grouped by namespace, budgeted to roughly 2000 tokens and cached against the tool inventory. Dotted names and `__` separators form nested namespaces (`mcp__server__tool` and `mcp.server.tool` are both `tools.mcp.server.tool`).
 
 An overflowing namespace reports how many tools are hidden and points at `search`. Use `search("query")` or `tools.search({ query })` to find an unlisted tool, then copy a returned path verbatim. Do not build a path from a computed value. An unknown path still suggests a real one from the current inventory.
 
 ## `fetch` versus `webfetch`
 
 - `fetch(url, init?)` — raw HTTP request. Returns a streaming `Response` with `text()`, `json()`, `bytes()`, `arrayBuffer()`, and a readable `body`. Follows redirects manually, with URL validation, persona checks, cross-origin header stripping, a 30-second cap, and a 20-redirect limit. `file:` URLs and URLs with credentials are refused.
-- `webfetch` — turns a page into readable text or markdown with extraction, freshness, and caching. Stays callable from a script in both surface modes; in execute mode it is not a direct tool.
+- `webfetch` — turns a page into readable text or markdown with extraction, freshness, and caching. Stays callable from a script in every surface mode; in `hybrid` and `execute` modes it is not a direct tool.
 
 Use `fetch` for requests and `webfetch` for readable pages.
 
