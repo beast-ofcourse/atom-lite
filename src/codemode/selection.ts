@@ -1,5 +1,5 @@
 /** Code Mode surface modes. */
-export type CodeModeSurface = "direct" | "execute";
+export type CodeModeSurface = "direct" | "hybrid" | "execute";
 
 /** Session/UI tools that stay directly callable even in catalog-first mode. */
 export const CODE_MODE_DIRECT_TOOLS = new Set([
@@ -7,6 +7,14 @@ export const CODE_MODE_DIRECT_TOOLS = new Set([
   "task",
   "todo",
   "goal",
+]);
+
+/** Mutation/process tools that stay direct in hybrid mode; bulk read tools go script-only. */
+export const HYBRID_DIRECT_TOOLS = new Set([
+  "edit",
+  "write",
+  "bash",
+  ...CODE_MODE_DIRECT_TOOLS,
 ]);
 
 export const EXECUTE_TOOL_NAME = "execute";
@@ -26,7 +34,14 @@ export function selectProviderTools<T extends SelectableTool>(
     if (exposure === "hidden" || exposure === "codemode") return false;
     return true;
   });
-  if (mode !== "execute") return [...visible];
+  if (mode === "direct") return [...visible];
+  if (mode === "hybrid") {
+    return visible.filter(
+      (tool) =>
+        tool.definition.name === EXECUTE_TOOL_NAME ||
+        HYBRID_DIRECT_TOOLS.has(tool.definition.name),
+    );
+  }
   return visible.filter(
     (tool) =>
       tool.definition.name === EXECUTE_TOOL_NAME ||
@@ -39,11 +54,13 @@ export function hiddenTools<T extends SelectableTool>(
   tools: readonly T[],
   mode: CodeModeSurface,
 ): T[] {
-  if (mode !== "execute") return [];
+  if (mode === "direct") return [];
+  const direct =
+    mode === "hybrid" ? HYBRID_DIRECT_TOOLS : CODE_MODE_DIRECT_TOOLS;
   return tools.filter(
     (tool) =>
       tool.definition.name !== EXECUTE_TOOL_NAME &&
-      !CODE_MODE_DIRECT_TOOLS.has(tool.definition.name) &&
+      !direct.has(tool.definition.name) &&
       (tool.exposure ?? "direct") !== "hidden",
   );
 }

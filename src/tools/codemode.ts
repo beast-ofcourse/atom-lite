@@ -19,7 +19,7 @@ export interface CodeModeLimits {
   timeoutMs?: number;
   maxToolCalls?: number;
   maxOutputBytes?: number;
-  /** Catalog-first surface (`execute` + session tools) vs `direct`. Default `direct`. */
+  /** Surface: `direct` lists every tool; `hybrid` keeps edit/write/bash direct; `execute` is catalog-first (`execute` + session tools). Default `direct`. */
   mode?: CodeModeSurface;
 }
 
@@ -447,7 +447,7 @@ export function createCodeModeTool(
   // Catalog-first surface: render hidden-tool signatures into the system prompt.
   let catalogMemo: { key: string; text: string } | undefined;
   function applyCatalog(): void {
-    if (mode !== "execute") {
+    if (mode === "direct") {
       catalogMemo = undefined;
       runtime.setCodeModeCatalog(null);
       return;
@@ -462,9 +462,11 @@ export function createCodeModeTool(
     if (catalogMemo?.key !== key) {
       catalogMemo = { key, text: renderCatalog(catalogTools) };
     }
-    runtime.setCodeModeCatalog(
-      `Catalog-first Code Mode is active: only \`execute\`, \`question\`, \`task\`, \`todo\`, and \`goal\` are offered directly; every tool below is callable only from a Code Mode script.\n\n${catalogMemo.text}`,
-    );
+    const intro =
+      mode === "hybrid"
+        ? "Hybrid Code Mode is active: only `execute`, `edit`, `write`, `bash`, `question`, `task`, `todo`, and `goal` are offered directly; every tool below is callable only from a Code Mode script."
+        : "Catalog-first Code Mode is active: only `execute`, `question`, `task`, `todo`, and `goal` are offered directly; every tool below is callable only from a Code Mode script.";
+    runtime.setCodeModeCatalog(`${intro}\n\n${catalogMemo.text}`);
   }
   applyCatalog();
 

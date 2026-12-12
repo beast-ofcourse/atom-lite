@@ -611,10 +611,9 @@ export class AgentRuntime {
   }
 
   codeModeSurface(): CodeModeSurface {
-    return this.codeModeOptionsValue?.enabled !== false &&
-      this.codeModeOptionsValue?.mode === "execute"
-      ? "execute"
-      : "direct";
+    if (this.codeModeOptionsValue?.enabled === false) return "direct";
+    const mode = this.codeModeOptionsValue?.mode;
+    return mode === "execute" || mode === "hybrid" ? mode : "direct";
   }
 
   getCodeModeContext(): ToolContext | null {

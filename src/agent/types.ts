@@ -11,6 +11,7 @@ import type { WebConfig } from "../config/schema.js";
 import type { UsageLedger } from "../usage/ledger.js";
 import type { AtomEvent } from "../extensions/types.js";
 import type { LockManager } from "../runtime/locks.js";
+import type { CodeModeSurface } from "../codemode/selection.js";
 
 /** Timing for one model call within a turn. Contains no prompt, tool, or answer text. */
 export interface TurnStepTiming {
@@ -187,8 +188,8 @@ export interface AgentRuntimeOptions {
   /** Code Mode execution limits. */
   codeMode?: {
     enabled?: boolean;
-    /** `execute`-only catalog-first surface; `direct` keeps all tools listed. Default `direct`. */
-    mode?: "direct" | "execute";
+    /** Surface: `direct` keeps all tools listed; `hybrid` keeps edit/write/bash direct; `execute` is catalog-first. Default `direct`. */
+    mode?: CodeModeSurface;
     timeoutMs?: number;
     maxToolCalls?: number;
     maxOutputBytes?: number;

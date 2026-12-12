@@ -6,7 +6,14 @@ import { tmpdir } from "node:os";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
-import { readTool } from "../../dist/tools/index.js";
+import {
+  bashTool,
+  editTool,
+  globTool,
+  grepTool,
+  readTool,
+  writeTool,
+} from "../../dist/tools/index.js";
 import {
   extensionToolToAgentTool,
   TOOL_HASH_PARAM,
@@ -26,7 +33,7 @@ interface Captured {
 }
 
 function makeRuntime(opts: {
-  mode?: "direct" | "execute";
+  mode?: "direct" | "hybrid" | "execute";
   tools?: any[];
   captured: Captured[];
   respond?: (request: ModelRequest) => any;
@@ -90,6 +97,76 @@ test("execute mode offers only execute + session tools", async () => {
     ),
     names.join(","),
   );
+});
+
+test("hybrid mode keeps edit/write/bash direct and hides bulk read tools", async () => {
+  const captured: Captured[] = [];
+  const rt = makeRuntime({
+    mode: "hybrid",
+    tools: [readTool, grepTool, globTool, editTool, writeTool, bashTool],
+    captured,
+  });
+  await rt.runAgentTurn(
+    "hi",
+    new InMemorySession("s", "."),
+    new AbortController().signal,
+  );
+  const names = captured[0]!.tools;
+  for (const kept of ["execute", "edit", "write", "bash"]) {
+    assert.ok(names.includes(kept), names.join(","));
+  }
+  for (const hidden of ["read", "grep", "glob"]) {
+    assert.ok(!names.includes(hidden), names.join(","));
+  }
+});
+
+test("hybrid mode catalogs hidden read tools but not direct edit", async () => {
+  const captured: Captured[] = [];
+  const rt = makeRuntime({
+    mode: "hybrid",
+    tools: [readTool, editTool],
+    captured,
+  });
+  await rt.runAgentTurn(
+    "hi",
+    new InMemorySession("s", "."),
+    new AbortController().signal,
+  );
+  const { system } = captured[0]!;
+  assert.ok(system.includes("Hybrid Code Mode is active"), system.slice(0, 2000));
+  assert.ok(system.includes("tools.read"), system.slice(0, 2000));
+  assert.ok(!system.includes("tools.edit"), system.slice(0, 2000));
+});
+
+test("hybrid mode: a script can call a hidden built-in tool end to end", async () => {
+  const dir = dirWithFiles({ "a.txt": "hello\n" });
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "e1",
+          name: "execute",
+          arguments: {
+            code: "const r = await tools.read({ path: 'a.txt' }); return r;",
+          },
+        },
+      ],
+    },
+    { text: "done" },
+  ]);
+  const rt = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool, editTool],
+    codeMode: { mode: "hybrid" },
+  });
+  const session = new InMemorySession("s", dir);
+  await rt.runAgentTurn("go", session, new AbortController().signal);
+  const toolResult = session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  );
+  assert.ok(toolResult, "no execute result");
+  assert.ok(toolResult.content.includes("hello"), toolResult.content);
 });
 
 test("execute mode carries a signature for every hidden tool in system text, not full schemas in the tool list", async () => {
