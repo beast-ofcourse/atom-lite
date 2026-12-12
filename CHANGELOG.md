@@ -6,11 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
-## Unreleased
+## v1.0.1 — 2026-12-12
+
+### Added
+
+- `web`: HTML files preview rendered in the workbench file tab, beside Markdown. The page renders in a sandboxed frame with scripts enabled: workspace-local stylesheets are inlined, images and media are rewritten to the token-guarded routes, and an injected CSP blocks external subresources, connections, forms, and top navigation. A Preview/Source toggle shows the raw markup; there is no edit control for HTML.
+- `web`: the prompt-rewrite bulb now shows rewrite state. Running turns the bulb amber with a stepped flicker, success flashes green, and failure flashes red, with labels tracking state so it never relies on colour alone; session switches clear a pending rewrite.
+- `cli`: command aliases are listed in autocomplete, the Ctrl+P palette, and `/help` (for example `/quit` and `/q` for `/exit`), including previously invisible aliases such as `/?`, `/session`, `/chdir`, and `/clear`. Behaviour is unchanged.
+- `cli`: `--no-browser` with `--serve` prints the URL without opening a browser.
+- `eval`: `npm run eval:validate` deterministically proves every task solvable by applying its reference solution overlay and requiring the workspace graders (or check script) to pass; check-script fixtures must also fail their own check before the solution is applied, which catches vacuous tasks.
+- `eval`: manifest support for `finalTextContains`, `finalTextNotContains`, and `fileNotContains` graders, multi-turn `conversation` follow-ups in the same session, `initGit` workspaces, and a `runtime` block (`mode`, `approvals`, `persona`, `compaction`) passed through to each trial.
+- `eval`: expanded task corpus covering multi-turn correction, harness behaviour (plan mode, persona denial, approval denial, tool-error recovery, no-op restraint, context retention), realistic and capability tasks, and instruction-file following. Legacy `check.cjs` tasks are migrated to manifest graders with reference solutions.
+- `eval`: a committed baseline at `evals/baseline.json`, stamped with provider, model, prompt hash, git commit, and trial count, with pin guards that refuse mismatched or unpinned baseline writes and comparisons. `npm run eval:regression` gates releases at three trials on the pinned provider/model, the capability suite runs nightly in CI as an advisory check, and trials support `--jobs` concurrency, `--trial-timeout-ms` bounds, and `--allow-fail` for advisory runs.
 
 ### Changed
 
 - `context`: `cacheMode` now defaults to `explicit`. The system prompt, session memory, and replayed conversation form an append-only stable prefix; goal, ledger, active files, and project instructions move to a trailing section so they no longer invalidate provider prefix caches. Set `context.cacheMode` to `"off"` to keep the original message order; `"automatic"` uses the same cache-stable layout.
+- `eval`: manifests are strict — a malformed manifest fails the run naming the task, and task discovery accepts `prompt.txt` plus either a legacy `check.cjs` or a manifest declaring graders. Runs are honest about outcomes: the exit code is 0 when the selected suite passes, 1 when any task fails, and 2 when the baseline is incomparable, and reports record git commit, dirty-tree flag, version, resolved provider/model, prompt hash, and trial count.
+
+### Fixed
+
+- `test`: `node --test` discovery is scoped to `tests/`, so eval solution fixtures under `evals/tasks/` are no longer collected as tests by `npm test`.
 
 ### Performance
 
@@ -18,7 +34,17 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 - `context`: provider-bound builds elide tool results older than the newest eight (full output stays in the session record), so per-step request size stops growing linearly with completed batches. The opt-in repo map no longer re-walks the workspace tree on every build: dependency/VCS/hidden directories are pruned during traversal and unchanged workspaces serve the cached map within a 1s freshness window.
 - `tools`: `grep` and `glob` now prune `.git`, `node_modules`, `dist`, and `.next` by default in external search instead of walking them (name the directory in the pattern to search it). Anchored patterns are relative to the search root (`path` or the workspace), and `grep` count mode keeps exact per-file counts: the result cap limits listed files, not the counts.
 - `context`: a changed, added, or removed `SKILL.md` now lands in the skill index on the next build (previously edits could wait out a 1s freshness window). Repeat builds with ~150 skills installed cost about 2.4ms for the exact check, up from about 0.5ms with the window.
-- `sessions`: listing a large log scans raw lines for the newest rename and directory-change events anywhere in the log and counts events and messages exactly in the same pass, instead of reading only the head and tail windows (a mid-log rename or `/cd` could previously be missed) and re-reading the log to materialize counts for the CLI table.
+- `sessions`: listing a large log scans raw lines for the newest rename and directory-change events anywhere in the log and counts events and messages exactly in the same pass, instead of reading only the head and tail windows (a mid-log rename or `/cd` could previously be missed) and re-reading the log to materialize counts for the CLI table. Listing is stat-first, resume parses the log once, and appends coalesce instead of writing per event.
+- `cli`: startup loading is split by mode and optional machinery loads lazily, so commands that do not need a subsystem no longer pay to load it.
+- `providers`: per-message wire fragments and the toolset wire form are cached, so repeat provider-bound builds do not re-serialize unchanged history and tools.
+- `agent`: loop bookkeeping is memoized and extension dispatch takes a fast path, and context freshness checks run off the build hot path instead of blocking each build.
+- `context`: token estimation is allocation-free and attribution is incremental instead of recomputed per build.
+- `tools`: `read` hashes each page once on read, `write` and `edit` display diffs are built from change regions and capped at 200 lines (files over 200,000 characters show no diff), and the `bash` artifact loads lazily.
+- `dev`: `build:fast` runs a transpile-fast build and `typecheck` is incremental, with `test` and `bench` on the fast build. `npm run bench:all` orchestrates the bench suites against committed baselines refreshed to post-optimization numbers.
+
+### Breaking
+
+- `eval`: manifest-level `maxTurns` and `maxToolCalls` fields are removed; declare the graders of the same names instead. The accepted baseline is now the committed `evals/baseline.json` rather than a file written into the run output directory.
 
 ## v1.0.0 — 2026-12-11
 
