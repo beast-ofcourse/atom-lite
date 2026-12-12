@@ -1,4 +1,9 @@
 import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
+import {
+  readFile as readFileAsync,
+  realpath as realpathAsync,
+  stat as statAsync,
+} from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
 export const INSTRUCTION_NAMES = ["AGENTS.md", "CLAUDE.md"];
@@ -15,6 +20,13 @@ export function statSignature(paths: string[]): string {
       }
     })
     .join("|");
+}
+
+export async function statSignatureAsync(paths: string[]): Promise<string> {
+  const stats = await Promise.all(
+    paths.map((p) => statAsync(p).catch(() => null)),
+  );
+  return stats.map((st) => (st ? `${st.mtimeMs}:${st.size}` : "-")).join("|");
 }
 
 /** Find instruction files beside a read target, walking up to the workspace root exclusive. */
@@ -84,4 +96,31 @@ export function loadProjectInstructions(
   for (const name of INSTRUCTION_NAMES) pushFile(join(workspace, name));
   for (const path of extraPaths) pushFile(path);
   return out;
+}
+
+export async function loadProjectInstructionsAsync(
+  workspace: string,
+  maxBytes: number,
+  userInstructionsPath?: string,
+  extraPaths: string[] = [],
+): Promise<string[]> {
+  const candidates = [
+    ...(userInstructionsPath ? [userInstructionsPath] : []),
+    ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
+    ...extraPaths,
+  ];
+  const [existing, resolved] = await Promise.all([
+    Promise.all(candidates.map((p) => statAsync(p).catch(() => null))),
+    Promise.all(candidates.map((p) => realpathAsync(p).catch(() => p))),
+  ]);
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  candidates.forEach((p, i) => {
+    if (!existing[i]) return;
+    if (seen.has(resolved[i])) return;
+    seen.add(resolved[i]);
+    unique.push(p);
+  });
+  const bufs = await Promise.all(unique.map((p) => readFileAsync(p)));
+  return bufs.map((buf) => buf.subarray(0, maxBytes).toString("utf8"));
 }
