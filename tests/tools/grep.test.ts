@@ -17,6 +17,68 @@ function call(args: Record<string, unknown>) {
   return { id: "1", name: "grep", arguments: args };
 }
 
+// Contract pins (ticket 05): hidden files and hidden-directory contents are
+// searched on both engines (--hidden semantics); dependency/VCS directories
+// are not descended unless the glob pattern requires them.
+test("hidden file and hidden directory contents are searched", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  mkdirSync(join(ws, ".hdir"), { recursive: true });
+  writeFileSync(join(ws, ".hidden.txt"), "needle hidden file\n");
+  writeFileSync(join(ws, ".hdir", "inner.txt"), "needle hidden dir\n");
+  writeFileSync(join(ws, "visible.txt"), "needle visible\n");
+  const r = await grepTool.execute(call({ pattern: "needle" }), ctx(ws));
+  assert.match(r.content, /\.hidden\.txt:1:/);
+  assert.match(r.content, /\.hdir\/inner\.txt:1:|\.hdir\\inner\.txt:1:/);
+  assert.match(r.content, /visible\.txt:1:/);
+});
+
+test("dependency and VCS dirs are skipped unless the glob requires them", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  // No .gitignore: without one ripgrep would otherwise descend these dirs.
+  for (const p of [
+    "visible.txt",
+    "node_modules/pkg.txt",
+    "dist/out.txt",
+    ".git/config.txt",
+    ".next/n.txt",
+    "a/node_modules/deep.txt",
+  ]) {
+    mkdirSync(join(ws, p, ".."), { recursive: true });
+    writeFileSync(join(ws, p), "needle\n");
+  }
+  const r = await grepTool.execute(call({ pattern: "needle" }), ctx(ws));
+  assert.match(r.content, /visible\.txt:1:/);
+  assert.ok(!r.content.includes("node_modules"), r.content);
+  assert.ok(!r.content.includes("dist/out.txt"), r.content);
+  assert.ok(!r.content.includes(".git/config.txt"), r.content);
+  assert.ok(!r.content.includes(".next"), r.content);
+  const files = await grepTool.execute(
+    call({ pattern: "needle", output_mode: "files_with_matches" }),
+    ctx(ws),
+  );
+  assert.ok(!files.content.includes("node_modules"), files.content);
+  const required = await grepTool.execute(
+    call({ pattern: "needle", glob: "node_modules/**" }),
+    ctx(ws),
+  );
+  assert.match(required.content, /node_modules\/pkg\.txt:1:/);
+});
+
+test("max_results caps content lines but count mode keeps full counts", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  writeFileSync(join(ws, "a.txt"), "hit\nhit\nhit\nhit\nhit\n");
+  const capped = await grepTool.execute(
+    call({ pattern: "hit", max_results: 2 }),
+    ctx(ws),
+  );
+  assert.equal(capped.content.split("\n").filter(Boolean).length, 2);
+  const counts = await grepTool.execute(
+    call({ pattern: "hit", output_mode: "count", max_results: 2 }),
+    ctx(ws),
+  );
+  assert.match(counts.content, /a\.txt: 5/);
+});
+
 test("content mode returns file:line: text", async () => {
   const ws = mkdtempSync(join(tmpdir(), "grep-"));
   writeFileSync(join(ws, "a.txt"), "alpha\nneedle here\nlast\n");
@@ -119,6 +181,38 @@ test("glob filter narrows the search", async () => {
   );
   assert.match(r.content, /a\.log/);
   assert.ok(!r.content.includes("a.txt"));
+});
+
+// The JS fallback must keep walk order (and stay deterministic) when it
+// scans files concurrently, and must skip dependency dirs like the walk does.
+test("JS fallback is deterministic and skips dependency dirs", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  for (let i = 0; i < 16; i++) {
+    mkdirSync(join(ws, `d${i}`), { recursive: true });
+    writeFileSync(join(ws, `d${i}`, "f.txt"), "needle\nneedle\n");
+  }
+  mkdirSync(join(ws, "node_modules"), { recursive: true });
+  writeFileSync(join(ws, "node_modules", "pkg.txt"), "needle\n");
+  const emptyBin = mkdtempSync(join(tmpdir(), "grep-no-rg-"));
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyBin;
+    const args = { pattern: "needle", output_mode: "files_with_matches" };
+    const first = await grepTool.execute(call(args), ctx(ws));
+    const second = await grepTool.execute(call(args), ctx(ws));
+    assert.equal(first.content, second.content);
+    assert.ok(!first.content.includes("node_modules"), first.content);
+    for (let i = 0; i < 16; i++)
+      assert.match(first.content, new RegExp(`d${i}`));
+    const counts = await grepTool.execute(
+      call({ pattern: "needle", output_mode: "count" }),
+      ctx(ws),
+    );
+    assert.match(counts.content, /: 2/);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
 });
 
 // Regression: fs.glob's AsyncIterable form lives on node:fs/promises. Calling

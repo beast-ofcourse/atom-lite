@@ -164,30 +164,18 @@ export const bashTool: Tool = {
       let truncated = false;
       let pipesDestroyed = false;
       let handedOff = false;
-      // Full output streams to disk so retained memory stays bounded by the
-      // display cap, not by how chatty the command is. The file is discarded
-      // unless the output was truncated and it becomes the artifact.
-      const artifactPath = writeOutputFile("", "bash");
-      const artifact = createWriteStream(artifactPath, { flags: "a" });
+      // The artifact file is created only once output actually truncates:
+      // raw chunks buffer (bounded by the display cap) until then, and
+      // stream to disk afterwards so retained memory stays cap-bounded.
+      let artifactPath: string | undefined;
+      let artifact: ReturnType<typeof createWriteStream> | undefined;
       let artifactError: Error | undefined;
       let artifactBlocked = false;
       let keepArtifact = false;
-      artifact.on("error", (err) => {
-        artifactError = err;
-        artifactBlocked = false;
-        child.stdout?.resume();
-        child.stderr?.resume();
-      });
-      artifact.on("close", () => {
-        if (keepArtifact) return;
-        try {
-          unlinkSync(artifactPath);
-        } catch {
-          // Already removed, or the platform holds it until the fd closes.
-        }
-      });
+      let artifactFailed = false;
+      const bufferedChunks: Buffer[] = [];
       const writeArtifact = (chunk: Buffer): void => {
-        if (artifactError || artifact.destroyed) return;
+        if (!artifact || artifactError || artifact.destroyed) return;
         if (artifact.write(chunk) || artifactBlocked) return;
         artifactBlocked = true;
         child.stdout?.pause();
@@ -197,6 +185,33 @@ export const bashTool: Tool = {
           child.stdout?.resume();
           child.stderr?.resume();
         });
+      };
+      const startArtifact = (): void => {
+        if (artifact || artifactFailed) return;
+        try {
+          artifactPath = writeOutputFile("", "bash");
+          artifact = createWriteStream(artifactPath, { flags: "a" });
+        } catch (err) {
+          artifactFailed = true;
+          artifactError = err instanceof Error ? err : new Error(String(err));
+          bufferedChunks.length = 0;
+          return;
+        }
+        artifact.on("error", (err) => {
+          artifactError = err;
+          artifactBlocked = false;
+          child.stdout?.resume();
+          child.stderr?.resume();
+        });
+        artifact.on("close", () => {
+          if (keepArtifact || !artifactPath) return;
+          try {
+            unlinkSync(artifactPath);
+          } catch {
+            // Already removed, or the platform holds it until the fd closes.
+          }
+        });
+        for (const chunk of bufferedChunks.splice(0)) writeArtifact(chunk);
       };
       const remaining = (target: "out" | "err") =>
         Math.max(0, cap - used[target]);
@@ -255,13 +270,16 @@ export const bashTool: Tool = {
       };
       const append = (target: "out" | "err", chunk: Buffer) => {
         if (handedOff) return;
-        writeArtifact(chunk);
+        if (artifact) writeArtifact(chunk);
+        else if (!artifactFailed) bufferedChunks.push(Buffer.from(chunk));
         if (remaining(target) === 0) {
           truncated = true;
+          startArtifact();
           return;
         }
         const s = decoder[target].write(chunk);
         consume(target, s);
+        if (truncated) startArtifact();
       };
       child.stdout?.on("data", (c: Buffer) => append("out", c));
       child.stderr?.on("data", (c: Buffer) => append("err", c));
@@ -280,7 +298,8 @@ export const bashTool: Tool = {
           );
           child.stdout?.resume();
           child.stderr?.resume();
-          artifact.destroy();
+          artifact?.destroy();
+          bufferedChunks.length = 0;
           flushNow();
           finish({
             toolCallId: call.id,
@@ -341,7 +360,8 @@ export const bashTool: Tool = {
       };
       child.on("error", (err) => {
         flushNow();
-        artifact.destroy();
+        artifact?.destroy();
+        bufferedChunks.length = 0;
         finish({
           toolCallId: call.id,
           name: "bash",
@@ -403,30 +423,40 @@ export const bashTool: Tool = {
             isError: failed,
           });
         };
+        if (truncated) startArtifact();
         if (!truncated) {
-          artifact.destroy();
+          artifact?.destroy();
           complete();
           return;
         }
         const fallback = () => {
           keepArtifact = false;
-          try {
-            unlinkSync(artifactPath);
-          } catch {
-            // Best effort; the artifact was unusable anyway.
+          if (artifactPath) {
+            try {
+              unlinkSync(artifactPath);
+            } catch {
+              // Best effort; the artifact was unusable anyway.
+            }
           }
-          complete(writeOutputFile(stdout + stderr, "bash"));
+          let fallbackPath: string | undefined;
+          try {
+            fallbackPath = writeOutputFile(stdout + stderr, "bash");
+          } catch {
+            fallbackPath = undefined;
+          }
+          complete(fallbackPath);
         };
-        if (artifactError || artifact.closed) {
+        if (!artifact || artifactError || artifact.closed) {
           fallback();
           return;
         }
+        const stream = artifact;
         keepArtifact = true;
-        artifact.once("close", () => {
+        stream.once("close", () => {
           if (artifactError) fallback();
           else complete(artifactPath);
         });
-        artifact.end();
+        stream.end();
       });
     });
   },

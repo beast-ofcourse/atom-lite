@@ -15,6 +15,63 @@ function call(args: Record<string, unknown>) {
   return { id: "1", name: "glob", arguments: args };
 }
 
+// Contract pins (ticket 05): hidden files match when the pattern names them;
+// dependency dirs are pruned unless the pattern requires them.
+test("hidden file matches an explicit hidden pattern", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "glob-"));
+  writeFileSync(join(ws, ".hidden.txt"), "");
+  writeFileSync(join(ws, "visible.txt"), "");
+  for (const pattern of [".hidden.txt", ".*.txt"]) {
+    const r = await globTool.execute(call({ pattern }), ctx(ws));
+    assert.equal(r.content.trim(), ".hidden.txt", pattern);
+  }
+});
+
+test("dependency dirs are pruned unless the pattern requires them", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "glob-"));
+  for (const p of ["visible.txt", "node_modules/pkg.txt", "dist/out.txt"]) {
+    mkdirSync(join(ws, p, ".."), { recursive: true });
+    writeFileSync(join(ws, p), "");
+  }
+  const broad = await globTool.execute(call({ pattern: "**/*.txt" }), ctx(ws));
+  assert.match(broad.content, /visible\.txt/);
+  assert.ok(!broad.content.includes("node_modules"), broad.content);
+  assert.ok(!broad.content.includes("dist/out.txt"), broad.content);
+  const required = await globTool.execute(
+    call({ pattern: "node_modules/**/*.txt" }),
+    ctx(ws),
+  );
+  assert.match(required.content, /node_modules\/pkg\.txt/);
+});
+
+test("without ripgrep, dependency dirs are pruned the same way", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "glob-"));
+  for (const p of ["visible.txt", "node_modules/pkg.txt", "dist/out.txt"]) {
+    mkdirSync(join(ws, p, ".."), { recursive: true });
+    writeFileSync(join(ws, p), "");
+  }
+  const emptyBin = mkdtempSync(join(tmpdir(), "glob-no-rg-"));
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyBin;
+    const broad = await globTool.execute(
+      call({ pattern: "**/*.txt" }),
+      ctx(ws),
+    );
+    assert.match(broad.content, /visible\.txt/);
+    assert.ok(!broad.content.includes("node_modules"), broad.content);
+    assert.ok(!broad.content.includes("dist/out.txt"), broad.content);
+    const required = await globTool.execute(
+      call({ pattern: "node_modules/**/*.txt" }),
+      ctx(ws),
+    );
+    assert.match(required.content, /node_modules\/pkg\.txt/);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
+});
+
 test("matches files by pattern, relative to workspace", async () => {
   const ws = mkdtempSync(join(tmpdir(), "glob-"));
   mkdirSync(join(ws, "src"), { recursive: true });
