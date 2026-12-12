@@ -27,6 +27,7 @@ temp/
 .github/skills/
 .agents/skills/git-skill/SKILL.md
 AGENTS.md
+!evals/tasks/instruction-file-following/workspace/AGENTS.md
 .playwright-mcp/
 .impeccable/
 web/.impeccable/
