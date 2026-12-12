@@ -257,12 +257,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "span",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":1008}],
+    consumers: [{"file":"src/extensions/loader.ts","line":1017}],
   },
   {
     method: "metric",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":1008}],
+    consumers: [{"file":"src/extensions/loader.ts","line":1017}],
   },
   {
     method: "provide",
