@@ -1,4 +1,4 @@
-import { Models, type ModelsClient } from "@opencode-ai/models";
+import type { ModelsClient } from "@opencode-ai/models";
 import { setRemoteCatalog } from "./model-catalog.js";
 
 const DEFAULT_URL = "https://models.dev";
@@ -25,7 +25,9 @@ export async function refreshRemoteCatalog(
   try {
     const client =
       options.client ??
-      Models.make({ baseUrl: options.baseUrl ?? DEFAULT_URL });
+      (await import("@opencode-ai/models")).Models.make({
+        baseUrl: options.baseUrl ?? DEFAULT_URL,
+      });
     const providers = await client.providers({ signal: controller.signal });
     if (!providers || Object.keys(providers).length === 0) return false;
     setRemoteCatalog(providers);
