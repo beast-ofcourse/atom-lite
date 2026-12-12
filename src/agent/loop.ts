@@ -57,7 +57,7 @@ type EventSession = Pick<AgentSession, "appendEvent">;
 
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
-const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 300;
+const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
 
 /** Fill in synthetic tool results for tool calls left dangling in history. */
 function repairDanglingToolCalls(messages: Message[]): {

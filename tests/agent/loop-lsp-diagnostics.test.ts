@@ -16,7 +16,7 @@ const FAKE_SERVER = resolve(
   process.cwd(),
   "tests/fixtures/lsp-slow-fast-server.mjs",
 );
-const TOTAL_DIAGNOSTICS_BUDGET_MS = 300;
+const TOTAL_DIAGNOSTICS_BUDGET_MS = 1000;
 const returnedResults: ToolResult[] = [];
 
 const writeToolStub: Tool = {
