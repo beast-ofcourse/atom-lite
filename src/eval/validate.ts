@@ -26,7 +26,12 @@ export interface ValidateOptions {
   tasksDir: string;
 }
 
-const VALIDATABLE_GRADERS = new Set(["fileExists", "fileContains", "command"]);
+const VALIDATABLE_GRADERS = new Set([
+  "fileExists",
+  "fileContains",
+  "fileNotContains",
+  "command",
+]);
 
 async function validateOne(taskDir: string, manifest: TaskManifest) {
   if (!manifest.referenceSolution) {
@@ -64,6 +69,7 @@ async function validateOne(taskDir: string, manifest: TaskManifest) {
         toolNames: [],
         toolCallCount: 0,
         turns: 0,
+        finalText: "",
       });
       const failed = results.filter((r) => !r.pass);
       if (failed.length > 0) {

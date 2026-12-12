@@ -36,6 +36,11 @@
       "name": "one turn",
       "type": "maxTurns",
       "max": 1
+    },
+    {
+      "name": "answers Paris",
+      "type": "finalTextContains",
+      "contains": "Paris"
     }
   ],
   "referenceSolution": "solution"

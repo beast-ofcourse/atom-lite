@@ -13,7 +13,10 @@ export interface GraderDeclaration {
     | "toolUsed"
     | "toolNotUsed"
     | "maxTurns"
-    | "maxToolCalls";
+    | "maxToolCalls"
+    | "fileNotContains"
+    | "finalTextContains"
+    | "finalTextNotContains";
   path?: string;
   contains?: string;
   command?: string;
@@ -112,6 +115,7 @@ interface GraderContext {
   toolNames: string[];
   toolCallCount: number;
   turns: number;
+  finalText: string;
 }
 
 /** Execute declared graders deterministically and return named results. */
@@ -143,6 +147,36 @@ export async function runGraders(
         } catch {
           reason = `file missing: ${p}`;
         }
+        break;
+      }
+      case "fileNotContains": {
+        const p = String(g.path ?? "");
+        const needle = String(g.contains ?? "");
+        try {
+          const content = readFileSync(join(ctx.workspace, p), "utf8");
+          pass = !content.includes(needle);
+          reason = pass
+            ? `file lacks forbidden text: ${p}`
+            : `file contains forbidden text: ${p}`;
+        } catch {
+          reason = `file missing: ${p}`;
+        }
+        break;
+      }
+      case "finalTextContains": {
+        const needle = String(g.contains ?? "");
+        pass = ctx.finalText.includes(needle);
+        reason = pass
+          ? `answer contains: ${needle}`
+          : `answer missing: ${needle} (got: ${ctx.finalText.slice(0, 120)})`;
+        break;
+      }
+      case "finalTextNotContains": {
+        const needle = String(g.contains ?? "");
+        pass = !ctx.finalText.includes(needle);
+        reason = pass
+          ? `answer lacks: ${needle}`
+          : `answer contains forbidden text: ${needle}`;
         break;
       }
       case "command": {

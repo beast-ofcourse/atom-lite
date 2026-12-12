@@ -92,6 +92,21 @@ function gitStamp(): { gitCommit: string | null; gitDirty: boolean | null } {
   }
 }
 
+function lastAssistantText(messages: any[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role !== "assistant") continue;
+    if (typeof m.content === "string") return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content
+        .map((part: any) => (typeof part?.text === "string" ? part.text : ""))
+        .join("");
+    }
+    return "";
+  }
+  return "";
+}
+
 export function exitCodeForReport(
   report: Pick<EvalReport, "summary">,
   options: { allowFail?: boolean } = {},
@@ -270,6 +285,7 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         toolNames,
         toolCallCount,
         turns,
+        finalText: lastAssistantText(session ? session.messages : []),
       });
       score = graders.filter((g) => g.pass).length / graders.length;
       pass = score === 1;
