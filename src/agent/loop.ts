@@ -1157,15 +1157,36 @@ export class AgentRuntime {
     let budgetExceeded = false;
     let truncationContinuations = 0;
     let answerPrefix = "";
+    const pendingUpdates: Promise<unknown>[] = [];
+    const drainPendingUpdates = async (): Promise<void> => {
+      if (pendingUpdates.length === 0) return;
+      const pending = pendingUpdates.splice(0);
+      if (signal.aborted) return;
+      const pendingDispatch = Promise.all(pending);
+      let onAbort!: () => void;
+      const aborted = new Promise<void>((resolve) => {
+        onAbort = resolve;
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      try {
+        await Promise.race([pendingDispatch, aborted]);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    const dispatchAgentSettled = async (): Promise<void> => {
+      await drainPendingUpdates();
+      await this.extensionDispatch?.("agent_settled", {
+        type: "agent_settled",
+      });
+    };
     try {
       while (true) {
         // Pause is a goal status enforced between iterations. In-flight tool
         // calls and the current iteration have already finished by this point.
         if (this.goalStore.status === "paused") {
           this.onEvent?.({ type: "goal_state", goal: this.goalStore.get() });
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return "GOAL_PAUSED";
         }
 
@@ -1590,9 +1611,7 @@ export class AgentRuntime {
             });
             continue;
           }
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           if (budgetExceeded) return "TOKEN_BUDGET_REACHED";
           return answerPrefix + text;
         }
@@ -1622,8 +1641,7 @@ export class AgentRuntime {
         }
 
         // Tool callbacks are synchronous: collect their dispatch promises here
-        // and await them after the batch so no update handler outlives the turn.
-        const pendingUpdates: Promise<unknown>[] = [];
+        // and await them at turn settle so no update handler outlives the turn.
         const ctx = {
           workspace: this.workspace,
           mode: this.mode,
@@ -1651,17 +1669,17 @@ export class AgentRuntime {
               stream,
               text,
             });
-            pendingUpdates.push(
-              Promise.resolve().then(() =>
-                this.extensionDispatch?.("tool_execution_update", {
-                  type: "tool_execution_update",
-                  toolCallId: call.id,
-                  name: call.name,
-                  stream,
-                  text,
-                }),
-              ),
+            const updateDispatch = Promise.resolve().then(() =>
+              this.extensionDispatch?.("tool_execution_update", {
+                type: "tool_execution_update",
+                toolCallId: call.id,
+                name: call.name,
+                stream,
+                text,
+              }),
             );
+            pendingUpdates.push(updateDispatch);
+            updateDispatch.catch(() => {});
           },
         };
         this.codeModeContext = ctx;
@@ -1751,11 +1769,8 @@ export class AgentRuntime {
             lastBatchEndedAt = Date.now();
             repeatCount = 0;
             lastBatchSignature = null;
-            await Promise.all(pendingUpdates);
             if (repeatedBlocks >= 2) {
-              await this.extensionDispatch?.("agent_settled", {
-                type: "agent_settled",
-              });
+              await dispatchAgentSettled();
               return answerPrefix + text;
             }
             continue;
@@ -1784,31 +1799,32 @@ export class AgentRuntime {
           this.bashConcurrency,
         );
         toolBatchMs += Date.now() - batchStartedAt;
-        await Promise.all(pendingUpdates);
 
         const resultMap = new Map<string, any>();
         for (const r of blockedResults.values()) resultMap.set(r.toolCallId, r);
-        for (const r of execResults) {
-          // Emit tool_result event and allow patches.
-          const payload: any = {
-            type: "tool_result",
-            toolCallId: r.toolCallId,
-            name: r.name,
-            content: r.content,
-            details: r.details,
-            structuredContent: r.structuredContent,
-            isError: r.isError,
-            usage: r.usage,
-          };
-          await this.extensionDispatch?.("tool_result", payload);
-          r.content = payload.content ?? r.content;
-          r.details = payload.details ?? r.details;
-          r.structuredContent =
-            payload.structuredContent ?? r.structuredContent;
-          r.isError = payload.isError ?? r.isError;
-          r.usage = payload.usage ?? r.usage;
-          resultMap.set(r.toolCallId, r);
-        }
+        await Promise.all(
+          execResults.map(async (r) => {
+            // Emit tool_result event and allow patches.
+            const payload: any = {
+              type: "tool_result",
+              toolCallId: r.toolCallId,
+              name: r.name,
+              content: r.content,
+              details: r.details,
+              structuredContent: r.structuredContent,
+              isError: r.isError,
+              usage: r.usage,
+            };
+            await this.extensionDispatch?.("tool_result", payload);
+            r.content = payload.content ?? r.content;
+            r.details = payload.details ?? r.details;
+            r.structuredContent =
+              payload.structuredContent ?? r.structuredContent;
+            r.isError = payload.isError ?? r.isError;
+            r.usage = payload.usage ?? r.usage;
+            resultMap.set(r.toolCallId, r);
+          }),
+        );
 
         const orderedResults = toolCalls
           .map((c: any) => resultMap.get(c.id))
@@ -1918,9 +1934,7 @@ export class AgentRuntime {
         }
 
         if (budgetExceeded) {
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return "TOKEN_BUDGET_REACHED";
         }
 
@@ -1933,18 +1947,14 @@ export class AgentRuntime {
             (r: any) => r?.details?.questionDismissed === true,
           )
         ) {
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return answerPrefix + text;
         }
 
         this.backgroundTasks.drainCompleted();
 
         if (terminate) {
-          await this.extensionDispatch?.("agent_settled", {
-            type: "agent_settled",
-          });
+          await dispatchAgentSettled();
           return answerPrefix + text;
         }
       }
@@ -1952,6 +1962,7 @@ export class AgentRuntime {
       return "TASK_BUDGET_REACHED";
     } finally {
       if (signal.aborted) this.backgroundTasks.cancelAll();
+      await drainPendingUpdates();
       const postTurnStartedAt = Date.now();
       try {
         await session.flush?.();
