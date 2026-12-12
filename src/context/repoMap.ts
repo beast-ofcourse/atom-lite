@@ -1,4 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  readdir as readdirAsync,
+  readFile as readFileAsync,
+  stat as statAsync,
+} from "node:fs/promises";
 import { extname, join } from "node:path";
 import { estimateMessageTokens } from "./budget.js";
 
@@ -293,6 +298,61 @@ export function buildRepoMap(
   }
 }
 
+/**
+ * Async twin of {@link buildRepoMap} for the context-build hot path: the walk,
+ * per-file signature stats, and file reads run on the async filesystem API in
+ * parallel instead of blocking the event loop. A directory-mtime-only check
+ * cannot gate this: editing an existing file does not bump any directory
+ * mtime, so content edits would go undetected indefinitely. The short
+ * freshness window above remains the cheap gate; after it expires the full
+ * per-file signature runs, exactly as the sync builder.
+ */
+export async function buildRepoMapAsync(
+  workspace: string,
+  options: RepoMapOptions = DEFAULT_REPO_MAP_OPTIONS,
+  estimate: TokenEstimator = estimateMessageTokens,
+): Promise<string> {
+  try {
+    if (!options.enabled || options.maxTokens <= 0) return "";
+    const cached = cache.get(workspace);
+    const cacheOptionsKey = optionsKey(options);
+    const now = performance.now();
+    if (
+      cached &&
+      cached.optionsKey === cacheOptionsKey &&
+      now - cached.checkedAt < CACHE_FRESHNESS_MS
+    )
+      return cached.text;
+
+    const files = await collectFilesAsync(workspace, options.maxFiles);
+    const signature = await fileSignatureAsync(workspace, files, options);
+    if (
+      cached &&
+      cached.optionsKey === cacheOptionsKey &&
+      cached.signature === signature
+    ) {
+      cached.checkedAt = now;
+      return cached.text;
+    }
+
+    const text = await renderAsync(
+      workspace,
+      files,
+      options.maxTokens,
+      estimate,
+    );
+    cache.set(workspace, {
+      signature,
+      text,
+      checkedAt: now,
+      optionsKey: cacheOptionsKey,
+    });
+    return text;
+  } catch {
+    return "";
+  }
+}
+
 function isSkippedDirectory(name: string): boolean {
   return name.startsWith(".") || SKIP_DIRECTORIES.has(name);
 }
@@ -313,11 +373,38 @@ function collectFiles(workspace: string, maxFiles: number): string[] {
     }
   };
   visit(workspace, "");
+  return finalizeCollectedFiles(out, maxFiles);
+}
+
+function finalizeCollectedFiles(out: string[], maxFiles: number): string[] {
   // Order is established lexicographically (case-sensitive) before skip rules
   // and caps, so output never depends on filesystem enumeration order.
   const sorted = out.sort();
   const kept = sorted.filter((rel) => !isSkippedPath(rel));
   return maxFiles >= kept.length ? kept : kept.slice(0, maxFiles);
+}
+
+async function collectFilesAsync(
+  workspace: string,
+  maxFiles: number,
+): Promise<string[]> {
+  const out: string[] = [];
+  const visit = async (dir: string, prefix: string): Promise<void> => {
+    for (const entry of await readdirAsync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!isSkippedDirectory(entry.name))
+          await visit(join(dir, entry.name), rel);
+      } else if (
+        entry.isFile() &&
+        SOURCE_EXTENSIONS.has(extname(entry.name).toLowerCase())
+      ) {
+        out.push(rel);
+      }
+    }
+  };
+  await visit(workspace, "");
+  return finalizeCollectedFiles(out, maxFiles);
 }
 
 function fileSignature(
@@ -343,6 +430,28 @@ function fileSignature(
   );
 }
 
+async function fileSignatureAsync(
+  workspace: string,
+  files: string[],
+  options: RepoMapOptions,
+): Promise<string> {
+  const stats = await Promise.all(
+    files.map((rel) => statAsync(join(workspace, rel)).catch(() => null)),
+  );
+  return (
+    workspace +
+    "|" +
+    `${options.enabled}:${options.maxTokens}:${options.maxFiles}` +
+    "|" +
+    files
+      .map((rel, i) => {
+        const st = stats[i];
+        return st ? `${rel}:${st.mtimeMs}:${st.size}` : `${rel}:-`;
+      })
+      .join("|")
+  );
+}
+
 function cap(line: string): string {
   const trimmed = line.trim();
   return trimmed.length > MAX_SIGNATURE_CHARS
@@ -363,47 +472,67 @@ interface FileScan {
   highSignal: boolean;
 }
 
+function scanStatOk(stat: {
+  isFile(): boolean;
+  size: number;
+  mode: number;
+}): boolean {
+  return (
+    stat.isFile() && stat.size <= MAX_FILE_BYTES && (stat.mode & 0o444) !== 0
+  );
+}
+
+function parseFileSource(rel: string, source: string): FileScan | null {
+  if (source.includes("\0")) return null;
+  const sourceLines = source.split(/\r?\n/);
+  const nonEmpty = sourceLines.filter((line) => line.trim().length > 0);
+  if (
+    source.length > MINIFIED_MIN_CHARS &&
+    nonEmpty.length <= MINIFIED_MAX_LINES
+  )
+    return null;
+  const declaration = patternFor(rel);
+  const definitions: Definition[] = [];
+  for (let i = 0; i < sourceLines.length; i++) {
+    const match = declaration.exec(sourceLines[i]);
+    if (!match) continue;
+    // Every declaration pattern captures the declaration name last.
+    definitions.push({
+      name: match[match.length - 1],
+      line: i + 1,
+      signature: sourceLines[i],
+    });
+    if (definitions.length >= MAX_DEFS_PER_FILE) break;
+  }
+  return {
+    rel,
+    identifiers: identifierSet(source),
+    definitions,
+    highSignal: isHighSignal(rel),
+  };
+}
+
 /** Read and extract one file. Any per-file failure yields null (skip it). */
 function scanFile(workspace: string, rel: string): FileScan | null {
   try {
     const path = join(workspace, rel);
-    const stat = statSync(path);
-    if (
-      !stat.isFile() ||
-      stat.size > MAX_FILE_BYTES ||
-      (stat.mode & 0o444) === 0
-    )
-      return null;
-    const source = readFileSync(path, "utf8");
-    if (source.includes("\0")) return null;
-    const sourceLines = source.split(/\r?\n/);
-    const nonEmpty = sourceLines.filter((line) => line.trim().length > 0);
-    if (
-      source.length > MINIFIED_MIN_CHARS &&
-      nonEmpty.length <= MINIFIED_MAX_LINES
-    )
-      return null;
-    const declaration = patternFor(rel);
-    const definitions: Definition[] = [];
-    for (let i = 0; i < sourceLines.length; i++) {
-      const match = declaration.exec(sourceLines[i]);
-      if (!match) continue;
-      // Every declaration pattern captures the declaration name last.
-      definitions.push({
-        name: match[match.length - 1],
-        line: i + 1,
-        signature: sourceLines[i],
-      });
-      if (definitions.length >= MAX_DEFS_PER_FILE) break;
-    }
-    return {
-      rel,
-      identifiers: identifierSet(source),
-      definitions,
-      highSignal: isHighSignal(rel),
-    };
+    if (!scanStatOk(statSync(path))) return null;
+    return parseFileSource(rel, readFileSync(path, "utf8"));
   } catch {
     // A single unreadable or malformed file is skipped; others still appear.
+    return null;
+  }
+}
+
+async function scanFileAsync(
+  workspace: string,
+  rel: string,
+): Promise<FileScan | null> {
+  try {
+    const path = join(workspace, rel);
+    if (!scanStatOk(await statAsync(path))) return null;
+    return parseFileSource(rel, await readFileAsync(path, "utf8"));
+  } catch {
     return null;
   }
 }
@@ -427,23 +556,18 @@ function compareRanked(a: RankedDefinition, b: RankedDefinition): number {
  * file contributes identifiers, including files with no declarations of
  * their own, so reference-only files count as usages.
  */
-function rankedDefinitions(
-  workspace: string,
-  files: string[],
+function rankedDefinitionsFromScans(
+  scans: Array<FileScan | null>,
 ): RankedDefinition[] {
-  const scans = files
-    .map((rel) => scanFile(workspace, rel))
-    .filter((scan): scan is FileScan => scan !== null);
-
+  const present = scans.filter((scan): scan is FileScan => scan !== null);
   const filesByName = new Map<string, number>();
-  for (const scan of scans) {
+  for (const scan of present) {
     for (const name of scan.identifiers) {
       filesByName.set(name, (filesByName.get(name) ?? 0) + 1);
     }
   }
-
   const ranked: RankedDefinition[] = [];
-  for (const scan of scans) {
+  for (const scan of present) {
     for (const def of scan.definitions) {
       const count = Math.max(1, filesByName.get(def.name) ?? 1);
       const score =
@@ -454,6 +578,24 @@ function rankedDefinitions(
     }
   }
   return ranked.sort(compareRanked);
+}
+
+function rankedDefinitions(
+  workspace: string,
+  files: string[],
+): RankedDefinition[] {
+  const scans = files.map((rel) => scanFile(workspace, rel));
+  return rankedDefinitionsFromScans(scans);
+}
+
+async function rankedDefinitionsAsync(
+  workspace: string,
+  files: string[],
+): Promise<RankedDefinition[]> {
+  const scans = await Promise.all(
+    files.map((rel) => scanFileAsync(workspace, rel)),
+  );
+  return rankedDefinitionsFromScans(scans);
 }
 
 /**
@@ -467,7 +609,34 @@ function render(
   maxTokens: number,
   estimate: TokenEstimator,
 ): string {
-  const ranked = rankedDefinitions(workspace, files);
+  return renderRanked(
+    rankedDefinitions(workspace, files),
+    files,
+    maxTokens,
+    estimate,
+  );
+}
+
+async function renderAsync(
+  workspace: string,
+  files: string[],
+  maxTokens: number,
+  estimate: TokenEstimator,
+): Promise<string> {
+  return renderRanked(
+    await rankedDefinitionsAsync(workspace, files),
+    files,
+    maxTokens,
+    estimate,
+  );
+}
+
+function renderRanked(
+  ranked: RankedDefinition[],
+  files: string[],
+  maxTokens: number,
+  estimate: TokenEstimator,
+): string {
   if (ranked.length === 0) return "";
 
   // Group definitions by file before rendering. ranked is already score-desc,

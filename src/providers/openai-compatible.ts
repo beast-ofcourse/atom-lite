@@ -4,6 +4,7 @@ import type {
   ModelResponse,
   ModelStreamEvent,
   ToolCall,
+  ToolDefinition,
   TokenUsage,
 } from "../types.js";
 import type { ProviderAdapter } from "./types.js";
@@ -33,7 +34,14 @@ import {
   setHeader,
 } from "./http-headers.js";
 import { parseOpenAIUsage } from "./usage.js";
-import { serializeBody } from "./serialization.js";
+import {
+  collectValueRefs,
+  serializeBody,
+  stampedValue,
+  stampsEqual,
+  valueStamp,
+  type StampedValue,
+} from "./serialization.js";
 import {
   mergeVariantBody,
   variantOverlay,
@@ -76,6 +84,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<any[]>;
+  private wireMessageCache = new WeakMap<object, StampedValue<any>>();
+  private wireToolsCache?: { stamp: unknown[]; wire: unknown[] };
 
   constructor(config: OpenAICompatibleConfig) {
     this.id = config.id;
@@ -184,6 +194,41 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     return headers;
   }
 
+  // Wire fragments are cached by message identity, validated against a stamp
+  // of every field the converter reads, so a host hook that rewrites the
+  // request before this call (in place or not) is always honored.
+  private toWireMessage(message: any): any {
+    if (typeof message !== "object" || message === null) {
+      return toOpenAIMessage(message);
+    }
+    const stamp = openAIMessageStamp(message);
+    if (stamp === null) return toOpenAIMessage(message);
+    return stampedValue(this.wireMessageCache, message, stamp, () =>
+      toOpenAIMessage(message),
+    );
+  }
+
+  private toWireTools(tools: ToolDefinition[]): unknown[] {
+    const stamp = valueStamp(tools);
+    if (
+      stamp !== null &&
+      this.wireToolsCache &&
+      stampsEqual(this.wireToolsCache.stamp, stamp)
+    ) {
+      return this.wireToolsCache.wire;
+    }
+    const wire = tools.map((t) => ({
+      type: "function",
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      },
+    }));
+    if (stamp !== null) this.wireToolsCache = { stamp, wire };
+    return wire;
+  }
+
   private async fetchWithRetry(
     url: string,
     init: RequestInit,
@@ -237,18 +282,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       request.model && request.model !== "default" ? request.model : this.model;
     const body: Record<string, unknown> = {
       model,
-      messages: request.messages.map(toOpenAIMessage),
+      messages: request.messages.map((m) => this.toWireMessage(m)),
       stream: false,
     };
     if (request.tools && request.tools.length) {
-      body.tools = request.tools.map((t) => ({
-        type: "function",
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters,
-        },
-      }));
+      body.tools = this.toWireTools(request.tools);
     }
     const overlay = variantOverlay(request);
     const reasoningEffort = reasoningEffortFor(request, overlay);
@@ -316,21 +354,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       request.model && request.model !== "default" ? request.model : this.model;
     const body: Record<string, unknown> = {
       model,
-      messages: request.messages.map(toOpenAIMessage),
+      messages: request.messages.map((m) => this.toWireMessage(m)),
       stream: true,
       // Ask compatible gateways to send the final usage chunk so the status
       // line can show real context usage instead of cumulative guesses.
       stream_options: { include_usage: true },
     };
     if (request.tools && request.tools.length) {
-      body.tools = request.tools.map((t) => ({
-        type: "function",
-        function: {
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters,
-        },
-      }));
+      body.tools = this.toWireTools(request.tools);
     }
     const overlay = variantOverlay(request);
     const reasoningEffort = reasoningEffortFor(request, overlay);
@@ -526,6 +557,50 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     };
     yield { type: "done", response };
   }
+}
+
+function openAIMessageStamp(m: any): unknown[] | null {
+  const stamp: unknown[] = [m.role];
+  if (m.role === "system") {
+    stamp.push(m.content);
+    return stamp;
+  }
+  if (m.role === "user") {
+    const parts = m.content;
+    stamp.push(Array.isArray(parts) ? parts.length : -1);
+    if (Array.isArray(parts)) {
+      for (const part of parts) {
+        stamp.push(part?.type, part?.text, part?.mime, part?.data);
+      }
+    }
+    return stamp;
+  }
+  if (m.role === "assistant") {
+    const parts = m.content;
+    stamp.push(Array.isArray(parts) ? parts.length : -1);
+    if (Array.isArray(parts)) {
+      for (const part of parts) stamp.push(part?.type, part?.text);
+    }
+    const calls = m.toolCalls;
+    stamp.push(Array.isArray(calls) ? calls.length : -1);
+    if (Array.isArray(calls)) {
+      for (const tc of calls) {
+        stamp.push(tc?.id, tc?.name);
+        if (!collectValueRefs(tc?.arguments ?? {}, stamp)) return null;
+      }
+    }
+    return stamp;
+  }
+  if (m.role === "tool") {
+    stamp.push(m.content, m.toolCallId);
+    const images = m.images;
+    stamp.push(Array.isArray(images) ? images.length : -1);
+    if (Array.isArray(images)) {
+      for (const image of images) stamp.push(image?.mime, image?.data);
+    }
+    return stamp;
+  }
+  return null;
 }
 
 function toOpenAIMessage(m: any): any {
