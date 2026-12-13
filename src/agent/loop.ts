@@ -617,6 +617,17 @@ export class AgentRuntime {
     return normalizeCodeModeSurface(this.codeModeOptionsValue?.mode);
   }
 
+  /** Switch the Code Mode surface live; rebuilds the toolset so the
+   * catalog suffix and provider tool list follow on the next turn. */
+  setCodeModeMode(mode: CodeModeSurface): void {
+    this.codeModeOptionsValue = {
+      ...(this.codeModeOptionsValue ?? {}),
+      enabled: true,
+      mode,
+    };
+    this.setTools(this.tools);
+  }
+
   getCodeModeContext(): ToolContext | null {
     return this.codeModeContext;
   }

@@ -73,6 +73,7 @@ export interface CommandContext {
   switchModel(target: string): void;
   startProviderSetup(profile: string): void;
   setVariant(variant: string): void;
+  setCodeMode(arg: string): void;
   setTheme(name: string): void;
   listSkills(): LoadedSkill[];
   loadSkill(name: string, extra: string): Promise<boolean>;
@@ -394,6 +395,16 @@ export function createCommandRegistry(
         return;
       }
       ctx.setVariant(args);
+    },
+  });
+
+  registry.register({
+    name: "codemode",
+    description: "toggle hybrid Code Mode surface",
+    category: "Model",
+    argumentHint: "[on|off|direct|hybrid|execute|status]",
+    run(ctx, args) {
+      ctx.setCodeMode(args.trim());
     },
   });
 

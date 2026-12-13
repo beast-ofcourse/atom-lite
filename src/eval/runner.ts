@@ -243,6 +243,9 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
             }
           : undefined,
         approvals: rt?.approvals ? approvalContextFor(rt.approvals) : undefined,
+        codeMode: options.codeModeMode
+          ? { enabled: true, mode: options.codeModeMode }
+          : undefined,
         compactionStrategy: rt?.compaction?.strategy,
         keepTokens: rt?.compaction?.keepTokens,
         buffer: rt?.compaction?.buffer,

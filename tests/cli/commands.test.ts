@@ -86,6 +86,7 @@ function fakeContext() {
     switchModel: (target) => calls.push(`model:${target}`),
     startProviderSetup: (profile) => calls.push(`provider:${profile}`),
     setVariant: (variant) => calls.push(`variant:${variant}`),
+    setCodeMode: (arg) => calls.push(`codemode:${arg}`),
     setTheme: (name) => calls.push(`theme:${name}`),
     listSkills: () =>
       SKILLS.map(({ name, description }) => ({ name, description })),
@@ -128,6 +129,7 @@ test("registry lists every built-in command plus skills", () => {
     "approval",
     "doctor",
     "thinking",
+    "codemode",
     "theme",
     "agents",
     "agent",
@@ -189,6 +191,17 @@ test("dispatch runs the matching handler with arguments", async () => {
     "variant:high",
     "model:gpt",
   ]);
+});
+
+test("/codemode forwards its argument to the toggle handler", async () => {
+  const registry = createCommandRegistry({ skills: SKILLS });
+  const { ctx, calls } = fakeContext();
+
+  await registry.dispatch("/codemode", ctx);
+  await registry.dispatch("/codemode hybrid", ctx);
+  await registry.dispatch("/codemode status", ctx);
+
+  assert.deepEqual(calls, ["codemode:", "codemode:hybrid", "codemode:status"]);
 });
 
 test("/effort and /thinking select variants through the same path", async () => {

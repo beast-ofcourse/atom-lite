@@ -28,9 +28,19 @@ const { values } = parseArgs({
     review: { type: "string" },
     "system-prompt": { type: "string" },
     "prompt-name": { type: "string" },
+    "codemode-mode": { type: "string" },
   },
   strict: false,
 });
+
+const codeModeMode = values["codemode-mode"];
+if (
+  codeModeMode !== undefined &&
+  !["direct", "hybrid", "execute"].includes(codeModeMode)
+) {
+  console.error(`atom-lite: unsupported codemode-mode ${codeModeMode}`);
+  process.exit(2);
+}
 
 // Review mode: select failed trials from a stored run (default: latest) and
 // print their transcript and grader detail without re-running any tasks.
@@ -87,6 +97,7 @@ const report = await runEval({
   baselineFile: values["baseline-file"],
   systemPrompt,
   promptName: values["prompt-name"],
+  codeModeMode,
   onProgress: (m) => console.error(m),
 });
 

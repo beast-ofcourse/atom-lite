@@ -3010,6 +3010,49 @@ export async function run(args: string[]): Promise<void> {
     appendLine(`variant: ${active}`);
   }
 
+  function setCodeModeTarget(arg: string): void {
+    const describe = (mode: string): string =>
+      mode === "direct" ? "off (direct)" : `on (${mode})`;
+    const current = runtime.codeModeSurface();
+    const normalized = arg.trim().toLowerCase();
+    if (normalized === "status") {
+      appendLine(`codemode: ${describe(current)}`);
+      return;
+    }
+    let next: "direct" | "hybrid" | "execute";
+    if (normalized === "" || normalized === "toggle") {
+      next = current === "direct" ? "hybrid" : "direct";
+    } else if (normalized === "on") {
+      next = "hybrid";
+    } else if (normalized === "off") {
+      next = "direct";
+    } else if (
+      normalized === "direct" ||
+      normalized === "hybrid" ||
+      normalized === "execute"
+    ) {
+      next = normalized;
+    } else {
+      appendLine(
+        `unknown codemode mode: ${arg} (usage: /codemode [on|off|direct|hybrid|execute|status])`,
+      );
+      return;
+    }
+    if (activeTurnController !== null) {
+      appendLine("cannot change codemode while a turn is running");
+      return;
+    }
+    runtime.setCodeModeMode(next);
+    // In-memory only: subagent runtimes inherit the surface without writing
+    // the user's config file.
+    config.runtime.codeMode = {
+      ...(config.runtime.codeMode ?? {}),
+      enabled: true,
+      mode: next,
+    };
+    appendLine(`codemode: ${describe(next)} — applies next turn`);
+  }
+
   function themePickerItems(): PickerItem[] {
     return themeNames().map((name) => ({
       value: name,
@@ -3244,6 +3287,7 @@ export async function run(args: string[]): Promise<void> {
     switchModel: switchModelTarget,
     startProviderSetup,
     setVariant: setVariantTarget,
+    setCodeMode: setCodeModeTarget,
     setTheme: setThemeTarget,
     listSkills: () =>
       cachedSkillRegistry()

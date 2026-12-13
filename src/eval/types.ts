@@ -87,5 +87,7 @@ export interface RunEvalOptions {
   systemPrompt?: string;
   /** Optional label recorded in the report for prompt comparisons. */
   promptName?: string;
+  /** Code Mode surface override for every trial (`direct` when unset). */
+  codeModeMode?: "direct" | "hybrid" | "execute";
   onProgress?: (msg: string) => void;
 }

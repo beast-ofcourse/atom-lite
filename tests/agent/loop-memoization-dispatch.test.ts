@@ -310,6 +310,38 @@ test("provider tool selection reflects setTools and persona immediately", async 
   }
 });
 
+test("setCodeModeMode switches the provider tool surface live", async () => {
+  const dir = tempDir("atom-lite-loop-codemode-");
+  try {
+    const runtime = new AgentRuntime({
+      provider: new FakeProvider([{ text: "done" }]),
+      workspace: dir,
+      tools: [simpleTool("read"), simpleTool("write"), simpleTool("bash")],
+      codeMode: { enabled: true, mode: "direct" },
+    });
+    const names = () =>
+      runtime.providerTools().map((t: any) => t.definition.name);
+    assert.deepEqual(names(), ["read", "write", "bash", "execute"]);
+    assert.equal(runtime.codeModeSurface(), "direct");
+
+    runtime.setCodeModeMode("hybrid");
+    assert.equal(runtime.codeModeSurface(), "hybrid");
+    assert.deepEqual(
+      [...names()].sort(),
+      ["bash", "execute", "write"],
+      "hybrid keeps mutations direct and catalogs bulk reads",
+    );
+
+    runtime.setCodeModeMode("execute");
+    assert.deepEqual(names(), ["execute"]);
+
+    runtime.setCodeModeMode("direct");
+    assert.deepEqual(names(), ["read", "write", "bash", "execute"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("turn timing tool overhead follows setTools, not a stale memo", async () => {
   const dir = tempDir("atom-lite-loop-timing-");
   try {
