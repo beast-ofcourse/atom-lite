@@ -1049,7 +1049,9 @@ export async function run(args: string[]): Promise<void> {
         "atom-lite: a task argument is ignored in --serve mode; type it in the browser\n",
       );
     }
-    void refreshContextWindow();
+    // Await the probe (bounded by the provider's model-list timeout) so the
+    // hello snapshot and runtime window agree from the first paint.
+    await refreshContextWindow();
     runtime.setVariants(currentModelCapabilities?.variants ?? []);
     await prepareSessionSelection();
     // Picker values encode provider and model in one string; keep that split

@@ -44,7 +44,9 @@ test("failed foreground compaction is not re-paid on unchanged rebuild", async (
     },
   });
   const dir = mkdtempSync(join(tmpdir(), "ws-suppress-"));
-  const history = oversizedHistory();
+  // Inline compaction only fires at the hard token limit, not at the
+  // trigger threshold, so the history must exceed maxInputTokens (1000).
+  const history = oversizedHistory(6, 800);
 
   await cm.build(dir, history);
   const callsAfterFirst = summarizerCalls;
@@ -77,7 +79,7 @@ test("failed compaction retries once totals grow ~10%", async () => {
     },
   });
   const dir = mkdtempSync(join(tmpdir(), "ws-suppress-grow-"));
-  const history = oversizedHistory();
+  const history = oversizedHistory(6, 800);
 
   await cm.build(dir, history);
   const callsAfterFirst = summarizerCalls;
