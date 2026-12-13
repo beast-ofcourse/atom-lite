@@ -1496,6 +1496,9 @@ export class AgentRuntime {
             onSerialized: (elapsedMs) => {
               serializeMs += elapsedMs;
             },
+            onRetry: (info) => {
+              this.onEvent?.({ type: "provider_retry", ...info });
+            },
           })) {
             if (
               step.firstTokenMs === null &&
@@ -1556,6 +1559,12 @@ export class AgentRuntime {
             streamRetries < 2
           ) {
             streamRetries++;
+            this.onEvent?.({
+              type: "provider_retry",
+              attempt: streamRetries,
+              delayMs: 0,
+              reason: "connection dropped — retrying",
+            });
             if (streamedText || thinkingBuffer) {
               try {
                 const recoveryRecorder = new TurnRecorder({

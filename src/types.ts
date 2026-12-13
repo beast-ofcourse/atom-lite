@@ -105,6 +105,15 @@ export interface TokenUsage {
 export type FinishReason =
   "stop" | "tool_calls" | "length" | "error" | "cancelled";
 
+export interface ProviderRetryInfo {
+  /** 1-based retry number within this provider call. */
+  attempt: number;
+  /** How long the provider waits before the next attempt. */
+  delayMs: number;
+  status?: number;
+  reason: string;
+}
+
 export interface ModelRequest {
   model: string;
   messages: Message[];
@@ -115,6 +124,8 @@ export interface ModelRequest {
   requestId?: string;
   /** Reports time spent serializing the provider request body. */
   onSerialized?: (elapsedMs: number) => void;
+  /** Reports a provider-side retry wait before the next attempt. */
+  onRetry?: (info: ProviderRetryInfo) => void;
 }
 
 export interface ModelResponse {

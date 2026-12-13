@@ -45,6 +45,13 @@ export interface TurnTiming {
 }
 
 export type AgentEvent =
+  | {
+      type: "provider_retry";
+      attempt: number;
+      delayMs: number;
+      status?: number;
+      reason: string;
+    }
   | { type: "turn_timing"; timing: TurnTiming }
   | { type: "assistant_delta"; text: string }
   | { type: "thinking_delta"; text: string }

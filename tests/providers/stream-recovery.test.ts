@@ -13,6 +13,7 @@ import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.
 import { GeminiAdapter } from "../../dist/providers/gemini.js";
 import { OllamaAdapter } from "../../dist/providers/ollama.js";
 import { runModelTurn } from "../../dist/agent/model-turn.js";
+import { retryDelayMs } from "../../dist/providers/retry.js";
 
 async function withServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void,
@@ -142,6 +143,126 @@ test(
         const events = await streamEvents(adapter, request());
         const response = doneResponse(events);
         assert.equal(response.finishReason, "error");
+      },
+    );
+  },
+);
+
+test("retryDelayMs honors Retry-After up to 60s", () => {
+  const res60 = {
+    headers: { get: (name: string) => (name === "retry-after" ? "60" : null) },
+  } as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(res60, 0, 500), 60_000);
+  const res5 = {
+    headers: { get: (name: string) => (name === "retry-after" ? "5" : null) },
+  } as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(res5, 0, 500), 5_000);
+});
+
+function delayedStreamServer(delayMs: number) {
+  let requests = 0;
+  const handler = (req: IncomingMessage, res: ServerResponse) => {
+    requests++;
+    const timer = setTimeout(() => {
+      try {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+        );
+      } catch {
+        // Client already aborted this attempt.
+      }
+    }, delayMs);
+    req.on("close", () => clearTimeout(timer));
+  };
+  return { handler, requests: () => requests };
+}
+
+test(
+  "stream header wait honors streamIdleMs budget instead of a fixed 30s",
+  { timeout: 8000 },
+  async () => {
+    const slow = delayedStreamServer(250);
+    await withServer(slow.handler, async (baseUrl) => {
+      const adapter = new OpenAICompatibleAdapter({
+        id: "test",
+        baseUrl,
+        model: "test-model",
+      });
+      const retries: unknown[] = [];
+      await assert.rejects(
+        streamEvents(adapter, {
+          ...request({ streamIdleMs: 50 }),
+          onRetry: (info) => retries.push(info),
+        }),
+        /PROVIDER_CONNECTION_FAILED/,
+      );
+      assert.equal(slow.requests(), 3);
+      assert.equal(retries.length, 2);
+    });
+  },
+);
+
+test(
+  "slow headers within the idle budget succeed without retrying",
+  { timeout: 8000 },
+  async () => {
+    const slow = delayedStreamServer(150);
+    await withServer(slow.handler, async (baseUrl) => {
+      const adapter = new OpenAICompatibleAdapter({
+        id: "test",
+        baseUrl,
+        model: "test-model",
+      });
+      const response = doneResponse(
+        await streamEvents(adapter, request({ streamIdleMs: 2000 })),
+      );
+      assert.equal(response.finishReason, "stop");
+      assert.equal(slow.requests(), 1);
+    });
+  },
+);
+
+test(
+  "stream reports a provider retry before re-requesting after a 503",
+  { timeout: 8000 },
+  async () => {
+    let requests = 0;
+    await withServer(
+      (_req, res) => {
+        requests++;
+        if (requests === 1) {
+          res.writeHead(503, {
+            "content-type": "application/json",
+            "retry-after": "0",
+          });
+          res.end(JSON.stringify({ error: "service_overloaded" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n',
+        );
+      },
+      async (baseUrl) => {
+        const adapter = new OpenAICompatibleAdapter({
+          id: "test",
+          baseUrl,
+          model: "test-model",
+        });
+        const retries: Array<{ status?: number; delayMs: number }> = [];
+        const response = doneResponse(
+          await streamEvents(adapter, {
+            ...request(),
+            onRetry: (info) => retries.push(info),
+          }),
+        );
+        assert.equal(response.finishReason, "stop");
+        assert.equal(requests, 2);
+        assert.equal(retries.length, 1);
+        assert.equal(retries[0].attempt, 1);
+        assert.equal(retries[0].delayMs, 0);
+        assert.equal(retries[0].status, 503);
       },
     );
   },

@@ -282,6 +282,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private async fetchWithRetry(
     url: string,
     init: RequestInit,
+    onRetry?: ModelRequest["onRetry"],
   ): Promise<Response> {
     const maxAttempts = 3;
     let lastErr: Error | undefined;
@@ -294,10 +295,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
         );
         if (attempt < maxAttempts - 1) {
-          await delay(
-            200 * (attempt + 1),
-            init.signal as AbortSignal | undefined,
-          );
+          const delayMs = 200 * (attempt + 1);
+          onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            reason: "connection failed",
+          });
+          await delay(delayMs, init.signal as AbortSignal | undefined);
           continue;
         }
         throw lastErr;
@@ -313,10 +317,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
         );
         if (attempt < maxAttempts - 1) {
-          await delay(
-            retryDelayMs(res, attempt, 500),
-            init.signal as AbortSignal | undefined,
-          );
+          const delayMs = retryDelayMs(res, attempt, 500);
+          onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            status: res.status,
+            reason:
+              res.status === 429 ? "rate limited" : "provider overloaded",
+          });
+          await delay(delayMs, init.signal as AbortSignal | undefined);
           continue;
         }
         throw lastErr;
@@ -348,12 +357,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const wireBody = mergeVariantBody(body, overlay.body);
 
     const requestId = resolveRequestId(request.requestId);
-    const res = await this.fetchWithRetry(url, {
-      method: "POST",
-      headers: this.buildHeaders(requestId, overlay.headers),
-      body: serializeBody(wireBody, request.onSerialized),
-      signal: request.signal,
-    });
+    const res = await this.fetchWithRetry(
+      url,
+      {
+        method: "POST",
+        headers: this.buildHeaders(requestId, overlay.headers),
+        body: serializeBody(wireBody, request.onSerialized),
+        signal: request.signal,
+      },
+      request.onRetry,
+    );
     const json = (await res.json()) as any;
     const choice = json.choices?.[0];
     const msg = choice?.message ?? {};
@@ -425,9 +438,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     Object.assign(body, opts);
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
+    const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
     const post = async () => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
+      // Gateways that queue free-tier requests withhold response headers
+      // until the first token is ready; aborting at a short fixed timeout
+      // discards that queue progress and restarts it. Bound the header wait
+      // by the same idle budget as chunk waits instead.
+      const timer = setTimeout(() => controller.abort(), idleMs);
       const onAbort = () => controller.abort();
       request.signal?.addEventListener("abort", onAbort, { once: true });
       try {
@@ -450,7 +468,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           res = await post();
         } catch (err) {
           if (attempt < 2) {
-            await delay(200 * (attempt + 1), request.signal);
+            const delayMs = 200 * (attempt + 1);
+            request.onRetry?.({
+              attempt: attempt + 1,
+              delayMs,
+              reason: "connection failed",
+            });
+            await delay(delayMs, request.signal);
             continue;
           }
           throw new Error(
@@ -460,7 +484,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         if (res.ok || !isRetryableStatus(res.status)) break;
         const text = await res.text().catch(() => "");
         if (attempt < 2) {
-          await delay(retryDelayMs(res, attempt, 500), request.signal);
+          const delayMs = retryDelayMs(res, attempt, 500);
+          request.onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            status: res.status,
+            reason:
+              res.status === 429 ? "rate limited" : "provider overloaded",
+          });
+          await delay(delayMs, request.signal);
           continue;
         }
         throw new Error(
@@ -561,7 +593,6 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       if (!trimmed.startsWith("data:")) return [];
       return handleData(trimmed.slice(5).trim());
     };
-    const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
     while (true) {
       const { done, value } = await nextStreamChunk(
         reader,

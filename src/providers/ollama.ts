@@ -420,7 +420,13 @@ export class OllamaAdapter implements ProviderAdapter {
           `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
         );
         if (attempt < 2) {
-          await delay(200 * (attempt + 1), request.signal);
+          const delayMs = 200 * (attempt + 1);
+          request.onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            reason: "connection failed",
+          });
+          await delay(delayMs, request.signal);
           continue;
         }
         throw lastErr;
@@ -436,7 +442,15 @@ export class OllamaAdapter implements ProviderAdapter {
             : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
         );
         if (attempt < 2) {
-          await delay(retryDelayMs(res, attempt, 500), request.signal);
+          const delayMs = retryDelayMs(res, attempt, 500);
+          request.onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            status: res.status,
+            reason:
+              res.status === 429 ? "rate limited" : "provider overloaded",
+          });
+          await delay(delayMs, request.signal);
           continue;
         }
         throw lastErr;
@@ -495,7 +509,13 @@ export class OllamaAdapter implements ProviderAdapter {
           `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
         );
         if (attempt < 2) {
-          await delay(200 * (attempt + 1), request.signal);
+          const delayMs = 200 * (attempt + 1);
+          request.onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            reason: "connection failed",
+          });
+          await delay(delayMs, request.signal);
           continue;
         }
         throw lastErr;
@@ -512,7 +532,15 @@ export class OllamaAdapter implements ProviderAdapter {
             : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
         );
         if (attempt < 2) {
-          await delay(retryDelayMs(res, attempt, 500), request.signal);
+          const delayMs = retryDelayMs(res, attempt, 500);
+          request.onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            status: res.status,
+            reason:
+              res.status === 429 ? "rate limited" : "provider overloaded",
+          });
+          await delay(delayMs, request.signal);
           continue;
         }
         throw lastErr;

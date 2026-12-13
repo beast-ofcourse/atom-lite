@@ -327,6 +327,7 @@ export class GeminiAdapter implements ProviderAdapter {
     signal: AbortSignal | undefined,
     onSerialized?: (elapsedMs: number) => void,
     variantHeaders?: Record<string, string>,
+    onRetry?: ModelRequest["onRetry"],
   ): Promise<Response> {
     let res: Response | undefined;
     let lastErr: Error | undefined;
@@ -343,7 +344,13 @@ export class GeminiAdapter implements ProviderAdapter {
           `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
         );
         if (attempt < 2) {
-          await delay(200 * (attempt + 1), signal);
+          const delayMs = 200 * (attempt + 1);
+          onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            reason: "connection failed",
+          });
+          await delay(delayMs, signal);
           continue;
         }
         throw lastErr;
@@ -359,7 +366,15 @@ export class GeminiAdapter implements ProviderAdapter {
             : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
         );
         if (attempt < 2) {
-          await delay(retryDelayMs(res, attempt, 500), signal);
+          const delayMs = retryDelayMs(res, attempt, 500);
+          onRetry?.({
+            attempt: attempt + 1,
+            delayMs,
+            status: res.status,
+            reason:
+              res.status === 429 ? "rate limited" : "provider overloaded",
+          });
+          await delay(delayMs, signal);
           continue;
         }
         throw lastErr;
@@ -438,6 +453,7 @@ export class GeminiAdapter implements ProviderAdapter {
       request.signal,
       request.onSerialized,
       overlay.headers,
+      request.onRetry,
     );
     const json = (await res.json()) as any;
     const candidate = json.candidates?.[0];
@@ -496,6 +512,7 @@ export class GeminiAdapter implements ProviderAdapter {
       request.signal,
       request.onSerialized,
       overlay.headers,
+      request.onRetry,
     );
 
     let text = "";

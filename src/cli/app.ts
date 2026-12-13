@@ -4128,6 +4128,12 @@ export async function run(args: string[]): Promise<void> {
       thinkingText = null;
       appendDelta(e.text);
       finalizeText();
+    } else if (e.type === "provider_retry") {
+      const detail =
+        e.delayMs > 0
+          ? `${e.reason} — retrying in ${Math.max(1, Math.round(e.delayMs / 1000))}s`
+          : `${e.reason}…`;
+      activity.setPhase("formulating", detail);
     } else if (e.type === "context_usage") {
       updateStatus();
     } else if (e.type === "usage") {

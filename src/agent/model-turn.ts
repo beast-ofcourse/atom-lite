@@ -2,6 +2,7 @@ import type {
   Message,
   ModelRequest,
   ModelVariant,
+  ProviderRetryInfo,
   ToolCall,
   TokenUsage,
 } from "../types.js";
@@ -27,6 +28,8 @@ export interface ModelTurnRequest {
   sessionId?: string;
   /** Reports time spent serializing each provider request body. */
   onSerialized?: (elapsedMs: number) => void;
+  /** Reports a provider-side retry wait before the next attempt. */
+  onRetry?: (info: ProviderRetryInfo) => void;
 }
 
 export type ModelTurnEvent =
@@ -88,6 +91,7 @@ export async function* runModelTurn(
     variant: request.variant,
     requestId: request.requestId,
     onSerialized: request.onSerialized,
+    onRetry: request.onRetry,
   };
 
   if (typeof request.provider.stream === "function") {

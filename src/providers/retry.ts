@@ -1,3 +1,5 @@
+export const MAX_RETRY_AFTER_MS = 60_000;
+
 export function retryDelayMs(
   response: Response,
   attempt: number,
@@ -7,12 +9,12 @@ export function retryDelayMs(
   if (ra) {
     const sec = Number(ra);
     if (Number.isFinite(sec) && sec >= 0) {
-      return Math.min(sec * 1000, 30000);
+      return Math.min(sec * 1000, MAX_RETRY_AFTER_MS);
     }
     const date = Date.parse(ra);
     if (!isNaN(date)) {
       const ms = date - Date.now();
-      if (ms > 0) return Math.min(ms, 30000);
+      if (ms > 0) return Math.min(ms, MAX_RETRY_AFTER_MS);
     }
   }
   return baseMs * 2 ** attempt;
