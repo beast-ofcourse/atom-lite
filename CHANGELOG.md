@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.2 — 2026-12-13
+
+### Added
+
+- `codemode`: opt-in `hybrid` surface via `runtime.codeMode.mode`. `edit`/`write`/`bash` and session tools stay direct, while bulk read tools (`read`, `grep`, `glob`, `webfetch`, `websearch`, LSP, MCP, and extension tools) are callable only from `execute` scripts behind a budgeted catalog in the prompt. The default remains `direct`, and `execute` mode is unchanged.
+- `cli`: `/codemode` toggles the hybrid surface for the interactive session. Bare `/codemode` switches between `direct` and `hybrid` and prints the new state; `on`/`off`/`direct`/`hybrid`/`execute`/`status` set it explicitly. The switch is runtime-only (no config write), mid-turn changes are rejected, and subagent runtimes inherit the in-memory mode.
+- `eval`: `--codemode-mode` runs the pinned tasks on the `direct` or `hybrid` surface for A/B comparison.
+
+### Changed
+
+- `codemode`: unknown programmatic mode values now normalize to `direct` in tool selection, the agent loop, and Code Mode tool creation, and `hybrid`/`execute` no longer append an empty catalog when no tools are hidden.
+
+### Fixed
+
+- `providers`: streaming requests are no longer aborted after 30s while a gateway queues them. Gateways such as Kilo free withhold response headers until the first token is ready, often after 30-60s, and the fixed abort discarded that queue progress and restarted it on every attempt. The header wait is now bounded by the 120s stream-idle budget, `Retry-After` is honored up to 60s, and retry waits are shown in the TUI status line. The same treatment applies to the Ollama and Gemini retry paths.
+- `test`: four deterministic failures repaired — the compaction-suppression fixture now sizes history past the hard token limit, web serve startup awaits the context-window probe so the first model snapshot agrees with the runtime window, and the extension compatibility matrix is regenerated after consumer line drift.
+
+### Performance
+
+- `agent`: time-to-first-token and per-turn loop latency cut. The skill index moved out of the system prefix into a trailing message and system/instruction messages are memoized in the context manager (the first system message in this repository drops from 37.9k to 4.5k characters, measured); skill-cache signatures are async, usage attribution is skipped when no ledger is enabled, and git undo snapshots run async off the event loop. MCP pre-connects at startup, the initial context-window probe is deferred off the startup path, model-list fetches time out at 1.5s with the LM Studio probe gated to loopback, the `stream_options` fallback is memoized per adapter, LSP diagnostics append after a 500ms grace instead of blocking up to 1s, and the `webfetch` import-time artifact prune is dropped.
+
+### Breaking
+
+- `skills`: the 11 bundled skills no longer ship with the package and are removed from the repository. Skills still load from `~/.agents/skills` and `<workspace>/.agents/skills`; copy any bundled skill you rely on into one of those locations.
+
 ## v1.0.1 — 2026-12-12
 
 ### Added
