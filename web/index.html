@@ -677,36 +677,6 @@
     </div>
 
     <div
-      class="popover settings-menu"
-      id="settings-menu"
-      role="dialog"
-      aria-label="Settings"
-      hidden
-    >
-      <div class="popover-group-title">Settings</div>
-      <div class="settings-row">
-        <div class="settings-copy">
-          <span id="suppressed-label">Suppressed chat</span>
-          <span class="settings-hint" id="suppressed-hint">
-            Tool calls and thinking show as animated activity lines. Turning
-            this off restores the full cards.
-          </span>
-        </div>
-        <button
-          class="switch"
-          id="suppressed-toggle"
-          type="button"
-          role="switch"
-          aria-checked="false"
-          aria-labelledby="suppressed-label"
-          aria-describedby="suppressed-hint"
-        >
-          <span class="switch-thumb" aria-hidden="true"></span>
-        </button>
-      </div>
-    </div>
-
-    <div
       class="popover slash-menu"
       id="slash-menu"
       role="listbox"
@@ -874,6 +844,48 @@
         <div class="overlay-list" id="mcp-list"></div>
         <div class="palette-foot">
           Changes apply to this process only and are locked while a turn runs.
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-layer" id="settings-modal" hidden>
+      <div
+        class="modal modal-wide settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        tabindex="-1"
+      >
+        <div class="modal-head">
+          <h2 id="settings-title">Settings</h2>
+          <button
+            class="icon-btn modal-close"
+            type="button"
+            data-close-modal="settings-modal"
+            aria-label="Close"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-copy">
+            <span id="suppressed-label">Suppressed chat</span>
+            <span class="settings-hint" id="suppressed-hint">
+              Tool calls and thinking show as animated activity lines. Turning
+              this off restores the full cards.
+            </span>
+          </div>
+          <button
+            class="switch"
+            id="suppressed-toggle"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            aria-labelledby="suppressed-label"
+            aria-describedby="suppressed-hint"
+          >
+            <span class="switch-thumb" aria-hidden="true"></span>
+          </button>
         </div>
       </div>
     </div>

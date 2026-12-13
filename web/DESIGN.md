@@ -484,6 +484,15 @@ Connections are frozen while a turn runs, and viewer tabs cannot toggle them.
 Both overlays always reflect the live manager rather than a cached browser
 list.
 
+### Settings overlay
+
+The sidebar footer gear opens a centered 620px **Settings** overlay on the
+shared modal scrim, with the same focus trap, Escape and backdrop close, and
+focus return to the gear as the other overlays. It carries one setting today,
+**Suppressed chat**, as a labelled switch row with a hint beneath the label.
+Future settings add rows in the same overlay, separated by hairlines, instead
+of growing a popover off the gear.
+
 ### Slash commands and command palette
 
 Typing `/` in the composer opens an anchored autocomplete list built from one

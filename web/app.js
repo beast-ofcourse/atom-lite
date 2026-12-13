@@ -101,7 +101,7 @@ const workspacePathText = document.getElementById("workspace-path-text");
 const themeToggle = document.getElementById("theme-toggle");
 const themeMenu = document.getElementById("theme-menu");
 const settingsToggle = document.getElementById("settings-toggle");
-const settingsMenu = document.getElementById("settings-menu");
+const settingsModal = document.getElementById("settings-modal");
 const suppressedToggle = document.getElementById("suppressed-toggle");
 const sessionMenu = document.getElementById("session-menu");
 const sessionPinLabel = document.getElementById("session-pin-label");
@@ -333,7 +333,6 @@ applySuppressedChat(storageGet(SUPPRESSED_KEY) === "1", false);
 function allPopovers() {
   return [
     themeMenu,
-    settingsMenu,
     sessionMenu,
     slashMenu,
     effortMenu,
@@ -352,7 +351,6 @@ function closePopovers(except = null) {
     sessionMenuTarget = null;
   }
   themeToggle.setAttribute("aria-expanded", String(!themeMenu.hidden));
-  settingsToggle.setAttribute("aria-expanded", String(!settingsMenu.hidden));
   effortButton.setAttribute("aria-expanded", String(!effortMenu.hidden));
   modeButton.setAttribute("aria-expanded", String(!modeMenu.hidden));
 }
@@ -2497,12 +2495,13 @@ function openThemeMenu() {
   themeMenu.querySelector(`[data-theme-mode="${themeMode}"]`)?.focus();
 }
 
-function openSettingsMenu() {
-  closePopovers(settingsMenu);
-  settingsMenu.hidden = false;
-  placePopover(settingsMenu, settingsToggle, true);
-  settingsToggle.setAttribute("aria-expanded", "true");
-  suppressedToggle.focus();
+function openSettingsModal() {
+  closePopovers();
+  openModal(settingsModal);
+  settingsToggle.setAttribute(
+    "aria-expanded",
+    String(!settingsModal.hidden),
+  );
 }
 
 /* ---------------- variant and mode ---------------- */
@@ -2645,6 +2644,9 @@ function hideLayer(layer) {
   }
   if (layer === agentModal) {
     agentButton.setAttribute("aria-expanded", "false");
+  }
+  if (layer === settingsModal) {
+    settingsToggle.setAttribute("aria-expanded", "false");
   }
   if (layer === skillsModal || layer === mcpModal) {
     delete layer.dataset.pending;
@@ -4410,8 +4412,8 @@ themeToggle.addEventListener("click", (event) => {
 
 settingsToggle.addEventListener("click", (event) => {
   event.stopPropagation();
-  if (settingsMenu.hidden) openSettingsMenu();
-  else closePopovers();
+  if (settingsModal.hidden) openSettingsModal();
+  else closeModal(settingsModal);
 });
 
 suppressedToggle.addEventListener("click", () => {

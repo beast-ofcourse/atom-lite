@@ -2947,16 +2947,16 @@ body.is-empty .home {
   font-size: var(--text-sm);
 }
 
-.settings-menu {
-  width: 280px;
-}
-
 .settings-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: 6px 10px 10px;
+  padding: var(--space-3) 0;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--border);
 }
 
 .settings-copy {
@@ -2968,7 +2968,7 @@ body.is-empty .home {
 }
 
 .settings-hint {
-  color: var(--text-faint);
+  color: var(--text-dim);
   font-size: var(--text-xs);
   line-height: 1.45;
 }
