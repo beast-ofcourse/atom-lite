@@ -111,7 +111,7 @@ The prompt accepts plain tasks and slash commands. `/help` lists every command g
 | `ctrl+j`                                                 | Toggle the todo sidebar.                                                                                                                                                                                                                         |
 | unset                                                    | `cycleVariant` cycles model variants when configured.                                                                                                                                                                                            |
 
-Mouse wheel scrolling and click-to-focus work in interactive terminals. Set `ui.mouse` to `false` to disable them. All shortcuts are overridable in [Config](./config.md#keybindings).
+Mouse wheel scrolling and click-to-focus work in interactive terminals. Set `ui.mouse` to `false` to disable them. All shortcuts are overridable in [Config](./config.md#keybindings). `/shortcuts` prints this table in the TUI, with your configured bindings applied.
 
 While a question prompt is open, number keys and arrows select an option, `Space` toggles a multi-select, `Enter` confirms or submits, `Tab` and `Shift+Tab` move between questions, and `Escape` dismisses. Non-interactive runs cannot answer questions; the model receives an error and continues without asking.
 

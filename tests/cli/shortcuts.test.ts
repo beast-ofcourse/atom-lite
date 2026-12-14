@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import {
+  buildShortcutRows,
+  ShortcutTable,
+  type ShortcutGroup,
+} from "../../dist/cli/shortcuts.js";
+import { darkTheme } from "../../dist/cli/theme.js";
+
+function findRow(groups: ShortcutGroup[], action: string) {
+  for (const group of groups) {
+    const row = group.rows.find((candidate) => candidate.action === action);
+    if (row) return row;
+  }
+  return undefined;
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+// Contract: configurable actions show their resolved binding, with config
+// defaults when unset and (disabled) when explicitly null.
+test("rows reflect configured bindings, defaults, and disabled actions", () => {
+  const defaults = buildShortcutRows({});
+  assert.equal(findRow(defaults, "Jump to transcript bottom")?.key, "ctrl+b");
+  assert.equal(findRow(defaults, "Previous input history")?.key, "up");
+
+  const configured = buildShortcutRows({
+    jumpBottom: "ctrl+g",
+    toggleThinking: null,
+  });
+  assert.equal(findRow(configured, "Jump to transcript bottom")?.key, "ctrl+g");
+  const disabled = findRow(configured, "Toggle thinking display");
+  assert.equal(disabled?.key, "(disabled)");
+  assert.equal(disabled?.disabled, true);
+});
+
+// Contract: cycle-variant rows appear only when the user bound them.
+test("cycle variant rows appear only when configured", () => {
+  assert.equal(
+    findRow(buildShortcutRows({}), "Cycle model variant"),
+    undefined,
+  );
+  const configured = buildShortcutRows({ cycleVariant: "ctrl+r" });
+  assert.equal(findRow(configured, "Cycle model variant")?.key, "ctrl+r");
+});
+
+// Contract: configured bindings outside the curated list still print.
+test("unknown configured bindings are appended under Configured", () => {
+  const groups = buildShortcutRows({ myThing: "ctrl+k" });
+  const configured = groups.find((group) => group.title === "Configured");
+  assert.deepEqual(configured?.rows, [{ key: "ctrl+k", action: "myThing" }]);
+});
+
+// Contract: table renders aligned Key/Action columns with group headers and
+// never exceeds the terminal width, wrapping long actions at narrow widths.
+test("table renders grouped columns within width", () => {
+  const table = new ShortcutTable(
+    darkTheme,
+    buildShortcutRows({ toggleThinking: null }),
+  );
+
+  const wide = table.render(80).map(stripAnsi);
+  assert.ok(wide.some((line) => line.includes("Keyboard shortcuts")));
+  assert.ok(
+    wide.some((line) => line.includes("KEY") && line.includes("ACTION")),
+  );
+  assert.ok(wide.some((line) => line.trim() === "Prompt"));
+  assert.ok(wide.some((line) => line.trim() === "Turn and view"));
+  assert.ok(wide.some((line) => line.trim() === "Editor"));
+  assert.ok(wide.some((line) => line.includes("ctrl+b")));
+  assert.ok(wide.some((line) => line.includes("(disabled)")));
+  for (const line of table.render(80)) {
+    assert.ok(visibleWidth(line) <= 80, line);
+  }
+
+  const narrowLines = table.render(40);
+  for (const line of narrowLines) {
+    assert.ok(visibleWidth(line) <= 40, stripAnsi(line));
+  }
+  const narrow = narrowLines.map(stripAnsi);
+  assert.ok(
+    narrow.some((line) => line.startsWith(" ")),
+    "wrapped actions indent under the action column",
+  );
+});

@@ -48,7 +48,7 @@ function harness() {
     openModelPicker: () => {},
     openProviderPicker: () => {},
     openKeybindings: () => {},
-    shortcutsText: () => "",
+    appendShortcuts: () => {},
     openEffortPicker: () => {},
     openThemePicker: () => {},
     openSessionsPicker: () => {},

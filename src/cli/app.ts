@@ -41,6 +41,7 @@ import {
   type MessageQueueEntry,
   type RecallEntry,
 } from "./queued-messages.js";
+import { buildShortcutRows, ShortcutTable } from "./shortcuts.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
 import { openUrl } from "./open-url.js";
@@ -3241,11 +3242,17 @@ export async function run(args: string[]): Promise<void> {
       }
       tui.requestRender();
     },
-    shortcutsText: () => {
-      const kb = (config as any).keybindings ?? {};
-      return Object.entries(kb)
-        .map(([action, key]) => `${action}: ${key ?? "(disabled)"}`)
-        .join("\n");
+    appendShortcuts: () => {
+      thinkingText?.end();
+      thinkingText = null;
+      streamText.finalize();
+      transcript.add(
+        new ShortcutTable(
+          theme,
+          buildShortcutRows((config as any).keybindings ?? {}),
+        ),
+      );
+      tui.requestRender();
     },
     searchSessions: searchSessionsInStore,
     renameSession,

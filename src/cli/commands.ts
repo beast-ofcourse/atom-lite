@@ -59,7 +59,7 @@ export interface CommandContext {
   openModelPicker(): void;
   openProviderPicker(): void;
   openKeybindings(): void;
-  shortcutsText(): string;
+  appendShortcuts(): void;
   openVariantPicker(): void;
   openThemePicker(): void;
   openSessionsPicker(scope: "workspace" | "all"): void;
@@ -925,7 +925,7 @@ export function createCommandRegistry(
     description: "list keyboard shortcuts",
     category: "System",
     run(ctx) {
-      ctx.appendLine(ctx.shortcutsText());
+      ctx.appendShortcuts();
     },
   });
   registry.register({
