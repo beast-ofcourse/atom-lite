@@ -3055,11 +3055,19 @@ export async function startWebServer(
         })();
         return;
       }
-      case "set_goal":
+      case "set_goal": {
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;
         options.runtime.setGoal(message.statement, session);
+        const statement = message.statement.trim();
+        if (statement && !turnRunning) {
+          broadcast({ type: "user_input", text: statement });
+          turnPromise = runTurn(statement).catch((err) => {
+            fail(client, err);
+          });
+        }
         return;
+      }
       case "set_goal_criteria":
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;
@@ -3074,7 +3082,9 @@ export async function startWebServer(
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;
         if (message.action === "complete") {
-          const result = options.runtime.completeGoal(undefined, session);
+          const result = options.runtime.completeGoal(undefined, session, {
+            force: message.force === true,
+          });
           if (!result.ok) {
             sendTo(client, {
               type: "error",
@@ -3085,7 +3095,18 @@ export async function startWebServer(
         } else if (message.action === "pause") {
           options.runtime.pauseGoal(session);
         } else if (message.action === "resume") {
+          const before = goalOf(session);
           options.runtime.resumeGoal(session);
+          if (
+            (before?.status === "paused" ||
+              before?.review?.state === "exhausted") &&
+            !turnRunning
+          ) {
+            broadcast({ type: "user_input", text: "continue" });
+            turnPromise = runTurn("continue").catch((err) => {
+              fail(client, err);
+            });
+          }
         } else {
           options.runtime.clearGoal(session);
         }

@@ -2,7 +2,11 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Component } from "@earendil-works/pi-tui";
 import { darkTheme, type Theme } from "./theme.js";
 import { panelBottom, panelRow, panelTop, type Color } from "./panel.js";
-import { criterionSatisfied, type GoalState } from "../runtime/goal.js";
+import {
+  criterionSatisfied,
+  formatGoalReviewLine,
+  type GoalState,
+} from "../runtime/goal.js";
 import type { TodoItem } from "../runtime/todos.js";
 
 const RESET = "\x1b[0m";
@@ -106,6 +110,12 @@ export class GoalPanel implements Component {
       rows.push(
         panelRow(statusStyle(`Status: ${this.goal.status}`), w, border),
       );
+      if (this.goal.review) {
+        push(`Review: ${formatGoalReviewLine(this.goal.review)}`);
+        if (this.goal.review.lastSummary) {
+          push(this.goal.review.lastSummary);
+        }
+      }
       if (this.goal.criteria.length) {
         push("Success criteria:");
         for (const criterion of this.goal.criteria) {

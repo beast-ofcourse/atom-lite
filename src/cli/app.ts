@@ -34,6 +34,7 @@ import {
   createTaskStore,
 } from "../runtime/background-tasks.js";
 import { UndoManager } from "../runtime/undo.js";
+import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import { redactSecrets } from "../security/redaction.js";
 import {
   recallLastQueued,
@@ -950,6 +951,23 @@ export async function run(args: string[]): Promise<void> {
   const backgroundTasks = new BackgroundTaskManager();
   const undoManager = new UndoManager();
 
+  // Built per call so reviewer runs follow later model/provider switches.
+  const goalReviewer = (packet: Parameters<ReturnType<typeof createGoalReviewerSpawner>>[0], signal: AbortSignal) =>
+    createGoalReviewerSpawner({
+      provider,
+      model: modelOverride ?? provider.model,
+      workspace: session.workspace,
+      tools: currentTools(false),
+      persona: agentReg.get("reviewer"),
+      backgroundTasks,
+      web: config.web,
+      limits: {
+        maxParallelToolCalls: config.runtime.maxParallelToolCalls,
+        maxToolOutputBytes: config.runtime.maxToolOutputBytes,
+        maxBashTimeMs: config.runtime.maxBashTimeMs,
+      },
+    })(packet, signal);
+
   const runtime = new AgentRuntime({
     provider,
     model: modelOverride ?? provider.model,
@@ -959,6 +977,7 @@ export async function run(args: string[]): Promise<void> {
     approvals,
     questions,
     persona: configuredAgent.persona,
+    goalReviewer,
     mode: config.runtime.mode,
     web: config.web,
     maxTokensPerSession: config.runtime.maxTokensPerSession,
@@ -4277,6 +4296,38 @@ export async function run(args: string[]): Promise<void> {
       }
     } else if (e.type === "goal_state" || e.type === "ledger_state") {
       syncGoalPanel();
+    } else if (e.type === "goal_review_started") {
+      activity.setPhase("reviewing");
+      appendLine(
+        `goal review round ${e.round}: running in background — do not interrupt`,
+        theme.tokens.dim,
+      );
+      tui.requestRender();
+    } else if (e.type === "goal_review_verdict") {
+      activity.setPhase("working");
+      if (e.verdict === "PROMISE-DONE") {
+        appendLine(
+          `goal review: PROMISE-DONE (round ${e.round})${e.summary ? " — " + e.summary : ""}`,
+          theme.tokens.success,
+        );
+      } else if (e.verdict === "NOT-YET") {
+        appendLine(
+          `goal review: NOT-YET (round ${e.round}) — findings returned to agent`,
+          theme.tokens.warning,
+        );
+      } else {
+        appendLine(
+          `goal review: inconclusive (round ${e.round})${e.reason ? " — " + e.reason : ""}`,
+          theme.tokens.warning,
+        );
+      }
+      if (e.exhausted) {
+        appendLine(
+          "goal review exhausted: goal remains active and unverified — /goal resume to re-verify, /goal complete to accept, /goal clear to drop",
+          theme.tokens.error,
+        );
+      }
+      tui.requestRender();
     } else if (e.type === "compaction_continuation") {
       appendLine(e.text, theme.tokens.dim);
       tui.requestRender();

@@ -126,6 +126,54 @@ test("background fill does not change visible width", () => {
   }
 });
 
+test("panel renders each review state distinctly", () => {
+  const cases: Array<{
+    review: NonNullable<GoalState["review"]>;
+    expected: string;
+    summary?: string;
+  }> = [
+    { review: { state: "armed", attempts: 0 }, expected: "Review: armed" },
+    {
+      review: { state: "armed", attempts: 1, lastVerdict: "NOT-YET" },
+      expected: "Review: failed (NOT-YET) · attempts 1",
+    },
+    {
+      review: { state: "verifying", attempts: 1 },
+      expected: "Review: verifying · attempts 1",
+    },
+    {
+      review: {
+        state: "passed",
+        attempts: 1,
+        lastVerdict: "PROMISE-DONE",
+        lastSummary: "all criteria verified",
+      },
+      expected: "Review: passed · PROMISE-DONE · attempts 1",
+      summary: "all criteria verified",
+    },
+    {
+      review: {
+        state: "exhausted",
+        attempts: 2,
+        lastVerdict: "NOT-YET",
+      },
+      expected: "Review: exhausted · NOT-YET · attempts 2",
+    },
+    {
+      review: { state: "user-completed", attempts: 0 },
+      expected: "Review: user-completed",
+    },
+    { review: { state: "forced", attempts: 0 }, expected: "Review: forced" },
+  ];
+  for (const { review, expected, summary } of cases) {
+    const panel = new GoalPanel(ansiTheme);
+    panel.setState({ ...goal, review }, todos);
+    const output = plain(panel);
+    assert.ok(output.includes(expected), `missing "${expected}" in:\n${output}`);
+    if (summary) assert.ok(output.includes(summary));
+  }
+});
+
 test("panel rows never exceed the allocated width", () => {
   const panel = new GoalPanel(ansiTheme);
   panel.setState(

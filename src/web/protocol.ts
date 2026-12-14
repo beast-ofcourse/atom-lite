@@ -175,6 +175,7 @@ export type ClientMessage =
   | {
       type: "goal_action";
       action: "pause" | "resume" | "clear" | "complete";
+      force?: boolean;
     }
   | { type: "refresh_models" }
   | {
@@ -605,7 +606,13 @@ export function parseClientMessage(raw: string): ClientParseResult {
       ) {
         return { error: "goal_action needs a valid action" };
       }
-      return { message: { type: "goal_action", action: value.action } };
+      return {
+        message: {
+          type: "goal_action",
+          action: value.action,
+          ...(value.force === true ? { force: true } : {}),
+        },
+      };
     case "refresh_models":
       return { message: { type: "refresh_models" } };
     case "attach_file":

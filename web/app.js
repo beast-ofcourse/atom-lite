@@ -143,6 +143,8 @@ const goalStatement = document.getElementById("goal-statement");
 const goalStatus = document.getElementById("goal-status");
 const goalCriteria = document.getElementById("goal-criteria");
 const goalConstraints = document.getElementById("goal-constraints");
+const goalReview = document.getElementById("goal-review");
+const goalReviewNoticeEl = document.getElementById("goal-review-notice");
 
 // Tool cards cap the visible tail, like the terminal caps live output. The
 // full text stays in the card's data until the card is rebuilt.
@@ -2082,6 +2084,7 @@ bindPanelResizer({
 let todos = [];
 let currentGoal = null;
 let compactionNotice = null;
+let goalReviewNotice = null;
 
 function clampPanelWidth(value, min, max) {
   return Math.min(max, Math.max(min, Math.round(value)));
@@ -2312,6 +2315,39 @@ function renderGoal() {
     ? `Constraints: ${currentGoal.constraints}`
     : "";
   goalConstraints.hidden = !currentGoal.constraints;
+  const review = currentGoal.review;
+  if (goalReview) {
+    if (review) {
+      const label =
+        review.state === "armed" && review.lastVerdict
+          ? `failed (${review.lastVerdict})`
+          : review.state;
+      const parts = [label];
+      if (review.state !== "armed" && review.lastVerdict)
+        parts.push(review.lastVerdict);
+      if (review.attempts > 0) parts.push(`attempts ${review.attempts}`);
+      goalReview.textContent =
+        `Review: ${parts.join(" · ")}` +
+        (review.lastSummary ? `\n${review.lastSummary}` : "");
+      goalReview.dataset.state = review.state;
+      goalReview.hidden = false;
+    } else {
+      goalReview.textContent = "";
+      goalReview.hidden = true;
+    }
+  }
+}
+
+function renderGoalReviewNotice() {
+  if (!goalReviewNoticeEl) return;
+  const text = typeof goalReviewNotice === "string" ? goalReviewNotice : "";
+  goalReviewNoticeEl.textContent = text;
+  goalReviewNoticeEl.hidden = !text;
+}
+
+function clearGoalReviewNotice() {
+  goalReviewNotice = null;
+  renderGoalReviewNotice();
 }
 
 function renderCompactionNotice() {
@@ -3342,7 +3378,14 @@ const COMMANDS = [
         action === "clear" ||
         action === "complete"
       ) {
-        send({ type: "goal_action", action });
+        const force =
+          action === "complete" &&
+          (value === "--force" || value.startsWith("--force "));
+        send({
+          type: "goal_action",
+          action,
+          ...(force ? { force: true } : {}),
+        });
       } else if (action === "status") {
         showToast(
           currentGoal
@@ -3609,6 +3652,21 @@ function handleEvent(event) {
       currentGoal = event.goal ?? null;
       renderGoal();
       break;
+    case "goal_review_started":
+      goalReviewNotice =
+        "Background reviewer agent running — do not interrupt";
+      renderGoalReviewNotice();
+      break;
+    case "goal_review_verdict":
+      goalReviewNotice = event.exhausted
+        ? `goal review exhausted: goal remains active and unverified — /goal resume to re-verify, /goal complete to accept, /goal clear to drop`
+        : event.verdict === "PROMISE-DONE"
+          ? `goal review: PROMISE-DONE (round ${event.round})${event.summary ? ` — ${event.summary}` : ""}`
+          : event.verdict === "NOT-YET"
+            ? `goal review: NOT-YET (round ${event.round}) — findings returned to agent`
+            : `goal review: inconclusive (round ${event.round})${event.reason ? ` — ${event.reason}` : ""}`;
+      renderGoalReviewNotice();
+      break;
     case "context_compaction_started":
       compactionNotice = `compacting with ${event.model} (${event.strategy})`;
       renderCompactionNotice();
@@ -3740,6 +3798,7 @@ function handleMessage(message) {
       lastAssistantActions = null;
       setTurnActive(true);
       clearCompactionNotice();
+      clearGoalReviewNotice();
       break;
     case "turn_stopping":
       pendingApproval = null;
@@ -3756,6 +3815,7 @@ function handleMessage(message) {
       renderMermaidBlocks();
       setTurnActive(false);
       clearCompactionNotice();
+      clearGoalReviewNotice();
       send({ type: "list_sessions" });
       break;
     case "input_queued":

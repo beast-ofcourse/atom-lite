@@ -1,7 +1,13 @@
 import { darkTheme, type Theme } from "./theme.js";
 
 export type ActivityPhase =
-  "idle" | "formulating" | "thinking" | "working" | "waiting" | "rewriting";
+  | "idle"
+  | "formulating"
+  | "thinking"
+  | "working"
+  | "waiting"
+  | "rewriting"
+  | "reviewing";
 
 export const SPINNER_FRAMES = [
   "⠋",
@@ -35,6 +41,7 @@ export const ACTIVITY_VERBS: Record<
     "refining",
     "tightening",
   ],
+  reviewing: ["Background reviewer agent running — do not interrupt"],
 };
 
 export interface ActivityOptions {
@@ -66,6 +73,7 @@ const PHASE_COLOR: Record<
   thinking: "warning",
   working: "accent",
   rewriting: "accent",
+  reviewing: "warning",
 };
 
 function capitalize(text: string): string {
@@ -180,7 +188,9 @@ export class Activity {
       verbs[Math.floor(elapsed / this.verbIntervalMs) % verbs.length];
     const color = tokens[PHASE_COLOR[this.phase]];
     const detail = this.detail ? tokens.dim(` · ${this.detail}`) : "";
-    return `${color(frame)} ${color(`${capitalize(verb)}…`)} ${tokens.dim(
+    const label =
+      this.phase === "reviewing" ? verb : `${capitalize(verb)}…`;
+    return `${color(frame)} ${color(label)} ${tokens.dim(
       formatElapsed(elapsed),
     )}${detail}`;
   }

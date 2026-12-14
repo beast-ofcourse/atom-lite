@@ -4,6 +4,7 @@ import {
   ACTIVITY_VERBS,
   Activity,
   formatElapsed,
+  SPINNER_FRAMES,
 } from "../../dist/cli/activity.js";
 
 test("activity formats elapsed durations compactly", () => {
@@ -43,4 +44,42 @@ test("activity exposes the playful verb pools", () => {
   assert.ok(ACTIVITY_VERBS.working.includes("cooking"));
   assert.ok(ACTIVITY_VERBS.thinking.includes("thinking"));
   assert.ok(ACTIVITY_VERBS.formulating.includes("formulating"));
+  assert.ok(
+    ACTIVITY_VERBS.reviewing.includes(
+      "Background reviewer agent running — do not interrupt",
+    ),
+  );
+});
+
+test("reviewing phase shows the background reviewer indicator with advancing frames", () => {
+  let now = 0;
+  const activity = new Activity({
+    now: () => now,
+    frameIntervalMs: 100,
+    verbIntervalMs: 1000,
+  });
+  const frameOf = (text: string) =>
+    SPINNER_FRAMES.find((frame) => text.includes(frame));
+
+  activity.setPhase("reviewing");
+  const first = activity.text();
+  assert.ok(
+    first.includes("Background reviewer agent running — do not interrupt"),
+  );
+  assert.ok(
+    !first.includes("Background reviewer agent running — do not interrupt…"),
+  );
+  assert.ok(SPINNER_FRAMES.some((frame) => first.includes(frame)));
+  assert.equal(frameOf(first), SPINNER_FRAMES[0]);
+  assert.match(first, /0s/);
+
+  now = 100;
+  const second = activity.text();
+  assert.equal(frameOf(second), SPINNER_FRAMES[1]);
+  assert.notEqual(frameOf(second), frameOf(first));
+  assert.ok(
+    second.includes("Background reviewer agent running — do not interrupt"),
+  );
+
+  activity.stop();
 });

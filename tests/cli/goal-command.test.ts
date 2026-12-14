@@ -24,13 +24,26 @@ function harness() {
     pauseGoal: () => goalStore.pause(),
     resumeGoal: () => goalStore.resume(),
     clearGoal: () => goalStore.clear(),
-    completeGoal: (evidence?: string) => {
+    completeGoal: (
+      evidence?: string,
+      _session?: unknown,
+      opts?: { force?: boolean },
+    ) => {
       const state = goalStore.get();
       if (!state) return { ok: false, unmet: [] as string[], goal: null };
-      const check = checkGoalCompletion(state, todoStore.list(), evidence);
-      if (!check.complete)
-        return { ok: false, unmet: check.unmet, goal: state };
-      return { ok: true, unmet: [], goal: goalStore.complete() };
+      if (!opts?.force) {
+        const check = checkGoalCompletion(state, todoStore.list(), evidence);
+        if (!check.complete)
+          return { ok: false, unmet: check.unmet, goal: state };
+      }
+      return {
+        ok: true,
+        unmet: [],
+        forced: opts?.force ?? false,
+        goal: goalStore.complete({
+          provenance: opts?.force ? "forced" : "user-completed",
+        }),
+      };
     },
   };
   const ctx: CommandContext = {
@@ -148,6 +161,72 @@ test("complete applies the criterion gate and names unmet criteria", async () =>
   const done = await goal("complete tests pass and docs updated", h);
   assert.equal(done.goalStore.status, "complete");
   assert.match(done.lines[done.lines.length - 1], /goal complete/);
+});
+
+test("goal set starts a turn when idle, but not while a turn is active", async () => {
+  const idle = await goal("set Ship the feature");
+  assert.ok(idle.calls.includes("turn:Ship the feature"));
+
+  const busy = harness();
+  busy.ctx.isTurnActive = () => true;
+  await goal("set Ship the feature", busy);
+  assert.ok(!busy.calls.some((call) => call.startsWith("turn:")));
+  assert.equal(busy.goalStore.get()?.statement, "Ship the feature");
+});
+
+test("user complete records user-completed provenance; --force bypasses the gate", async () => {
+  const h = await goal("set Ship it");
+  await goal("criteria tests pass", h);
+
+  const forced = await goal("complete --force", h);
+  assert.equal(h.goalStore.status, "complete");
+  assert.equal(h.goalStore.get()?.review?.state, "forced");
+  assert.match(forced.lines[forced.lines.length - 1], /forced, not reviewed/);
+
+  const h2 = await goal("set Ship it");
+  await goal("criteria tests pass", h2);
+  const done = await goal("complete tests pass", h2);
+  assert.equal(h2.goalStore.get()?.review?.state, "user-completed");
+  assert.match(done.lines[done.lines.length - 1], /user-completed, not reviewed/);
+});
+
+test("resume rearms an exhausted review; healthy active goals are a no-op", async () => {
+  const h = await goal("set Ship it");
+  await goal("criteria tests pass", h);
+  h.goalStore.recordReview({ state: "exhausted", attempts: 2 });
+
+  const rearmed = await goal("resume", h);
+  assert.match(rearmed.lines[rearmed.lines.length - 1], /rearmed/);
+  assert.equal(h.goalStore.get()?.review?.state, "armed");
+  assert.equal(h.goalStore.get()?.review?.attempts, 0);
+  assert.ok(h.calls.includes("turn:continue"));
+
+  const turnsBefore = h.calls.filter((c) => c.startsWith("turn:")).length;
+  const noop = await goal("resume", h);
+  assert.match(noop.lines[noop.lines.length - 1], /goal not paused/);
+  assert.equal(
+    h.calls.filter((c) => c.startsWith("turn:")).length,
+    turnsBefore,
+  );
+});
+
+test("status shows review state and the no-criteria warning", async () => {
+  const h = await goal("set Ship it");
+  const bare = await goal("", h);
+  const bareText = bare.lines[bare.lines.length - 1];
+  assert.match(bareText, /Review: armed/);
+  assert.match(bareText, /no criteria declared/);
+
+  await goal("criteria tests pass", h);
+  h.goalStore.recordReview({
+    state: "exhausted",
+    attempts: 2,
+    lastVerdict: "NOT-YET",
+  });
+  const status = await goal("status", h);
+  const statusText = status.lines[status.lines.length - 1];
+  assert.match(statusText, /Review: exhausted · NOT-YET · attempts 2/);
+  assert.match(statusText, /Review exhausted/);
 });
 
 test("unknown subcommands return usage", async () => {

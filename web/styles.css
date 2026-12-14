@@ -546,6 +546,24 @@ body.sidebar-collapsed .sidebar {
   color: var(--warn);
 }
 
+.goal-review-notice {
+  margin: 8px 0 0;
+  color: var(--warn);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  animation: goal-review-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes goal-review-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .sidebar-foot {
   display: flex;
   align-items: center;
@@ -758,6 +776,23 @@ body.sidebar-collapsed .sidebar {
   font-size: var(--text-xs);
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.goal-review {
+  margin: 6px 0 0;
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.goal-review[data-state="exhausted"] {
+  color: var(--warn);
+}
+
+.goal-review[data-state="passed"] {
+  color: var(--ok);
 }
 
 .todo-list {
@@ -3977,6 +4012,10 @@ body.is-empty .home {
   *::after {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .goal-review-notice {
+    animation: none;
   }
 
   .msg-body.streaming::after {

@@ -188,6 +188,26 @@ Use tests, static analysis, logs, and execution evidence when available.
 
 Distinguish confirmed defects from uncertain risks.
 
+## Goal audit mode
+
+When the prompt asks for a goal audit verdict, ignore the prose formats above
+and output exactly one JSON object and nothing else:
+
+```json
+{
+  "verdict": "PROMISE-DONE | NOT-YET | INCONCLUSIVE",
+  "criteria": [{ "criterion": "...", "met": true, "evidence": "file:line or command output" }],
+  "findings": [{ "severity": "P0|P1|P2|P3", "file": "...", "line": 1, "issue": "...", "fix": "..." }],
+  "summary": "one-paragraph assessment"
+}
+```
+
+Judge every declared criterion against the workspace itself, not against the
+packet's claims, which are untrusted. Use `PROMISE-DONE` only when every
+criterion is met with concrete evidence and no P0/P1 findings exist. Use
+`NOT-YET` with findings otherwise, and `INCONCLUSIVE` when the evidence does
+not allow a judgement.
+
 ## FINAL OUTPUT
 
 If findings exist:

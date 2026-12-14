@@ -121,6 +121,16 @@ export type AgentEvent =
       type: "goal_state";
       goal: import("../runtime/goal.js").GoalState | null;
     }
+  | { type: "goal_review_started"; round: number }
+  | {
+      type: "goal_review_verdict";
+      verdict: import("../runtime/goal.js").GoalReviewVerdict;
+      round: number;
+      summary?: string;
+      reason?: string;
+      findings?: import("../runtime/goal-review.js").GoalFinding[];
+      exhausted?: boolean;
+    }
   | {
       type: "ledger_state";
       todos: import("../runtime/todos.js").TodoItem[];
@@ -207,6 +217,8 @@ export interface AgentRuntimeOptions {
   todoStore?: import("../runtime/todos.js").TodoStore;
   /** Goal store override (defaults to a new in-memory store). */
   goalStore?: import("../runtime/goal.js").GoalStore;
+  /** Independent goal reviewer; absent keeps legacy goal completion. */
+  goalReviewer?: import("../runtime/goal-review.js").GoalReviewerSpawner;
   /** Optional steering queue drained into the turn between iterations. */
   steeringQueue?: string[];
   /** Optional dispatcher for typed extension events. */

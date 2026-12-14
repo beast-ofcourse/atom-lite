@@ -1,6 +1,7 @@
 import type { SlashCommand } from "@earendil-works/pi-tui";
 import type { Skill } from "../skills/registry.js";
 import type { AgentPersona } from "../agents/registry.js";
+import { formatGoalReviewLine } from "../runtime/goal.js";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -467,7 +468,7 @@ export function createCommandRegistry(
     description: "set or control the session goal",
     category: "Agent",
     argumentHint:
-      "[set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [evidence]|status]",
+      "[set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [--force] [evidence]|status]",
     run(ctx, args) {
       const runtime = ctx.runtime;
       if (!runtime || typeof runtime.getGoal !== "function") {
@@ -475,7 +476,7 @@ export function createCommandRegistry(
         return;
       }
       const usage =
-        "usage: /goal set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [evidence]|status";
+        "usage: /goal set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [--force] [evidence]|status";
       const trimmed = (args ?? "").trim();
       const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
       const sub = (match?.[1] ?? "status").toLowerCase();
@@ -488,6 +489,7 @@ export function createCommandRegistry(
         }
         runtime.setGoal(rest, ctx.session);
         ctx.appendLine(`goal set: ${rest}`);
+        if (!ctx.isTurnActive?.()) void ctx.runTurn(rest);
       } else if (sub === "criteria") {
         if (!rest) {
           ctx.appendLine(usage);
@@ -508,16 +510,32 @@ export function createCommandRegistry(
         runtime.pauseGoal(ctx.session);
         ctx.appendLine("goal paused");
       } else if (sub === "resume") {
+        const before = runtime.getGoal?.();
         runtime.resumeGoal(ctx.session);
-        ctx.appendLine("goal resumed");
-        if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
+        if (before?.status === "paused") {
+          ctx.appendLine("goal resumed");
+          if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
+        } else if (before?.review?.state === "exhausted") {
+          ctx.appendLine("goal review rearmed");
+          if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
+        } else {
+          ctx.appendLine("goal not paused");
+        }
       } else if (sub === "clear") {
         runtime.clearGoal(ctx.session);
         ctx.appendLine("goal cleared");
       } else if (sub === "complete") {
-        const result = runtime.completeGoal(rest || undefined, ctx.session);
+        const force = rest === "--force" || rest.startsWith("--force ");
+        const evidence = force ? rest.slice("--force".length).trim() : rest;
+        const result = runtime.completeGoal(evidence || undefined, ctx.session, {
+          force,
+        });
         if (result?.ok) {
-          ctx.appendLine("goal complete");
+          ctx.appendLine(
+            force
+              ? "goal complete (forced, not reviewed)"
+              : "goal complete (user-completed, not reviewed)",
+          );
         } else {
           ctx.appendLine(
             `goal not complete: unmet criteria: ${(result?.unmet ?? []).join("; ") || "no goal is set"}`,
@@ -542,6 +560,21 @@ export function createCommandRegistry(
               : ["  - (none declared)"]),
           ];
           if (goal.constraints) lines.push(`Constraints: ${goal.constraints}`);
+          if (goal.review) {
+            lines.push(`Review: ${formatGoalReviewLine(goal.review)}`);
+            if (goal.review.lastSummary)
+              lines.push(`Review summary: ${goal.review.lastSummary}`);
+          }
+          if (!goal.criteria.length) {
+            lines.push(
+              "Review: no criteria declared — review judges the statement only",
+            );
+          }
+          if (goal.review?.state === "exhausted") {
+            lines.push(
+              "Review exhausted: /goal resume re-verifies, /goal complete accepts, /goal clear drops",
+            );
+          }
           lines.push(`Todos: ${open} open of ${todos.length}`);
           ctx.appendLine(lines.join("\n"));
         }

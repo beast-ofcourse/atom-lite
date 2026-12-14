@@ -3705,9 +3705,12 @@ test("goal mutators are live and durable over the browser protocol", async () =>
       );
 
     let pending = expectGoal((g) => g?.statement === "Ship parity");
+    const setTurnDone = client.waitForNext("turn_end");
     client.send({ type: "set_goal", statement: "Ship parity" });
     const stated = await pending;
     assert.equal(stated.event.goal.status, "active");
+    // /goal set starts a turn; mutators are refused while it runs.
+    await setTurnDone;
 
     pending = expectGoal((g) => g?.criteria?.length === 2);
     client.send({
@@ -3732,9 +3735,12 @@ test("goal mutators are live and durable over the browser protocol", async () =>
     assert.equal(paused.event.goal.statement, "Ship parity");
 
     pending = expectGoal((g) => g?.status === "active");
+    const resumeTurnDone = client.waitForNext("turn_end");
     client.send({ type: "goal_action", action: "resume" });
     const afterResume = await pending;
     assert.equal(afterResume.event.goal.constraints, "no new deps");
+    // Resume from pause starts a turn too; let it settle before counting.
+    await resumeTurnDone;
 
     await session.flush();
     const durable = session.events.filter(
@@ -3770,6 +3776,7 @@ test("goal mutators are live and durable over the browser protocol", async () =>
     assert.deepEqual(restored.goal.criteria, ["tests pass", "docs updated"]);
     assert.equal(restored.goal.constraints, "no new deps");
     assert.equal(restored.goal.status, "active");
+    assert.equal(restored.goal.review?.state, "armed");
   } finally {
     second?.close();
     client.close();

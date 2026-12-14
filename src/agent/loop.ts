@@ -47,6 +47,15 @@ import {
   checkGoalCompletion,
   type GoalState,
 } from "../runtime/goal.js";
+import {
+  buildGoalReviewPacket,
+  collectChangeEvidence,
+  computeWorkFingerprint,
+  parseGoalVerdict,
+  validateGoalVerdict,
+  type GoalReviewerSpawner,
+  type ValidatedGoalVerdict,
+} from "../runtime/goal-review.js";
 import { runModelTurn } from "./model-turn.js";
 import { computeUsageCost } from "../usage/ledger.js";
 import { TurnRecorder } from "./turn-recorder.js";
@@ -80,6 +89,29 @@ const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
 const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
 const LSP_DIAGNOSTICS_GRACE_MS = 500;
+const MAX_GOAL_REVIEW_ROUNDS = 2;
+
+function goalReviewExhaustedText(rounds: number, summary?: string): string {
+  return `\n\nGoal not verified: independent review did not pass after ${rounds} round(s)${summary ? ` — ${summary}` : ""}. The goal remains active. Run /goal resume to re-verify, /goal complete to accept as-is, or /goal clear to drop it.`;
+}
+
+function formatGoalReviewFindings(verdict: ValidatedGoalVerdict): string {
+  const lines: string[] = [];
+  if (verdict.reason) lines.push(`Reason: ${verdict.reason}`);
+  for (const finding of verdict.findings) {
+    const where = finding.file
+      ? `${finding.file}${finding.line ? `:${finding.line}` : ""}`
+      : "workspace";
+    lines.push(
+      `[${finding.severity}] ${where}: ${finding.issue}${finding.fix ? ` Fix: ${finding.fix}` : ""}`,
+    );
+  }
+  for (const criterion of verdict.criteria) {
+    if (!criterion.met) lines.push(`Unmet criterion: ${criterion.criterion}`);
+  }
+  if (lines.length === 0) lines.push(verdict.summary || "No findings supplied.");
+  return lines.join("\n");
+}
 
 /** Fill in synthetic tool results for tool calls left dangling in history. */
 function repairDanglingToolCalls(messages: Message[]): {
@@ -198,6 +230,9 @@ export class AgentRuntime {
   private currentSession?: Pick<AgentSession, "appendMessage">;
   private todoStore: TodoStore;
   private goalStore: GoalStore;
+  private goalReviewer: GoalReviewerSpawner | undefined;
+  private turnChangedPaths = new Set<string>();
+  private turnBashCommands: string[] = [];
   private turnIndex = 0;
   private todoStoreInjected: boolean;
   private goalStoreInjected: boolean;
@@ -316,6 +351,7 @@ export class AgentRuntime {
     this.todoStoreInjected = options.todoStore !== undefined;
     this.goalStore = options.goalStore ?? new GoalStore();
     this.goalStoreInjected = options.goalStore !== undefined;
+    this.goalReviewer = options.goalReviewer;
     this.contextManager.setModelContextWindow(options.contextWindow);
     if (options.warming) {
       const config =
@@ -997,8 +1033,12 @@ export class AgentRuntime {
 
   resumeGoal(session?: EventSession): GoalState | null {
     const before = this.goalStore.status;
+    const reviewBefore = this.goalStore.get()?.review?.state;
     const goal = this.goalStore.resume();
-    if (before === "paused" && goal?.status === "active") {
+    if (
+      (before === "paused" && goal?.status === "active") ||
+      reviewBefore === "exhausted"
+    ) {
       this.commitGoal(session);
     }
     return goal;
@@ -1018,6 +1058,7 @@ export class AgentRuntime {
   completeGoal(
     evidence?: string,
     session?: EventSession,
+    opts?: { force?: boolean },
   ): {
     ok: boolean;
     unmet: string[];
@@ -1025,13 +1066,246 @@ export class AgentRuntime {
   } {
     const goal = this.goalStore.get();
     if (!goal) return { ok: false, unmet: [], goal: null };
-    const check = checkGoalCompletion(goal, this.todoStore.list(), evidence);
-    if (!check.complete) {
-      return { ok: false, unmet: check.unmet, goal };
+    if (!opts?.force) {
+      const check = checkGoalCompletion(goal, this.todoStore.list(), evidence);
+      if (!check.complete) {
+        return { ok: false, unmet: check.unmet, goal };
+      }
     }
-    const complete = this.goalStore.complete();
+    const complete = this.goalStore.complete({
+      provenance: opts?.force ? "forced" : "user-completed",
+    });
     this.commitGoal(session);
     return { ok: true, unmet: [], goal: complete };
+  }
+
+  private buildChangeEvidence(): string {
+    return collectChangeEvidence(this.workspace, [...this.turnChangedPaths]);
+  }
+
+  // The held answer cannot self-approve completion: only a validated
+  // PROMISE-DONE verdict (or no review applying) releases it.
+  private async runGoalReviewGate(
+    session: AgentSession,
+    finalText: string,
+    signal: AbortSignal,
+    budget: { localNudges: number },
+  ): Promise<{ action: "deliver"; text: string } | { action: "continue" }> {
+    const spawner = this.goalReviewer;
+    const goal = this.goalStore.get();
+    if (!spawner || !goal || goal.status !== "active") {
+      return { action: "deliver", text: finalText };
+    }
+    const review = goal.review ?? { state: "armed" as const, attempts: 0 };
+    if (
+      review.state === "exhausted" ||
+      review.state === "passed" ||
+      review.state === "forced" ||
+      review.state === "user-completed"
+    ) {
+      return { action: "deliver", text: finalText };
+    }
+
+    const local = checkGoalCompletion(
+      goal,
+      this.todoStore.list(),
+      review.pendingEvidence ?? finalText,
+    );
+    if (!local.complete) {
+      if (budget.localNudges < 3) {
+        budget.localNudges += 1;
+        session.appendMessage({
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `Goal criteria are not yet met: ${local.unmet.join("; ")}. Keep working on the goal and finish each criterion with verifiable work before stopping.`,
+            },
+          ],
+        });
+        return { action: "continue" };
+      }
+      return {
+        action: "deliver",
+        text:
+          finalText +
+          `\n\nGoal not complete: criteria unmet (${local.unmet.join("; ")}). The goal remains active.`,
+      };
+    }
+
+    const fingerprint = computeWorkFingerprint(this.workspace, [
+      ...this.turnChangedPaths,
+      // Bash edits are invisible to path tracking outside git; the command
+      // strings themselves distinguish changed work from restated claims.
+      ...this.turnBashCommands.map((command) => `bash:${command}`),
+    ]);
+    const escalate = (
+      round: number,
+      summary?: string,
+      verdict: ValidatedGoalVerdict["verdict"] = "NOT-YET",
+    ) => {
+      this.goalStore.requestCompletion("");
+      this.goalStore.recordReview({
+        state: "exhausted",
+        attempts: round,
+        fingerprint,
+        lastVerdict: verdict,
+        lastSummary: summary,
+      });
+      this.commitGoal(session);
+      this.onEvent?.({
+        type: "goal_review_verdict",
+        verdict,
+        round,
+        summary,
+        exhausted: true,
+      });
+      session.appendEvent?.({
+        type: "goal_review",
+        verdict,
+        round,
+        summary,
+        exhausted: true,
+      });
+    };
+
+    if (review.fingerprint && review.fingerprint === fingerprint) {
+      escalate(review.attempts, review.lastSummary, review.lastVerdict);
+      return {
+        action: "deliver",
+        text:
+          finalText +
+          goalReviewExhaustedText(review.attempts, review.lastSummary),
+      };
+    }
+    if (review.attempts >= MAX_GOAL_REVIEW_ROUNDS) {
+      escalate(review.attempts, review.lastSummary, review.lastVerdict);
+      return {
+        action: "deliver",
+        text:
+          finalText +
+          goalReviewExhaustedText(review.attempts, review.lastSummary),
+      };
+    }
+
+    const round = review.attempts + 1;
+    this.goalStore.recordReview({
+      state: "verifying",
+      attempts: review.attempts,
+    });
+    this.commitGoal(session);
+    this.onEvent?.({ type: "goal_review_started", round });
+
+    let validated: ValidatedGoalVerdict;
+    try {
+      const packet = buildGoalReviewPacket({
+        goal,
+        finalClaim: finalText,
+        todos: this.todoStore.list(),
+        changeEvidence: this.buildChangeEvidence(),
+      });
+      const raw = await spawner(packet, signal);
+      validated = validateGoalVerdict(parseGoalVerdict(raw), goal.criteria);
+    } catch (err) {
+      if (signal.aborted) {
+        this.goalStore.recordReview({
+          state: "armed",
+          attempts: review.attempts,
+        });
+        this.commitGoal(session);
+        throw new Error("USER_CANCELLED");
+      }
+      validated = {
+        verdict: "INCONCLUSIVE",
+        criteria: [],
+        findings: [],
+        summary: "",
+        reason: `reviewer failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+
+    if (validated.verdict === "PROMISE-DONE") {
+      this.goalStore.recordReview({
+        state: "passed",
+        attempts: round,
+        fingerprint,
+        lastVerdict: "PROMISE-DONE",
+        lastSummary: validated.summary || undefined,
+        pendingEvidence: undefined,
+      });
+      this.goalStore.complete({ provenance: "reviewed" });
+      this.commitGoal(session);
+      this.onEvent?.({
+        type: "goal_review_verdict",
+        verdict: "PROMISE-DONE",
+        round,
+        summary: validated.summary || undefined,
+      });
+      session.appendEvent?.({
+        type: "goal_review",
+        verdict: "PROMISE-DONE",
+        round,
+        summary: validated.summary,
+        findings: validated.findings,
+      });
+      return {
+        action: "deliver",
+        text:
+          finalText +
+          `\n\nGoal review: PROMISE-DONE (round ${round})${validated.summary ? ` — ${validated.summary}` : ""}`,
+      };
+    }
+
+    const exhausted = round >= MAX_GOAL_REVIEW_ROUNDS;
+    this.goalStore.requestCompletion("");
+    this.goalStore.recordReview({
+      state: exhausted ? "exhausted" : "armed",
+      attempts: round,
+      fingerprint,
+      lastVerdict: validated.verdict,
+      lastSummary: validated.summary || validated.reason,
+      pendingEvidence: undefined,
+    });
+    this.commitGoal(session);
+    this.onEvent?.({
+      type: "goal_review_verdict",
+      verdict: validated.verdict,
+      round,
+      summary: validated.summary || undefined,
+      reason: validated.reason,
+      findings: validated.findings,
+      exhausted,
+    });
+    session.appendEvent?.({
+      type: "goal_review",
+      verdict: validated.verdict,
+      round,
+      summary: validated.summary,
+      reason: validated.reason,
+      findings: validated.findings,
+      exhausted,
+    });
+    if (exhausted) {
+      return {
+        action: "deliver",
+        text:
+          finalText +
+          goalReviewExhaustedText(
+            round,
+            validated.summary || validated.reason,
+          ),
+      };
+    }
+    session.appendMessage({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: `Independent goal review round ${round} returned ${validated.verdict}. Fix the following, then finish again; do not merely restate the criteria.\n${formatGoalReviewFindings(validated)}`,
+        },
+      ],
+    });
+    return { action: "continue" };
   }
 
   /** Explicit state refresh when the CLI switches sessions. */
@@ -1200,6 +1474,8 @@ export class AgentRuntime {
     },
   ): Promise<string> {
     this.currentSession = session;
+    this.turnChangedPaths.clear();
+    this.turnBashCommands = [];
     const turnStartedAt = Date.now();
     const queuedMs = options?.queuedMs ?? 0;
     const reportedPreflightMs = options?.preflightMs;
@@ -1324,6 +1600,7 @@ export class AgentRuntime {
     await this.dispatchExtension("turn_start", { type: "turn_start" });
     let completionNudges = 0;
     const maxCompletionNudges = 3;
+    const goalReviewBudget = { localNudges: 0 };
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
     let emptyResponses = 0;
@@ -1809,9 +2086,19 @@ export class AgentRuntime {
             });
             continue;
           }
+          if (!budgetExceeded) {
+            const gate = await this.runGoalReviewGate(
+              session,
+              answerPrefix + text,
+              signal,
+              goalReviewBudget,
+            );
+            if (gate.action === "continue") continue;
+            await dispatchAgentSettled();
+            return gate.text;
+          }
           await dispatchAgentSettled();
-          if (budgetExceeded) return "TOKEN_BUDGET_REACHED";
-          return answerPrefix + text;
+          return "TOKEN_BUDGET_REACHED";
         }
 
         // Emit tool_call events; allow mutation and block decisions.
@@ -1850,6 +2137,7 @@ export class AgentRuntime {
           backgroundTasks: this.backgroundTasks,
           todos: this.todoStore,
           goal: this.goalStore,
+          goalReviewConfigured: this.goalReviewer !== undefined,
           signal,
           maxBashTimeMs: this.limits.maxBashTimeMs,
           maxToolOutputBytes: this.limits.maxToolOutputBytes,
@@ -1945,14 +2233,23 @@ export class AgentRuntime {
           }
         }
         for (const call of execCalls) {
+          if (call.name === "bash" && typeof call.arguments?.command === "string") {
+            this.turnBashCommands.push(call.arguments.command);
+          }
           const pathArg = call.arguments?.path;
           if (typeof pathArg === "string") {
+            if (call.name === "write" || call.name === "edit") {
+              this.turnChangedPaths.add(pathArg);
+            }
             void touchLspFile(path.resolve(this.workspace, pathArg)).catch(
               () => {},
             );
           }
         }
         const goalStatusBeforeTools = this.goalStore.status;
+        const goalReviewBeforeTools = JSON.stringify(
+          this.goalStore.get()?.review ?? null,
+        );
         if (firstToolStartMs === null && execCalls.length > 0) {
           firstToolStartMs = Date.now() - turnStartedAt;
         }
@@ -2022,7 +2319,11 @@ export class AgentRuntime {
           this.persistTodos(session);
           this.emitLedgerState();
         }
-        if (goalStatusBeforeTools !== this.goalStore.status) {
+        if (
+          goalStatusBeforeTools !== this.goalStore.status ||
+          goalReviewBeforeTools !==
+            JSON.stringify(this.goalStore.get()?.review ?? null)
+        ) {
           this.persistGoal(session);
           this.emitGoalState();
         }

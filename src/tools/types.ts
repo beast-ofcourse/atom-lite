@@ -47,6 +47,8 @@ export interface ToolContext {
   todos?: import("../runtime/todos.js").TodoStore;
   /** Session goal, if available. */
   goal?: import("../runtime/goal.js").GoalStore;
+  /** True when an independent goal reviewer is configured for this runtime. */
+  goalReviewConfigured?: boolean;
   /** Called after a successful read so nearby project instructions can be discovered. */
   onReadPath?: (path: string) => void;
   /** Collected images from inner tool calls during a Code Mode run. */

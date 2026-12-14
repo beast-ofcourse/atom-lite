@@ -26,4 +26,22 @@ export {
   criterionSatisfied,
   GOAL_STATUSES,
 } from "./runtime/goal.js";
-export type { GoalState, GoalStatus } from "./runtime/goal.js";
+export type {
+  GoalState,
+  GoalStatus,
+  GoalReviewState,
+  GoalReviewStateName,
+  GoalReviewVerdict,
+} from "./runtime/goal.js";
+export {
+  parseGoalVerdict,
+  validateGoalVerdict,
+  computeWorkFingerprint,
+} from "./runtime/goal-review.js";
+export type {
+  GoalCriterionVerdict,
+  GoalFinding,
+  ValidatedGoalVerdict,
+  GoalReviewPacket,
+  GoalReviewerSpawner,
+} from "./runtime/goal-review.js";

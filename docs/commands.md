@@ -49,10 +49,10 @@ Bare `/goal` prints the statement, criteria, status, and open-todo count.
 | `constraints`         | `/goal constraints no new dependencies`      |
 | `pause` / `resume`    | `/goal pause`                                |
 | `clear`               | `/goal clear`                                |
-| `complete [evidence]` | `/goal complete tests pass and docs updated` |
+| `complete [--force] [evidence]` | `/goal complete tests pass and docs updated` |
 | `status`              | `/goal status`                               |
 
-Criteria may span multiple lines. Statement and criteria are user-owned; the model can only read them and mark the goal complete with evidence. See [Goals](./goals.md).
+Criteria may span multiple lines. `/goal set` starts a turn with the statement when no turn is running. Statement and criteria are user-owned; the model can only read them and request completion with evidence — an independent review approves model-requested completion. Your own `/goal complete` skips the review, and `--force` also skips the criteria gate. See [Goals](./goals.md).
 
 ## Session
 
