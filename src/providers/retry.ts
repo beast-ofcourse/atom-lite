@@ -17,7 +17,10 @@ export function retryDelayMs(
       if (ms > 0) return Math.min(ms, MAX_RETRY_AFTER_MS);
     }
   }
-  return baseMs * 2 ** attempt;
+  const exp = baseMs * 2 ** attempt;
+  // Queued lanes occupy downstream concurrency for tens of seconds, so a
+  // sub-second 429 retry only re-queues and burns the attempt budget.
+  return response.status === 429 ? Math.max(exp, 5_000 * 2 ** attempt) : exp;
 }
 
 export function isRetryableStatus(status: number): boolean {

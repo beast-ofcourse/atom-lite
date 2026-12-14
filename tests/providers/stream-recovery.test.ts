@@ -159,6 +159,30 @@ test("retryDelayMs honors Retry-After up to 60s", () => {
   assert.equal(retryDelayMs(res5, 0, 500), 5_000);
 });
 
+// Reason: spec — measured Kilo free-lane occupancy is tens of seconds, so a
+// 429 without Retry-After backs off seconds, not milliseconds; an explicit
+// Retry-After still wins, and non-429 statuses keep the fast path.
+test("retryDelayMs floors 429 backoff at seconds without Retry-After", () => {
+  const noHeader = {
+    status: 429,
+    headers: { get: () => null },
+  } as unknown as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(noHeader, 0, 500), 5_000);
+  assert.equal(retryDelayMs(noHeader, 1, 500), 10_000);
+
+  const shortRa = {
+    status: 429,
+    headers: { get: (name: string) => (name === "retry-after" ? "2" : null) },
+  } as unknown as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(shortRa, 0, 500), 2_000);
+
+  const serverError = {
+    status: 500,
+    headers: { get: () => null },
+  } as unknown as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(serverError, 0, 500), 500);
+});
+
 function delayedStreamServer(delayMs: number) {
   let requests = 0;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
