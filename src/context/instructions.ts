@@ -4,9 +4,9 @@ import {
   realpath as realpathAsync,
   stat as statAsync,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
-export const INSTRUCTION_NAMES = ["AGENTS.md", "CLAUDE.md"];
+export const INSTRUCTION_NAMES = ["AGENTS.md", "CLAUDE.md", "MEMORY.md"];
 
 /** Cheap change detector for a set of files (mtime + size). */
 export function statSignature(paths: string[]): string {
@@ -74,6 +74,7 @@ export function loadProjectInstructions(
   maxBytes: number,
   userInstructionsPath?: string,
   extraPaths: string[] = [],
+  userMemoryPath?: string,
 ): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -90,9 +91,14 @@ export function loadProjectInstructions(
     if (seen.has(key)) return;
     seen.add(key);
     const buf = readFileSync(p);
-    out.push(buf.subarray(0, maxBytes).toString("utf8"));
+    out.push(
+      basename(p) === "MEMORY.md"
+        ? buf.toString("utf8")
+        : buf.subarray(0, maxBytes).toString("utf8"),
+    );
   };
   if (userInstructionsPath) pushFile(userInstructionsPath);
+  if (userMemoryPath) pushFile(userMemoryPath);
   for (const name of INSTRUCTION_NAMES) pushFile(join(workspace, name));
   for (const path of extraPaths) pushFile(path);
   return out;
@@ -103,9 +109,11 @@ export async function loadProjectInstructionsAsync(
   maxBytes: number,
   userInstructionsPath?: string,
   extraPaths: string[] = [],
+  userMemoryPath?: string,
 ): Promise<string[]> {
   const candidates = [
     ...(userInstructionsPath ? [userInstructionsPath] : []),
+    ...(userMemoryPath ? [userMemoryPath] : []),
     ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
     ...extraPaths,
   ];
@@ -122,5 +130,9 @@ export async function loadProjectInstructionsAsync(
     unique.push(p);
   });
   const bufs = await Promise.all(unique.map((p) => readFileAsync(p)));
-  return bufs.map((buf) => buf.subarray(0, maxBytes).toString("utf8"));
+  return bufs.map((buf, i) =>
+    basename(unique[i]) === "MEMORY.md"
+      ? buf.toString("utf8")
+      : buf.subarray(0, maxBytes).toString("utf8"),
+  );
 }

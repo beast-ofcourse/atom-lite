@@ -106,6 +106,43 @@ test("discovery walks up from a read path to the workspace root exclusive", asyn
   ]);
 });
 
+// Contract: global MEMORY.md beside the user instructions path injects like global AGENTS.md.
+test("global MEMORY.md injects alongside workspace MEMORY.md", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-global-memory-"));
+  const userDir = mkdtempSync(join(tmpdir(), "atom-user-memory-"));
+  writeFileSync(join(userDir, "MEMORY.md"), "global memory");
+  writeFileSync(join(dir, "MEMORY.md"), "workspace memory");
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: null,
+    reserveOutputTokens: 100,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider: {
+      generate: async () => {
+        throw new Error("compaction should not run");
+      },
+    } as any,
+    model: "test",
+    userInstructionsPath: join(userDir, "missing-user-AGENTS.md"),
+  });
+  const built = text(await cm.build(dir, []));
+  assert.match(built, /global memory/);
+  assert.match(built, /workspace memory/);
+});
+
+// Contract: discovery finds MEMORY.md beside a read path like other instruction files.
+test("discovery finds MEMORY.md beside a read path", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-nested-memory-"));
+  mkdirSync(join(dir, "sub"));
+  writeFileSync(join(dir, "sub", "MEMORY.md"), "nested memory");
+  writeFileSync(join(dir, "sub", "file.txt"), "file");
+  assert.deepEqual(
+    discoverInstructionPaths(dir, join(dir, "sub", "file.txt")),
+    [join(dir, "sub", "MEMORY.md")],
+  );
+});
+
 // Contract: discovery outside the workspace is skipped.
 test("discovery returns no paths for a target outside the workspace", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-nested-external-"));

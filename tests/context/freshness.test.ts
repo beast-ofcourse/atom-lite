@@ -149,6 +149,24 @@ test("loadProjectInstructionsAsync returns the same texts as the sync loader", a
   assert.deepEqual(asyncTexts, sync);
 });
 
+// Contract: MEMORY.md loads whole past the byte cap; AGENTS.md still truncates.
+test("MEMORY.md is not truncated at maxProjectInstructionBytes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-fresh-memory-"));
+  writeFileSync(join(dir, "AGENTS.md"), "a".repeat(100));
+  writeFileSync(join(dir, "MEMORY.md"), "m".repeat(100) + "memory-tail");
+  const missing = join(dir, "no-user.md");
+  const sync = loadProjectInstructions(dir, 10, missing, [], missing);
+  assert.deepEqual(sync, ["a".repeat(10), "m".repeat(100) + "memory-tail"]);
+  const asyncTexts = await loadProjectInstructionsAsync(
+    dir,
+    10,
+    missing,
+    [],
+    missing,
+  );
+  assert.deepEqual(asyncTexts, sync);
+});
+
 // Editing an existing SKILL.md lands on the next build; adding/removing a
 // skill does too. No freshness window may delay the pickup.
 test("a changed skill file appears on the next build", async () => {

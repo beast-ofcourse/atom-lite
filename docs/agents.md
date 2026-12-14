@@ -131,8 +131,8 @@ Tool arguments are matched against the meaningful value: `bash` uses
 
 The persona body **replaces** the default role instructions. The base prompt's
 task-discipline and tool-policy sections remain, then project instructions
-(`AGENTS.md`/`CLAUDE.md`-style files) and the skill index are appended as usual
-by the context manager.
+(`AGENTS.md`/`CLAUDE.md`/`MEMORY.md` files) and the skill index are appended as
+usual by the context manager.
 
 This keeps safety and workflow guidance stable while letting a persona define
 its specialty.

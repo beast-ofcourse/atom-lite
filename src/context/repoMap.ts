@@ -148,7 +148,7 @@ const RANK_USAGE_WEIGHT = 2;
 const HIGH_SIGNAL_BOOST = 1;
 
 /** Project instruction files are injected separately by the context manager. */
-const INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md"]);
+const INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", "MEMORY.md"]);
 
 /** Directory names skipped anywhere in a workspace-relative path. */
 const SKIP_DIRECTORIES = new Set([

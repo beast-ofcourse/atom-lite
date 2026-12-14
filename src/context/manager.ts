@@ -1,6 +1,6 @@
 import type { Message, AgentLimits } from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import {
   INSTRUCTION_NAMES,
@@ -58,6 +58,7 @@ export interface ContextManagerOptions {
   provider: ProviderAdapter;
   model: string;
   userInstructionsPath?: string;
+  userMemoryPath?: string;
   compactEveryNTurns?: number;
   /** Optional cheaper summarizer model. Unset means use the active model. */
   compactionModel?: string | null;
@@ -266,17 +267,25 @@ export class ContextManager {
 
   private instructionPaths(workspace: string): {
     userPath: string;
+    userMemoryPath: string;
     discovered: string[];
     paths: string[];
   } {
+    const userDir = this.opts.userInstructionsPath
+      ? dirname(this.opts.userInstructionsPath)
+      : userConfigDir();
     const userPath =
-      this.opts.userInstructionsPath ?? join(userConfigDir(), "AGENTS.md");
+      this.opts.userInstructionsPath ?? join(userDir, "AGENTS.md");
+    const userMemoryPath =
+      this.opts.userMemoryPath ?? join(userDir, "MEMORY.md");
     const discovered = [...this.discoveredInstructionPaths];
     return {
       userPath,
+      userMemoryPath,
       discovered,
       paths: [
         userPath,
+        userMemoryPath,
         ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
         ...discovered,
       ],
@@ -285,7 +294,8 @@ export class ContextManager {
 
   /** Current instruction text from disk, using the existing stat-signature cache. */
   getInstructionTexts(workspace: string): string[] {
-    const { userPath, discovered, paths } = this.instructionPaths(workspace);
+    const { userPath, userMemoryPath, discovered, paths } =
+      this.instructionPaths(workspace);
     const signature =
       `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
       statSignature(paths);
@@ -297,13 +307,15 @@ export class ContextManager {
       this.opts.maxProjectInstructionBytes,
       userPath,
       discovered,
+      userMemoryPath,
     );
     this.instructionCache = { signature, text };
     return text;
   }
 
   async getInstructionTextsAsync(workspace: string): Promise<string[]> {
-    const { userPath, discovered, paths } = this.instructionPaths(workspace);
+    const { userPath, userMemoryPath, discovered, paths } =
+      this.instructionPaths(workspace);
     const signature =
       `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
       (await statSignatureAsync(paths));
@@ -315,6 +327,7 @@ export class ContextManager {
       this.opts.maxProjectInstructionBytes,
       userPath,
       discovered,
+      userMemoryPath,
     );
     this.instructionCache = { signature, text };
     return text;
@@ -1304,9 +1317,9 @@ export class ContextManager {
         const historyStart = cached
           ? 1 + memoryMessages.length
           : statics.length +
-          instructionMessages.length +
-          skillMessages.length +
-          memoryMessages.length;
+            instructionMessages.length +
+            skillMessages.length +
+            memoryMessages.length;
         messages.splice(
           historyStart,
           workingHistory.length,
