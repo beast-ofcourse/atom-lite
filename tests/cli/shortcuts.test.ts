@@ -47,6 +47,21 @@ test("cycle variant rows appear only when configured", () => {
   assert.equal(findRow(configured, "Cycle model variant")?.key, "ctrl+r");
 });
 
+// Contract: editor delete rows document alt+d line/prompt deletion and the
+// corrected ctrl+shift+backspace (line-start, not whole-line) behavior.
+test("editor rows include alt+d deletions", () => {
+  const groups = buildShortcutRows({});
+  assert.equal(findRow(groups, "Delete current line in prompt")?.key, "alt+d");
+  assert.equal(
+    findRow(groups, "Delete entire prompt")?.key,
+    "alt+d twice (fast)",
+  );
+  assert.equal(
+    findRow(groups, "Delete to line start (Kitty terminals)")?.key,
+    "ctrl+shift+backspace",
+  );
+});
+
 // Contract: configured bindings outside the curated list still print.
 test("unknown configured bindings are appended under Configured", () => {
   const groups = buildShortcutRows({ myThing: "ctrl+k" });

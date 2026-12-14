@@ -338,9 +338,11 @@ Keyboard shortcut overrides. All fields are nullable; set a field to `null` to d
 ### Editor keybindings (fixed)
 
 The prompt editor always supports: `ctrl+backspace` deletes the word left of
-the cursor, `ctrl+shift+backspace` deletes the whole current line. Terminals
+the cursor, `ctrl+shift+backspace` deletes to the start of the current line,
+`alt+d` deletes the current line (a fast second `alt+d` clears the whole
+prompt), and `alt+delete` deletes the word right of the cursor. Terminals
 without Kitty keyboard-protocol support use the legacy defaults `ctrl+w` /
-`alt+backspace` (word) and `ctrl+u` (line start) instead.
+`alt+backspace` (word left) and `ctrl+u` (line start) instead.
 
 ## `mcpServers`
 

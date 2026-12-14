@@ -177,6 +177,39 @@ test("shift+arrow during selection keeps pi-tui grapheme handling (emoji atomic)
   assert.equal(editor.getSelectedText(), "😀b");
 });
 
+test("deleteCurrentLine removes the cursor line and lands at its start", () => {
+  const editor = makeEditor("one\ntwo\nthree");
+  editor.handleInput(SHIFT_UP); // cursor to line 1 ("two")
+  assert.equal(editor.deleteCurrentLine(), true);
+  assert.equal(editor.getText(), "one\nthree");
+  assert.deepEqual(editor.getCursor(), { line: 1, col: 0 });
+});
+
+test("deleteCurrentLine on the only line empties the prompt once", () => {
+  const editor = makeEditor("hello");
+  assert.equal(editor.deleteCurrentLine(), true);
+  assert.equal(editor.getText(), "");
+  assert.equal(editor.deleteCurrentLine(), false);
+});
+
+test("deleteAllText clears everything and is undoable", () => {
+  const editor = makeEditor("one\ntwo");
+  assert.equal(editor.deleteAllText(), true);
+  assert.equal(editor.getText(), "");
+  assert.equal(editor.deleteAllText(), false);
+  editor.handleInput("\x1f"); // ctrl+- undo
+  assert.equal(editor.getText(), "one\ntwo");
+});
+
+test("deleteCurrentLine clears any active selection", () => {
+  const editor = makeEditor("hello");
+  editor.handleInput(SHIFT_LEFT);
+  assert.ok(editor.hasSelection());
+  editor.deleteCurrentLine();
+  assert.equal(editor.hasSelection(), false);
+  assert.equal(editor.getText(), "");
+});
+
 test("injectInverse wraps a visible-cell span and protects inner resets", () => {
   const row = "  hello world  ";
   const out = injectInverse(row, 2, 7); // 'hello'

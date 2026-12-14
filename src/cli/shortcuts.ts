@@ -97,9 +97,14 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
     { key: "ctrl+u", action: "Delete to line start" },
     {
       key: "ctrl+shift+backspace",
-      action: "Delete whole line (Kitty terminals)",
+      action: "Delete to line start (Kitty terminals)",
     },
     { key: "ctrl+k", action: "Delete to line end" },
+    { key: "alt+d", action: "Delete current line in prompt" },
+    {
+      key: "alt+d twice (fast)",
+      action: "Delete entire prompt",
+    },
     {
       key: "shift+←/→/↑/↓",
       action: "Select text in prompt; typing replaces selection",

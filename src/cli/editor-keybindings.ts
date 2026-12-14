@@ -12,11 +12,16 @@ import {
  * appended:
  *
  * - ctrl+backspace        delete the word left of the cursor
- * - ctrl+shift+backspace  delete the whole current line
+ * - ctrl+shift+backspace  delete to the start of the current line
+ * - alt+delete            delete the word right of the cursor
  *
  * ctrl+backspace is only produced by terminals that enable the Kitty
  * keyboard protocol (CSI-u) or modifyOtherKeys; the legacy defaults
  * (ctrl+w / alt+backspace, ctrl+u) cover everywhere else.
+ *
+ * alt+d is deliberately unbound here: the app listener owns it (delete
+ * current line; a fast second press clears the whole prompt), so pi-tui's
+ * alt+d delete-word-forward default is replaced by alt+delete above.
  */
 export const EDITOR_KEYBINDINGS: Record<string, KeyId[]> = {
   "tui.editor.deleteWordBackward": [
@@ -24,6 +29,7 @@ export const EDITOR_KEYBINDINGS: Record<string, KeyId[]> = {
     "alt+backspace",
     "ctrl+backspace",
   ],
+  "tui.editor.deleteWordForward": ["alt+delete"],
   "tui.editor.deleteToLineStart": ["ctrl+u", "ctrl+shift+backspace"],
 };
 

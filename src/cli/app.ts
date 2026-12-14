@@ -43,6 +43,7 @@ import {
 } from "./queued-messages.js";
 import { buildShortcutRows, ShortcutTable } from "./shortcuts.js";
 import { borderKind, isShellDraft, shellTriggerCommand } from "./shell-mode.js";
+import { altDAction } from "./editor-delete.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
 import { openUrl } from "./open-url.js";
@@ -1847,6 +1848,7 @@ export async function run(args: string[]): Promise<void> {
     import("../agent/types.js").TurnTiming | undefined => turnTimingRef.current;
   let shellMode = false;
   let rewriteInFlight = false;
+  let altDArmedAt: number | null = null;
   const messageQueue: MessageQueueEntry[] = [];
   const steeringQueue: string[] = [];
   const recallStack: RecallEntry[] = [];
@@ -4051,6 +4053,10 @@ export async function run(args: string[]): Promise<void> {
     // Releases and repeats must not toggle modal shortcuts twice.
     if (isKeyRelease(data) || isKeyRepeat(data)) return undefined;
 
+    // Any key other than alt+d disarms the alt+d clear-all escalation.
+    const altD = matchesKey(data, Key.alt("d"));
+    if (!altD) altDArmedAt = null;
+
     const keybindings = ((config as any).keybindings ?? {}) as Record<
       string,
       string | null
@@ -4188,6 +4194,20 @@ export async function run(args: string[]): Promise<void> {
       }
       return { consume: true };
     }
+    // Alt+D deletes the current prompt line; a fast second press clears all.
+    if (altD && !uiModalOpen) {
+      const now = Date.now();
+      if (altDAction(altDArmedAt, now) === "clearAll") {
+        altDArmedAt = null;
+        input.deleteAllText();
+      } else {
+        altDArmedAt = now;
+        input.deleteCurrentLine();
+      }
+      tui.requestRender();
+      return { consume: true };
+    }
+    if (altD) altDArmedAt = null;
     // Escape cancels the active turn, or exits shell mode.
     if (matchesKey(data, Key.escape) && !uiModalOpen) {
       if (activeTurnController) {

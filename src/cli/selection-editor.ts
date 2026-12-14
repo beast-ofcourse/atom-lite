@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { wordWrapLine } from "@earendil-works/pi-tui/dist/components/editor.js";
 import { decodePrintableKey } from "@earendil-works/pi-tui/dist/keys.js";
+import { removeCurrentLine } from "./editor-delete.js";
 
 export interface CursorPosition {
   line: number;
@@ -229,6 +230,44 @@ export class SelectionEditor extends Editor {
   clearSelection(): void {
     if (this.selectionAnchor === null) return;
     this.selectionAnchor = null;
+    this.rerender();
+  }
+
+  /** Delete the logical line under the cursor (alt+d). False when a no-op. */
+  deleteCurrentLine(): boolean {
+    const removed = removeCurrentLine(
+      this.editor.state.lines,
+      this.editor.state.cursorLine,
+    );
+    const current = this.editor.state.lines;
+    const unchanged =
+      removed.lines.length === current.length &&
+      removed.lines.every((line, index) => line === current[index]);
+    if (unchanged) return false;
+    this.replaceLines(removed.lines, removed.cursorLine);
+    return true;
+  }
+
+  /** Delete the entire prompt (fast second alt+d). False when already empty. */
+  deleteAllText(): boolean {
+    const { lines } = this.editor.state;
+    if (lines.length === 1 && lines[0] === "") return false;
+    this.replaceLines([""], 0);
+    return true;
+  }
+
+  private replaceLines(lines: string[], cursorLine: number): void {
+    const editor = this.editor;
+    editor.pushUndoSnapshot();
+    editor.state.lines = lines;
+    editor.state.cursorLine = cursorLine;
+    editor.setCursorCol(0);
+    this.selectionAnchor = null;
+    editor.lastAction = null;
+    editor.preferredVisualCol = null;
+    editor.exitHistoryBrowsing();
+    editor.onChange?.(this.getText());
+    editor.updateAutocomplete();
     this.rerender();
   }
 

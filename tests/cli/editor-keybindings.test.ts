@@ -10,7 +10,7 @@ import {
   installEditorKeybindings,
 } from "../../dist/cli/editor-keybindings.js";
 
-test("ctrl+backspace resolves to delete-word-backward and ctrl+shift+backspace to line delete", () => {
+test("ctrl+backspace resolves to delete-word-backward and ctrl+shift+backspace to line-start delete", () => {
   installEditorKeybindings();
   const kb = getKeybindings();
   // Kitty-protocol CSI-u sequences: codepoint 127 (backspace), modifiers
@@ -21,11 +21,27 @@ test("ctrl+backspace resolves to delete-word-backward and ctrl+shift+backspace t
   );
   assert.ok(
     kb.matches("\x1b[127;6u", "tui.editor.deleteToLineStart"),
-    "ctrl+shift+backspace deletes the whole line",
+    "ctrl+shift+backspace deletes to the line start",
   );
   // Legacy defaults survive (terminals without kitty protocol).
   assert.ok(kb.matches("\x17", "tui.editor.deleteWordBackward"), "ctrl+w");
   assert.ok(kb.matches("\x15", "tui.editor.deleteToLineStart"), "ctrl+u");
+});
+
+// Contract: alt+d belongs to the app listener (delete line / clear prompt),
+// so the editor keeps delete-word-forward on alt+delete only.
+test("alt+d is unbound in the editor and alt+delete deletes word forward", () => {
+  installEditorKeybindings();
+  const kb = getKeybindings();
+  assert.equal(
+    kb.matches("\x1bd", "tui.editor.deleteWordForward"),
+    false,
+    "alt+d no longer deletes a word forward",
+  );
+  assert.ok(
+    kb.matches("\x1b[3;3~", "tui.editor.deleteWordForward"),
+    "alt+delete deletes the word right of the cursor",
+  );
 });
 
 test("new editor keybindings introduce no conflicts", () => {
