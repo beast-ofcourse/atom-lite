@@ -42,6 +42,7 @@ import {
   type RecallEntry,
 } from "./queued-messages.js";
 import { buildShortcutRows, ShortcutTable } from "./shortcuts.js";
+import { borderKind, isShellDraft, shellTriggerCommand } from "./shell-mode.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
 import { openUrl } from "./open-url.js";
@@ -2426,13 +2427,21 @@ export async function run(args: string[]): Promise<void> {
     if (tuiReady) updateStatus();
   }
 
-  function setVariantBorderColor(id: string | undefined): void {
+  function refreshInputBorder(draft?: string): void {
+    const shellActive = shellMode || isShellDraft(draft ?? input.getText());
+    const kind = borderKind(shellActive, variantId);
     currentBorderColor =
-      id === "high" || id === "xhigh" || id === "max"
-        ? (s: string) => theme.tokens.warning(s)
-        : id === "none"
-          ? (s: string) => theme.tokens.border(s)
-          : (s: string) => theme.tokens.accent(s);
+      kind === "shell"
+        ? (s: string) => theme.tokens.error(s)
+        : kind === "warning"
+          ? (s: string) => theme.tokens.warning(s)
+          : kind === "border"
+            ? (s: string) => theme.tokens.border(s)
+            : (s: string) => theme.tokens.accent(s);
+  }
+
+  function setVariantBorderColor(_id: string | undefined): void {
+    refreshInputBorder();
   }
 
   function applyModelVariant(
@@ -4177,6 +4186,7 @@ export async function run(args: string[]): Promise<void> {
       }
       if (shellMode) {
         shellMode = false;
+        refreshInputBorder();
         tui.requestRender();
         return { consume: true };
       }
@@ -4618,9 +4628,14 @@ export async function run(args: string[]): Promise<void> {
     appendLine(`compacted: ${summary.slice(0, 200)}`);
   }
 
+  input.onChange = (text: string) => {
+    refreshInputBorder(text);
+  };
+
   input.onSubmit = async (value: string) => {
     const trimmed = value.trim();
     input.setText("");
+    refreshInputBorder("");
     if (trimmed) {
       try {
         (input as any).addToHistory?.(trimmed);
@@ -4644,12 +4659,13 @@ export async function run(args: string[]): Promise<void> {
     }
 
     // `!` as first character enters shell mode.
-    if (trimmed === "!" || trimmed.startsWith("! ")) {
+    const shellCommand = shellTriggerCommand(trimmed);
+    if (shellCommand !== null) {
       shellMode = true;
-      const rest = trimmed.slice(1).trim();
-      if (rest) {
-        appendLine(`$ ${rest}`, theme.tokens.user);
-        await runShellCommand(rest);
+      refreshInputBorder("");
+      if (shellCommand) {
+        appendLine(`$ ${shellCommand}`, theme.tokens.user);
+        await runShellCommand(shellCommand);
       }
       tui.requestRender();
       return;

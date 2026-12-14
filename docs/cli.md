@@ -126,7 +126,7 @@ Set `keybindings.cycleVariant` in [Config](./config.md#keybindings) to cycle thr
 
 ## Shell mode
 
-Type `!` to enter shell mode. Every following line runs as a shell command until `Escape`. Prefix a single command with `! ` to run it without staying in shell mode.
+Type `!` as the first character to enter shell mode: `!git status` runs the command immediately, and bare `!` only switches modes. Every following line runs as a shell command until `Escape`. The prompt border turns red while shell mode is active and while the draft starts with `!`. Shell output shows in the transcript only; it never enters the agent's context.
 
 ## Non-interactive use
 

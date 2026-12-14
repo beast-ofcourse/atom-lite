@@ -48,6 +48,11 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
   const prompt: ShortcutRow[] = [
     { key: "enter", action: "Submit prompt (queues while a turn runs)" },
     {
+      key: "!",
+      action:
+        "Enter shell mode; Escape exits. Commands never enter agent context",
+    },
+    {
       key: "alt+x",
       action: "Pull newest queued message back for editing",
     },
