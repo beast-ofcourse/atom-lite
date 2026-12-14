@@ -241,6 +241,8 @@ let recognition = null;
 let listening = false;
 let rewriting = false;
 let rewriteFlashTimer = null;
+let lastUserWrap = null;
+let editingLastPrompt = false;
 let speechAnchor = 0;
 let speechSegmentLength = 0;
 let speechDetached = false;
@@ -736,6 +738,8 @@ function beginTranscriptView() {
     scrollFrame = null;
   }
   closePopovers();
+  lastUserWrap = null;
+  editingLastPrompt = false;
   rewriting = false;
   clearRewriteFlash();
   syncSendState();
@@ -832,6 +836,7 @@ function setTurnActive(active) {
   if (active && agentModal && !agentModal.hidden) closeModal(agentModal);
   syncSendState();
   updateSessionControls();
+  refreshLastPromptEdit();
 }
 
 /** Ask the server to cancel the running turn. Returns false when idle. */
@@ -860,7 +865,86 @@ function addUserMessage(text, forceScroll = false) {
   body.textContent = displayText(text);
   wrap.append(body);
   renderTarget.append(wrap);
+  if (renderTarget === transcriptEl) lastUserWrap = wrap;
+  refreshLastPromptEdit();
   scrollToEnd(forceScroll);
+}
+
+function refreshLastPromptEdit() {
+  transcriptEl.querySelectorAll(".edit-last-prompt").forEach((b) => b.remove());
+  if (!lastUserWrap || !transcriptEl.contains(lastUserWrap)) {
+    const all = transcriptEl.querySelectorAll(".msg-user");
+    lastUserWrap = all[all.length - 1] ?? null;
+  }
+  if (readOnly || turnActive || editingLastPrompt || !lastUserWrap) return;
+  const body = lastUserWrap.querySelector(".msg-body");
+  if (!body) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "edit-last-prompt";
+  button.textContent = "Edit";
+  button.title = "Edit and rerun this prompt";
+  button.setAttribute("aria-label", "Edit and rerun last prompt");
+  button.addEventListener("click", openLastPromptEditor);
+  body.append(button);
+}
+
+function openLastPromptEditor() {
+  const wrap = lastUserWrap;
+  const body = wrap?.querySelector(".msg-body");
+  if (!wrap || !body || editingLastPrompt) return;
+  const original = body.textContent ?? "";
+  editingLastPrompt = true;
+  refreshLastPromptEdit();
+  body.replaceChildren();
+  const editor = document.createElement("div");
+  editor.className = "edit-prompt-editor";
+  const textarea = document.createElement("textarea");
+  textarea.value = original;
+  textarea.rows = Math.min(8, Math.max(2, original.split("\n").length));
+  textarea.setAttribute("aria-label", "Edit last prompt");
+  const actions = document.createElement("div");
+  actions.className = "edit-prompt-actions";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "edit-prompt-save";
+  save.textContent = "Save and rerun";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "edit-prompt-cancel";
+  cancel.textContent = "Cancel";
+  actions.append(save, cancel);
+  editor.append(textarea, actions);
+  body.append(editor);
+  const close = (sendText) => {
+    editingLastPrompt = false;
+    body.textContent = original;
+    refreshLastPromptEdit();
+    if (sendText) send({ type: "edit_last_prompt", text: sendText });
+    else transcriptEl.querySelector(".edit-last-prompt")?.focus();
+  };
+  save.addEventListener("click", () => {
+    const text = textarea.value.trim();
+    if (!text) {
+      showToast("Edited prompt must not be empty.", "warn");
+      textarea.focus();
+      return;
+    }
+    close(text);
+  });
+  cancel.addEventListener("click", () => close(null));
+  textarea.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      save.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(null);
+    }
+  });
+  textarea.focus();
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 }
 
 function formatDuration(ms) {
@@ -3593,6 +3677,7 @@ function setReadOnly(next) {
   }
   syncSendState();
   updateSessionControls();
+  refreshLastPromptEdit();
 }
 
 function handleMessage(message) {
