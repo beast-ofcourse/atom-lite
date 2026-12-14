@@ -28,6 +28,7 @@
 import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
 import { createPacedText } from "./stream-text.js";
+import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { createWorkbench } from "./workbench.js";
 import { registerFiles } from "./files.js";
 import { registerOfficePreviews } from "./office-view.js";
@@ -240,7 +241,9 @@ let recognition = null;
 let listening = false;
 let rewriting = false;
 let rewriteFlashTimer = null;
-let speechBase = "";
+let speechAnchor = 0;
+let speechSegmentLength = 0;
+let speechDetached = false;
 let speechFinal = "";
 let speechInterim = "";
 
@@ -331,13 +334,7 @@ window
 applySuppressedChat(storageGet(SUPPRESSED_KEY) === "1", false);
 
 function allPopovers() {
-  return [
-    themeMenu,
-    sessionMenu,
-    slashMenu,
-    effortMenu,
-    modeMenu,
-  ];
+  return [themeMenu, sessionMenu, slashMenu, effortMenu, modeMenu];
 }
 
 function closePopovers(except = null) {
@@ -2535,10 +2532,7 @@ function openThemeMenu() {
 function openSettingsModal() {
   closePopovers();
   openModal(settingsModal);
-  settingsToggle.setAttribute(
-    "aria-expanded",
-    String(!settingsModal.hidden),
-  );
+  settingsToggle.setAttribute("aria-expanded", String(!settingsModal.hidden));
 }
 
 /* ---------------- variant and mode ---------------- */
@@ -2599,7 +2593,8 @@ function renderRuntimeState() {
   const values = variantValues();
   renderVariantMenu();
   const noReasoning =
-    reasoningLabel(currentModelInfo()) === "No reasoning" || values.length === 0;
+    reasoningLabel(currentModelInfo()) === "No reasoning" ||
+    values.length === 0;
   effortLabel.textContent = noReasoning
     ? "No reasoning"
     : variantText(currentVariant);
@@ -4287,7 +4282,18 @@ sendEl.addEventListener("click", (event) => {
 });
 
 function applySpeechText() {
-  inputEl.value = speechBase + speechFinal + speechInterim;
+  if (speechDetached) return;
+  const composed = replaceSpeechSegment(
+    inputEl.value,
+    speechAnchor,
+    speechSegmentLength,
+    speechSegment(speechFinal, speechInterim),
+  );
+  inputEl.value = composed.value;
+  speechSegmentLength = composed.segmentLength;
+  const caret = speechAnchor + composed.segmentLength;
+  inputEl.selectionStart = caret;
+  inputEl.selectionEnd = caret;
   resizeInput();
   syncSendState();
   if (inputEl.value.trimStart().startsWith("/")) updateSlashMenu();
@@ -4309,8 +4315,9 @@ function startVoiceInput() {
   recognition.continuous = true;
   recognition.interimResults = true;
   recognition.lang = navigator.language || "en-US";
-  speechBase = inputEl.value;
-  if (speechBase && !speechBase.endsWith(" ")) speechBase += " ";
+  speechAnchor = inputEl.selectionStart ?? inputEl.value.length;
+  speechSegmentLength = 0;
+  speechDetached = false;
   speechFinal = "";
   speechInterim = "";
   listening = true;
@@ -4339,7 +4346,9 @@ function startVoiceInput() {
   recognition.onend = () => {
     listening = false;
     recognition = null;
-    speechBase = "";
+    speechAnchor = 0;
+    speechSegmentLength = 0;
+    speechDetached = false;
     speechFinal = "";
     speechInterim = "";
     syncSendState();
@@ -4400,6 +4409,10 @@ function moveSelection(container, selector, index, delta) {
 }
 
 inputEl.addEventListener("input", () => {
+  if (listening) {
+    speechDetached = true;
+    stopVoiceInput();
+  }
   resizeInput();
   syncSendState();
   updateSlashMenu();
