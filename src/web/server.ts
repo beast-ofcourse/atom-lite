@@ -60,6 +60,7 @@ import {
 } from "../agents/permissions.js";
 import type { QuestionContext, QuestionOutcome } from "../runtime/questions.js";
 import type { GoalState } from "../runtime/goal.js";
+import { UndoManager } from "../runtime/undo.js";
 import { isAndroid, pickNativeDirectory } from "./native-picker.js";
 import {
   clampVariant,
@@ -957,6 +958,7 @@ export async function startWebServer(
   const pendingApprovals = new Map<string, PendingApproval>();
   const pendingQuestions = new Map<string, PendingQuestion>();
   const steeringQueue: string[] = [];
+  const undoManager = new UndoManager();
   let session = options.session;
   let controller: WebSocket | null = null;
   let turnRunning = false;
@@ -1948,6 +1950,13 @@ export async function startWebServer(
     activeAbort = controllerAbort;
     let next: string | undefined = prompt;
     let stopped = false;
+    const messageCountBefore = session.messages.length;
+    let beforeSnapshot: string | undefined;
+    try {
+      beforeSnapshot = await undoManager.captureBefore(session);
+    } catch {
+      // Best effort, as in the terminal: no snapshot means no rewind record.
+    }
     try {
       broadcast({ type: "turn_start", turnId: ++turnCounter });
       while (next !== undefined) {
@@ -1994,6 +2003,17 @@ export async function startWebServer(
         await session.flush?.();
       } catch {}
     } finally {
+      if (beforeSnapshot) {
+        try {
+          await undoManager.commitTurn(session, {
+            before: beforeSnapshot,
+            messageCountBefore,
+            messageCountAfter: session.messages.length,
+          });
+        } catch {
+          // Best effort, as in the terminal.
+        }
+      }
       // No awaits between the final queue check and turn_end: a message
       // arriving after this point starts a new turn, never a stranded queue.
       turnRunning = false;
@@ -2021,6 +2041,14 @@ export async function startWebServer(
       replayTruncated = false;
       turnSessionStart = 0;
       turnInput = "";
+      // Input queued while the undo commit above was in flight belongs to a
+      // fresh turn, never stranded behind this turn_end.
+      if (steeringQueue.length > 0) {
+        const leftovers = steeringQueue.splice(0);
+        turnPromise = (async () => {
+          for (const text of leftovers) await runTurn(text);
+        })().catch(() => {});
+      }
     }
   };
 
@@ -2054,6 +2082,49 @@ export async function startWebServer(
     }
     const [entry] = steeringQueue.splice(index, 1);
     sendTo(client, { type: "input_recalled", text: plainQueuedText(entry) });
+  };
+
+  /** Rewind the last turn and rerun it with the edited prompt text. */
+  const editLastPrompt = async (
+    client: WebSocket,
+    text: string,
+  ): Promise<void> => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      sendTo(client, {
+        type: "error",
+        message: "edited prompt must not be empty",
+      });
+      return;
+    }
+    if (turnRunning) {
+      sendTo(client, {
+        type: "error",
+        message: "cannot edit the last prompt while a turn is running",
+      });
+      return;
+    }
+    const record = await undoManager.undo(session);
+    if (!record) {
+      sendTo(client, {
+        type: "error",
+        message: "the last turn cannot be rewound",
+      });
+      return;
+    }
+    await session.truncateToMessageCount?.(record.messageCountBefore);
+    const withRedo = session as Session & { redoStack?: unknown[] };
+    if (withRedo.redoStack) withRedo.redoStack.length = 0;
+    broadcast({
+      type: "session_changed",
+      sessionId: session.id,
+      history: historyOf(session),
+      goal: goalOf(session),
+    });
+    const stash = sessionAttachments.get(session.id);
+    if (stash) sessionAttachments.delete(session.id);
+    handleInput(client, trimmed);
+    if (stash) sessionAttachments.set(session.id, stash);
   };
 
   const handleInput = (
@@ -2793,6 +2864,12 @@ export async function startWebServer(
       case "recall_input":
         if (!requireController(client)) return;
         recallInput(client, message.text);
+        return;
+      case "edit_last_prompt":
+        if (!requireController(client)) return;
+        void editLastPrompt(client, message.text).catch((err) =>
+          fail(client, err),
+        );
         return;
       case "approval": {
         if (!requireController(client)) return;

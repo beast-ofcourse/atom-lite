@@ -104,6 +104,20 @@ test("truncate beyond current length is a no-op", async () => {
   }
 });
 
+test("truncate still cuts events when messages were already shortened (undo order)", async () => {
+  const session = new InMemorySession("m2", "/w");
+  session.appendMessage(user("keep"));
+  session.appendMessage(user("drop"));
+  // UndoManager truncates messages in place before the store truncation runs.
+  session.messages.length = 1;
+  await session.truncateToMessageCount?.(1);
+  assert.deepEqual(texts(session), ["keep"]);
+  assert.deepEqual(
+    session.events.filter((e) => e.type === "user_message").length,
+    1,
+  );
+});
+
 test("in-memory truncate mirrors durable semantics", async () => {
   const session = new InMemorySession("m1", "/w");
   session.appendMessage(user("keep"));

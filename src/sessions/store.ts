@@ -67,6 +67,10 @@ export interface Session {
   truncateToMessageCount?(count: number): Promise<void>;
 }
 
+function messageEventCount(events: readonly SessionEvent[]): number {
+  return events.reduce((n, e) => n + (eventToMessage(e) ? 1 : 0), 0);
+}
+
 /** Events that produced the first `count` messages, plus any non-message
  * events before the first message. Non-message events after the last kept
  * message belong to the dropped tail and are cut with it. */
@@ -135,7 +139,11 @@ export class InMemorySession implements Session {
 
   async truncateToMessageCount(count: number): Promise<void> {
     const target = Math.max(0, Math.floor(count));
-    if (target >= this.messages.length) return;
+    if (
+      target >= this.messages.length &&
+      target >= messageEventCount(this.events)
+    )
+      return;
     this.events = eventsForMessagePrefix(this.events, target);
     this.messages = this.messages.slice(0, target);
     this.seq = this.events.reduce(
@@ -382,7 +390,11 @@ export class JsonlSession implements Session {
 
   async truncateToMessageCount(count: number): Promise<void> {
     const target = Math.max(0, Math.floor(count));
-    if (target >= this.messages.length) return;
+    if (
+      target >= this.messages.length &&
+      target >= messageEventCount(this.events)
+    )
+      return;
     // Let queued writes land first; the rewrite below replaces the whole
     // file, so no dropped line may be drained afterwards.
     await this.flush().catch(() => {});
