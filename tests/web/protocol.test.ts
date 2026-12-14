@@ -1420,6 +1420,37 @@ test("edit_last_prompt refuses while a turn is running and for viewers", async (
   }
 });
 
+// Reason: spec — the rerun carries no attachments; the original turn's
+// attachment suffix must not leak into the edited prompt.
+test("edit-and-rerun does not carry the original attachments", async () => {
+  const workspace = gitWorkspace();
+  const built = buildRuntime([{ text: "one" }, { text: "two" }], { workspace });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    client.send({
+      type: "attach_file",
+      id: "edit-attach",
+      name: "note.txt",
+      mime: "text/plain",
+      data: Buffer.from("attached", "utf8").toString("base64"),
+    });
+    await client.waitFor("attachment");
+    client.send({ type: "input", text: "with attachment" });
+    await client.waitFor("turn_end");
+    assert.match(userTexts(built.session)[0], /\[Attached local files\]/);
+
+    client.send({ type: "edit_last_prompt", text: "without attachment" });
+    await client.waitForNext("turn_end");
+    assert.deepEqual(userTexts(built.session), ["without attachment"]);
+  } finally {
+    client.close();
+    await server.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("edit_last_prompt frames validate at the wire boundary", () => {
   assert.deepEqual(
     parseClientMessage(

@@ -2014,8 +2014,8 @@ export async function startWebServer(
           // Best effort, as in the terminal.
         }
       }
-      // No awaits between the final queue check and turn_end: a message
-      // arriving after this point starts a new turn, never a stranded queue.
+      // The undo commit above is the last await before turn_end; input
+      // queued during it starts a fresh turn below, never a stranded queue.
       turnRunning = false;
       activeAbort = undefined;
       broadcast({
@@ -2113,8 +2113,7 @@ export async function startWebServer(
       return;
     }
     await session.truncateToMessageCount?.(record.messageCountBefore);
-    const withRedo = session as Session & { redoStack?: unknown[] };
-    if (withRedo.redoStack) withRedo.redoStack.length = 0;
+    undoManager.clearRedo(session);
     broadcast({
       type: "session_changed",
       sessionId: session.id,
