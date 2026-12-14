@@ -28,6 +28,7 @@
 import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
 import { createPacedText } from "./stream-text.js";
+import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { createWorkbench } from "./workbench.js";
 import { registerFiles } from "./files.js";
 import { registerOfficePreviews } from "./office-view.js";
@@ -240,7 +241,11 @@ let recognition = null;
 let listening = false;
 let rewriting = false;
 let rewriteFlashTimer = null;
-let speechBase = "";
+let lastUserWrap = null;
+let editingLastPrompt = false;
+let speechAnchor = 0;
+let speechSegmentLength = 0;
+let speechDetached = false;
 let speechFinal = "";
 let speechInterim = "";
 
@@ -331,13 +336,7 @@ window
 applySuppressedChat(storageGet(SUPPRESSED_KEY) === "1", false);
 
 function allPopovers() {
-  return [
-    themeMenu,
-    sessionMenu,
-    slashMenu,
-    effortMenu,
-    modeMenu,
-  ];
+  return [themeMenu, sessionMenu, slashMenu, effortMenu, modeMenu];
 }
 
 function closePopovers(except = null) {
@@ -739,6 +738,8 @@ function beginTranscriptView() {
     scrollFrame = null;
   }
   closePopovers();
+  lastUserWrap = null;
+  editingLastPrompt = false;
   rewriting = false;
   clearRewriteFlash();
   syncSendState();
@@ -835,6 +836,7 @@ function setTurnActive(active) {
   if (active && agentModal && !agentModal.hidden) closeModal(agentModal);
   syncSendState();
   updateSessionControls();
+  refreshLastPromptEdit();
 }
 
 /** Ask the server to cancel the running turn. Returns false when idle. */
@@ -863,7 +865,86 @@ function addUserMessage(text, forceScroll = false) {
   body.textContent = displayText(text);
   wrap.append(body);
   renderTarget.append(wrap);
+  if (renderTarget === transcriptEl) lastUserWrap = wrap;
+  refreshLastPromptEdit();
   scrollToEnd(forceScroll);
+}
+
+function refreshLastPromptEdit() {
+  transcriptEl.querySelectorAll(".edit-last-prompt").forEach((b) => b.remove());
+  if (!lastUserWrap || !transcriptEl.contains(lastUserWrap)) {
+    const all = transcriptEl.querySelectorAll(".msg-user");
+    lastUserWrap = all[all.length - 1] ?? null;
+  }
+  if (readOnly || turnActive || editingLastPrompt || !lastUserWrap) return;
+  const body = lastUserWrap.querySelector(".msg-body");
+  if (!body) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "edit-last-prompt";
+  button.textContent = "Edit";
+  button.title = "Edit and rerun this prompt";
+  button.setAttribute("aria-label", "Edit and rerun last prompt");
+  button.addEventListener("click", openLastPromptEditor);
+  body.append(button);
+}
+
+function openLastPromptEditor() {
+  const wrap = lastUserWrap;
+  const body = wrap?.querySelector(".msg-body");
+  if (!wrap || !body || editingLastPrompt) return;
+  editingLastPrompt = true;
+  refreshLastPromptEdit();
+  const original = body.textContent ?? "";
+  body.replaceChildren();
+  const editor = document.createElement("div");
+  editor.className = "edit-prompt-editor";
+  const textarea = document.createElement("textarea");
+  textarea.value = original;
+  textarea.rows = Math.min(8, Math.max(2, original.split("\n").length));
+  textarea.setAttribute("aria-label", "Edit last prompt");
+  const actions = document.createElement("div");
+  actions.className = "edit-prompt-actions";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "edit-prompt-save";
+  save.textContent = "Save and rerun";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "edit-prompt-cancel";
+  cancel.textContent = "Cancel";
+  actions.append(save, cancel);
+  editor.append(textarea, actions);
+  body.append(editor);
+  const close = (sendText) => {
+    editingLastPrompt = false;
+    body.textContent = original;
+    refreshLastPromptEdit();
+    if (sendText) send({ type: "edit_last_prompt", text: sendText });
+    else transcriptEl.querySelector(".edit-last-prompt")?.focus();
+  };
+  save.addEventListener("click", () => {
+    const text = textarea.value.trim();
+    if (!text) {
+      showToast("Edited prompt must not be empty.", "warn");
+      textarea.focus();
+      return;
+    }
+    close(text);
+  });
+  cancel.addEventListener("click", () => close(null));
+  textarea.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      save.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(null);
+    }
+  });
+  textarea.focus();
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 }
 
 function formatDuration(ms) {
@@ -2535,10 +2616,7 @@ function openThemeMenu() {
 function openSettingsModal() {
   closePopovers();
   openModal(settingsModal);
-  settingsToggle.setAttribute(
-    "aria-expanded",
-    String(!settingsModal.hidden),
-  );
+  settingsToggle.setAttribute("aria-expanded", String(!settingsModal.hidden));
 }
 
 /* ---------------- variant and mode ---------------- */
@@ -2599,7 +2677,8 @@ function renderRuntimeState() {
   const values = variantValues();
   renderVariantMenu();
   const noReasoning =
-    reasoningLabel(currentModelInfo()) === "No reasoning" || values.length === 0;
+    reasoningLabel(currentModelInfo()) === "No reasoning" ||
+    values.length === 0;
   effortLabel.textContent = noReasoning
     ? "No reasoning"
     : variantText(currentVariant);
@@ -3598,6 +3677,7 @@ function setReadOnly(next) {
   }
   syncSendState();
   updateSessionControls();
+  refreshLastPromptEdit();
 }
 
 function handleMessage(message) {
@@ -4287,7 +4367,18 @@ sendEl.addEventListener("click", (event) => {
 });
 
 function applySpeechText() {
-  inputEl.value = speechBase + speechFinal + speechInterim;
+  if (speechDetached) return;
+  const composed = replaceSpeechSegment(
+    inputEl.value,
+    speechAnchor,
+    speechSegmentLength,
+    speechSegment(speechFinal, speechInterim),
+  );
+  inputEl.value = composed.value;
+  speechSegmentLength = composed.segmentLength;
+  const caret = speechAnchor + composed.segmentLength;
+  inputEl.selectionStart = caret;
+  inputEl.selectionEnd = caret;
   resizeInput();
   syncSendState();
   if (inputEl.value.trimStart().startsWith("/")) updateSlashMenu();
@@ -4309,8 +4400,9 @@ function startVoiceInput() {
   recognition.continuous = true;
   recognition.interimResults = true;
   recognition.lang = navigator.language || "en-US";
-  speechBase = inputEl.value;
-  if (speechBase && !speechBase.endsWith(" ")) speechBase += " ";
+  speechAnchor = inputEl.selectionStart ?? inputEl.value.length;
+  speechSegmentLength = 0;
+  speechDetached = false;
   speechFinal = "";
   speechInterim = "";
   listening = true;
@@ -4339,7 +4431,9 @@ function startVoiceInput() {
   recognition.onend = () => {
     listening = false;
     recognition = null;
-    speechBase = "";
+    speechAnchor = 0;
+    speechSegmentLength = 0;
+    speechDetached = false;
     speechFinal = "";
     speechInterim = "";
     syncSendState();
@@ -4400,6 +4494,10 @@ function moveSelection(container, selector, index, delta) {
 }
 
 inputEl.addEventListener("input", () => {
+  if (listening) {
+    speechDetached = true;
+    stopVoiceInput();
+  }
   resizeInput();
   syncSendState();
   updateSlashMenu();

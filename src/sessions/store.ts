@@ -7,6 +7,7 @@ import {
   statSync,
   truncateSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { promises as fsPromises } from "node:fs";
@@ -58,6 +59,37 @@ export interface Session {
   readonly lastError?: unknown;
   /** True while a persistence failure has not been reported by `flush`. */
   readonly degraded?: boolean;
+  /**
+   * Drop every message after the first `count`, together with the events
+   * that produced them. Durable sessions rewrite the JSONL log to the kept
+   * prefix so resume cannot resurrect dropped turns. Undo/edit-rerun only.
+   */
+  truncateToMessageCount?(count: number): Promise<void>;
+}
+
+function messageEventCount(events: readonly SessionEvent[]): number {
+  return events.reduce((n, e) => n + (eventToMessage(e) ? 1 : 0), 0);
+}
+
+/** Events that produced the first `count` messages, plus any non-message
+ * events before the first message. Non-message events after the last kept
+ * message belong to the dropped tail and are cut with it. */
+function eventsForMessagePrefix(
+  events: readonly SessionEvent[],
+  count: number,
+): SessionEvent[] {
+  const kept: SessionEvent[] = [];
+  let messages = 0;
+  for (const event of events) {
+    const isMessage = eventToMessage(event) !== null;
+    if (isMessage && messages >= count) break;
+    kept.push(event);
+    if (isMessage) {
+      messages++;
+      if (messages >= count) break;
+    }
+  }
+  return kept;
 }
 
 export class InMemorySession implements Session {
@@ -103,6 +135,21 @@ export class InMemorySession implements Session {
   }
   async flush(): Promise<void> {
     // no-op
+  }
+
+  async truncateToMessageCount(count: number): Promise<void> {
+    const target = Math.max(0, Math.floor(count));
+    if (
+      target >= this.messages.length &&
+      target >= messageEventCount(this.events)
+    )
+      return;
+    this.events = eventsForMessagePrefix(this.events, target);
+    this.messages = this.messages.slice(0, target);
+    this.seq = this.events.reduce(
+      (max, e) => (typeof e.seq === "number" && e.seq > max ? e.seq : max),
+      0,
+    );
   }
 }
 
@@ -339,6 +386,33 @@ export class JsonlSession implements Session {
 
   append(message: Message): void {
     this.appendMessage(message);
+  }
+
+  async truncateToMessageCount(count: number): Promise<void> {
+    const target = Math.max(0, Math.floor(count));
+    if (
+      target >= this.messages.length &&
+      target >= messageEventCount(this.events)
+    )
+      return;
+    // Let queued writes land first; the rewrite below replaces the whole
+    // file, so no dropped line may be drained afterwards.
+    await this.flush().catch(() => {});
+    const kept = eventsForMessagePrefix(this.events, target);
+    this.events = kept;
+    this.messages = this.messages.slice(0, target);
+    this.seq = kept.reduce(
+      (max, e) => (typeof e.seq === "number" && e.seq > max ? e.seq : max),
+      0,
+    );
+    if (!this.persisted) return;
+    await this.dropHandle();
+    ensureDir(dirname(this.filePath));
+    writeFileSync(
+      this.filePath,
+      kept.map((e) => JSON.stringify(e) + "\n").join(""),
+      { encoding: "utf8", mode: 0o600 },
+    );
   }
 
   appendMessage(message: Message): void {

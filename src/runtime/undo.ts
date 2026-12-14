@@ -115,7 +115,9 @@ export class UndoManager {
     if (!record) return undefined;
     if (record.afterSnapshot && record.files.length > 0) {
       await Snapshot.restore({
-        files: new Map(record.files.map((file) => [file, record.afterSnapshot])),
+        files: new Map(
+          record.files.map((file) => [file, record.afterSnapshot]),
+        ),
         workspace: workspaceOf(session),
       });
     }
@@ -124,6 +126,10 @@ export class UndoManager {
     }
     undoStack(session).push(record);
     return record;
+  }
+
+  clearRedo(session: SessionLike): void {
+    redoStack(session).length = 0;
   }
 
   clear(session: SessionLike): void {
