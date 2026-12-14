@@ -387,12 +387,14 @@ messages appear above the composer as small `Queued` rows.
 ### Voice input
 
 The mic button is present on every platform and enabled only when the browser
-exposes `SpeechRecognition` or `webkitSpeechRecognition`. Starting it captures
-recognized text at the caret, including interim results; clicking again stops
-recognition. While listening the glyph becomes a square in `--danger` with a
-restrained ring pulse, and reduced motion keeps a static ring. Recognition
-stops on send or session change. When unsupported, the button stays visible but
-disabled with a tooltip explaining why.
+exposes `SpeechRecognition` or `webkitSpeechRecognition`. Starting it anchors
+recognized text at the caret captured at start: interim results replace only
+their own segment there, finals accumulate in place, and text after the anchor
+is preserved. Clicking again stops recognition, as do send and session change.
+Typing in the composer while listening stops recognition and keeps the typed
+text exactly. While listening the glyph becomes a square in `--danger` with a
+restrained ring pulse, and reduced motion keeps a static ring. When unsupported,
+the button stays visible but disabled with a tooltip explaining why.
 
 ### Home state
 
