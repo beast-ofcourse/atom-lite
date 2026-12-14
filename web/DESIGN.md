@@ -49,8 +49,10 @@ Adopted from ChatGPT:
   composer with a circular send button.
 - Centered "What can I help with?" empty state on a new conversation.
 - Dated, filterable chat history rows with 40px height and 10px radius.
-- Flat surfaces; elevation only on floating UI (approval dialog, mobile
-  sidebar) via a single shadow or border, never both.
+- Frosted-glass shells over a quiet aurora field on the page ground;
+  dialogs and overlays stay opaque. This replaces the earlier flat-surface
+  rule at user direction (2026-12-15), after a playground comparison
+  against flat, quiet-lift, and instrument-tray directions.
 
 Adapted for Atom-lite truth:
 
@@ -76,39 +78,46 @@ All values live in `styles.css` as custom properties on `:root` (dark) with a
 
 ### Colour
 
-| Token             | Dark                        | Light                        | Use                            |
-| ----------------- | --------------------------- | ---------------------------- | ------------------------------ |
-| `--bg`            | `#212121`                   | `#ffffff`                    | conversation canvas            |
-| `--sidebar-bg`    | `#171717`                   | `#f9f9f9`                    | navigation ground              |
-| `--surface`       | `#2f2f2f`                   | `#f4f4f4`                    | chips, tool cards, inline code |
-| `--user-bubble`   | `#303030`                   | `#f4f4f4`                    | user prompt bubble             |
-| `--composer-bg`   | `#303030`                   | `#ffffff`                    | composer ground                |
-| `--hover`         | `#2a2a2a`                   | `#ececec`                    | sidebar and control hover      |
-| `--active`        | `#2f2f2f`                   | `#e8e8e8`                    | selected history row           |
-| `--border`        | `rgba(255,255,255,.12)`     | `rgba(13,13,13,.1)`          | hairlines and card edges       |
-| `--border-strong` | `rgba(255,255,255,.24)`     | `rgba(13,13,13,.2)`          | control boundaries, scrollbar  |
-| `--text`          | `#ececec`                   | `#0d0d0d`                    | body, headings, icons          |
-| `--text-dim`      | `#b4b4b4`                   | `#5d5d5d`                    | secondary copy, metadata       |
-| `--text-faint`    | `#8f8f8f`                   | `#676767`                    | group labels, placeholders     |
-| `--link`          | `#7ab7ff`                   | `#0267ff`                    | inline links                   |
-| `--focus`         | `#a8c7fa`                   | `#0b57d0`                    | keyboard focus ring            |
-| `--send-bg`       | `#ffffff`                   | `#0d0d0d`                    | circular send button           |
-| `--send-fg`       | `#0d0d0d`                   | `#ffffff`                    | send glyph                     |
-| `--send-disabled` | `#4d4d4d`                   | `#cccccc`                    | send at rest when empty        |
-| `--danger`        | `#ff6961`                   | `#c0392b`                    | failures, destructive states   |
-| `--warn`          | `#e2b25a`                   | `#8a5a00`                    | running, queued, read-only     |
-| `--ok`            | `#58cd78`                   | `#198038`                    | success and controlling state  |
-| `--code-bg`       | `#0d0d0d`                   | `#f7f7f7`                    | fenced code ground             |
-| `--code-head`     | `#171717`                   | `#efefef`                    | code block header              |
-| `--inline-bg`     | `rgba(255,255,255,.08)`     | `rgba(13,13,13,.06)`         | inline code                    |
-| `--diff-add-bg`   | `rgba(88,205,120,.10)`      | `rgba(25,128,56,.08)`        | added diff line                |
-| `--diff-add-fg`   | `#b7e4c4`                   | `#17603a`                    | added diff text                |
-| `--diff-del-bg`   | `rgba(255,105,97,.10)`      | `rgba(192,57,43,.07)`        | removed diff line              |
-| `--diff-del-fg`   | `#f0b8b4`                   | `#8f2b22`                    | removed diff text              |
-| `--overlay`       | `rgba(0,0,0,.5)`            | `rgba(0,0,0,.4)`             | modal and drawer scrim         |
-| `--shadow`        | `0 8px 32px rgba(0,0,0,.4)` | `0 8px 32px rgba(0,0,0,.14)` | floating elevation only        |
-| `--selection`     | `rgba(168,199,250,.3)`      | `rgba(2,103,255,.18)`        | text selection                 |
-| `--scrollbar`     | `rgba(180,180,180,.35)`     | `rgba(13,13,13,.22)`         | overlay-style scrollbar thumb  |
+| Token              | Dark                                                           | Light                                                                | Use                               |
+| ------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------- |
+| `--bg`             | `#212121`                                                      | `#ffffff`                                                            | conversation canvas               |
+| `--sidebar-bg`     | `#171717`                                                      | `#f9f9f9`                                                            | navigation ground                 |
+| `--surface`        | `#2f2f2f`                                                      | `#f4f4f4`                                                            | chips, tool cards, inline code    |
+| `--user-bubble`    | `#303030`                                                      | `#f4f4f4`                                                            | user prompt bubble                |
+| `--composer-bg`    | `#303030`                                                      | `#ffffff`                                                            | composer ground                   |
+| `--hover`          | `#2a2a2a`                                                      | `#ececec`                                                            | sidebar and control hover         |
+| `--active`         | `#2f2f2f`                                                      | `#e8e8e8`                                                            | selected history row              |
+| `--border`         | `rgba(255,255,255,.12)`                                        | `rgba(13,13,13,.1)`                                                  | hairlines and card edges          |
+| `--border-strong`  | `rgba(255,255,255,.24)`                                        | `rgba(13,13,13,.2)`                                                  | control boundaries, scrollbar     |
+| `--text`           | `#ececec`                                                      | `#0d0d0d`                                                            | body, headings, icons             |
+| `--text-dim`       | `#b4b4b4`                                                      | `#5d5d5d`                                                            | secondary copy, metadata          |
+| `--text-faint`     | `#8f8f8f`                                                      | `#676767`                                                            | group labels, placeholders        |
+| `--link`           | `#7ab7ff`                                                      | `#0267ff`                                                            | inline links                      |
+| `--focus`          | `#a8c7fa`                                                      | `#0b57d0`                                                            | keyboard focus ring               |
+| `--send-bg`        | `#ffffff`                                                      | `#0d0d0d`                                                            | circular send button              |
+| `--send-fg`        | `#0d0d0d`                                                      | `#ffffff`                                                            | send glyph                        |
+| `--send-disabled`  | `#4d4d4d`                                                      | `#cccccc`                                                            | send at rest when empty           |
+| `--danger`         | `#ff6961`                                                      | `#c0392b`                                                            | failures, destructive states      |
+| `--warn`           | `#e2b25a`                                                      | `#8a5a00`                                                            | running, queued, read-only        |
+| `--ok`             | `#58cd78`                                                      | `#198038`                                                            | success and controlling state     |
+| `--code-bg`        | `#0d0d0d`                                                      | `#f7f7f7`                                                            | fenced code ground                |
+| `--code-head`      | `#171717`                                                      | `#efefef`                                                            | code block header                 |
+| `--inline-bg`      | `rgba(255,255,255,.08)`                                        | `rgba(13,13,13,.06)`                                                 | inline code                       |
+| `--diff-add-bg`    | `rgba(88,205,120,.10)`                                         | `rgba(25,128,56,.08)`                                                | added diff line                   |
+| `--diff-add-fg`    | `#b7e4c4`                                                      | `#17603a`                                                            | added diff text                   |
+| `--diff-del-bg`    | `rgba(255,105,97,.10)`                                         | `rgba(192,57,43,.07)`                                                | removed diff line                 |
+| `--diff-del-fg`    | `#f0b8b4`                                                      | `#8f2b22`                                                            | removed diff text                 |
+| `--overlay`        | `rgba(0,0,0,.5)`                                               | `rgba(0,0,0,.4)`                                                     | modal and drawer scrim            |
+| `--shadow`         | `0 8px 32px rgba(0,0,0,.4)`                                    | `0 8px 32px rgba(0,0,0,.14)`                                         | floating elevation only           |
+| `--glass-side`     | `rgba(23,23,23,.72)`                                           | `rgba(249,249,249,.74)`                                              | sidebar, ledger, dock ground      |
+| `--glass-main`     | `rgba(33,33,33,.55)`                                           | `rgba(255,255,255,.58)`                                              | main column ground                |
+| `--glass-card`     | `rgba(47,47,47,.62)`                                           | `rgba(244,244,244,.66)`                                              | composer, tool cards, bubbles     |
+| `--glass-edge`     | `rgba(255,255,255,.14)`                                        | `rgba(13,13,13,.12)`                                                 | glass panel borders               |
+| `--aurora-a/b`     | white / blue-grey fields                                       | ink / blue fields                                                    | page-ground backdrop behind glass |
+| `--glass-shadow`   | `0 24px 48px -24px rgba(0,0,0,.65), 0 2px 8px rgba(0,0,0,.35)` | `0 24px 48px -24px rgba(13,13,13,.35), 0 2px 8px rgba(13,13,13,.12)` | floating glass elevation          |
+| `--separation-r/l` | `16px 0 32px -20px rgba(0,0,0,.55)` (mirrored)                 | `16px 0 32px -20px rgba(13,13,13,.18)`                               | flush panel edge shadows          |
+| `--selection`      | `rgba(168,199,250,.3)`                                         | `rgba(2,103,255,.18)`                                                | text selection                    |
+| `--scrollbar`      | `rgba(180,180,180,.35)`                                        | `rgba(13,13,13,.22)`                                                 | overlay-style scrollbar thumb     |
 
 Contrast commitments (WCAG 2.1, measured during the finish audit):
 
@@ -670,9 +679,15 @@ real screen-buffer emulator without a separate asset or build step.
 
 ## Decisions
 
-- One visual world: ChatGPT's achromatic conversation shell. No decorative
-  gradients, glass, glow, or coloured card rules. The composer drop overlay's
+- One visual world: ChatGPT's achromatic conversation shell, with frosted
+  glass shells over a quiet two-field aurora backdrop on the page ground
+  (fields stay at or below 20% opacity so prose contrast holds). Panels use
+  translucent grounds with `backdrop-filter` blur and a `--glass-edge`
+  border; the composer adds `--glass-shadow`. Dialogs, overlays, and menus
+  stay opaque so they read above the glass. The composer drop overlay's
   repeating stripes are a functional drop-state signal, not decoration.
+  With `prefers-reduced-transparency: reduce`, glass surfaces fall back to
+  their opaque tokens and the blur drops.
 - Blue is a link/focus colour, never a primary button fill. The primary send
   and dialog actions are inverted ink.
 - Assistant prose is unframed; containers appear only for user prompts, tools,
@@ -841,6 +856,21 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   canvas measured 297px inside its 343px surface. One limitation was seen:
   after `Ctrl+C` ended the full-screen program the pane kept its last rendered
   screen until replay.
+
+- **Glass islands (2026-12-15):** the V2 direction from the `temp/` depth
+  playground was promoted into `web/styles.css` and `web/workbench.css`:
+  aurora page ground, frosted sidebar/main/ledger/dock shells, glass
+  composer, tool cards, user bubbles, role chip, and attachment chips,
+  with directional separation shadows on flush panel edges. Verified in
+  Chromium against the real server at 1440×900 (dark and light) and
+  390×844: home state, conversation, tool-card surface, terminal in the
+  workbench dock, composer focus ring, and the mobile sidebar drawer all
+  read correctly with no horizontal overflow. The model overlay stayed
+  centered (fixed layers are siblings of the panels, not descendants, so
+  `backdrop-filter` containing blocks do not move them). Scrolling a
+  25-card transcript measured the same frame rate with the blur on and
+  forced off in headless Chromium (31 fps both). Reduced-transparency
+  users get the opaque fallback tokens with no blur.
 
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming
