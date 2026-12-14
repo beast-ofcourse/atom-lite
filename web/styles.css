@@ -1228,6 +1228,60 @@ body.sidebar-collapsed .sidebar-toggle-main,
   overflow-wrap: anywhere;
 }
 
+.msg-body .edit-last-prompt {
+  margin-left: 10px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  opacity: 0.55;
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+.msg-body .edit-last-prompt:hover,
+.msg-body .edit-last-prompt:focus-visible {
+  opacity: 1;
+  border-color: currentColor;
+}
+
+.edit-prompt-editor textarea {
+  width: 100%;
+  min-width: min(420px, 60vw);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.edit-prompt-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.edit-prompt-actions button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+}
+
+.edit-prompt-actions .edit-prompt-save {
+  font-weight: 600;
+}
+
 .msg-assistant {
   display: flex;
   align-items: flex-start;
