@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.3 — 2026-12-14
+
+### Added
+
+- `goal`: completion now requires independent review. `/goal set` starts a turn, and when the agent tries to finish, a hidden read-only reviewer audits the workspace against the statement, criteria, and constraints in a fresh session. Only a validated `PROMISE-DONE` verdict completes a model-requested goal; `NOT-YET` findings loop back to the agent for at most two fingerprint-gated rounds, after which the answer is delivered with a not-verified warning and the goal stays active for `/goal resume` to rearm. An animated "Background reviewer agent running — do not interrupt" indicator shows while review runs, and panel/status output records provenance (reviewed, user-completed, or forced) on terminal and web.
+- `web`: the last user prompt gains an Edit button with an inline editor that rewinds the last turn and reruns it, backed by a session truncation primitive and undo hardening.
+- `web`: voice dictation is caret-anchored, and manually editing recognized text stops recognition.
+- `queue`: recall queued messages with Alt+X in the terminal and a revert icon on web `/steer` entries.
+- `cli`: any leading `!` enters shell mode with a red prompt border, and shell command output renders in tool boxes.
+- `cli`: `/shortcuts` prints a grouped shortcuts table.
+- `cli`: Alt+D deletes the current line, and a fast second press clears the prompt.
+- `context`: `MEMORY.md` is adopted as an uncapped instruction file.
+- `web`: Settings opens as an overlay instead of a popover panel.
+
+### Changed
+
+- `goal`: the model-facing `goal` tool's complete action is now a completion request approved by review, not self-approval. Your own `/goal complete` skips the reviewer and is recorded as user-completed; `--force` also bypasses the criteria gate. `/goal resume` on a review-exhausted goal rearms the review.
+
+### Fixed
+
+- `providers`: 429 retry backoff for queued lanes now floors at whole seconds.
+- `web`: edit-and-rerun review fixes for redo clearing, editor prefill, and attachment reruns.
+
+### Breaking
+
+- `goal`: `/goal set` now starts a turn instead of only recording the goal, and model-requested completion no longer completes the goal by itself when a reviewer is configured (the normal app setup). Declare criteria with `/goal criteria` before setting the statement if you want them checked from the first round.
+
 ## v1.0.2 — 2026-12-13
 
 ### Added
