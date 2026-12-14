@@ -10,6 +10,13 @@ const CAPPED_NOTICE = "Output limit reached; earlier output was dropped.";
 const OPENED_KEY = "atom-lite.web.terminal.opened";
 const OSC8_PATTERN = /\x1b\]8;;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
+function trimReplay(text) {
+  if (text.length <= REPLAY_MAX_CHARS) return text;
+  const cut = text.length - REPLAY_MAX_CHARS;
+  const esc = text.indexOf("\x1b", cut);
+  return esc > cut ? text.slice(esc) : text.slice(cut);
+}
+
 const THEME_FALLBACKS = {
   dark: { fg: "#ececec", bg: "#212121", focus: "#a8c7fa" },
   light: { fg: "#0d0d0d", bg: "#ffffff", focus: "#0b57d0" },
@@ -190,8 +197,10 @@ function createTerminalPane(deps, tab) {
   let resizeObserver = null;
   let themeObserver = null;
   let measureFrame = null;
-  let themeTimer = null;
   let sizeTimer = null;
+  let appliedThemeKey = null;
+  let lastDpr = 1;
+  let isLive = false;
   let focusTimer = null;
   let pendingDims = null;
   let measuredOnce = false;
@@ -244,6 +253,19 @@ function createTerminalPane(deps, tab) {
     pendingDims = null;
   }
 
+  function refreshRendererSharpness() {
+    const dpr = window.devicePixelRatio || 1;
+    if (dpr === lastDpr || !term) return;
+    lastDpr = dpr;
+    if (term.renderer) term.renderer.devicePixelRatio = dpr;
+    term.renderer?.remeasureFont?.();
+    if (term.cols > 1) {
+      const { cols, rows } = term;
+      term.resize(cols - 1, rows);
+      term.resize(cols, rows);
+    }
+  }
+
   function measure() {
     if (disposed || !term || !fit || measureFrame !== null) return;
     measureFrame = requestAnimationFrame(() => {
@@ -255,15 +277,19 @@ function createTerminalPane(deps, tab) {
       if (visible && !wasVisible) focus();
       wasVisible = visible;
       if (!visible) return;
+      refreshRendererSharpness();
       const dims = fit.proposeDimensions();
       if (!dims || dims.cols < 1 || dims.rows < 1) return;
+      if (isLive && (dims.cols !== term.cols || dims.rows !== term.rows)) {
+        term.resize(dims.cols, dims.rows);
+      }
       pendingDims = dims;
       if (!measuredOnce) {
         measuredOnce = true;
         applySize();
         return;
       }
-      clearTimeout(sizeTimer);
+      if (sizeTimer !== null) return;
       sizeTimer = setTimeout(() => {
         sizeTimer = null;
         applySize();
@@ -324,6 +350,8 @@ function createTerminalPane(deps, tab) {
 
   function createInstance(loaded, replay, size) {
     const theme = readTheme();
+    appliedThemeKey = JSON.stringify(theme);
+    lastDpr = window.devicePixelRatio || 1;
     term = new loaded.mod.Terminal({
       cursorBlink: true,
       cursorStyle: "bar",
@@ -365,14 +393,15 @@ function createTerminalPane(deps, tab) {
   }
 
   function onThemeChange() {
-    if (themeTimer !== null) return;
-    themeTimer = setTimeout(() => {
-      themeTimer = null;
-      if (disposed || !term || !loadedEngine) return;
-      const size = { cols: term.cols, rows: term.rows };
-      disposeInstance();
-      createInstance(loadedEngine, replayText, size);
-    }, 0);
+    if (disposed || !term || !loadedEngine) return;
+    if (JSON.stringify(readTheme()) === appliedThemeKey) return;
+    const size = { cols: term.cols, rows: term.rows };
+    const hadFocus = surface.contains(document.activeElement);
+    const viewY = Math.round(term.viewportY || 0);
+    disposeInstance();
+    createInstance(loadedEngine, replayText, size);
+    if (viewY > 0) term.scrollLines?.(-viewY);
+    if (hadFocus) focus();
   }
 
   function bindUi() {
@@ -440,11 +469,14 @@ function createTerminalPane(deps, tab) {
     resizeObserver.observe(surface);
     cleanups.push(() => resizeObserver.disconnect());
     listen(window, "resize", measure);
-    document.fonts?.ready.then(measure);
+    document.fonts?.ready.then(() => {
+      term?.renderer?.remeasureFont?.();
+      measure();
+    });
     themeObserver = new MutationObserver(onThemeChange);
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-theme-mode", "style"],
+      attributeFilter: ["data-theme", "data-theme-mode"],
     });
     cleanups.push(() => themeObserver.disconnect());
   }
@@ -462,12 +494,13 @@ function createTerminalPane(deps, tab) {
           return;
         }
         trackOsc8(data, linkUris);
-        replayText = (replayText + data).slice(-REPLAY_MAX_CHARS);
+        replayText = trimReplay(replayText + data);
         term.write(data, done);
       },
       applySize(size) {
         if (disposed || !term || !size) return;
         term.resize(size.cols, size.rows);
+        measure();
       },
       sendInput({ frame, data }) {
         if (typeof deps.sendBinary === "function") deps.sendBinary(frame);
@@ -478,12 +511,14 @@ function createTerminalPane(deps, tab) {
         markOpened(deps, terminalId);
       },
       onState(value) {
+        isLive = value === "live";
         if (value === "loading") showState("Connecting to terminal…", false);
         else if (value === "replaying") {
           everAttached = true;
           markOpened(deps, terminalId);
           showState("Restoring terminal…", false);
         } else if (value === "live") {
+          measure();
           if (capped) showState(CAPPED_NOTICE, false, "warn");
           else hideState();
         }
@@ -512,8 +547,12 @@ function createTerminalPane(deps, tab) {
   function start() {
     if (disposed) return;
     capped = false;
-    if (term && connection) {
+    if (term && connection && loadedEngine) {
+      const size = { cols: term.cols, rows: term.rows };
       replayText = "";
+      linkUris.length = 0;
+      disposeInstance();
+      createInstance(loadedEngine, "", size);
       connection.retry();
       return;
     }
@@ -547,7 +586,6 @@ function createTerminalPane(deps, tab) {
       themeObserver?.disconnect();
       clearTimeout(sizeTimer);
       clearTimeout(focusTimer);
-      clearTimeout(themeTimer);
       if (measureFrame !== null) cancelAnimationFrame(measureFrame);
       disposeInstance();
       cleanups
