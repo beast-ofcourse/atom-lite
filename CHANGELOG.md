@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## Unreleased
+
+### Added
+
+- `providers`: built-in FreeAI preset (`freeai`) at `https://www.freeai.com/api/v1` with the free `auto/coding:free` model. A FreeAI API token is required (`FREEAI_API_KEY` or the `/provider` prompt); Kilo remains the default provider.
+- `providers`: built-in Freepi preset (`freepi`) at `https://inference.freepi.ai/v1` with its default `deepseek-v4.1-flash` model. A Freepi API key created at `https://freepi.ai/dashboard/api` is required (`FREEPI_API_KEY` or the `/provider` prompt).
+
 ## v1.0.3 — 2026-12-14
 
 ### Added

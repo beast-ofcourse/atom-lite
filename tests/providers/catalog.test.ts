@@ -20,6 +20,8 @@ test("catalog includes hosted and local provider presets", () => {
   const ids = PROVIDER_PRESETS.map((p) => p.id);
   for (const id of [
     "kilo",
+    "freeai",
+    "freepi",
     "openai",
     "anthropic",
     "google",
@@ -31,6 +33,37 @@ test("catalog includes hosted and local provider presets", () => {
   assert.equal(getPreset("anthropic")?.type, "openai-compatible");
   assert.equal(getPreset("google")?.type, "gemini");
   assert.equal(getPreset("ollama")?.requiresKey, false);
+});
+
+test("free presets are key-required openai-compatible profiles", () => {
+  const cases = [
+    {
+      id: "freeai",
+      baseUrl: "https://www.freeai.com/api/v1",
+      model: "auto/coding:free",
+      keyEnv: "FREEAI_API_KEY",
+    },
+    {
+      id: "freepi",
+      baseUrl: "https://inference.freepi.ai/v1",
+      model: "deepseek-v4.1-flash",
+      keyEnv: "FREEPI_API_KEY",
+    },
+  ];
+  for (const expected of cases) {
+    const preset = getPreset(expected.id)!;
+    assert.equal(preset.type, "openai-compatible", expected.id);
+    assert.equal(preset.baseUrl, expected.baseUrl, expected.id);
+    assert.equal(preset.model, expected.model, expected.id);
+    assert.equal(preset.requiresKey, true, expected.id);
+    assert.equal(preset.keyEnv, expected.keyEnv, expected.id);
+    assert.deepEqual(preset.fallbackModels, [expected.model], expected.id);
+    const cfg = materializeProviderConfig(preset);
+    assert.equal(cfg.type, "openai-compatible", expected.id);
+    assert.equal(cfg.baseUrl, expected.baseUrl, expected.id);
+    assert.equal(cfg.model, expected.model, expected.id);
+    assert.equal(cfg.apiKeyEnv, expected.keyEnv, expected.id);
+  }
 });
 
 test("materializeProviderConfig keeps an existing model choice", () => {

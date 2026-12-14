@@ -19,11 +19,11 @@ A provider profile names an endpoint, a model, and a credential source.
 
 ## Adapters
 
-| `type`              | Adapter                   | Use with                                                                       |
-| ------------------- | ------------------------- | ------------------------------------------------------------------------------ |
-| `openai-compatible` | `OpenAICompatibleAdapter` | LM Studio, llama.cpp, Kilo, OpenAI, Anthropic, OpenRouter, Groq, Mistral, xAI. |
-| `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                        |
-| `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                           |
+| `type`              | Adapter                   | Use with                                                                                       |
+| ------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `openai-compatible` | `OpenAICompatibleAdapter` | LM Studio, llama.cpp, Kilo, FreeAI, Freepi, OpenAI, Anthropic, OpenRouter, Groq, Mistral, xAI. |
+| `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                                        |
+| `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                                           |
 
 Every profile requires `type` and `model`. `baseUrl` defaults per adapter. A profile can also set `headers`, `options`, `think`, `keepAlive`, and `contextWindow`. See [Config](./config.md#providersname) for the full field table.
 
@@ -36,6 +36,28 @@ atom-lite --provider ollama
 atom-lite --model gemini-2.0-flash
 atom-lite --provider openai --model gpt-4o-mini
 ```
+
+## FreeAI
+
+The built-in `freeai` preset points at `https://www.freeai.com/api/v1` with `auto/coding:free`. The model costs nothing, but the API requires a token: create one at [https://www.freeai.com/settings/api](https://www.freeai.com/settings/api), then set `FREEAI_API_KEY` or pick FreeAI in `/provider` and paste the token when prompted.
+
+```bash
+export FREEAI_API_KEY="your-token"
+atom-lite --provider freeai
+```
+
+FreeAI routes `auto/coding:free` among free models with capacity, so the answering model can change between requests. The context window comes from the live `/models` metadata when FreeAI reports one.
+
+## Freepi
+
+The built-in `freepi` preset points at `https://inference.freepi.ai/v1` with `deepseek-v4.1-flash`. Create an API key at [https://freepi.ai/dashboard/api](https://freepi.ai/dashboard/api) (sign up on the Freepi site first if you have no account), then pick Freepi in `/provider` and paste the key when prompted, or set the environment variable:
+
+```bash
+export FREEPI_API_KEY="your-key"
+atom-lite --provider freepi
+```
+
+> **Note:** Freepi is ad-supported. On the first turn of a session it asks you to reply `I agree` to its Terms and Privacy Policy before it answers or runs tools. Freepi states it may store prompts, code, and tool outputs for advertising and training, and may sell or license that data. Reply in chat only when you accept those terms.
 
 ## Interactive setup
 
