@@ -138,6 +138,7 @@ export interface WebMcpServer {
 export type ClientMessage =
   | { type: "input"; text: string; steer?: boolean }
   | { type: "recall_input"; text?: string }
+  | { type: "edit_last_prompt"; text: string }
   | { type: "stop" }
   | {
       type: "approval";
@@ -410,6 +411,15 @@ export function parseClientMessage(raw: string): ClientParseResult {
       const text =
         typeof value.text === "string" && value.text ? value.text : undefined;
       return { message: { type: "recall_input", text } };
+    }
+    case "edit_last_prompt": {
+      if (typeof value.text !== "string") {
+        return { error: "edit_last_prompt text must be a string" };
+      }
+      if (!value.text.trim()) {
+        return { error: "edit_last_prompt text must be a non-empty string" };
+      }
+      return { message: { type: "edit_last_prompt", text: value.text } };
     }
     case "stop":
       return { message: { type: "stop" } };
