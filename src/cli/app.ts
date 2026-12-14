@@ -1715,6 +1715,7 @@ export async function run(args: string[]): Promise<void> {
   const dialogBoundary = new DialogBoundary();
   const toolBoxes: InstanceType<typeof ToolBox>[] = [];
   const toolBoxesById = new Map<string, InstanceType<typeof ToolBox>>();
+  let shellBoxCounter = 0;
 
   /**
    * Close whichever modal overlay owns the keyboard. Callers that clear the
@@ -2224,6 +2225,17 @@ export async function run(args: string[]): Promise<void> {
     const shell = defaultShell();
     const flag = process.platform === "win32" ? "/c" : "-c";
     const start = Date.now();
+    thinkingText?.end();
+    thinkingText = null;
+    streamText.finalize();
+    const box = new ToolBox({
+      id: `shell-${++shellBoxCounter}`,
+      name: "bash",
+      args: { command },
+    });
+    box.setExpanded(expandTools);
+    transcript.add(box);
+    toolBoxes.push(box);
     const cap = 30000;
     let stdout = "";
     let stderr = "";
@@ -2249,6 +2261,7 @@ export async function run(args: string[]): Promise<void> {
         }
       }
       if (accepted) {
+        box.appendLive(accepted);
         tui.requestRender();
       }
     };
@@ -2291,16 +2304,13 @@ export async function run(args: string[]): Promise<void> {
       if (stdout) parts.push(`stdout:\n${stdout}`);
       if (stderr) parts.push(`stderr:\n${stderr}`);
       const content = parts.join("\n");
-      appendLine(
-        content,
-        exit.code === 0 && !exit.signal && !stderr
-          ? theme.tokens.success
-          : theme.tokens.error,
-      );
+      box.setResult(content, {
+        isError: !(exit.code === 0 && !exit.signal && !stderr),
+      });
     } catch (err) {
-      appendLine(
+      box.setResult(
         `shell error: ${err instanceof Error ? err.message : String(err)}`,
-        theme.tokens.error,
+        { isError: true },
       );
     }
     cwdLabel = headerLabel();
@@ -4652,7 +4662,6 @@ export async function run(args: string[]): Promise<void> {
     // enters shell mode; Escape exits it.
     if (shellMode) {
       const cmd = trimmed.startsWith("!") ? trimmed.slice(1).trim() : trimmed;
-      appendLine(`$ ${cmd}`, theme.tokens.user);
       await runShellCommand(cmd);
       tui.requestRender();
       return;
@@ -4664,7 +4673,6 @@ export async function run(args: string[]): Promise<void> {
       shellMode = true;
       refreshInputBorder("");
       if (shellCommand) {
-        appendLine(`$ ${shellCommand}`, theme.tokens.user);
         await runShellCommand(shellCommand);
       }
       tui.requestRender();
