@@ -893,9 +893,9 @@ function openLastPromptEditor() {
   const wrap = lastUserWrap;
   const body = wrap?.querySelector(".msg-body");
   if (!wrap || !body || editingLastPrompt) return;
-  const original = body.textContent ?? "";
   editingLastPrompt = true;
   refreshLastPromptEdit();
+  const original = body.textContent ?? "";
   body.replaceChildren();
   const editor = document.createElement("div");
   editor.className = "edit-prompt-editor";
