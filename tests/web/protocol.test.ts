@@ -1209,6 +1209,105 @@ test("mid-turn input is queued and delivered in order", async () => {
   }
 });
 
+// Reason: spec — a queued message can be pulled back for editing while it is
+// still undelivered, by exact text (revert icon) or newest-first (Alt+Space).
+// Recalled text never reaches the model.
+test("undelivered queued input can be recalled for editing", async () => {
+  const provider = new GatedProvider();
+  const built = buildRuntime([], { provider });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    client.send({ type: "input", text: "first" });
+    await client.waitFor("turn_start");
+    await waitUntil(
+      () => provider.requests.length === 1,
+      "the first model request",
+    );
+
+    client.send({ type: "input", text: "keep me", steer: true });
+    const q1 = await client.waitForNext("input_queued");
+    assert.equal(q1.steer, true);
+    client.send({ type: "input", text: "recall me" });
+    await client.waitForNext("input_queued");
+
+    client.send({ type: "recall_input", text: "recall me" });
+    const recalled = await client.waitForNext("input_recalled");
+    assert.equal(recalled.text, "recall me");
+
+    client.send({ type: "recall_input" });
+    const newest = await client.waitForNext("input_recalled");
+    assert.equal(newest.text, "keep me");
+
+    provider.open();
+    await client.waitFor("turn_end");
+    assert.equal(provider.requests.length, 1, "recalled text never delivered");
+  } finally {
+    client.close();
+    await server.close();
+  }
+});
+
+// Reason: spec — recall after delivery must fail honestly instead of
+// resurrecting delivered text into the composer for a duplicate send.
+test("recall of already delivered input fails", async () => {
+  const provider = new GatedProvider();
+  const built = buildRuntime([], { provider });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    client.send({ type: "input", text: "first" });
+    await client.waitFor("turn_start");
+    await waitUntil(
+      () => provider.requests.length === 1,
+      "the first model request",
+    );
+
+    client.send({ type: "input", text: "late one" });
+    await client.waitForNext("input_queued");
+    provider.open();
+    await client.waitFor("turn_end");
+
+    client.send({ type: "recall_input", text: "late one" });
+    const failed = await client.waitForNext("input_recall_failed");
+    assert.equal(failed.text, "late one");
+  } finally {
+    client.close();
+    await server.close();
+  }
+});
+
+// Reason: spec — steer and recall frames are typed at the wire boundary;
+// a non-boolean steer flag is dropped, not coerced into a steering send.
+test("steer and recall frames validate at the wire boundary", () => {
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "input", text: "x", steer: true }),
+    ),
+    { message: { type: "input", text: "x", steer: true } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "input", text: "x", steer: "yes" }),
+    ),
+    { message: { type: "input", text: "x", steer: undefined } },
+  );
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "recall_input" })),
+    { message: { type: "recall_input", text: undefined } },
+  );
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "recall_input", text: "a" })),
+    { message: { type: "recall_input", text: "a" } },
+  );
+  assert.ok(
+    "error" in
+      parseClientMessage(JSON.stringify({ type: "recall_input", text: 7 })),
+  );
+});
+
 // Reason: Escape is the web equivalent of the TUI's cancel key. Stopping must
 // end the turn cleanly (stopped: true) without surfacing USER_CANCELLED as an
 // error toast.

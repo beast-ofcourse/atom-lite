@@ -35,6 +35,12 @@ import {
 } from "../runtime/background-tasks.js";
 import { UndoManager } from "../runtime/undo.js";
 import { redactSecrets } from "../security/redaction.js";
+import {
+  recallLastQueued,
+  trackQueued,
+  type MessageQueueEntry,
+  type RecallEntry,
+} from "./queued-messages.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
 import { openUrl } from "./open-url.js";
@@ -1838,8 +1844,9 @@ export async function run(args: string[]): Promise<void> {
     import("../agent/types.js").TurnTiming | undefined => turnTimingRef.current;
   let shellMode = false;
   let rewriteInFlight = false;
-  const messageQueue: Array<{ text: string; submittedAt: number }> = [];
+  const messageQueue: MessageQueueEntry[] = [];
   const steeringQueue: string[] = [];
+  const recallStack: RecallEntry[] = [];
   runtime.setSteeringQueue(steeringQueue);
 
   /** Run one interactive turn while keeping the status bar's activity fresh. */
@@ -4137,6 +4144,24 @@ export async function run(args: string[]): Promise<void> {
       }
       return { consume: true };
     }
+    // Alt+Space pulls the newest queued message back into the composer.
+    if (matchesKey(data, Key.alt(Key.space)) && !uiModalOpen && !shellMode) {
+      const recalled = recallLastQueued(
+        recallStack,
+        messageQueue,
+        steeringQueue,
+      );
+      if (recalled === undefined) {
+        tui.flash("no queued message to edit", 2500);
+      } else {
+        const draft = input.getText();
+        input.setText(draft.trim() ? `${recalled}\n\n${draft}` : recalled);
+        appendLine(`editing queued: ${recalled}`, theme.tokens.dim);
+        tui.setFocus(input);
+        tui.requestRender();
+      }
+      return { consume: true };
+    }
     // Escape cancels the active turn, or exits shell mode.
     if (matchesKey(data, Key.escape) && !uiModalOpen) {
       if (activeTurnController) {
@@ -4633,6 +4658,7 @@ export async function run(args: string[]): Promise<void> {
       }
       if (activeTurnController) {
         steeringQueue.push(text);
+        trackQueued(recallStack, messageQueue, steeringQueue, "steer", text);
         appendLine(`steering: ${text}`, theme.tokens.dim);
       } else {
         transcript.add(new Spacer(1));
@@ -4685,6 +4711,7 @@ export async function run(args: string[]): Promise<void> {
 
     if (activeTurnController) {
       messageQueue.push({ text: trimmed, submittedAt: Date.now() });
+      trackQueued(recallStack, messageQueue, steeringQueue, "queued", trimmed);
       appendLine(`queued: ${trimmed}`, theme.tokens.dim);
       tui.requestRender();
       return;

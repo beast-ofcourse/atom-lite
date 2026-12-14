@@ -2803,6 +2803,32 @@ body.is-empty .home {
   font-weight: 500;
 }
 
+.queued-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.queued-revert {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.queued-revert:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 /* ---------- session row menu ---------- */
 
 .session-row {

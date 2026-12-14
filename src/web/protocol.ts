@@ -136,7 +136,8 @@ export interface WebMcpServer {
 }
 
 export type ClientMessage =
-  | { type: "input"; text: string }
+  | { type: "input"; text: string; steer?: boolean }
+  | { type: "recall_input"; text?: string }
   | { type: "stop" }
   | {
       type: "approval";
@@ -270,7 +271,9 @@ export type ServerMessage =
       /** Prompt tokens served from the provider cache. */
       cachedInputTokens?: number;
     }
-  | { type: "input_queued"; text: string }
+  | { type: "input_queued"; text: string; steer?: boolean }
+  | { type: "input_recalled"; text: string }
+  | { type: "input_recall_failed"; text?: string }
   | {
       type: "approval_request";
       id: string;
@@ -393,7 +396,21 @@ export function parseClientMessage(raw: string): ClientParseResult {
       if (typeof value.text !== "string") {
         return { error: "input text must be a string" };
       }
-      return { message: { type: "input", text: value.text } };
+      return {
+        message: {
+          type: "input",
+          text: value.text,
+          steer: value.steer === true ? true : undefined,
+        },
+      };
+    case "recall_input": {
+      if (value.text !== undefined && typeof value.text !== "string") {
+        return { error: "recall_input text must be a string" };
+      }
+      const text =
+        typeof value.text === "string" && value.text ? value.text : undefined;
+      return { message: { type: "recall_input", text } };
+    }
     case "stop":
       return { message: { type: "stop" } };
     case "approval": {

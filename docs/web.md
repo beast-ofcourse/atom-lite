@@ -121,7 +121,7 @@ Files attached from the composer are written under `<workspace>/.atom-lite/attac
 
 A dropped socket reconnects and replays the in-flight turn once. A pending approval returns to the reconnecting tab; it fails safe as a denial if nobody returns within the grace period.
 
-A message typed during a turn joins the steering queue and is delivered before the turn ends.
+A message typed during a turn joins the steering queue and is delivered before the turn ends. `/steer <message>` sends explicitly to the running turn. Each queued message row has a revert icon; click it, or press `alt+space` in the composer, to pull a still-undelivered message back into the composer for editing.
 
 ## Themes
 

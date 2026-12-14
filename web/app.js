@@ -770,15 +770,52 @@ function renderQueued() {
     return;
   }
   queuedEl.hidden = false;
-  for (const text of queuedMessages) {
+  for (const entry of queuedMessages) {
     const item = document.createElement("div");
     item.className = "queued-item";
     const label = document.createElement("span");
     label.className = "queued-label";
-    label.textContent = "Queued";
-    item.append(label, document.createTextNode(` · ${text}`));
+    label.textContent = entry.steer ? "Steering" : "Queued";
+    const text = document.createElement("span");
+    text.className = "queued-text";
+    text.textContent = ` · ${entry.text}`;
+    const revert = document.createElement("button");
+    revert.type = "button";
+    revert.className = "queued-revert";
+    revert.title = "Edit queued message (Alt+Space)";
+    revert.setAttribute("aria-label", "Edit queued message");
+    revert.append(icon("revert"));
+    revert.addEventListener("click", () => recallQueued(entry.text));
+    item.append(label, text, revert);
     queuedEl.append(item);
   }
+}
+
+function recallQueued(text) {
+  if (readOnly) return;
+  send({ type: "recall_input", ...(text ? { text } : {}) });
+}
+
+function dropQueued(text) {
+  let index = -1;
+  for (let i = queuedMessages.length - 1; i >= 0; i--) {
+    if (!text || queuedMessages[i].text === text) {
+      index = i;
+      break;
+    }
+  }
+  if (index >= 0) queuedMessages.splice(index, 1);
+  renderQueued();
+}
+
+function restoreRecalled(text) {
+  const draft = inputEl.value;
+  inputEl.value = draft.trim() ? `${text}\n\n${draft}` : text;
+  resizeInput();
+  syncSendState();
+  inputEl.focus();
+  if (inputEl.value.trimStart().startsWith("/")) updateSlashMenu();
+  else slashMenu.hidden = true;
 }
 
 /* ---------------- turn state ---------------- */
@@ -3075,6 +3112,19 @@ const COMMANDS = [
     },
   },
   {
+    name: "steer",
+    description: "Send a message to the running turn",
+    run(args) {
+      const text = String(args ?? "").trim();
+      if (!text) {
+        showToast("Usage: /steer <message>", "warn");
+        return;
+      }
+      clearAttachments();
+      send({ type: "input", text, steer: true });
+    },
+  },
+  {
     name: "model",
     aliases: ["m"],
     description: "Switch provider or model",
@@ -3629,8 +3679,19 @@ function handleMessage(message) {
       send({ type: "list_sessions" });
       break;
     case "input_queued":
-      queuedMessages.push(message.text);
+      queuedMessages.push({
+        text: message.text,
+        steer: message.steer === true,
+      });
       renderQueued();
+      break;
+    case "input_recalled":
+      dropQueued(message.text);
+      restoreRecalled(message.text);
+      break;
+    case "input_recall_failed":
+      dropQueued(message.text);
+      showToast("Already delivered — cannot edit it.", "warn");
       break;
     case "approval_request":
       lastApproval = message;
@@ -4345,6 +4406,11 @@ inputEl.addEventListener("input", () => {
 });
 
 inputEl.addEventListener("keydown", (event) => {
+  if (event.altKey && event.code === "Space") {
+    event.preventDefault();
+    if (queuedMessages.length > 0) recallQueued();
+    return;
+  }
   if (!slashMenu.hidden) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();

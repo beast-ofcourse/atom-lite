@@ -2024,7 +2024,43 @@ export async function startWebServer(
     }
   };
 
-  const handleInput = (client: WebSocket, text: string): void => {
+  const ATTACHMENT_SUFFIX = "\n\n[Attached local files]\n";
+
+  const plainQueuedText = (entry: string): string => {
+    const suffixAt = entry.indexOf(ATTACHMENT_SUFFIX);
+    return suffixAt > 0 ? entry.slice(0, suffixAt) : entry;
+  };
+
+  /** Pull a still-undelivered queued message back for editing. */
+  const recallInput = (client: WebSocket, text?: string): void => {
+    let index = -1;
+    for (let i = steeringQueue.length - 1; i >= 0; i--) {
+      const entry = steeringQueue[i];
+      if (
+        !text ||
+        entry === text ||
+        entry.startsWith(`${text}${ATTACHMENT_SUFFIX}`)
+      ) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) {
+      sendTo(client, {
+        type: "input_recall_failed",
+        ...(text ? { text } : {}),
+      });
+      return;
+    }
+    const [entry] = steeringQueue.splice(index, 1);
+    sendTo(client, { type: "input_recalled", text: plainQueuedText(entry) });
+  };
+
+  const handleInput = (
+    client: WebSocket,
+    text: string,
+    steer = false,
+  ): void => {
     if (closing) {
       sendTo(client, { type: "error", message: "server is shutting down" });
       return;
@@ -2041,7 +2077,7 @@ export async function startWebServer(
         : trimmed;
       steeringQueue.push(queued);
       // Only the sender needs the pending row.
-      sendTo(client, { type: "input_queued", text: trimmed });
+      sendTo(client, { type: "input_queued", text: trimmed, steer });
       return;
     }
     turnPromise = runTurn(trimmed).catch((err) => {
@@ -2752,7 +2788,11 @@ export async function startWebServer(
     switch (message.type) {
       case "input":
         if (!requireController(client)) return;
-        handleInput(client, message.text);
+        handleInput(client, message.text, message.steer === true);
+        return;
+      case "recall_input":
+        if (!requireController(client)) return;
+        recallInput(client, message.text);
         return;
       case "approval": {
         if (!requireController(client)) return;
