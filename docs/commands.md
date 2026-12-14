@@ -72,7 +72,7 @@ Criteria may span multiple lines. Statement and criteria are user-owned; the mod
 | `/usage`                                                     | Show token and cost totals per model used in the session.        |
 | `/steer <message>`                                           | Inject a message into the active turn.                           |
 
-`/steer` queues the message if a turn is running; otherwise it starts a new turn. Press `alt+space` to pull the newest undelivered queued message back into the input for editing; in the web UI, each queued message row also has a revert icon that pulls back that message.
+`/steer` queues the message if a turn is running; otherwise it starts a new turn. Press `alt+x` to pull the newest undelivered queued message back into the input for editing; in the web UI, each queued message row also has a revert icon that pulls back that message.
 
 `/cd` expands `~` and `~/...`, then requires an existing directory. It is rejected while a turn is active. The new directory becomes the workspace for tools and the status line, and a `session_directory_changed` event restores it on resume.
 

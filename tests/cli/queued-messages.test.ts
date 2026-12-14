@@ -15,7 +15,7 @@ function queues() {
   return { messageQueue, steeringQueue, stack };
 }
 
-// Contract: Alt+Space recalls the newest message still queued, across both
+// Contract: Alt+X recalls the newest message still queued, across both
 // the next-turn queue and the mid-turn steering queue.
 test("recallLastQueued returns newest queued message across both queues", () => {
   const { messageQueue, steeringQueue, stack } = queues();
@@ -57,8 +57,8 @@ test("recallLastQueued skips steering already delivered by the loop", () => {
   assert.equal(recallLastQueued(stack, messageQueue, steeringQueue), "queued");
 });
 
-// Contract: Alt+Space resolves from both legacy and Kitty-protocol sequences.
-test("alt+space sequences match the recall binding", () => {
-  assert.ok(matchesKey("\x1b ", Key.alt(Key.space)), "legacy ESC+space");
-  assert.ok(matchesKey("\x1b[32;3u", Key.alt(Key.space)), "kitty CSI-u");
+// Contract: Alt+X resolves from both legacy and Kitty-protocol sequences.
+test("alt+x sequences match the recall binding", () => {
+  assert.ok(matchesKey("\x1bx", Key.alt("x")), "legacy ESC+x");
+  assert.ok(matchesKey("\x1b[120;3u", Key.alt("x")), "kitty CSI-u");
 });

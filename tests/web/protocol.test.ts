@@ -1210,7 +1210,7 @@ test("mid-turn input is queued and delivered in order", async () => {
 });
 
 // Reason: spec — a queued message can be pulled back for editing while it is
-// still undelivered, by exact text (revert icon) or newest-first (Alt+Space).
+// still undelivered, by exact text (revert icon) or newest-first (Alt+X).
 // Recalled text never reaches the model.
 test("undelivered queued input can be recalled for editing", async () => {
   const provider = new GatedProvider();

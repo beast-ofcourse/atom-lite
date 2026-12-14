@@ -782,7 +782,7 @@ function renderQueued() {
     const revert = document.createElement("button");
     revert.type = "button";
     revert.className = "queued-revert";
-    revert.title = "Edit queued message (Alt+Space)";
+    revert.title = "Edit queued message (Alt+X)";
     revert.setAttribute("aria-label", "Edit queued message");
     revert.append(icon("revert"));
     revert.addEventListener("click", () => recallQueued(entry.text));
@@ -4406,7 +4406,7 @@ inputEl.addEventListener("input", () => {
 });
 
 inputEl.addEventListener("keydown", (event) => {
-  if (event.altKey && event.code === "Space") {
+  if (event.altKey && event.code === "KeyX") {
     event.preventDefault();
     if (queuedMessages.length > 0) recallQueued();
     return;

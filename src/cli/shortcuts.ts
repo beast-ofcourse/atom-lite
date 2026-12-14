@@ -48,7 +48,7 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
   const prompt: ShortcutRow[] = [
     { key: "enter", action: "Submit prompt (queues while a turn runs)" },
     {
-      key: "alt+space",
+      key: "alt+x",
       action: "Pull newest queued message back for editing",
     },
     { key: "shift+tab", action: "Rewrite draft with promptRewrite model" },

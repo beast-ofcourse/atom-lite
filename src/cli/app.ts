@@ -4151,8 +4151,8 @@ export async function run(args: string[]): Promise<void> {
       }
       return { consume: true };
     }
-    // Alt+Space pulls the newest queued message back into the composer.
-    if (matchesKey(data, Key.alt(Key.space)) && !uiModalOpen && !shellMode) {
+    // Alt+X pulls the newest queued message back into the composer.
+    if (matchesKey(data, Key.alt("x")) && !uiModalOpen && !shellMode) {
       const recalled = recallLastQueued(
         recallStack,
         messageQueue,
