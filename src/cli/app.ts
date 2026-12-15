@@ -12,6 +12,7 @@ import {
   saveModelVariant,
   saveProviderSelection,
   saveTheme,
+  saveTreeFilterMode,
 } from "../config/write.js";
 import { resolveApiKey, saveApiKey } from "../config/credentials.js";
 import {
@@ -37,6 +38,7 @@ import { UndoManager } from "../runtime/undo.js";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import { redactSecrets } from "../security/redaction.js";
 import {
+  pruneRecallStack,
   recallLastQueued,
   trackQueued,
   type MessageQueueEntry,
@@ -83,7 +85,19 @@ import { runSessionListRequest } from "./session-list.js";
 import type { WebModel } from "../web/protocol.js";
 import { getUsageBreakdown } from "../usage/ledger.js";
 
-import { AgentRuntime } from "../agent/loop.js";
+import { AgentRuntime, sessionSelectionForSession } from "../agent/loop.js";
+import { generateBranchSummary } from "../sessions/branch-summary.js";
+import {
+  applyTreeLabel,
+  cloneCurrentSession,
+  DoubleEscapeTracker,
+  doubleEscapeEligible,
+  forkSessionAt,
+  hasTreeEntries,
+  listForkMessages,
+  navigateTreeSelection,
+  type BranchSummaryChoice,
+} from "./tree-flows.js";
 import { FileUsageLedger } from "../usage/ledger.js";
 import { DefaultAgentRegistry } from "../agents/registry.js";
 import { resolveConfiguredAgent } from "../agents/selection.js";
@@ -1426,6 +1440,7 @@ export async function run(args: string[]): Promise<void> {
       matchesKey,
     },
     { openSearchablePicker },
+    { openTreeSelector },
     { openCommandPalette },
     { SecretInput },
     { SelectionEditor },
@@ -1450,6 +1465,7 @@ export async function run(args: string[]): Promise<void> {
   ] = await Promise.all([
     import("@earendil-works/pi-tui"),
     import("./picker.js"),
+    import("./tree-selector.js"),
     import("./palette.js"),
     import("./secret-input.js"),
     import("./selection-editor.js"),
@@ -1941,6 +1957,7 @@ export async function run(args: string[]): Promise<void> {
   let shellMode = false;
   let rewriteInFlight = false;
   let altDArmedAt: number | null = null;
+  const doubleEscapeTracker = new DoubleEscapeTracker();
   const messageQueue: MessageQueueEntry[] = [];
   const steeringQueue: string[] = [];
   const recallStack: RecallEntry[] = [];
@@ -3329,6 +3346,10 @@ export async function run(args: string[]): Promise<void> {
     openThemePicker,
     openAgentPicker,
     openSessionsPicker,
+    openTreeSelector: () => openTreeSelectorFlow(),
+    openForkSelector: () => openForkSelectorFlow(),
+    cloneCurrentLeaf: () => cloneCurrentLeafFlow(),
+    navigateTree: (entryId, options) => navigateTreeEntry(entryId, options),
     showUsage,
     openKeybindings: () => {
       const path = defaultUserConfigPath();
@@ -3634,6 +3655,337 @@ export async function run(args: string[]): Promise<void> {
     if (notice) appendLine(notice, theme.tokens.warning);
     updateStatus();
     tui.requestRender();
+  }
+
+  function reportTreeStatus(message: string, isError = false): void {
+    appendLine(
+      message,
+      isError ? theme.tokens.error : theme.tokens.text,
+    );
+    tui.requestRender();
+  }
+
+  async function activateCopiedSession(
+    next: Session,
+    editorText: string,
+  ): Promise<void> {
+    const notice = providerSwitchNotice(
+      { provider: provider.id, model: currentModelLabel(), variant: variantId },
+      sessionSelectionForSession(next),
+    );
+    session = next;
+    sessionTrusted = false;
+    if (next.workspace !== process.cwd()) {
+      try {
+        process.chdir(next.workspace);
+      } catch {
+        appendLine(
+          `could not enter session directory ${next.workspace}`,
+          theme.tokens.error,
+        );
+      }
+    }
+    runtime.setWorkspace(next.workspace);
+    refreshStartupSummary();
+    cwdLabel = headerLabel();
+    runtime.resetContextUsage();
+    runtime.restoreSessionState(next);
+    undoManager.clear(next);
+    syncGoalPanel();
+    restoreTranscript(next);
+    await restoreSessionSelection();
+    if (notice) appendLine(notice, theme.tokens.warning);
+    input.setText(editorText);
+    refreshInputBorder(editorText);
+    updateStatus();
+    tui.requestRender();
+  }
+
+  function treeSwitchDeps() {
+    return {
+      getSession: () => session,
+      fork: async (source: Session, entryId: string) => {
+        const forkBefore = (source as any).forkBefore;
+        if (typeof forkBefore === "function")
+          return forkBefore.call(source, entryId);
+        return store.forkFrom(source as any, entryId);
+      },
+      clone: async (source: Session) => {
+        const clone = (source as any).clone;
+        if (typeof clone === "function") return clone.call(source);
+        return store.cloneFrom(source as any);
+      },
+      activate: activateCopiedSession,
+      report: reportTreeStatus,
+    };
+  }
+
+  async function cloneCurrentLeafFlow(): Promise<void> {
+    await cloneCurrentSession(treeSwitchDeps());
+  }
+
+  function openForkSelectorFlow(): void {
+    const messages = listForkMessages(session.getEntries());
+    if (messages.length === 0) {
+      appendLine("No messages to fork from");
+      tui.requestRender();
+      return;
+    }
+    uiModalOpen = true;
+    const picker = openSearchablePicker({
+      tui,
+      container: dropdownContainer,
+      title: "Fork from message",
+      theme,
+      items: messages.map((message) => ({
+        value: message.entryId,
+        label: message.excerpt,
+      })),
+      initialValue: messages[messages.length - 1].entryId,
+      maxVisible: 15,
+      onSelect: (item) => {
+        uiModalOpen = false;
+        const picked = messages.find((message) => message.entryId === item.value);
+        void forkSessionAt(treeSwitchDeps(), item.value, picked?.text ?? "");
+      },
+      onCancel: () => {
+        uiModalOpen = false;
+      },
+      restoreFocus: () => tui.setFocus(input),
+    });
+    closeActiveOverlay = picker.close;
+  }
+
+  async function abortActiveTurnForTreeNavigation(): Promise<void> {
+    while (activeTurnController !== null) {
+      activeTurnController.abort();
+      await waitForTurnCompletion();
+    }
+    // Queued prompts belong to the branch being left; restore them to the
+    // editor instead of letting them run against the new branch.
+    const queued = messageQueue.splice(0).map((entry) => entry.text);
+    steeringQueue.length = 0;
+    pruneRecallStack(recallStack, messageQueue, steeringQueue);
+    if (queued.length > 0) {
+      const restored = queued.join("\n\n");
+      const draft = input.getText();
+      input.setText(draft.trim() ? `${restored}\n\n${draft}` : restored);
+    }
+  }
+
+  function promptBranchSummaryChoice(): Promise<
+    BranchSummaryChoice | undefined
+  > {
+    return new Promise((resolve) => {
+      uiModalOpen = true;
+      const picker = openSearchablePicker({
+        tui,
+        container: dropdownContainer,
+        title: "Summarize abandoned branch?",
+        theme,
+        items: [
+          { value: "no-summary", label: "No summary" },
+          { value: "summarize", label: "Summarize" },
+          { value: "custom", label: "Summarize with custom prompt" },
+        ],
+        maxVisible: 3,
+        onSelect: (item) => {
+          uiModalOpen = false;
+          resolve(item.value as BranchSummaryChoice);
+        },
+        onCancel: () => {
+          uiModalOpen = false;
+          resolve(undefined);
+        },
+        restoreFocus: () => tui.setFocus(input),
+      });
+      closeActiveOverlay = picker.close;
+      tui.requestRender();
+    });
+  }
+
+  async function promptBranchSummaryInstructions(): Promise<
+    string | undefined
+  > {
+    return new Promise<string | undefined>((resolve) => {
+      uiModalOpen = true;
+      closeOverlay();
+      dropdownContainer.clear();
+      const wrapper = new Container();
+      wrapper.addChild(
+        new Text(theme.tokens.accent("Summarize with custom prompt")),
+      );
+      wrapper.addChild(
+        new Text(
+          theme.tokens.dim("Additional instructions for the branch summary"),
+        ),
+      );
+      const editor = new Editor(tui, editorTheme, {});
+      let settled = false;
+      const finish = (value: string | undefined) => {
+        if (settled) return;
+        settled = true;
+        removeInput();
+        closeActiveOverlay = undefined;
+        dropdownContainer.clear();
+        uiModalOpen = false;
+        tui.setFocus(input);
+        tui.requestRender();
+        resolve(value);
+      };
+      editor.onSubmit = (value: string) => {
+        finish(value);
+      };
+      wrapper.addChild(editor);
+      wrapper.addChild(
+        new Text(theme.tokens.dim("Enter to submit · Esc to cancel")),
+      );
+      dropdownContainer.addChild(wrapper);
+      tui.setFocus(editor);
+      tui.requestRender();
+      const removeInput = tui.addInputListener((data: string) => {
+        if (matchesKey(data, Key.escape)) {
+          finish(undefined);
+          return { consume: true };
+        }
+        return undefined;
+      });
+      closeActiveOverlay = () => {
+        removeInput();
+        dropdownContainer.clear();
+        uiModalOpen = false;
+      };
+    });
+  }
+
+  function armBranchSummaryAbort(controller: AbortController): () => void {
+    uiModalOpen = true;
+    dropdownContainer.clear();
+    const wrapper = new Container();
+    wrapper.addChild(
+      new Text(theme.tokens.accent("Summarizing abandoned branch")),
+    );
+    wrapper.addChild(new Text(theme.tokens.dim("Esc to cancel")));
+    dropdownContainer.addChild(wrapper);
+    tui.requestRender();
+    const removeInput = tui.addInputListener((data: string) => {
+      if (matchesKey(data, Key.escape)) {
+        controller.abort();
+        return { consume: true };
+      }
+      return undefined;
+    });
+    let cleaned = false;
+    return () => {
+      if (cleaned) return;
+      cleaned = true;
+      removeInput();
+      dropdownContainer.clear();
+      uiModalOpen = false;
+      closeActiveOverlay = undefined;
+      tui.setFocus(input);
+      tui.requestRender();
+    };
+  }
+
+  async function afterTreeNavigate(): Promise<void> {
+    const notice = providerSwitchNotice(
+      { provider: provider.id, model: currentModelLabel(), variant: variantId },
+      sessionSelectionForSession(session),
+    );
+    runtime.resetContextUsage();
+    runtime.restoreSessionState(session);
+    undoManager.clear(session);
+    syncGoalPanel();
+    restoreTranscript(session);
+    await restoreSessionSelection();
+    if (notice) appendLine(notice, theme.tokens.warning);
+    updateStatus();
+    tui.requestRender();
+  }
+
+  async function navigateTreeEntry(
+    entryId: string,
+    options?: { summarize?: boolean },
+  ): Promise<void> {
+    await navigateTreeSelection(
+      {
+        session,
+        report: reportTreeStatus,
+        abortActiveTurn: abortActiveTurnForTreeNavigation,
+        isCompactionInProgress: () => runtime.isCompactionInProgress(),
+        chooseSummary: promptBranchSummaryChoice,
+        promptCustomInstructions: promptBranchSummaryInstructions,
+        generateSummary: async (request) =>
+          generateBranchSummary({
+            session,
+            oldLeafId: request.oldLeafId,
+            newLeafId: request.newLeafId,
+            customInstructions: request.customInstructions,
+            provider,
+            model: currentModelLabel(),
+            signal: request.signal,
+            usageLedger,
+            sessionId: session.id,
+            requestId: randomUUID(),
+          }),
+        armSummaryAbort: armBranchSummaryAbort,
+        afterNavigate: afterTreeNavigate,
+        getEditorText: () => input.getText(),
+        setEditorText: (text) => {
+          input.setText(text);
+          refreshInputBorder(text);
+        },
+      },
+      entryId,
+      {
+        summarize: options?.summarize,
+        skipSummaryPrompt: config.sessions.branchSummarySkipPrompt === true,
+        reopenSelector: (selectedId) => openTreeSelectorFlow(selectedId),
+      },
+    );
+  }
+
+  function openTreeSelectorFlow(initialSelectedId?: string | null): void {
+    if (!hasTreeEntries(session.getEntries())) {
+      appendLine("No entries in session");
+      tui.requestRender();
+      return;
+    }
+    uiModalOpen = true;
+    const selector = openTreeSelector({
+      tui,
+      container: dropdownContainer,
+      nodes: session.getTree(),
+      currentLeafId: session.getLeafId(),
+      initialSelectedId: initialSelectedId ?? null,
+      initialFilterMode: config.sessions.treeFilterMode,
+      terminalHeight: terminal.rows,
+      theme,
+      onSelect: (entryId) => {
+        uiModalOpen = false;
+        void navigateTreeEntry(entryId);
+      },
+      onCancel: () => {
+        uiModalOpen = false;
+      },
+      onLabelChange: (entryId, label) => {
+        applyTreeLabel(session, entryId, label);
+      },
+      onFilterModeChange: (mode) => {
+        config.sessions.treeFilterMode = mode;
+        try {
+          saveTreeFilterMode(mode);
+        } catch (error) {
+          appendLine(
+            `warning: could not persist tree filter mode: ${error instanceof Error ? error.message : String(error)}`,
+            theme.tokens.warning,
+          );
+        }
+      },
+      restoreFocus: () => tui.setFocus(input),
+    });
+    closeActiveOverlay = selector.close;
   }
 
   function renameSession(title: string): void {
@@ -4150,6 +4502,8 @@ export async function run(args: string[]): Promise<void> {
     // Any key other than alt+d disarms the alt+d clear-all escalation.
     const altD = matchesKey(data, Key.alt("d"));
     if (!altD) altDArmedAt = null;
+    // Any key other than Escape disarms a pending double-Escape.
+    if (!matchesKey(data, Key.escape)) doubleEscapeTracker.reset();
 
     const keybindings = ((config as any).keybindings ?? {}) as Record<
       string,
@@ -4305,14 +4659,35 @@ export async function run(args: string[]): Promise<void> {
     // Escape cancels the active turn, or exits shell mode.
     if (matchesKey(data, Key.escape) && !uiModalOpen) {
       if (activeTurnController) {
+        doubleEscapeTracker.reset();
         activeTurnController.abort();
         return { consume: true };
       }
       if (shellMode) {
+        doubleEscapeTracker.reset();
         shellMode = false;
         refreshInputBorder();
         tui.requestRender();
         return { consume: true };
+      }
+      // A second Escape on an empty editor opens the configured tree action;
+      // the first press only arms (and falls through unchanged).
+      if (
+        doubleEscapeEligible({
+          action: config.ui.doubleEscapeAction,
+          editorText: input.getText(),
+          modalOpen: uiModalOpen,
+          shellMode,
+          activeTurn: activeTurnController !== null,
+        })
+      ) {
+        if (doubleEscapeTracker.press(Date.now())) {
+          if (config.ui.doubleEscapeAction === "fork") openForkSelectorFlow();
+          else openTreeSelectorFlow();
+          return { consume: true };
+        }
+      } else {
+        doubleEscapeTracker.reset();
       }
     }
     return undefined;

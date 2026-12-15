@@ -1,0 +1,698 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  InMemorySession,
+  JsonlSessionStore,
+} from "../../dist/sessions/store.js";
+import {
+  applyTreeLabel,
+  cloneCurrentSession,
+  DoubleEscapeTracker,
+  doubleEscapeEligible,
+  doubleEscapeTriggered,
+  forkSessionAt,
+  hasTreeEntries,
+  listForkMessages,
+  navigateTreeSelection,
+  type TreeNavigationDeps,
+} from "../../dist/cli/tree-flows.js";
+import { saveTreeFilterMode } from "../../dist/config/write.js";
+
+function branchedSession() {
+  const session = new InMemorySession("s1", "/tmp/ws", "fake");
+  const send = (text: string) => {
+    session.appendMessage({
+      role: "user",
+      content: [{ type: "text", text }],
+    });
+    return session.getLeafId() as string;
+  };
+  const reply = (text: string) => {
+    session.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text }],
+    });
+    return session.getLeafId() as string;
+  };
+  const u1 = send("first prompt\nwith second line");
+  const a1 = reply("first reply");
+  const u2 = send("second prompt on main");
+  const a2 = reply("main reply");
+  session.setLeafId(a1);
+  const u3 = send("second prompt on alt branch");
+  const a3 = reply("alt reply");
+  session.setLeafId(a2);
+  return { session, u1, a1, u2, a2, u3, a3 };
+}
+
+function navHarness(session: InMemorySession, overrides: any = {}) {
+  const calls: string[] = [];
+  const statuses: { message: string; isError: boolean }[] = [];
+  const editor = { text: "" };
+  const generatedRequests: any[] = [];
+  const deps: TreeNavigationDeps = {
+    session,
+    report: (message, isError = false) => statuses.push({ message, isError }),
+    abortActiveTurn: async () => {
+      calls.push("abort");
+    },
+    isCompactionInProgress: () => false,
+    chooseSummary: async () => {
+      calls.push("choose");
+      return "no-summary";
+    },
+    promptCustomInstructions: async () => {
+      calls.push("prompt-custom");
+      return "focus on logging";
+    },
+    generateSummary: async (request) => {
+      calls.push("generate");
+      generatedRequests.push(request);
+      return {
+        custom: Boolean(request.customInstructions),
+        ...(request.customInstructions
+          ? { customInstructions: request.customInstructions }
+          : {}),
+        fromLeafId: request.oldLeafId,
+        targetId: request.newLeafId,
+        commonAncestorId: null,
+        summary: "goal was explored",
+        appendInput: {
+          summary: "goal was explored",
+          targetId: request.newLeafId,
+          fromLeafId: request.oldLeafId,
+        },
+      } as any;
+    },
+    afterNavigate: async () => {
+      calls.push("after-navigate");
+    },
+    getEditorText: () => editor.text,
+    setEditorText: (text) => {
+      editor.text = text;
+    },
+    ...overrides,
+  };
+  return {
+    deps,
+    calls,
+    statuses,
+    editor,
+    generatedRequests,
+    messages: () => statuses.map((s) => s.message),
+  };
+}
+
+test("hasTreeEntries ignores header and startup bookkeeping", () => {
+  const session = new InMemorySession("s1", "/tmp/ws", "fake");
+  assert.equal(hasTreeEntries(session.getEntries()), false);
+  session.appendEvent?.({ type: "provider_selected", provider: "fake" });
+  session.appendEvent?.({ type: "model_switched", provider: "fake" });
+  assert.equal(hasTreeEntries(session.getEntries()), false);
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "hello" }],
+  });
+  assert.equal(hasTreeEntries(session.getEntries()), true);
+});
+
+test("listForkMessages covers abandoned branches oldest first with single-line excerpts", () => {
+  const { session, u1, u2, u3 } = branchedSession();
+  const items = listForkMessages(session.getEntries());
+  assert.deepEqual(
+    items.map((item) => item.entryId),
+    [u1, u2, u3],
+  );
+  assert.equal(items[0].excerpt, "first prompt with second line");
+  assert.equal(items[0].text, "first prompt\nwith second line");
+  assert.ok(!items[0].excerpt.includes("\n"));
+
+  const empty = new InMemorySession("s2", "/tmp/ws", "fake");
+  empty.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "   " }],
+  });
+  empty.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "real prompt" }],
+  });
+  const onlyReal = listForkMessages(empty.getEntries());
+  assert.equal(onlyReal.length, 1);
+  assert.equal(onlyReal[0].text, "real prompt");
+});
+
+test("applyTreeLabel sets and clears through the session label API", () => {
+  const { session, u2 } = branchedSession();
+  applyTreeLabel(session, u2, "bookmark");
+  assert.equal(session.getLabel(u2), "bookmark");
+  applyTreeLabel(session, u2, undefined);
+  assert.equal(session.getLabel(u2), undefined);
+});
+
+test("saveTreeFilterMode persists sessions.treeFilterMode without touching other settings", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-cfg-"));
+  const path = join(dir, "config.json");
+  writeFileSync(
+    path,
+    JSON.stringify({ ui: { theme: "dark" }, sessions: { enabled: true } }),
+  );
+  saveTreeFilterMode("user-only", path);
+  const saved = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(saved.sessions.treeFilterMode, "user-only");
+  assert.equal(saved.sessions.enabled, true);
+  assert.equal(saved.ui.theme, "dark");
+});
+
+test("navigating to a user message moves before it and prefills an empty editor", async () => {
+  const { session, a1, u2, a2 } = branchedSession();
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, u2, {
+    summarize: false,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.equal(session.getLeafId(), a1);
+  assert.equal(h.editor.text, "second prompt on main");
+  assert.deepEqual(h.messages(), ["Navigated to selected point"]);
+  assert.deepEqual(h.calls, ["abort", "after-navigate"]);
+
+  // Prefill is suppressed when the editor already holds a draft.
+  session.setLeafId(a2);
+  const h2 = navHarness(session);
+  h2.editor.text = "draft in progress";
+  await navigateTreeSelection(h2.deps, u2, { summarize: false });
+  assert.equal(session.getLeafId(), a1);
+  assert.equal(h2.editor.text, "draft in progress");
+});
+
+test("navigating to a non-message entry moves the leaf to it with no prefill", async () => {
+  const { session, a3 } = branchedSession();
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, a3, {
+    summarize: false,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.equal(session.getLeafId(), a3);
+  assert.equal(h.editor.text, "");
+  assert.deepEqual(h.messages(), ["Navigated to selected point"]);
+});
+
+test("navigating to a custom message targets its parent and prefills its text", async () => {
+  const { session, a1 } = branchedSession();
+  session.setLeafId(a1);
+  const custom = session.appendEvent?.({
+    type: "custom_message",
+    content: "extension note",
+  }) as any;
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, custom.id, {
+    summarize: false,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.equal(session.getLeafId(), a1);
+  assert.equal(h.editor.text, "extension note");
+});
+
+test("selecting the current point reports already there and touches nothing", async () => {
+  const { session, a2 } = branchedSession();
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, a2);
+  assert.equal(outcome.status, "already-there");
+  assert.equal(session.getLeafId(), a2);
+  assert.deepEqual(h.messages(), ["Already at this point"]);
+  assert.deepEqual(h.calls, []);
+});
+
+test("selecting the current-leaf user message still navigates before it", async () => {
+  const { session, a1, u2 } = branchedSession();
+  session.setLeafId(u2);
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, u2, {
+    summarize: false,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.equal(session.getLeafId(), a1);
+  assert.equal(h.editor.text, "second prompt on main");
+});
+
+test("an unknown entry id is an error no-op", async () => {
+  const { session, a2 } = branchedSession();
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, "missing-id", {
+    summarize: false,
+  });
+  assert.equal(outcome.status, "unknown-entry");
+  assert.equal(session.getLeafId(), a2);
+  assert.equal(h.statuses.length, 1);
+  assert.match(h.statuses[0].message, /unknown session entry: missing-id/);
+  assert.equal(h.statuses[0].isError, true);
+});
+
+test("escaping the summary choice reopens the selector and leaves the leaf", async () => {
+  const { session, u2, a2 } = branchedSession();
+  const reopened: string[] = [];
+  const h = navHarness(session, {
+    chooseSummary: async () => {
+      callsChoose();
+      return undefined;
+    },
+  });
+  function callsChoose() {
+    h.calls.push("choose");
+  }
+  const outcome = await navigateTreeSelection(h.deps, u2, {
+    reopenSelector: (id: string) => {
+      reopened.push(id);
+    },
+  });
+  assert.equal(outcome.status, "cancelled");
+  assert.equal(session.getLeafId(), a2);
+  assert.deepEqual(reopened, [u2]);
+  assert.deepEqual(h.calls, ["choose"]);
+  assert.deepEqual(h.messages(), []);
+});
+
+test("cancelling the custom prompt returns to the summary choice", async () => {
+  const { session, a1, u2 } = branchedSession();
+  const choices: ("custom" | "no-summary")[] = ["custom", "no-summary"];
+  const h = navHarness(session, {
+    chooseSummary: async () => {
+      h.calls.push("choose");
+      return choices.shift();
+    },
+    promptCustomInstructions: async () => {
+      h.calls.push("prompt-custom");
+      return undefined;
+    },
+  });
+  const outcome = await navigateTreeSelection(h.deps, u2);
+  assert.equal(outcome.status, "navigated");
+  assert.equal(session.getLeafId(), a1);
+  assert.deepEqual(h.calls, [
+    "choose",
+    "prompt-custom",
+    "choose",
+    "abort",
+    "after-navigate",
+  ]);
+  assert.deepEqual(h.generatedRequests, []);
+});
+
+test("custom instructions are passed to the summarizer and the summary becomes the leaf", async () => {
+  const { session, a1, u2 } = branchedSession();
+  const h = navHarness(session, {
+    chooseSummary: async () => {
+      h.calls.push("choose");
+      return "custom";
+    },
+  });
+  const outcome = await navigateTreeSelection(h.deps, u2);
+  assert.equal(outcome.status, "navigated");
+  assert.equal(h.generatedRequests.length, 1);
+  assert.equal(h.generatedRequests[0].customInstructions, "focus on logging");
+  assert.equal(h.generatedRequests[0].newLeafId, a1);
+  const leaf = session.getLeafEntry();
+  assert.equal(leaf?.type, "branch_summary");
+  assert.equal(leaf?.parentId, a1);
+  assert.deepEqual(h.calls, [
+    "choose",
+    "prompt-custom",
+    "abort",
+    "generate",
+    "after-navigate",
+  ]);
+  assert.deepEqual(h.messages(), ["Navigated to selected point"]);
+  const context = session.getContextMessages();
+  assert.ok(
+    context.some((m) => JSON.stringify(m).includes("goal was explored")),
+    "summary projects into the new branch context",
+  );
+});
+
+test("skip-prompt setting and --no-summary both skip the dialog", async () => {
+  const skipped = branchedSession();
+  const h1 = navHarness(skipped.session);
+  let outcome = await navigateTreeSelection(h1.deps, skipped.u2, {
+    skipSummaryPrompt: true,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.deepEqual(h1.calls, ["abort", "after-navigate"]);
+
+  const forced = branchedSession();
+  const h2 = navHarness(forced.session);
+  outcome = await navigateTreeSelection(h2.deps, forced.u2, {
+    summarize: true,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.deepEqual(h2.calls, ["abort", "generate", "after-navigate"]);
+});
+
+test("summarizing a forward move along the same path appends nothing", async () => {
+  const { session, a1, a2 } = branchedSession();
+  session.setLeafId(a1);
+  const h = navHarness(session);
+  const outcome = await navigateTreeSelection(h.deps, a2, {
+    summarize: true,
+  });
+  assert.equal(outcome.status, "navigated");
+  assert.equal(session.getLeafId(), a2);
+  assert.deepEqual(h.generatedRequests, []);
+  assert.equal(session.getLeafEntry()?.type, "assistant_message");
+});
+
+test("a summary error leaves the leaf unchanged and shows the error", async () => {
+  const { session, u2, a2 } = branchedSession();
+  const h = navHarness(session, {
+    generateSummary: async () => {
+      h.calls.push("generate");
+      return {
+        custom: false,
+        fromLeafId: a2,
+        targetId: null,
+        commonAncestorId: null,
+        error: "No model available for summarization",
+      } as any;
+    },
+  });
+  const outcome = await navigateTreeSelection(h.deps, u2, {
+    summarize: true,
+  });
+  assert.equal(outcome.status, "summary-error");
+  assert.equal(session.getLeafId(), a2);
+  assert.deepEqual(h.messages(), ["No model available for summarization"]);
+  assert.equal(h.statuses[0].isError, true);
+  assert.ok(!h.calls.includes("after-navigate"));
+});
+
+test("aborting a branch summary reopens the selector at the same selection", async () => {
+  const { session, u2, a2 } = branchedSession();
+  const reopened: string[] = [];
+  let controller: AbortController | undefined;
+  let announceGenerate!: () => void;
+  const generating = new Promise<void>((resolve) => {
+    announceGenerate = resolve;
+  });
+  const h = navHarness(session, {
+    armSummaryAbort: (ctl: AbortController) => {
+      controller = ctl;
+      h.calls.push("arm-abort");
+      return () => {
+        h.calls.push("disarm-abort");
+      };
+    },
+    generateSummary: async (request: any) => {
+      announceGenerate();
+      return new Promise<any>((resolve) => {
+        request.signal.addEventListener(
+          "abort",
+          () =>
+            resolve({
+              custom: false,
+              fromLeafId: request.oldLeafId,
+              targetId: request.newLeafId,
+              commonAncestorId: null,
+              aborted: true,
+            }),
+          { once: true },
+        );
+      });
+    },
+  });
+  const pending = navigateTreeSelection(h.deps, u2, {
+    summarize: true,
+    reopenSelector: (id: string) => {
+      reopened.push(id);
+    },
+  });
+  await generating;
+  controller?.abort();
+  const outcome = await pending;
+  assert.equal(outcome.status, "summary-aborted");
+  assert.equal(session.getLeafId(), a2);
+  assert.deepEqual(h.messages(), ["Branch summarization cancelled"]);
+  assert.deepEqual(reopened, [u2]);
+  assert.ok(h.calls.includes("disarm-abort"));
+  assert.ok(!h.calls.includes("after-navigate"));
+});
+
+test("navigation refuses while compaction is in progress, after aborting the turn", async () => {
+  const { session, u2, a2 } = branchedSession();
+  const h = navHarness(session, {
+    isCompactionInProgress: () => true,
+  });
+  const outcome = await navigateTreeSelection(h.deps, u2, {
+    summarize: false,
+  });
+  assert.equal(outcome.status, "compaction-in-progress");
+  assert.equal(session.getLeafId(), a2);
+  assert.deepEqual(h.calls, ["abort"]);
+  assert.equal(h.statuses.length, 1);
+  assert.match(h.statuses[0].message, /Wait for the current compaction/);
+});
+
+function storeHarness() {
+  const dir = mkdtempSync(join(tmpdir(), "atom-tree-flows-"));
+  const store = new JsonlSessionStore({ rootDir: dir });
+  let current: any;
+  const calls: string[] = [];
+  const statuses: { message: string; isError: boolean }[] = [];
+  const editor = { text: "previous draft" };
+  const deps: any = {
+    getSession: () => current,
+    fork: (source: any, entryId: string) => store.forkFrom(source, entryId),
+    clone: (source: any) => store.cloneFrom(source),
+    activate: async (next: any, editorText: string) => {
+      calls.push(`activate:${editorText}`);
+      current = next;
+      editor.text = editorText;
+    },
+    report: (message: string, isError = false) =>
+      statuses.push({ message, isError }),
+  };
+  const jsonlFiles = () =>
+    readdirSync(dir).filter((name) => name.endsWith(".jsonl"));
+  return {
+    dir,
+    store,
+    deps,
+    calls,
+    statuses,
+    editor,
+    jsonlFiles,
+    setCurrent: (session: any) => {
+      current = session;
+    },
+    current: () => current,
+  };
+}
+
+function seededStoreSession(store: JsonlSessionStore) {
+  const source: any = store.create("/tmp/ws", "fake");
+  source.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "keep me" }],
+  });
+  const first = source.getLeafId();
+  source.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "reply" }],
+  });
+  source.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "fork target" }],
+  });
+  const target = source.getLeafId();
+  return { source, first, target };
+}
+
+test("fork switches to a linked prefix session, prefills, and leaves the source untouched", async () => {
+  const h = storeHarness();
+  const { source, target } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  const sourceEntries = source.getEntries().map((e: any) => e.id);
+  const sourceLock = `${source.filePath}.lock`;
+  assert.ok(existsSync(sourceLock));
+
+  let lockHeldDuringActivate: boolean | undefined;
+  const baseActivate = h.deps.activate;
+  h.deps.activate = async (next: any, editorText: string) => {
+    lockHeldDuringActivate = existsSync(sourceLock);
+    await baseActivate(next, editorText);
+  };
+
+  const outcome = await forkSessionAt(h.deps, target, "fork target");
+  assert.equal(outcome.status, "switched");
+  const next = h.current();
+  assert.notEqual(next.id, source.id);
+  assert.equal(next.parentSession, source.id);
+  assert.equal(next.messages.length, 2);
+  assert.equal(h.editor.text, "fork target");
+  assert.deepEqual(
+    h.statuses.map((s) => s.message),
+    ["Forked to new session"],
+  );
+  assert.equal(
+    lockHeldDuringActivate,
+    true,
+    "source releases its lock only after activation",
+  );
+  assert.equal(existsSync(sourceLock), false);
+  assert.deepEqual(
+    source.getEntries().map((e: any) => e.id),
+    sourceEntries,
+    "source log is unchanged by the fork",
+  );
+  next.releaseLock?.();
+});
+
+test("forking before the first user message yields an empty linked session with prefill", async () => {
+  const h = storeHarness();
+  const { source, first } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  // `first` is the first user message; fork before it.
+  const firstUserId = source
+    .getEntries()
+    .find((e: any) => e.type === "user_message").id;
+  assert.equal(firstUserId, first);
+  const outcome = await forkSessionAt(h.deps, firstUserId, "keep me");
+  assert.equal(outcome.status, "switched");
+  const next = h.current();
+  assert.equal(next.messages.length, 0);
+  assert.equal(next.parentSession, source.id);
+  assert.equal(h.editor.text, "keep me");
+  next.releaseLock?.();
+});
+
+test("a failed fork keeps the source active, locked, and leaves no stray file", async () => {
+  const h = storeHarness();
+  const { source } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  const before = h.jsonlFiles();
+  const outcome = await forkSessionAt(h.deps, "no-such-entry", "text");
+  assert.equal(outcome.status, "failed");
+  assert.equal(h.current(), source);
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.statuses.length, 1);
+  assert.match(h.statuses[0].message, /fork failed:/);
+  assert.equal(h.statuses[0].isError, true);
+  assert.deepEqual(h.jsonlFiles(), before);
+  assert.ok(existsSync(`${source.filePath}.lock`));
+  source.releaseLock?.();
+});
+
+test("clone with no leaf reports nothing to clone and creates no file", async () => {
+  const h = storeHarness();
+  const source: any = h.store.create("/tmp/ws", "fake");
+  h.setCurrent(source);
+  const before = h.jsonlFiles();
+  const outcome = await cloneCurrentSession(h.deps);
+  assert.equal(outcome.status, "nothing-to-clone");
+  assert.deepEqual(
+    h.statuses.map((s) => s.message),
+    ["Nothing to clone yet"],
+  );
+  assert.equal(h.current(), source);
+  assert.deepEqual(h.jsonlFiles(), before);
+  source.releaseLock?.();
+});
+
+test("clone copies the active path, clears the editor, and switches", async () => {
+  const h = storeHarness();
+  const { source } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  const sourceEntries = source.getEntries().map((e: any) => e.id);
+  const outcome = await cloneCurrentSession(h.deps);
+  assert.equal(outcome.status, "switched");
+  const next = h.current();
+  assert.notEqual(next.id, source.id);
+  assert.equal(next.parentSession, source.id);
+  assert.equal(next.messages.length, 3);
+  assert.equal(h.editor.text, "");
+  assert.deepEqual(h.calls, ["activate:"]);
+  assert.deepEqual(
+    h.statuses.map((s) => s.message),
+    ["Cloned to new session"],
+  );
+  assert.deepEqual(
+    source.getEntries().map((e: any) => e.id),
+    sourceEntries,
+  );
+  next.releaseLock?.();
+});
+
+test("a failed clone keeps the source active and locked", async () => {
+  const h = storeHarness();
+  const { source } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  h.deps.clone = async () => {
+    throw new Error("disk exploded");
+  };
+  const outcome = await cloneCurrentSession(h.deps);
+  assert.equal(outcome.status, "failed");
+  assert.equal(h.current(), source);
+  assert.deepEqual(h.calls, []);
+  assert.match(h.statuses[0].message, /clone failed: disk exploded/);
+  assert.ok(existsSync(`${source.filePath}.lock`));
+  source.releaseLock?.();
+});
+
+test("double-escape tracker fires only on a second press inside the window", () => {
+  const tracker = new DoubleEscapeTracker();
+  assert.equal(tracker.isArmed(), false);
+  assert.equal(tracker.press(1_000), false);
+  assert.equal(tracker.isArmed(), true);
+  assert.equal(tracker.press(1_500), true, "500ms boundary still triggers");
+  assert.equal(tracker.isArmed(), false, "firing disarms");
+
+  assert.equal(tracker.press(2_000), false);
+  assert.equal(tracker.press(2_501), false, "outside the window re-arms");
+  assert.equal(tracker.press(3_001), true);
+
+  tracker.press(4_000);
+  tracker.reset();
+  assert.equal(tracker.press(4_100), false, "reset by another key disarms");
+});
+
+test("doubleEscapeTriggered handles null and out-of-order timestamps", () => {
+  assert.equal(doubleEscapeTriggered(null, 100), false);
+  assert.equal(doubleEscapeTriggered(100, 100), true);
+  assert.equal(doubleEscapeTriggered(100, 50), false);
+  assert.equal(doubleEscapeTriggered(100, 601), false);
+  assert.equal(doubleEscapeTriggered(100, 200, 50), false);
+});
+
+test("doubleEscapeEligible enforces action and guard conditions", () => {
+  const base = {
+    action: "tree",
+    editorText: "",
+    modalOpen: false,
+    shellMode: false,
+    activeTurn: false,
+  };
+  assert.equal(doubleEscapeEligible(base), true);
+  assert.equal(doubleEscapeEligible({ ...base, action: "fork" }), true);
+  assert.equal(doubleEscapeEligible({ ...base, action: "none" }), false);
+  assert.equal(doubleEscapeEligible({ ...base, action: "bogus" }), false);
+  assert.equal(doubleEscapeEligible({ ...base, editorText: "draft" }), false);
+  assert.equal(
+    doubleEscapeEligible({ ...base, editorText: "   " }),
+    true,
+    "whitespace-only editor counts as empty",
+  );
+  assert.equal(doubleEscapeEligible({ ...base, modalOpen: true }), false);
+  assert.equal(doubleEscapeEligible({ ...base, shellMode: true }), false);
+  assert.equal(doubleEscapeEligible({ ...base, activeTurn: true }), false);
+});

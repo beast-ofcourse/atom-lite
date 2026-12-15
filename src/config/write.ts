@@ -133,6 +133,23 @@ export function saveTheme(theme: string, path = defaultUserConfigPath()): void {
   }, path);
 }
 
+export type TreeFilterMode =
+  "default" | "no-tools" | "user-only" | "labeled-only" | "all";
+
+/** Persist the session tree selector's filter mode (`sessions.treeFilterMode`). */
+export function saveTreeFilterMode(
+  mode: TreeFilterMode,
+  path = defaultUserConfigPath(),
+): void {
+  updateUserConfig((config) => {
+    const sessions =
+      config.sessions && typeof config.sessions === "object"
+        ? (config.sessions as Record<string, unknown>)
+        : {};
+    config.sessions = { ...sessions, treeFilterMode: mode };
+  }, path);
+}
+
 /** Persist an MCP server's disabled state in the user config only. */
 export function saveMcpDisabled(
   name: string,
