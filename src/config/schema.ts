@@ -206,6 +206,10 @@ export const SessionsConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
     retentionDays: z.number().int().positive().nullable().default(null),
+    treeFilterMode: z
+      .enum(["default", "no-tools", "user-only", "labeled-only", "all"])
+      .default("default"),
+    branchSummarySkipPrompt: z.boolean().default(false),
   })
   .strict();
 
@@ -234,6 +238,7 @@ export const UiConfigSchema = z
     vimMode: z.boolean().default(false),
     showThinking: z.boolean().default(true),
     startupSummary: z.enum(["compact", "expanded", "off"]).default("compact"),
+    doubleEscapeAction: z.enum(["tree", "fork", "none"]).default("tree"),
   })
   .strict();
 
