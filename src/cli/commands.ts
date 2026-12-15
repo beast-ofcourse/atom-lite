@@ -41,6 +41,11 @@ export type LoadedAgent = Pick<
   active?: boolean;
 };
 
+export interface TreeNavigationOptions {
+  /** True to summarize the abandoned branch, false to skip; undefined uses the app default flow. */
+  summarize?: boolean;
+}
+
 /**
  * Everything a command is allowed to do. The app supplies the real
  * implementation; tests supply a fake, so command behaviour stays free of TUI
@@ -65,6 +70,13 @@ export interface CommandContext {
   openVariantPicker(): void;
   openThemePicker(): void;
   openSessionsPicker(scope: "workspace" | "all"): void;
+  openTreeSelector?(): void | Promise<void>;
+  openForkSelector?(): void | Promise<void>;
+  cloneCurrentLeaf?(): void | Promise<void>;
+  navigateTree?(
+    entryId: string,
+    options?: TreeNavigationOptions,
+  ): void | Promise<void>;
   showUsage(): void;
   searchSessions(query: string): void;
   renameSession(title: string): void;
@@ -619,6 +631,60 @@ export function createCommandRegistry(
     argumentHint: "[all]",
     run(ctx, args) {
       ctx.openSessionsPicker(args.trim() === "all" ? "all" : "workspace");
+    },
+  });
+
+  registry.register({
+    name: "tree",
+    description: "browse the session tree and navigate to a point",
+    category: "Session",
+    argumentHint: "[entry-id]",
+    async run(ctx, args) {
+      const tokens = (args ?? "").trim().split(/\s+/).filter(Boolean);
+      const target = tokens.find((token) => !token.startsWith("--"));
+      const rest = tokens.filter((token) => token !== target);
+      if (!target) {
+        if (typeof ctx.openTreeSelector === "function") {
+          await ctx.openTreeSelector();
+        } else {
+          ctx.appendLine("tree selector unavailable");
+        }
+        return;
+      }
+      if (typeof ctx.navigateTree !== "function") {
+        ctx.appendLine("tree selector unavailable");
+        return;
+      }
+      const options: TreeNavigationOptions = {};
+      if (rest.includes("--no-summary")) options.summarize = false;
+      else if (rest.includes("--summarize")) options.summarize = true;
+      await ctx.navigateTree(target, options);
+    },
+  });
+
+  registry.register({
+    name: "fork",
+    description: "fork the session before a user message",
+    category: "Session",
+    async run(ctx) {
+      if (typeof ctx.openForkSelector === "function") {
+        await ctx.openForkSelector();
+      } else {
+        ctx.appendLine("fork unavailable");
+      }
+    },
+  });
+
+  registry.register({
+    name: "clone",
+    description: "clone the current branch into a new session",
+    category: "Session",
+    async run(ctx) {
+      if (typeof ctx.cloneCurrentLeaf === "function") {
+        await ctx.cloneCurrentLeaf();
+      } else {
+        ctx.appendLine("clone unavailable");
+      }
     },
   });
 

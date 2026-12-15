@@ -423,7 +423,7 @@ function insertsContent(
   return data.length > 0 && data.charCodeAt(0) >= 32 && !data.includes("\x1b");
 }
 
-function copyToClipboard(tui: TUI, text: string): void {
+export function copyToClipboard(tui: TUI, text: string): void {
   // OSC52, matching pi-tui's own screen-selection copy.
   const terminal = (tui as unknown as { terminal?: { write(s: string): void } })
     .terminal;
