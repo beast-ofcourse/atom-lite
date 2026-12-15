@@ -3,7 +3,7 @@ import type {
   TuiMouseEvent,
   TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { cyan, dim, green, red, yellow, type Color } from "./panel.js";
+import { bold, cyan, dim, green, yellow, type Color } from "./panel.js";
 import { wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
 import { DiffView } from "./diff-view.js";
 
@@ -75,9 +75,8 @@ function tail<T>(items: T[], count: number): T[] {
 }
 
 /**
- * A boxed tool call: a cyan call panel followed by a separate output panel whose
- * colour reflects the result (yellow while running, green on success, red on
- * error). Keeping them distinct makes calls and results easy to scan.
+ * A boxed tool call: a call panel followed by a separate output panel, over a
+ * green background while running/done and red on error, so status reads at a glance.
  */
 export class ToolBox implements Component {
   readonly id: string;
@@ -191,7 +190,7 @@ export class ToolBox implements Component {
 
   private renderUncached(width: number): string[] {
     const w = Math.max(8, Math.floor(width));
-    const TOOL_BG = "\x1b[40m";
+    const TOOL_BG = this.status === "error" ? "\x1b[48;5;52m" : "\x1b[48;5;22m";
     const TOOL_BG_RESET = "\x1b[49m";
     const fill = (line: string): string => {
       const pad = Math.max(0, w - visibleWidth(line));
@@ -199,7 +198,7 @@ export class ToolBox implements Component {
     };
 
     const lines: string[] = [];
-    const callColor = this.status === "error" ? red : cyan;
+    const callColor = this.status === "error" ? bold : cyan;
     const title = this.title();
     lines.push(fill(` ${callColor(title)}`));
     lines.push(fill(""));
@@ -279,7 +278,7 @@ export class ToolBox implements Component {
     const w = Math.max(8, Math.floor(width));
     const color: Color =
       this.status === "error"
-        ? red
+        ? bold
         : this.status === "running"
           ? yellow
           : green;

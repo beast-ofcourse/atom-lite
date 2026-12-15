@@ -7,6 +7,8 @@ const CYAN = "\x1b[36m";
 const YELLOW = "\x1b[33m";
 const GREEN = "\x1b[32m";
 const RED = "\x1b[31m";
+const GREEN_BG = "\x1b[48;5;22m";
+const RED_BG = "\x1b[48;5;52m";
 
 function mouseEvent(
   type: TuiMouseEvent["type"],
@@ -41,6 +43,10 @@ test("tool call and live output use separate coloured panels", () => {
   assert.match(rendered, /output · live/);
   assert.ok(rendered.includes(CYAN), "call panel is cyan");
   assert.ok(rendered.includes(YELLOW), "live output panel is yellow");
+  assert.ok(
+    rows.every((row) => row.startsWith(GREEN_BG)),
+    "running panel sits on the green background",
+  );
   for (const row of rows) {
     assert.ok(visibleWidth(row) <= 60, `width ${visibleWidth(row)}`);
   }
@@ -51,6 +57,10 @@ test("successful and failed results colour the output panel differently", () => 
   ok.setResult("line one\nline two");
   const okRows = ok.render(60);
   assert.ok(okRows.join("\n").includes(GREEN));
+  assert.ok(
+    okRows.every((row) => row.startsWith(GREEN_BG)),
+    "successful panel sits on the green background",
+  );
   assert.match(okRows.join("\n"), /2 lines · ctrl\+o or click to expand/);
 
   ok.setExpanded(true);
@@ -62,9 +72,12 @@ test("successful and failed results colour the output panel differently", () => 
     args: { command: "false" },
   });
   bad.setResult("boom", { isError: true });
-  const badRendered = bad.render(60).join("\n");
-  assert.ok(badRendered.includes(RED));
-  assert.match(badRendered, /✗ bash/);
+  const badRows = bad.render(60);
+  assert.ok(
+    badRows.every((row) => row.startsWith(RED_BG)),
+    "failed panel sits on the red background",
+  );
+  assert.match(badRows.join("\n"), /✗ bash/);
 });
 
 test("diff results render expanded coloured lines", () => {
