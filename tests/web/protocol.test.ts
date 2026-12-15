@@ -1550,6 +1550,48 @@ test("editing the last prompt preserves sibling branches on the active-branch lo
   }
 });
 
+// Reason: ticket 09 (session tree regression) — after tree navigation
+// moved the leaf off the last-appended branch, a connecting browser
+// client receives only the active branch through the existing history
+// projection, with no protocol change.
+test("a connecting client receives only the active branch as history", async () => {
+  const workspace = gitWorkspace();
+  const session = new InMemorySession("web-active-history", workspace, "fake");
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "shared prompt" }],
+  });
+  session.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "shared answer" }],
+  });
+  const forkPoint = session.getEntries().at(-1);
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "abandoned branch prompt" }],
+  });
+  session.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "abandoned branch answer" }],
+  });
+  session.setLeafId(forkPoint.id);
+  const built = buildRuntime([], { workspace, session });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    const hello = await client.waitFor("hello");
+    const texts = historyMessages(hello.history).map(
+      (e: any) => e.message.content[0].text,
+    );
+    assert.deepEqual(texts, ["shared prompt", "shared answer"]);
+  } finally {
+    client.close();
+    await server.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("edit_last_prompt frames validate at the wire boundary", () => {
   assert.deepEqual(
     parseClientMessage(
