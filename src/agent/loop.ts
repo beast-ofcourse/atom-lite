@@ -984,6 +984,11 @@ export class AgentRuntime {
     }
   }
 
+  /** True while manual, in-turn, or background compaction is running. */
+  isCompactionInProgress(): boolean {
+    return this.contextManager.isCompactionInProgress();
+  }
+
   async compactSession(
     session: AgentSession,
     focus?: string,

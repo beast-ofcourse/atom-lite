@@ -160,6 +160,7 @@ export class ContextManager {
   private lastCompactionFailure: string | null = null;
   private backgroundTask: Promise<void> | null = null;
   private backgroundAbort: AbortController | null = null;
+  private activeCompactionCount = 0;
   private precomputed: {
     anchorIndex: number;
     anchorCount: number;
@@ -213,6 +214,11 @@ export class ContextManager {
   /** Wait for an in-flight background summary, for callers that need the swap now. */
   async awaitBackground(): Promise<void> {
     await this.backgroundTask;
+  }
+
+  /** True while a foreground or background compaction summary is running. */
+  isCompactionInProgress(): boolean {
+    return this.activeCompactionCount > 0 || this.backgroundTask !== null;
   }
 
   /** Abort an in-flight background summary (session/model switch, cancel). */
@@ -693,6 +699,23 @@ export class ContextManager {
     summary: string;
     usage?: { input?: number; output?: number };
   } | null> {
+    this.activeCompactionCount++;
+    try {
+      return await this.summarizeImpl(older, focus, silent, signal);
+    } finally {
+      this.activeCompactionCount--;
+    }
+  }
+
+  private async summarizeImpl(
+    older: Message[],
+    focus?: string,
+    silent = false,
+    signal?: AbortSignal,
+  ): Promise<{
+    summary: string;
+    usage?: { input?: number; output?: number };
+  } | null> {
     // Bound the summarizer input so a huge history cannot make the
     // summarization request itself exceed the model window.
     const capChars = Math.max(4000, Math.floor(this.budget() * 4 * 0.6));
@@ -902,8 +925,21 @@ export class ContextManager {
     return null;
   }
 
-  /** Ask the provider for an opaque checkpoint window. Never downgrades. */
   private async compactNative(
+    history: Message[],
+    keepTokens: number,
+    signal?: AbortSignal,
+  ): Promise<MemoryCheckpoint | null> {
+    this.activeCompactionCount++;
+    try {
+      return await this.compactNativeImpl(history, keepTokens, signal);
+    } finally {
+      this.activeCompactionCount--;
+    }
+  }
+
+  /** Ask the provider for an opaque checkpoint window. Never downgrades. */
+  private async compactNativeImpl(
     history: Message[],
     keepTokens: number,
     signal?: AbortSignal,
