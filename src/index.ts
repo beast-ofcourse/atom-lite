@@ -9,6 +9,7 @@ export { createProvider } from "./providers/factory.js";
 export { InMemoryProviderRegistry } from "./providers/registry.js";
 export { InMemorySession } from "./sessions/store.js";
 export * from "./sessions/store.js";
+export * from "./sessions/tree.js";
 export * from "./extensions/session-manager.js";
 export * from "./extensions/compatibility-error.js";
 export * from "./sessions/events.js";

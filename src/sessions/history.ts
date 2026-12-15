@@ -74,7 +74,7 @@ export function sessionSelectionFromEvents(
   let model: string | undefined;
   let variant: string | undefined;
   for (const event of events) {
-    if (event.type === "session_started") {
+    if (event.type === "session_started" || event.type === "session") {
       provider = typeof event.provider === "string" ? event.provider : provider;
       continue;
     }
