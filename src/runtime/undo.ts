@@ -19,6 +19,8 @@ interface SessionLike {
   redoStack?: UndoRecord[];
   pendingSnapshot?: string;
   pendingMessageCount?: number;
+  appendMessage?(message: Message): void;
+  truncateToMessageCount?(count: number): Promise<void> | void;
 }
 
 function workspaceOf(session: SessionLike): string {
@@ -33,6 +35,26 @@ function undoStack(session: SessionLike): UndoRecord[] {
 function redoStack(session: SessionLike): UndoRecord[] {
   session.redoStack ??= [];
   return session.redoStack;
+}
+
+/**
+ * Drop every message after `count` on the active branch. Tree-backed
+ * sessions rewrite their log (preserving sibling branches and leaving
+ * sequencing to the store); sessions without that API fall back to
+ * truncating the live messages array.
+ */
+async function truncateSessionMessages(
+  session: SessionLike,
+  count: number,
+): Promise<void> {
+  if (typeof session.truncateToMessageCount === "function") {
+    await session.truncateToMessageCount(count);
+    if (session.messages.length > count) {
+      session.messages.length = count;
+    }
+    return;
+  }
+  session.messages.length = count;
 }
 
 export class UndoManager {
@@ -105,7 +127,7 @@ export class UndoManager {
       });
     }
     record.droppedMessages = session.messages.slice(record.messageCountBefore);
-    session.messages.length = record.messageCountBefore;
+    await truncateSessionMessages(session, record.messageCountBefore);
     redoStack(session).push(record);
     return record;
   }
@@ -121,8 +143,19 @@ export class UndoManager {
         workspace: workspaceOf(session),
       });
     }
-    if (record.droppedMessages) {
-      session.messages.push(...record.droppedMessages);
+    if (record.droppedMessages?.length) {
+      if (
+        typeof session.truncateToMessageCount === "function" &&
+        typeof session.appendMessage === "function"
+      ) {
+        // Undo rewrote the durable log, so redo re-appends the dropped
+        // messages as new entries instead of resurrecting stale ones.
+        for (const message of record.droppedMessages) {
+          session.appendMessage(message);
+        }
+      } else {
+        session.messages.push(...record.droppedMessages);
+      }
     }
     undoStack(session).push(record);
     return record;

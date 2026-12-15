@@ -1495,6 +1495,61 @@ test("edit-and-rerun does not carry the original attachments", async () => {
   }
 });
 
+// Reason: ticket 04 (session tree) — web edit-and-rerun stays scoped to
+// the active branch: rewinding the last turn must not damage a sibling
+// branch recorded earlier in the same session log.
+test("editing the last prompt preserves sibling branches on the active-branch log", async () => {
+  const workspace = gitWorkspace();
+  const session = new InMemorySession("web-branch", workspace, "fake");
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "shared prompt" }],
+  });
+  session.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "shared answer" }],
+  });
+  const forkPoint = session.getEntries().at(-1);
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "sibling prompt" }],
+  });
+  session.setLeafId(forkPoint.id);
+  const built = buildRuntime([{ text: "done" }, { text: "rerun done" }], {
+    workspace,
+    session,
+  });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    client.send({ type: "input", text: "first prompt" });
+    await client.waitFor("turn_end");
+
+    client.send({ type: "edit_last_prompt", text: "corrected prompt" });
+    await client.waitForNext("turn_end");
+
+    assert.deepEqual(userTexts(session), ["shared prompt", "corrected prompt"]);
+    const entryTextsAll = session
+      .getEntries()
+      .map((e: any) => e.message?.content?.[0]?.text)
+      .filter(Boolean);
+    assert.ok(
+      entryTextsAll.includes("sibling prompt"),
+      "sibling branch survives the undo truncation",
+    );
+    assert.equal(
+      entryTextsAll.includes("first prompt"),
+      false,
+      "undone turn is removed from the log, not just the projection",
+    );
+  } finally {
+    client.close();
+    await server.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("edit_last_prompt frames validate at the wire boundary", () => {
   assert.deepEqual(
     parseClientMessage(

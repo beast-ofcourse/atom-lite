@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UndoManager } from "../../dist/runtime/undo.js";
+import { JsonlSessionStore } from "../../dist/sessions/store.js";
 import type { Message } from "../../dist/types.js";
 
 function gitTempRepo(): string {
@@ -46,6 +47,155 @@ test("undo restores files and message pointer, redo restores both", async () => 
     assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
     assert.equal(session.messages.length, 2);
     assert.equal(manager.hasUndo(session), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function user(text: string): Message {
+  return { role: "user", content: [{ type: "text", text }] };
+}
+function assistant(text: string): Message {
+  return { role: "assistant", content: [{ type: "text", text }] };
+}
+function entryByText(session: any, text: string): any {
+  const entry = session
+    .getEntries()
+    .find((e: any) => e.message?.content?.[0]?.text === text);
+  assert.ok(entry, `entry with text ${JSON.stringify(text)} exists`);
+  return entry;
+}
+function entryTexts(session: any): string[] {
+  return session
+    .getEntries()
+    .map((e: any) => e.message?.content?.[0]?.text)
+    .filter(Boolean);
+}
+function messageTexts(session: { messages: readonly Message[] }): string[] {
+  return session.messages.map((m: any) => m.content?.[0]?.text ?? m.role);
+}
+
+// Ticket 04: undo must truncate the active branch through the durable
+// store truncation (not just messages.length) so dropped turns cannot
+// resurrect on reload, sibling branches survive, and sequencing continues.
+test("undo truncates only the active branch durably and redo re-appends it", async () => {
+  const dir = gitTempRepo();
+  const storeDir = mkdtempSync(join(tmpdir(), "atom-undo-sessions-"));
+  const store = new JsonlSessionStore({ rootDir: storeDir });
+  try {
+    writeFileSync(join(dir, "file.txt"), "original\n");
+    const session: any = store.create({
+      workspace: dir,
+      provider: "fake",
+      id: "undo-branch",
+    });
+    session.appendMessage(user("keep one"));
+    session.appendMessage(assistant("keep two"));
+    const forkPoint = entryByText(session, "keep two");
+
+    const manager = new UndoManager();
+    await manager.captureBefore(session);
+    session.appendMessage(user("dropped tail user"));
+    session.appendMessage(assistant("dropped tail answer"));
+    const tailLeaf = entryByText(session, "dropped tail answer");
+    writeFileSync(join(dir, "file.txt"), "edited\n");
+    const record = await manager.commitTurn(session, { messageID: "m1" });
+    assert.ok(record);
+
+    // A sibling branch off the fork point, plus a descendant reachable
+    // only through the doomed tail. Both are created after the commit;
+    // undo must preserve the sibling and drop the tail descendant.
+    session.setLeafId(forkPoint.id);
+    session.appendMessage(user("sibling branch user"));
+    session.setLeafId(tailLeaf.id);
+    session.appendMessage(user("tail descendant"));
+    await session.flush?.();
+
+    await manager.undo(session);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "original\n");
+    assert.deepEqual(messageTexts(session), ["keep one", "keep two"]);
+    assert.equal(session.getLeafId(), forkPoint.id);
+    assert.ok(entryTexts(session).includes("sibling branch user"));
+    assert.equal(entryTexts(session).includes("dropped tail user"), false);
+    assert.equal(entryTexts(session).includes("tail descendant"), false);
+    assert.equal(manager.hasRedo(session), true);
+
+    // Sequencing continues after the highest retained entry.
+    const maxRetainedSeq = Math.max(
+      ...session.getEntries().map((e: any) => e.seq),
+    );
+    await session.flush?.();
+    session.releaseLock?.();
+
+    // Reload cannot resurrect the dropped tail; the sibling is intact
+    // and is the last file entry, hence the resumed leaf.
+    const resumed: any = store.resume("undo-branch");
+    assert.ok(resumed);
+    assert.equal(entryTexts(resumed).includes("dropped tail user"), false);
+    assert.equal(entryTexts(resumed).includes("tail descendant"), false);
+    assert.ok(entryTexts(resumed).includes("sibling branch user"));
+    assert.deepEqual(messageTexts(resumed), [
+      "keep one",
+      "keep two",
+      "sibling branch user",
+    ]);
+    resumed.releaseLock?.();
+
+    // Redo on the live session restores files and re-appends the dropped
+    // messages as fresh entries continuing the sequence.
+    await manager.redo(session);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
+    assert.deepEqual(messageTexts(session), [
+      "keep one",
+      "keep two",
+      "dropped tail user",
+      "dropped tail answer",
+      "tail descendant",
+    ]);
+    const seqs = session.getEntries().map((e: any) => e.seq);
+    assert.equal(new Set(seqs).size, seqs.length, "seqs stay unique");
+    assert.ok(Math.max(...seqs) > maxRetainedSeq);
+    const redoEntry = entryByText(session, "dropped tail user");
+    assert.equal(redoEntry.parentId, forkPoint.id);
+    await session.flush?.();
+    session.releaseLock?.();
+
+    const afterRedo: any = store.resume("undo-branch");
+    assert.ok(afterRedo);
+    assert.deepEqual(messageTexts(afterRedo), [
+      "keep one",
+      "keep two",
+      "dropped tail user",
+      "dropped tail answer",
+      "tail descendant",
+    ]);
+    afterRedo.releaseLock?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(storeDir, { recursive: true, force: true });
+  }
+});
+
+// Ticket 04: navigation/fork/clone clear undo+redo through UndoManager.clear
+// so file snapshots from one branch are never applied to another.
+test("clear empties undo and redo stacks", async () => {
+  const dir = gitTempRepo();
+  try {
+    writeFileSync(join(dir, "file.txt"), "original\n");
+    const session: any = { workspace: dir, messages: [] as Message[] };
+    const manager = new UndoManager();
+    await manager.captureBefore(session);
+    session.messages.push(user("do it"), assistant("done"));
+    writeFileSync(join(dir, "file.txt"), "edited\n");
+    await manager.commitTurn(session, { messageID: "m1" });
+    await manager.undo(session);
+    assert.equal(manager.hasRedo(session), true);
+
+    manager.clear(session);
+    assert.equal(manager.hasUndo(session), false);
+    assert.equal(manager.hasRedo(session), false);
+    assert.equal(await manager.redo(session), undefined);
+    assert.equal(await manager.undo(session), undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
