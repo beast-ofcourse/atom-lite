@@ -2253,6 +2253,7 @@ export async function run(args: string[]): Promise<void> {
       id: `shell-${++shellBoxCounter}`,
       name: "bash",
       args: { command },
+      theme,
     });
     box.setExpanded(expandTools);
     transcript.add(box);
@@ -2407,6 +2408,7 @@ export async function run(args: string[]): Promise<void> {
     configWarning.setTheme(theme);
     goalPanel.setTheme(theme);
     activity.setTheme(theme);
+    for (const box of toolBoxes) box.setTheme(theme);
     if (persist) {
       try {
         saveTheme(name);
@@ -2754,7 +2756,6 @@ export async function run(args: string[]): Promise<void> {
       },
       onCancel: () => {
         uiModalOpen = false;
-        appendLine("cancelled");
       },
       restoreFocus: () => tui.setFocus(input),
     });
@@ -2960,7 +2961,6 @@ export async function run(args: string[]): Promise<void> {
       },
       onCancel: () => {
         uiModalOpen = false;
-        appendLine("cancelled");
       },
       restoreFocus: () => tui.setFocus(input),
     });
@@ -3005,7 +3005,6 @@ export async function run(args: string[]): Promise<void> {
       },
       onCancel: () => {
         uiModalOpen = false;
-        appendLine("cancelled");
       },
       restoreFocus: () => tui.setFocus(input),
     });
@@ -3139,7 +3138,6 @@ export async function run(args: string[]): Promise<void> {
       onCancel: () => {
         uiModalOpen = false;
         applyTheme(original, false);
-        appendLine("cancelled");
       },
       restoreFocus: () => tui.setFocus(input),
     });
@@ -3188,7 +3186,6 @@ export async function run(args: string[]): Promise<void> {
       },
       onCancel: () => {
         uiModalOpen = false;
-        appendLine("cancelled");
       },
       restoreFocus: () => tui.setFocus(input),
     });
@@ -3477,6 +3474,7 @@ export async function run(args: string[]): Promise<void> {
             id: String(call?.id ?? ""),
             name: String(call?.name ?? ""),
             args: call?.arguments ?? {},
+            theme,
           });
           box.setExpanded(expandTools);
           const result = resultsByCallId.get(String(call?.id ?? ""));
@@ -3628,7 +3626,6 @@ export async function run(args: string[]): Promise<void> {
       },
       onCancel: () => {
         uiModalOpen = false;
-        appendLine("cancelled");
       },
       restoreFocus: () => tui.setFocus(input),
     });
@@ -3730,7 +3727,6 @@ export async function run(args: string[]): Promise<void> {
       },
       onCancel: () => {
         uiModalOpen = false;
-        appendLine("cancelled");
       },
       onError: (err) => {
         uiModalOpen = false;
@@ -4366,7 +4362,7 @@ export async function run(args: string[]): Promise<void> {
       thinkingText = null;
       finalizeText();
       activity.setPhase("working", e.name);
-      const box = new ToolBox({ id: e.id, name: e.name, args: e.args });
+      const box = new ToolBox({ id: e.id, name: e.name, args: e.args, theme });
       box.setExpanded(expandTools);
       transcript.add(new Spacer(1));
       transcript.add(box);

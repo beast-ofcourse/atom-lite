@@ -2,13 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { ToolBox, formatToolArgs } from "../../dist/cli/tool-box.js";
+import { ansiTheme, lightTheme } from "../../dist/cli/theme.js";
 
 const CYAN = "\x1b[36m";
 const YELLOW = "\x1b[33m";
 const GREEN = "\x1b[32m";
 const RED = "\x1b[31m";
-const GREEN_BG = "\x1b[48;5;22m";
-const RED_BG = "\x1b[48;5;52m";
+const PANEL_BG = "\x1b[48;5;236m";
+const LIGHT_PANEL_BG = "\x1b[48;5;252m";
+const ADDED_BG = "\x1b[48;5;22m";
+const REMOVED_BG = "\x1b[48;5;52m";
+const RESET = "\x1b[0m";
 
 function mouseEvent(
   type: TuiMouseEvent["type"],
@@ -29,7 +33,7 @@ function mouseEvent(
   };
 }
 
-test("tool call and live output use separate coloured panels", () => {
+test("running box sits on the shared neutral panel background", () => {
   const box = new ToolBox({
     id: "1",
     name: "bash",
@@ -44,22 +48,27 @@ test("tool call and live output use separate coloured panels", () => {
   assert.ok(rendered.includes(CYAN), "call panel is cyan");
   assert.ok(rendered.includes(YELLOW), "live output panel is yellow");
   assert.ok(
-    rows.every((row) => row.startsWith(GREEN_BG)),
-    "running panel sits on the green background",
+    rows.slice(0, -1).every((row) => row.startsWith(PANEL_BG)),
+    "running panel sits on the neutral background",
   );
+  assert.equal(rows.at(-1), "", "plain separator follows the panel");
   for (const row of rows) {
     assert.ok(visibleWidth(row) <= 60, `width ${visibleWidth(row)}`);
   }
 });
 
-test("successful and failed results colour the output panel differently", () => {
+test("successful and failed results colour by foreground, not by wash", () => {
   const ok = new ToolBox({ id: "1", name: "read", args: { path: "a.ts" } });
   ok.setResult("line one\nline two");
   const okRows = ok.render(60);
   assert.ok(okRows.join("\n").includes(GREEN));
   assert.ok(
-    okRows.every((row) => row.startsWith(GREEN_BG)),
-    "successful panel sits on the green background",
+    okRows.slice(0, -1).every((row) => row.startsWith(PANEL_BG)),
+    "successful panel sits on the neutral background",
+  );
+  assert.ok(
+    !okRows.some((row) => row.startsWith(ADDED_BG)),
+    "no saturated green wash on a plain result",
   );
   assert.match(okRows.join("\n"), /2 lines · ctrl\+o or click to expand/);
 
@@ -74,9 +83,11 @@ test("successful and failed results colour the output panel differently", () => 
   bad.setResult("boom", { isError: true });
   const badRows = bad.render(60);
   assert.ok(
-    badRows.every((row) => row.startsWith(RED_BG)),
-    "failed panel sits on the red background",
+    badRows.slice(0, -1).every((row) => row.startsWith(PANEL_BG)),
+    "failed panel sits on the neutral background",
   );
+  assert.ok(!badRows.some((row) => row.startsWith(REMOVED_BG)), "no red wash");
+  assert.ok(badRows.join("\n").includes(RED), "error reads in red foreground");
   assert.match(badRows.join("\n"), /✗ bash/);
 });
 
@@ -85,11 +96,71 @@ test("diff results render expanded coloured lines", () => {
   box.setResult("", {
     diff: ["--- a/a.ts", "+++ b/a.ts", "+added", "-removed"],
   });
-  const rendered = box.render(60).join("\n");
+  const rows = box.render(60);
+  const rendered = rows.join("\n");
   assert.ok(rendered.includes(GREEN));
   assert.ok(rendered.includes(RED));
   assert.match(rendered, /\+added/);
   assert.match(rendered, /-removed/);
+  assert.ok(!rendered.includes("\x1b[40m"), "no legacy black diff background");
+
+  const header = rows.find((row) => row.includes("diff · a.ts"));
+  assert.ok(header?.startsWith(PANEL_BG), "diff header shares the panel bg");
+  assert.ok(
+    header?.includes(`${RESET}${PANEL_BG}`),
+    "bold header reset does not punch a hole in the fill",
+  );
+  assert.ok(
+    rows.find((row) => row.includes("+added"))?.startsWith(ADDED_BG),
+    "added line carries the green tint",
+  );
+  assert.ok(
+    rows.find((row) => row.includes("-removed"))?.startsWith(REMOVED_BG),
+    "removed line carries the red tint",
+  );
+  assert.ok(
+    rows.at(-2)?.startsWith(PANEL_BG),
+    "single neutral bottom pad inside the panel",
+  );
+  assert.equal(rows.at(-1), "", "plain separator follows the panel");
+});
+
+test("tool box honours light and no-colour themes", () => {
+  const light = new ToolBox({
+    id: "1",
+    name: "write",
+    args: { path: "a.ts" },
+    theme: lightTheme,
+  });
+  light.setResult("written");
+  const lightRows = light.render(60);
+  assert.ok(
+    lightRows.slice(0, -1).every((row) => row.startsWith(LIGHT_PANEL_BG)),
+    "light panel uses the light background",
+  );
+
+  const plain = new ToolBox({
+    id: "2",
+    name: "edit",
+    args: { path: "a.ts" },
+    theme: ansiTheme,
+  });
+  plain.setResult("", { diff: ["+added", "-removed"] });
+  assert.ok(
+    !plain.render(60).join("\n").includes("\x1b[48;5;"),
+    "no-colour theme emits no background at all",
+  );
+});
+
+test("setTheme re-renders an existing box and its diff", () => {
+  const box = new ToolBox({ id: "1", name: "edit", args: { path: "a.ts" } });
+  box.setResult("", { diff: ["+added"] });
+  const before = box.render(60);
+  assert.ok(before.join("\n").includes(PANEL_BG));
+  box.setTheme(ansiTheme);
+  const after = box.render(60);
+  assert.notStrictEqual(after, before, "theme switch drops the render cache");
+  assert.ok(!after.join("\n").includes("\x1b[48;5;"));
 });
 
 test("toggleExpanded flips the expanded state", () => {

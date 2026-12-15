@@ -3,9 +3,10 @@ import type {
   TuiMouseEvent,
   TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { bold, cyan, dim, green, yellow, type Color } from "./panel.js";
-import { wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
+import { fillBackground, panelBackground } from "./panel.js";
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { DiffView } from "./diff-view.js";
+import { darkTheme, type Theme } from "./theme.js";
 
 export type ToolStatus = "running" | "done" | "error";
 
@@ -13,6 +14,7 @@ export interface ToolBoxOptions {
   id: string;
   name: string;
   args?: Record<string, unknown>;
+  theme?: Theme;
 }
 
 export interface ToolResultOptions {
@@ -75,13 +77,15 @@ function tail<T>(items: T[], count: number): T[] {
 }
 
 /**
- * A boxed tool call: a call panel followed by a separate output panel, over a
- * green background while running/done and red on error, so status reads at a glance.
+ * A boxed tool call on the shared neutral panel background. Status is carried
+ * by the title's foreground colour, so running/done/error read at a glance
+ * without a saturated wash over the whole box.
  */
 export class ToolBox implements Component {
   readonly id: string;
   readonly name: string;
   readonly args: Record<string, unknown> | undefined;
+  private theme: Theme;
   status: ToolStatus = "running";
   private expanded = false;
   private outputLines: string[] = [];
@@ -108,6 +112,13 @@ export class ToolBox implements Component {
     this.id = options.id;
     this.name = options.name;
     this.args = options.args;
+    this.theme = options.theme ?? darkTheme;
+  }
+
+  setTheme(theme: Theme): void {
+    this.theme = theme;
+    this.diffView?.setTheme(theme);
+    this.renderVersion++;
   }
 
   setExpanded(expanded: boolean): void {
@@ -144,6 +155,7 @@ export class ToolBox implements Component {
     if (this.diffLines) {
       this.diffView = new DiffView({
         lines: this.diffLines,
+        theme: this.theme,
         path:
           typeof this.args?.path === "string"
             ? this.args.path
@@ -190,41 +202,43 @@ export class ToolBox implements Component {
 
   private renderUncached(width: number): string[] {
     const w = Math.max(8, Math.floor(width));
-    const TOOL_BG = this.status === "error" ? "\x1b[48;5;52m" : "\x1b[48;5;22m";
-    const TOOL_BG_RESET = "\x1b[49m";
-    const fill = (line: string): string => {
-      const pad = Math.max(0, w - visibleWidth(line));
-      return `${TOOL_BG}${line}${" ".repeat(pad)}${TOOL_BG_RESET}`;
-    };
+    const tokens = this.theme.tokens;
+    const bg = panelBackground(this.theme);
+    const fill = (line: string): string => fillBackground(line, w, bg);
 
     const lines: string[] = [];
-    const callColor = this.status === "error" ? bold : cyan;
-    const title = this.title();
-    lines.push(fill(` ${callColor(title)}`));
+    const titleStyle =
+      this.status === "error"
+        ? tokens.error
+        : this.status === "running"
+          ? tokens.accent
+          : tokens.success;
+    lines.push(fill(` ${titleStyle(this.title())}`));
     lines.push(fill(""));
 
     const preview = formatToolArgs(this.name, this.args);
     if (preview) {
       for (const line of wrapTextWithAnsi(preview, w - 2)) {
-        lines.push(fill(` ${dim(line)}`));
+        lines.push(fill(` ${tokens.dim(line)}`));
       }
       lines.push(fill(""));
     }
 
     if (this.status === "running" && !this.liveBuffer) {
-      lines.push(fill(` ${dim("waiting for output…")}`));
+      lines.push(fill(` ${tokens.dim("waiting for output…")}`));
       lines.push(fill(""));
     }
 
     if (this.diffLines && this.diffView) {
-      lines.push(...this.diffView.render(width));
+      lines.push(...this.diffView.render(w));
     } else {
       const output = this.renderedOutput();
       if (output.length > 0) {
-        lines.push(...this.renderOutput(output, width, fill));
+        lines.push(...this.renderOutput(output, w, fill));
       }
     }
     lines.push(fill(""));
+    lines.push("");
     return lines;
   }
 
@@ -246,7 +260,7 @@ export class ToolBox implements Component {
       const visible = tail(live, LIVE_TAIL_LINES);
       if (live.length > visible.length) {
         return [
-          dim(`… ${live.length - visible.length} earlier lines`),
+          this.theme.tokens.dim(`… ${live.length - visible.length} earlier lines`),
           ...visible,
         ];
       }
@@ -255,14 +269,14 @@ export class ToolBox implements Component {
 
     if (!this.expanded) {
       return [
-        dim(`(${this.outputLines.length} lines · ctrl+o or click to expand)`),
+        this.theme.tokens.dim(`(${this.outputLines.length} lines · ctrl+o or click to expand)`),
       ];
     }
     if (this.outputLines.length > EXPANDED_LINE_LIMIT) {
       const shown = this.outputLines.slice(0, EXPANDED_LINE_LIMIT);
       return [
         ...shown,
-        dim(
+        this.theme.tokens.dim(
           `… ${this.outputLines.length - EXPANDED_LINE_LIMIT} more lines hidden`,
         ),
       ];
@@ -276,15 +290,16 @@ export class ToolBox implements Component {
     fill: (line: string) => string,
   ): string[] {
     const w = Math.max(8, Math.floor(width));
-    const color: Color =
+    const tokens = this.theme.tokens;
+    const labelStyle =
       this.status === "error"
-        ? bold
+        ? tokens.error
         : this.status === "running"
-          ? yellow
-          : green;
+          ? tokens.warning
+          : tokens.success;
     const label = this.status === "running" ? "output · live" : "output";
     const lines: string[] = [];
-    lines.push(fill(` ${color(label)}`));
+    lines.push(fill(` ${labelStyle(label)}`));
     for (const raw of output) {
       const content = raw.length === 0 ? "" : raw;
       for (const line of wrapTextWithAnsi(content, w - 2)) {
