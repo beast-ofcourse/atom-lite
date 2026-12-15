@@ -27,15 +27,14 @@ export class UserBox implements Component {
       const pad = Math.max(0, w - visibleWidth(line));
       return `${USER_BG}${USER_FG}${line}${" ".repeat(pad)}${USER_FG_RESET}${USER_BG_RESET}`;
     };
-    const lines: string[] = [];
+    const content: string[] = [];
     for (const raw of this.text.split("\n")) {
       for (const line of wrapTextWithAnsi(raw, w - 2)) {
-        lines.push(fill(` ${line}`));
+        content.push(fill(` ${line}`));
       }
     }
-    if (lines.length === 0) lines.push(fill(""));
-    // trailing blank line for breathing room before agent reply
-    lines.push("");
+    if (content.length === 0) content.push(fill(""));
+    const lines = [fill(""), ...content, fill(""), ""];
     this.cachedWidth = width;
     this.cachedLines = lines;
     return lines;
