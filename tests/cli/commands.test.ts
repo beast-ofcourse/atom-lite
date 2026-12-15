@@ -97,6 +97,11 @@ function fakeContext() {
     listAgents: () => AGENTS,
     activateAgent: (name) => calls.push(`agent:${name}`),
     runTurn: async (prompt) => calls.push(`turn:${prompt}`),
+    openTreeSelector: () => calls.push("tree-picker"),
+    openForkSelector: () => calls.push("fork-picker"),
+    cloneCurrentLeaf: () => calls.push("clone-leaf"),
+    navigateTree: (entryId, options) =>
+      calls.push(`navigate:${entryId}:${options?.summarize ?? ""}`),
     changeDirectory: (dir) => calls.push(`cd:${dir}`),
     requestExit: () => calls.push("exit"),
   };
@@ -412,6 +417,69 @@ test("/diff reports no changes when the tree is clean", async () => {
   const registry = createCommandRegistry();
   await registry.dispatch("/diff", ctx);
   assert.ok(lines.some((l) => l.includes("(no changes)")));
+});
+
+test("session tree commands are registered for help and autocomplete", () => {
+  const registry = createCommandRegistry();
+  for (const name of ["tree", "fork", "clone"]) {
+    const command = registry.get(name);
+    assert.ok(command, `/${name} should exist`);
+    assert.equal(command!.category, "Session");
+    assert.ok(command!.description.length > 0);
+  }
+  const help = registry.helpText();
+  assert.match(help, /\/tree \[entry-id\]/);
+  assert.match(help, /\/fork\s/);
+  assert.match(help, /\/clone\s/);
+  const autocomplete = registry.autocomplete();
+  for (const name of ["tree", "fork", "clone"]) {
+    assert.equal(
+      autocomplete.find((entry) => entry.name === name)?.description,
+      registry.get(name)?.description,
+    );
+  }
+});
+
+test("/tree, /fork and /clone dispatch to the context tree actions", async () => {
+  const registry = createCommandRegistry();
+  const { ctx, calls } = fakeContext();
+
+  await registry.dispatch("/tree", ctx);
+  await registry.dispatch("/fork", ctx);
+  await registry.dispatch("/clone", ctx);
+  await registry.dispatch("/tree entry-9 --no-summary", ctx);
+  await registry.dispatch("/tree entry-9 --summarize", ctx);
+  await registry.dispatch("/tree entry-9", ctx);
+
+  assert.deepEqual(calls, [
+    "tree-picker",
+    "fork-picker",
+    "clone-leaf",
+    "navigate:entry-9:false",
+    "navigate:entry-9:true",
+    "navigate:entry-9:",
+  ]);
+});
+
+test("tree commands report unavailable when the context has no tree actions", async () => {
+  const registry = createCommandRegistry();
+  const { ctx, lines } = fakeContext();
+  (ctx as any).openTreeSelector = undefined;
+  (ctx as any).openForkSelector = undefined;
+  (ctx as any).cloneCurrentLeaf = undefined;
+  (ctx as any).navigateTree = undefined;
+
+  await registry.dispatch("/tree", ctx);
+  await registry.dispatch("/tree entry-9", ctx);
+  await registry.dispatch("/fork", ctx);
+  await registry.dispatch("/clone", ctx);
+
+  assert.deepEqual(lines, [
+    "tree selector unavailable",
+    "tree selector unavailable",
+    "fork unavailable",
+    "clone unavailable",
+  ]);
 });
 
 test("/diff is unavailable outside a git repository", async () => {
