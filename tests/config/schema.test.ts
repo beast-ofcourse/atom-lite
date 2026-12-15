@@ -179,6 +179,61 @@ test("sessions.enabled=false and retentionDays are preserved by load", () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("session tree settings parse, default, and reject invalid values", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.equal(cfg.sessions.treeFilterMode, "default");
+  assert.equal(cfg.sessions.branchSummarySkipPrompt, false);
+  assert.equal(
+    DEFAULT_CONFIG.sessions.treeFilterMode,
+    cfg.sessions.treeFilterMode,
+  );
+  assert.equal(
+    DEFAULT_CONFIG.sessions.branchSummarySkipPrompt,
+    cfg.sessions.branchSummarySkipPrompt,
+  );
+
+  for (const mode of [
+    "default",
+    "no-tools",
+    "user-only",
+    "labeled-only",
+    "all",
+  ] as const) {
+    const parsed = ConfigSchema.parse({
+      sessions: { treeFilterMode: mode, branchSummarySkipPrompt: true },
+    });
+    assert.equal(parsed.sessions.treeFilterMode, mode);
+    assert.equal(parsed.sessions.branchSummarySkipPrompt, true);
+  }
+  assert.throws(() =>
+    ConfigSchema.parse({ sessions: { treeFilterMode: "tools" } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ sessions: { branchSummarySkipPrompt: "false" } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ sessions: { treeFilterMode: "all", extra: true } }),
+  );
+});
+
+test("ui.doubleEscapeAction parses, defaults, and rejects invalid actions", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.equal(cfg.ui.doubleEscapeAction, "tree");
+  assert.equal(DEFAULT_CONFIG.ui.doubleEscapeAction, cfg.ui.doubleEscapeAction);
+
+  for (const action of ["tree", "fork", "none"] as const) {
+    assert.equal(
+      ConfigSchema.parse({ ui: { doubleEscapeAction: action } }).ui
+        .doubleEscapeAction,
+      action,
+    );
+  }
+  assert.throws(() =>
+    ConfigSchema.parse({ ui: { doubleEscapeAction: "clone" } }),
+  );
+  assert.throws(() => ConfigSchema.parse({ ui: { doubleEscapeAction: "" } }));
+});
+
 test("invalid values fail loudly", () => {
   assert.throws(() =>
     ConfigSchema.parse({ runtime: { maxParallelToolCalls: 0 } }),

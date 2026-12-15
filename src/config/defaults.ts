@@ -58,7 +58,12 @@ export const DEFAULT_CONFIG = {
       fallback: true,
     },
   },
-  sessions: { enabled: true, retentionDays: null as number | null },
+  sessions: {
+    enabled: true,
+    retentionDays: null as number | null,
+    treeFilterMode: "default",
+    branchSummarySkipPrompt: false,
+  },
   usage: {
     ledgerEnabled: false,
     ledgerPath: null as string | null,
@@ -71,6 +76,7 @@ export const DEFAULT_CONFIG = {
     vimMode: false,
     showThinking: true,
     startupSummary: "compact",
+    doubleEscapeAction: "tree",
   },
   keybindings: {
     jumpBottom: "ctrl+b",
