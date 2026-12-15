@@ -54,13 +54,17 @@ export function sessionSearchText(events: SessionEvent[]): string {
         event.type === "assistant_message" ||
         event.type === "tool_result" ||
         event.type === "system_message" ||
-        event.type === "session_renamed",
+        event.type === "session_renamed" ||
+        event.type === "branch_summary" ||
+        event.type === "custom_message",
     )
-    .map((event) =>
-      event.type === "session_renamed"
-        ? String(event.title ?? "")
-        : eventText(event),
-    )
+    .map((event) => {
+      if (event.type === "session_renamed") return String(event.title ?? "");
+      if (event.type === "branch_summary") {
+        return typeof event.summary === "string" ? event.summary : "";
+      }
+      return eventText(event);
+    })
     .join("\n");
 }
 

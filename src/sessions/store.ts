@@ -15,27 +15,60 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import type { Message } from "../types.js";
-import type { SessionEvent, SessionSummary } from "./events.js";
-import { isMessage, messageToEvent, eventToMessage, nowIso } from "./events.js";
-import { userConfigDir } from "../config/paths.js";
-import { scanLogMetadata, parseJsonlEvents, recoverTail } from "./recovery.js";
-import { acquireSessionLock, type SessionLock } from "./lock.js";
+import type { SessionEvent, SessionHeader, SessionSummary } from "./events.js";
 import {
-  sessionMessageCount,
-  sessionSearchText,
-  sessionTitleFromEvents,
-} from "./search.js";
+  SESSION_HEADER_TYPE,
+  SESSION_HEADER_VERSION,
+  eventToMessage,
+  nowIso,
+  sessionHeaderFromStarted,
+} from "./events.js";
+import { userConfigDir } from "../config/paths.js";
+import {
+  scanLogMetadata,
+  parseJsonlEvents,
+  recoverTail,
+  splitSessionHeader,
+} from "./recovery.js";
+import { acquireSessionLock, type SessionLock } from "./lock.js";
+import { sessionSearchText, sessionTitleFromEvents } from "./search.js";
 import { sessionWorkspaceFromEvents } from "./history.js";
+import {
+  SessionTreeState,
+  activeMessageCount,
+  contextMessagesFromEntries,
+  copyEntriesForNewSession,
+  isLabelEntry,
+  normalizeEntries,
+  type AppendBranchSummaryInput,
+  type SessionTreeNode,
+  type TreeNavigationTarget,
+} from "./tree.js";
+
+export type {
+  AppendBranchSummaryInput,
+  SessionTreeNode,
+  TreeNavigationTarget,
+} from "./tree.js";
 
 export interface Session {
   readonly id: string;
   workspace: string;
   readonly provider: string;
+  /** Versioned session header when the log (or constructor) carries one. */
+  readonly header?: SessionHeader;
+  /** Source session id for forked/cloned sessions; undefined otherwise. */
+  readonly parentSession?: string;
+  /**
+   * Messages on the active root-to-leaf path, in path order. This is a live
+   * array: existing callers mutate it in place (undo truncation, tool-call
+   * repair). The store rebuilds it whenever the leaf moves or the log is
+   * truncated, discarding such direct edits.
+   */
   messages: Message[];
   /**
-   * Full event log. Durable sessions reload it from the JSONL file; the
-   * in-memory session records it as messages arrive. The web client renders
-   * session history from it.
+   * Events on the active root-to-leaf path (label entries excluded), in
+   * path order. The web client renders session history from it.
    */
   events: SessionEvent[];
   appendMessage(message: Message): void;
@@ -44,10 +77,12 @@ export interface Session {
   // Back-compat alias.
   append?(message: Message): void;
   /**
-   * Durable sessions only: append a raw event to the JSONL log. Ephemeral
-   * (in-memory) sessions do not implement it and callers must guard.
+   * Append a raw event as a child of the current leaf. The store assigns
+   * seq and fills id/parentId unless the caller supplies them explicitly
+   * (extension entries carry their own ids). History readers keep
+   * recognizing the event by type; tree fields are additive metadata.
    */
-  appendEvent?(event: unknown): void;
+  appendEvent?(event: unknown): SessionEvent;
   /**
    * Durable sessions only: append a non-message event that must survive resume
    * even before the session's first message (for example an extension entry).
@@ -60,96 +95,304 @@ export interface Session {
   /** True while a persistence failure has not been reported by `flush`. */
   readonly degraded?: boolean;
   /**
-   * Drop every message after the first `count`, together with the events
-   * that produced them. Durable sessions rewrite the JSONL log to the kept
-   * prefix so resume cannot resurrect dropped turns. Undo/edit-rerun only.
+   * Drop every message after the first `count` on the active branch,
+   * together with the events that produced them and any descendants
+   * attached only to the dropped tail. Sibling branches are preserved and
+   * durable sessions rewrite the JSONL log so resume cannot resurrect
+   * dropped turns. Undo/edit-rerun only.
    */
   truncateToMessageCount?(count: number): Promise<void>;
+
+  // --- Session tree -----------------------------------------------------
+  // The leaf pointer is runtime state, not persisted in the log: loading a
+  // session sets it to the last entry in file order. Appending always
+  // attaches to the current leaf, branching when the leaf is mid-tree.
+
+  getLeafId(): string | null;
+  /** Move the runtime leaf; projections rebuild from the new active path. */
+  setLeafId(id: string | null): void;
+  getLeafEntry(): SessionEvent | undefined;
+  getEntry(id: string): SessionEvent | undefined;
+  /** Every entry in the log, in file order (labels and abandoned branches included). */
+  getEntries(): SessionEvent[];
+  /** Raw root-to-leaf entries for the current leaf (labels included). */
+  getActivePath(): SessionEvent[];
+  /** Whole-tree projection: roots with nested children, resolved labels, active-path/leaf markers. */
+  getTree(): SessionTreeNode[];
+  /** Direct children of a parent entry, oldest first; roots when parentId is null. */
+  getChildren(parentId: string | null): SessionEvent[];
+  /** Resolved labels by target entry id (latest label entry wins). */
+  getLabels(): Map<string, string>;
+  getLabel(entryId: string): string | undefined;
+  /**
+   * Append a label entry targeting `entryId`, parented at the current leaf.
+   * The label entry advances the leaf but is hidden from messages/events.
+   * An empty (whitespace-only) label clears the target's label.
+   */
+  setLabel(entryId: string, label: string): SessionEvent;
+  /**
+   * Append a branch-summary entry parented at the navigation target
+   * (default: the current leaf); it becomes the new leaf and projects into
+   * `events` and the model context on its branch only.
+   */
+  appendBranchSummary(input: AppendBranchSummaryInput): SessionEvent;
+  /**
+   * Resolve a tree-selection target: user/custom messages target their
+   * parent and return their text for the editor; any other entry targets
+   * itself. `isNoOp` is set when the resolved leaf equals the current leaf.
+   */
+  resolveNavigationTarget(entryId: string): TreeNavigationTarget | undefined;
+  /** Entries abandoned between an old leaf and a new target, oldest first. */
+  collectBranchSummaryEntries(
+    oldLeafId: string | null,
+    newLeafId: string | null,
+  ): { entries: SessionEvent[]; commonAncestorId: string | null };
+  /** Active-path model context: messages plus branch-summary markers. */
+  getContextMessages(): Message[];
 }
 
-function messageEventCount(events: readonly SessionEvent[]): number {
-  return events.reduce((n, e) => n + (eventToMessage(e) ? 1 : 0), 0);
+function createSessionHeader(input: {
+  id: string;
+  workspace: string;
+  provider: string;
+  parentSession?: string;
+  createdAt?: string;
+}): SessionHeader {
+  const createdAt = input.createdAt ?? nowIso();
+  return {
+    type: SESSION_HEADER_TYPE,
+    version: SESSION_HEADER_VERSION,
+    id: input.id,
+    timestamp: createdAt,
+    createdAt,
+    workspace: input.workspace,
+    provider: input.provider,
+    cwd: input.workspace,
+    ...(input.parentSession ? { parentSession: input.parentSession } : {}),
+  };
 }
 
-/** Events that produced the first `count` messages, plus any non-message
- * events before the first message. Non-message events after the last kept
- * message belong to the dropped tail and are cut with it. */
-function eventsForMessagePrefix(
-  events: readonly SessionEvent[],
-  count: number,
-): SessionEvent[] {
-  const kept: SessionEvent[] = [];
-  let messages = 0;
-  for (const event of events) {
-    const isMessage = eventToMessage(event) !== null;
-    if (isMessage && messages >= count) break;
-    kept.push(event);
-    if (isMessage) {
-      messages++;
-      if (messages >= count) break;
-    }
-  }
-  return kept;
-}
-
-export class InMemorySession implements Session {
+/**
+ * Shared session-tree state and projections for both session kinds.
+ * `messages`/`events` are live arrays kept equal to the active-path
+ * projection: appends extend them incrementally, leaf moves and
+ * truncation rebuild them in place (array identity is preserved because
+ * existing callers hold and mutate these arrays directly).
+ */
+abstract class SessionBase implements Session {
   readonly id: string;
   workspace: string;
   readonly provider: string;
   messages: Message[] = [];
   events: SessionEvent[] = [];
-  private seq = 0;
+  header: SessionHeader | undefined;
+  protected tree: SessionTreeState;
 
-  constructor(id: string, workspace: string, provider = "fake") {
+  constructor(id: string, workspace: string, provider: string) {
     this.id = id;
     this.workspace = workspace;
     this.provider = provider;
+    this.tree = new SessionTreeState(id);
+  }
+
+  get parentSession(): string | undefined {
+    return this.header?.parentSession;
+  }
+
+  protected initTree(
+    entries: readonly SessionEvent[],
+    leafId?: string | null,
+  ): void {
+    this.tree = new SessionTreeState(this.id, entries, leafId);
+    this.rebuildCaches();
+  }
+
+  protected rebuildCaches(): void {
+    this.events.length = 0;
+    this.messages.length = 0;
+    for (const entry of this.tree.getActivePath()) {
+      if (isLabelEntry(entry)) continue;
+      this.events.push(entry);
+      const message = eventToMessage(entry);
+      if (message) this.messages.push(message);
+    }
+  }
+
+  protected pushCache(entry: SessionEvent): void {
+    if (!isLabelEntry(entry)) this.events.push(entry);
+    const message = eventToMessage(entry);
+    if (message) this.messages.push(message);
+  }
+
+  /** Persistence hook after an entry lands in the tree (durable only). */
+  protected abstract persistAppended(entry: SessionEvent): void;
+  /** Persistence hook for label/summary entries (always durable). */
+  protected persistDurableAppended(entry: SessionEvent): void {
+    this.persistAppended(entry);
   }
 
   appendMessage(message: Message): void {
+    const entry = this.tree.appendMessage(message);
+    // Keep the caller's exact message object live, matching the historical
+    // contract (resume rebuilds messages from events, which normalizes).
+    this.events.push(entry);
     this.messages.push(message);
-    this.events.push(messageToEvent(message, this.id, ++this.seq));
+    this.persistAppended(entry);
   }
+
   append(message: Message): void {
     this.appendMessage(message);
   }
-  appendEvent(event: unknown): SessionEvent {
-    const partial =
-      event && typeof event === "object"
-        ? (event as Partial<SessionEvent>)
-        : ({} as Partial<SessionEvent>);
-    const ev: SessionEvent = {
-      timestamp: nowIso(),
-      sessionId: this.id,
-      seq: ++this.seq,
-      type: typeof partial.type === "string" ? partial.type : "event",
-      ...partial,
-    };
-    ev.timestamp = partial.timestamp ?? ev.timestamp;
-    ev.sessionId = this.id;
-    ev.seq = typeof partial.seq === "number" ? partial.seq : ev.seq;
-    this.events.push(ev);
-    const message = eventToMessage(ev);
-    if (message) this.messages.push(message);
-    return ev;
+
+  appendEvent(partial: Partial<SessionEvent>): SessionEvent {
+    const entry = this.tree.append(partial ?? {});
+    this.pushCache(entry);
+    this.persistAppended(entry);
+    return entry;
   }
+
+  appendDurableEvent(partial: Partial<SessionEvent>): SessionEvent {
+    return this.appendEvent(partial);
+  }
+
   async flush(): Promise<void> {
-    // no-op
+    // no-op for in-memory sessions; the durable subclass overrides.
   }
 
   async truncateToMessageCount(count: number): Promise<void> {
-    const target = Math.max(0, Math.floor(count));
-    if (
-      target >= this.messages.length &&
-      target >= messageEventCount(this.events)
-    )
-      return;
-    this.events = eventsForMessagePrefix(this.events, target);
-    this.messages = this.messages.slice(0, target);
-    this.seq = this.events.reduce(
-      (max, e) => (typeof e.seq === "number" && e.seq > max ? e.seq : max),
-      0,
+    if (this.tree.truncateToMessageCount(count)) this.rebuildCaches();
+  }
+
+  getLeafId(): string | null {
+    return this.tree.leafId;
+  }
+
+  setLeafId(id: string | null): void {
+    this.tree.setLeaf(id);
+    this.rebuildCaches();
+  }
+
+  getLeafEntry(): SessionEvent | undefined {
+    return this.tree.leafId ? this.tree.getEntry(this.tree.leafId) : undefined;
+  }
+
+  getEntry(id: string): SessionEvent | undefined {
+    return this.tree.getEntry(id);
+  }
+
+  getEntries(): SessionEvent[] {
+    return [...this.tree.entries];
+  }
+
+  getActivePath(): SessionEvent[] {
+    return this.tree.getActivePath();
+  }
+
+  getTree(): SessionTreeNode[] {
+    return this.tree.getTree();
+  }
+
+  getChildren(parentId: string | null): SessionEvent[] {
+    return this.tree.getChildren(parentId);
+  }
+
+  getLabels(): Map<string, string> {
+    return this.tree.getLabels();
+  }
+
+  getLabel(entryId: string): string | undefined {
+    return this.tree.getLabel(entryId);
+  }
+
+  setLabel(entryId: string, label: string): SessionEvent {
+    const entry = this.tree.appendLabel(entryId, label);
+    this.persistDurableAppended(entry);
+    return entry;
+  }
+
+  appendBranchSummary(input: AppendBranchSummaryInput): SessionEvent {
+    const entry = this.tree.appendBranchSummary(input);
+    this.pushCache(entry);
+    this.persistDurableAppended(entry);
+    return entry;
+  }
+
+  resolveNavigationTarget(entryId: string): TreeNavigationTarget | undefined {
+    return this.tree.resolveNavigationTarget(entryId);
+  }
+
+  collectBranchSummaryEntries(
+    oldLeafId: string | null,
+    newLeafId: string | null,
+  ): { entries: SessionEvent[]; commonAncestorId: string | null } {
+    return this.tree.collectBranchSummaryEntries(oldLeafId, newLeafId);
+  }
+
+  getContextMessages(): Message[] {
+    return contextMessagesFromEntries(this.tree.getActivePath());
+  }
+}
+
+export interface InMemorySessionOptions {
+  parentSession?: string;
+  createdAt?: string;
+  entries?: SessionEvent[];
+  header?: SessionHeader;
+}
+
+export class InMemorySession extends SessionBase {
+  constructor(
+    id: string,
+    workspace: string,
+    provider = "fake",
+    options: InMemorySessionOptions = {},
+  ) {
+    super(id, workspace, provider);
+    this.header =
+      options.header ??
+      createSessionHeader({
+        id,
+        workspace,
+        provider,
+        parentSession: options.parentSession,
+        createdAt: options.createdAt,
+      });
+    if (options.entries && options.entries.length > 0) {
+      this.initTree(options.entries);
+    }
+  }
+
+  protected persistAppended(_entry: SessionEvent): void {
+    // In-memory sessions persist nothing.
+  }
+
+  forkBefore(entryId: string): InMemorySession {
+    const entry = this.tree.getEntry(entryId);
+    if (!entry) {
+      throw new Error(`unknown session entry id: ${JSON.stringify(entryId)}`);
+    }
+    const targetId = typeof entry.parentId === "string" ? entry.parentId : null;
+    return this.copyTo(targetId);
+  }
+
+  clone(): InMemorySession {
+    if (!this.tree.leafId) throw new Error("Nothing to clone yet");
+    return this.copyTo(this.tree.leafId);
+  }
+
+  private copyTo(targetId: string | null): InMemorySession {
+    const freshId = randomUUID();
+    const copied = copyEntriesForNewSession(
+      this.tree.entries,
+      targetId,
+      freshId,
+      this.id,
     );
+    const reborn = new InMemorySession(freshId, this.workspace, this.provider, {
+      parentSession: this.id,
+    });
+    reborn.initTree(copied);
+    return reborn;
   }
 }
 
@@ -161,6 +404,14 @@ export interface JsonlSessionOptions {
   provider?: string;
   filePath: string;
   events?: SessionEvent[];
+  header?: SessionHeader;
+  parentSession?: string;
+  /**
+   * Write the header plus all supplied entries immediately (fork/clone
+   * creation). The copied entries are the complete log; no synthesized
+   * session_started is added.
+   */
+  queueInitialLog?: boolean;
   store?: JsonlSessionStoreLike;
   lock?: SessionLock;
 }
@@ -187,14 +438,8 @@ function ensureDir(dir: string): void {
   }
 }
 
-export class JsonlSession implements Session {
-  readonly id: string;
-  workspace: string;
-  readonly provider: string;
+export class JsonlSession extends SessionBase {
   readonly filePath: string;
-  messages: Message[] = [];
-  events: SessionEvent[] = [];
-  private seq: number;
   private store: any;
   private pendingWrites: string[] = [];
   private drainPromise: Promise<void> | undefined;
@@ -206,43 +451,55 @@ export class JsonlSession implements Session {
   private lock?: SessionLock;
 
   constructor(options: JsonlSessionOptions) {
-    this.id = options.id;
-    this.workspace = options.workspace;
-    this.provider = options.provider ?? "fake";
+    super(options.id, options.workspace, options.provider ?? "fake");
     this.filePath = options.filePath;
     this.store = options.store;
     this.lock = options.lock;
-    this.seq = 0;
 
-    const events = options.events ?? [];
-    const resumed = events.length > 0;
-    // Replay events.
-    for (const ev of events) {
-      this.events.push(ev);
-      if (typeof ev.seq === "number" && ev.seq > this.seq) this.seq = ev.seq;
-      const msg = eventToMessage(ev);
-      if (msg) this.messages.push(msg);
-    }
+    const rawEvents = options.events ?? [];
+    // Tolerate a foreign leading `type: "session"` header line by dropping
+    // it into the header view; our own logs carry the header fields on
+    // session_started, so normally there is nothing to split.
+    const split = splitSessionHeader(rawEvents);
+    const entries = split.entries;
+    const resumed = rawEvents.length > 0;
+    this.initTree(entries);
 
-    // Ensure session_started exists.
+    // Ensure session_started exists. Copied initial logs already carry one
+    // (an empty fork gets a fresh synthesized start as its only entry).
     let started: SessionEvent | undefined;
-    if (!events.some((e) => e.type === "session_started")) {
-      started = {
+    const hasStarted = this.tree.entries.some(
+      (e) => e.type === "session_started",
+    );
+    if (!hasStarted && (!options.queueInitialLog || entries.length === 0)) {
+      const ts = nowIso();
+      started = this.tree.append({
         type: "session_started",
-        timestamp: nowIso(),
-        sessionId: this.id,
-        seq: ++this.seq,
+        timestamp: ts,
+        createdAt: ts,
+        version: SESSION_HEADER_VERSION,
         workspace: this.workspace,
         provider: this.provider,
-      };
-      this.events.push(started);
+        ...(options.parentSession
+          ? { parentSession: options.parentSession }
+          : {}),
+      });
+      this.pushCache(started);
     }
+    this.header =
+      sessionHeaderFromStarted(
+        this.tree.entries.find((e) => e.type === "session_started"),
+      ) ??
+      options.header ??
+      split.header;
 
     // A resumed session already has a log on disk, so a synthesized start
     // event is written immediately. A new session stays in memory until its
     // first message, so creating one and quitting leaves no empty log.
-    this.persisted = resumed;
-    if (started && resumed) {
+    this.persisted = resumed || options.queueInitialLog === true;
+    if (options.queueInitialLog) {
+      this.queueBacklog();
+    } else if (started && resumed) {
       this.persist(started);
     }
   }
@@ -252,7 +509,7 @@ export class JsonlSession implements Session {
     this.lastWriteError = error;
   }
 
-  private persist(event: SessionEvent): void {
+  private persist(event: SessionEvent | SessionHeader): void {
     this.pendingWrites.push(JSON.stringify(event) + "\n");
     if (!this.drainPromise) {
       // Deferring to a microtask coalesces every event queued synchronously
@@ -342,10 +599,17 @@ export class JsonlSession implements Session {
     if (handle) void handle.close().catch(() => {});
   }
 
+  private queueBacklog(): void {
+    for (const pending of this.tree.entries) {
+      this.persist(pending);
+    }
+  }
+
   /**
    * Persist a message-bearing event. The first such event also flushes the
-   * in-memory backlog (session_started plus any pre-message events) in seq
-   * order, which is what brings the session file into existence.
+   * in-memory backlog (header, session_started, plus any pre-message
+   * events) in seq order, which is what brings the session file into
+   * existence.
    */
   private persistNewEvent(event: SessionEvent): void {
     if (this.persisted) {
@@ -353,9 +617,19 @@ export class JsonlSession implements Session {
       return;
     }
     this.persisted = true;
-    for (const pending of this.events) {
-      this.persist(pending);
+    this.queueBacklog();
+  }
+
+  protected persistAppended(entry: SessionEvent): void {
+    if (eventToMessage(entry)) {
+      this.persistNewEvent(entry);
+    } else if (this.persisted) {
+      this.persist(entry);
     }
+  }
+
+  protected override persistDurableAppended(entry: SessionEvent): void {
+    this.persistNewEvent(entry);
   }
 
   get lastError(): unknown {
@@ -384,67 +658,23 @@ export class JsonlSession implements Session {
     }
   }
 
-  append(message: Message): void {
-    this.appendMessage(message);
-  }
-
   async truncateToMessageCount(count: number): Promise<void> {
     const target = Math.max(0, Math.floor(count));
-    if (
-      target >= this.messages.length &&
-      target >= messageEventCount(this.events)
-    )
+    if (target >= activeMessageCount(this.tree.entries, this.tree.leafId))
       return;
     // Let queued writes land first; the rewrite below replaces the whole
     // file, so no dropped line may be drained afterwards.
     await this.flush().catch(() => {});
-    const kept = eventsForMessagePrefix(this.events, target);
-    this.events = kept;
-    this.messages = this.messages.slice(0, target);
-    this.seq = kept.reduce(
-      (max, e) => (typeof e.seq === "number" && e.seq > max ? e.seq : max),
-      0,
-    );
+    if (!this.tree.truncateToMessageCount(target)) return;
+    this.rebuildCaches();
     if (!this.persisted) return;
     await this.dropHandle();
     ensureDir(dirname(this.filePath));
     writeFileSync(
       this.filePath,
-      kept.map((e) => JSON.stringify(e) + "\n").join(""),
+      this.tree.entries.map((e) => JSON.stringify(e) + "\n").join(""),
       { encoding: "utf8", mode: 0o600 },
     );
-  }
-
-  appendMessage(message: Message): void {
-    this.messages.push(message);
-    const ev = messageToEvent(message, this.id, ++this.seq);
-    this.events.push(ev);
-    this.persistNewEvent(ev);
-  }
-
-  appendEvent(partial: Partial<SessionEvent>): SessionEvent {
-    const ev: SessionEvent = {
-      timestamp: nowIso(),
-      sessionId: this.id,
-      seq: ++this.seq,
-      type: (partial as any).type ?? "event",
-      ...partial,
-    };
-    // Ensure seq/timestamp/sessionId not overridden by partial? Allow partial to set? Keep ours precedence:
-    ev.timestamp = (partial as any).timestamp ?? ev.timestamp;
-    ev.sessionId = (partial as any).sessionId ?? this.id;
-    ev.seq =
-      typeof (partial as any).seq === "number" ? (partial as any).seq : ev.seq;
-    this.events.push(ev);
-
-    const msg = eventToMessage(ev);
-    if (msg) {
-      this.messages.push(msg);
-      this.persistNewEvent(ev);
-    } else if (this.persisted) {
-      this.persist(ev);
-    }
-    return ev;
   }
 
   /**
@@ -453,13 +683,28 @@ export class JsonlSession implements Session {
    * are different: they are state the next session must read back, so they are
    * flushed immediately even on a fresh session.
    */
-  appendDurableEvent(partial: Partial<SessionEvent>): SessionEvent {
-    const before = this.events.length;
+  override appendDurableEvent(partial: Partial<SessionEvent>): SessionEvent {
+    const before = this.tree.entries.length;
     const event = this.appendEvent(partial);
-    if (!this.persisted && this.events.length > before) {
+    if (!this.persisted && this.tree.entries.length > before) {
       this.persistNewEvent(event);
     }
     return event;
+  }
+
+  /** Fork this session before `entryId` through its store. */
+  async forkBefore(entryId: string): Promise<JsonlSession> {
+    return this.storeForCopy().forkFrom(this, entryId);
+  }
+
+  /** Clone this session's active path through its store. */
+  async clone(): Promise<JsonlSession> {
+    return this.storeForCopy().cloneFrom(this);
+  }
+
+  private storeForCopy(): JsonlSessionStore {
+    if (this.store instanceof JsonlSessionStore) return this.store;
+    return new JsonlSessionStore(dirname(this.filePath));
   }
 
   // Convenience recorders.
@@ -536,12 +781,16 @@ interface LargeLogSummary {
   title: string;
   eventCount: number;
   messageCount: number;
+  parentSession?: string;
 }
 
 // Metadata contract for logs past the full-parse window: one raw scan finds
 // the newest rename/directory change anywhere in the log (never only the
 // head/tail), so listing and resumeLatest agree with a full parse. Search
 // text stays lazy (full parse on demand) because listing does not need it.
+// Tree logs are the exception for counts: the active-branch message count
+// needs parent links, so a tree log past the window is parsed in full for
+// its counts (metadata above still comes from the raw scan).
 function scanLargeLog(filePath: string): LargeLogSummary {
   const scanned = scanLogMetadata(readFileSync(filePath));
   const started = scanned.started;
@@ -556,14 +805,31 @@ function scanLargeLog(filePath: string): LargeLogSummary {
       (event): event is SessionEvent => event !== undefined,
     ),
   );
+  const provider =
+    typeof started?.provider === "string" ? started.provider : "fake";
+  let eventCount = scanned.eventCount;
+  let messageCount = scanned.messageCount;
+  if (scanned.hasTreeFields) {
+    try {
+      const normalized = normalizeEntries(recoverTail(filePath).events);
+      eventCount = normalized.length;
+      messageCount = activeMessageCount(
+        normalized,
+        normalized.at(-1)?.id ?? null,
+      );
+    } catch {
+      // Fall back to the raw-scan counts.
+    }
+  }
   return {
     workspace,
-    provider: typeof started?.provider === "string" ? started.provider : "fake",
+    provider,
     createdAt: scanned.createdAt,
     updatedAt: scanned.updatedAt,
     title,
-    eventCount: scanned.eventCount,
-    messageCount: scanned.messageCount,
+    eventCount,
+    messageCount,
+    parentSession: scanned.parentSession,
   };
 }
 
@@ -647,6 +913,10 @@ export class JsonlSessionStore {
         workspace,
         provider,
         filePath,
+        parentSession:
+          typeof opts.parentSession === "string"
+            ? opts.parentSession
+            : undefined,
         store: this,
         lock,
       });
@@ -696,21 +966,25 @@ export class JsonlSessionStore {
       if (validBytes > 0 && !endsWithNewline) {
         appendFileSync(filePath, "\n");
       }
-      // Derive workspace/provider from events; the newest directory change wins.
-      const started = events.find((e) => e.type === "session_started") as any;
-      const workspace = sessionWorkspaceFromEvents(
-        events,
+      // Derive workspace/provider from session_started (which also carries
+      // the versioned header fields); the newest directory change in the
+      // log wins. Workspace derivation is session-wide (all entries), not
+      // active-branch scoped.
+      const entries = events;
+      const started = entries.find((e) => e.type === "session_started") as any;
+      const baseWorkspace =
         typeof started?.workspace === "string"
           ? started.workspace
-          : process.cwd(),
-      );
-      const provider = started?.provider ?? "fake";
+          : process.cwd();
+      const workspace = sessionWorkspaceFromEvents(entries, baseWorkspace);
+      const provider =
+        typeof started?.provider === "string" ? started.provider : "fake";
       return new JsonlSession({
         id,
         workspace,
         provider,
         filePath,
-        events,
+        events: entries,
         store: this,
         lock,
       });
@@ -821,6 +1095,7 @@ export class JsonlSessionStore {
           title: summary.title,
           eventCount: summary.eventCount,
           messageCount: summary.messageCount,
+          parentSession: summary.parentSession,
         };
         // Deep search text stays exact for large logs but is materialized only
         // when a consumer reads it (search reads searchText; the CLI table
@@ -851,15 +1126,14 @@ export class JsonlSessionStore {
       }
       let events: SessionEvent[] = [];
       try {
-        events = parseJsonlEvents(filePath);
+        events = normalizeEntries(recoverTail(filePath).events);
       } catch {
         events = [];
       }
       const started = events.find((e) => e.type === "session_started") as any;
-      const ws = sessionWorkspaceFromEvents(
-        events,
-        typeof started?.workspace === "string" ? started.workspace : "",
-      );
+      const baseWorkspace =
+        typeof started?.workspace === "string" ? started.workspace : "";
+      const ws = sessionWorkspaceFromEvents(events, baseWorkspace);
       // A workspace-scoped listing only includes logs that prove they belong
       // to that workspace. A log with no workspace metadata is not offered
       // anywhere, rather than leaking into every workspace.
@@ -867,15 +1141,23 @@ export class JsonlSessionStore {
       out.push({
         id,
         workspace: ws || workspace || "",
-        provider: started?.provider ?? "fake",
-        createdAt: events[0]?.timestamp,
+        provider:
+          typeof started?.provider === "string" ? started.provider : "fake",
+        createdAt:
+          (typeof started?.createdAt === "string"
+            ? started.createdAt
+            : undefined) ?? events[0]?.timestamp,
         updatedAt:
           events[events.length - 1]?.timestamp ?? stat.mtime.toISOString(),
         eventCount: events.length,
         filePath,
         title: sessionTitleFromEvents(events),
-        messageCount: sessionMessageCount(events),
+        messageCount: activeMessageCount(events, events.at(-1)?.id ?? null),
         searchText: sessionSearchText(events),
+        parentSession:
+          typeof started?.parentSession === "string"
+            ? started.parentSession
+            : undefined,
       });
     }
     // Sort by updatedAt desc.
@@ -968,6 +1250,90 @@ export class JsonlSessionStore {
 
   async append(sessionId: string, partial: any): Promise<any> {
     return this.appendEvent(sessionId, partial);
+  }
+
+  /**
+   * Create a new session containing the history before `entryId` (the
+   * root-to-parent path), linked to the source as its parent session. The
+   * source is flushed first and never modified; its lock stays held. The
+   * caller owns the session switch (release the source lock after taking
+   * ownership of the returned session). On failure the partial new session
+   * file and lock are removed and the error propagates.
+   */
+  async forkFrom(source: JsonlSession, entryId: string): Promise<JsonlSession> {
+    const entry = source.getEntry(entryId);
+    if (!entry) {
+      throw new Error(`unknown session entry id: ${JSON.stringify(entryId)}`);
+    }
+    const targetId = typeof entry.parentId === "string" ? entry.parentId : null;
+    await source.flush();
+    return this.createCopiedSession(source, targetId);
+  }
+
+  /**
+   * Create a new session containing only the source's active path up to its
+   * current leaf. Requires a leaf; throws "Nothing to clone yet" otherwise.
+   * Flush, lineage, lock, and failure-cleanup semantics match `forkFrom`.
+   */
+  async cloneFrom(source: JsonlSession): Promise<JsonlSession> {
+    const leafId = source.getLeafId();
+    if (!leafId) throw new Error("Nothing to clone yet");
+    await source.flush();
+    return this.createCopiedSession(source, leafId);
+  }
+
+  private async createCopiedSession(
+    source: JsonlSession,
+    targetId: string | null,
+  ): Promise<JsonlSession> {
+    const newId = randomUUID();
+    const filePath = this.sessionPath(newId);
+    const copied = copyEntriesForNewSession(
+      source.getEntries(),
+      targetId,
+      newId,
+      source.id,
+    );
+    const header = createSessionHeader({
+      id: newId,
+      workspace: source.workspace,
+      provider: source.provider,
+      parentSession: source.id,
+    });
+    const lock = acquireSessionLock(`${filePath}.lock`, newId, {
+      reclaimAfterMs: this.lockReclaimMs,
+    });
+    let session: JsonlSession | undefined;
+    try {
+      session = new JsonlSession({
+        id: newId,
+        workspace: source.workspace,
+        provider: source.provider,
+        filePath,
+        events: copied,
+        header,
+        parentSession: source.id,
+        queueInitialLog: true,
+        store: this,
+        lock,
+      });
+      await session.flush();
+      return session;
+    } catch (err) {
+      session?.releaseLock();
+      lock.release();
+      try {
+        unlinkSync(filePath);
+      } catch {
+        // No partial file was written.
+      }
+      try {
+        unlinkSync(`${filePath}.lock`);
+      } catch {
+        // best effort cleanup
+      }
+      throw err;
+    }
   }
 }
 

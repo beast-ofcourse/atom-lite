@@ -5,7 +5,84 @@ export interface SessionEvent {
   timestamp: string;
   sessionId: string;
   seq: number;
+  /** Stable tree-entry id. Assigned by the session store on append. */
+  id?: string;
+  /** Parent entry id in the session tree; null for a root entry. */
+  parentId?: string | null;
   [key: string]: unknown;
+}
+
+/**
+ * Versioned session header view. The persisted header fields (version,
+ * createdAt, optional parentSession) ride on the `session_started` entry —
+ * the header event every existing consumer already reads — so tree logs
+ * keep the same one-line-per-entry shape as legacy logs. `session.header`
+ * derives this view from that entry; legacy logs without a versioned
+ * session_started have no header view.
+ */
+export interface SessionHeader {
+  type: "session";
+  version: number;
+  id: string;
+  timestamp: string;
+  createdAt: string;
+  workspace: string;
+  provider: string;
+  parentSession?: string;
+  cwd?: string;
+  [key: string]: unknown;
+}
+
+export const SESSION_HEADER_TYPE = "session";
+export const SESSION_HEADER_VERSION = 1;
+export const LABEL_ENTRY_TYPE = "label";
+export const BRANCH_SUMMARY_ENTRY_TYPE = "branch_summary";
+
+export function isSessionHeader(value: unknown): value is SessionHeader {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.type === SESSION_HEADER_TYPE &&
+    typeof v.version === "number" &&
+    typeof v.id === "string"
+  );
+}
+
+export function sessionHeaderTimestamp(header: SessionHeader): string {
+  return typeof header.createdAt === "string"
+    ? header.createdAt
+    : String(header.timestamp ?? "");
+}
+
+/** Header view carried by a versioned `session_started` entry, if any. */
+export function sessionHeaderFromStarted(
+  entry: SessionEvent | undefined,
+): SessionHeader | undefined {
+  if (
+    !entry ||
+    entry.type !== "session_started" ||
+    typeof entry.version !== "number"
+  ) {
+    return undefined;
+  }
+  const createdAt =
+    typeof entry.createdAt === "string"
+      ? entry.createdAt
+      : String(entry.timestamp ?? "");
+  const workspace = typeof entry.workspace === "string" ? entry.workspace : "";
+  return {
+    type: SESSION_HEADER_TYPE,
+    version: entry.version,
+    id: entry.sessionId,
+    timestamp: createdAt,
+    createdAt,
+    workspace,
+    provider: typeof entry.provider === "string" ? entry.provider : "fake",
+    cwd: workspace,
+    ...(typeof entry.parentSession === "string" && entry.parentSession
+      ? { parentSession: entry.parentSession }
+      : {}),
+  };
 }
 
 export interface SessionSummary {
@@ -20,6 +97,8 @@ export interface SessionSummary {
   title?: string;
   /** Number of retained user, assistant, and tool messages. */
   messageCount?: number;
+  /** Source session id when this session was forked or cloned from another. */
+  parentSession?: string;
   /** Combined title/content/workspace haystack used by session search. */
   searchText?: string;
   /** Matching excerpt, populated by searchSessions. */
@@ -54,8 +133,15 @@ export function messageToEvent(
   message: Message,
   sessionId: string,
   seq: number,
+  tree?: { id?: string; parentId?: string | null },
 ): SessionEvent {
   const timestamp = nowIso();
+  const treeFields = tree
+    ? {
+        ...(tree.id !== undefined ? { id: tree.id } : {}),
+        parentId: tree.parentId ?? null,
+      }
+    : {};
   if (message.role === "user") {
     return {
       type: "user_message",
@@ -63,6 +149,7 @@ export function messageToEvent(
       sessionId,
       seq,
       message,
+      ...treeFields,
     };
   }
   if (message.role === "assistant") {
@@ -72,6 +159,7 @@ export function messageToEvent(
       sessionId,
       seq,
       message,
+      ...treeFields,
     };
   }
   if (message.role === "system") {
@@ -82,6 +170,7 @@ export function messageToEvent(
       seq,
       message,
       content: message.content,
+      ...treeFields,
     };
   }
   if (message.role === "tool") {
@@ -96,9 +185,17 @@ export function messageToEvent(
       images: imageParts(message.images),
       isError: message.isError,
       diff: Array.isArray(message.diff) ? message.diff : undefined,
+      ...treeFields,
     };
   }
-  return { type: "assistant_message", timestamp, sessionId, seq, message };
+  return {
+    type: "assistant_message",
+    timestamp,
+    sessionId,
+    seq,
+    message,
+    ...treeFields,
+  };
 }
 
 export function eventToMessage(event: SessionEvent): Message | null {

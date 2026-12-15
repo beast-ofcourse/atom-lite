@@ -1,5 +1,9 @@
 import { readFileSync, existsSync } from "node:fs";
-import type { SessionEvent } from "./events.js";
+import {
+  isSessionHeader,
+  type SessionEvent,
+  type SessionHeader,
+} from "./events.js";
 
 export interface RecoveredTail {
   events: SessionEvent[];
@@ -61,6 +65,18 @@ export function recoverTail(filePath: string): RecoveredTail {
     validBytes,
     endsWithNewline: validBytes === 0 || raw[validBytes - 1] === NEWLINE,
   };
+}
+
+/** Split a leading versioned session header from the event entries. */
+export function splitSessionHeader(events: readonly SessionEvent[]): {
+  header?: SessionHeader;
+  entries: SessionEvent[];
+} {
+  const [first, ...rest] = events;
+  if (first && isSessionHeader(first)) {
+    return { header: first, entries: [...rest] };
+  }
+  return { entries: [...events] };
 }
 
 export function parseJsonlEvents(filePath: string): SessionEvent[] {
@@ -141,6 +157,8 @@ export interface ScannedLogMetadata {
   eventCount: number;
   messageCount: number;
   started?: SessionEvent;
+  parentSession?: string;
+  hasTreeFields?: boolean;
   firstUser?: SessionEvent;
   renamed?: SessionEvent;
   directoryChanged?: SessionEvent;
@@ -158,6 +176,8 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
   let eventCount = 0;
   let messageCount = 0;
   let started: SessionEvent | undefined;
+  let parentSession: string | undefined;
+  let hasTreeFields = false;
   let firstUser: SessionEvent | undefined;
   let renamed: SessionEvent | undefined;
   let directoryChanged: SessionEvent | undefined;
@@ -175,6 +195,9 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
     const end = newline === -1 ? buffer.length : newline;
     if (!isBlankLine(buffer, offset, end)) {
       const counted = newline !== -1 || parseCounted(offset, end) !== undefined;
+      if (counted && buffer.subarray(offset, end).includes('"parentId"')) {
+        hasTreeFields = true;
+      }
       if (counted) {
         eventCount++;
         const type = messageTypeOfLine(buffer, offset, end);
@@ -193,8 +216,16 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
         ) {
           const event = parseCounted(offset, end);
           if (event?.type === type) {
-            if (type === "session_started") started ??= event;
-            else if (type === "user_message") firstUser ??= event;
+            if (type === "session_started") {
+              started ??= event;
+              if (
+                !parentSession &&
+                typeof event.parentSession === "string" &&
+                event.parentSession
+              ) {
+                parentSession = event.parentSession;
+              }
+            } else if (type === "user_message") firstUser ??= event;
             else if (
               type === "session_renamed" &&
               typeof event.title === "string" &&
@@ -219,6 +250,8 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
     eventCount,
     messageCount,
     started,
+    parentSession,
+    hasTreeFields,
     firstUser,
     renamed,
     directoryChanged,
