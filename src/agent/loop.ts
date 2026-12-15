@@ -58,6 +58,16 @@ import {
 } from "../runtime/goal-review.js";
 import { runModelTurn } from "./model-turn.js";
 import { computeUsageCost } from "../usage/ledger.js";
+import { eventToMessage, type SessionEvent } from "../sessions/events.js";
+import {
+  contextMessagesFromEntries,
+  isBranchSummaryEntry,
+  isCustomMessageEntry,
+} from "../sessions/tree.js";
+import {
+  sessionSelectionFromEvents,
+  type SessionSelection,
+} from "../sessions/history.js";
 import { TurnRecorder } from "./turn-recorder.js";
 import type { AgentPersona } from "../agents/registry.js";
 import { composePersonaSystemPrompt } from "../agents/persona.js";
@@ -172,18 +182,187 @@ function repairDanglingToolCalls(messages: Message[]): {
   return { messages: repaired, changed };
 }
 
+/**
+ * Events on the session's active root-to-leaf path, when the session
+ * exposes a projection. Legacy session doubles without one return
+ * undefined so callers can preserve their existing behaviour.
+ */
+export function activeSessionEvents(
+  session: unknown,
+): SessionEventLike[] | undefined {
+  const events = (session as { events?: unknown } | undefined)?.events;
+  if (Array.isArray(events)) return events as SessionEventLike[];
+  const getActivePath = (session as { getActivePath?: unknown } | undefined)
+    ?.getActivePath;
+  if (typeof getActivePath === "function") {
+    try {
+      const path = (getActivePath as () => unknown).call(session);
+      if (Array.isArray(path)) return path as SessionEventLike[];
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 /** Find the newest event of a given type without copying the event log. */
 function latestEvent(
   session: unknown,
   type: string,
 ): SessionEventLike | undefined {
-  const events = (session as { events?: unknown[] } | undefined)?.events;
-  if (!Array.isArray(events)) return undefined;
+  const events = activeSessionEvents(session);
+  if (!events) return undefined;
   for (let i = events.length - 1; i >= 0; i--) {
-    const event = events[i] as SessionEventLike | undefined;
-    if (event?.type === type) return event;
+    if (events[i]?.type === type) return events[i];
   }
   return undefined;
+}
+
+function isContextMarkerEntry(event: SessionEventLike): boolean {
+  return (
+    isBranchSummaryEntry(event as SessionEvent) ||
+    isCustomMessageEntry(event as SessionEvent)
+  );
+}
+
+function sameMessage(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Model-context history for a session: live messages plus branch-summary
+ * and custom-message markers from the active path, in path order. The
+ * store's `getContextMessages()` is used only when it still agrees with
+ * the live messages (some callers replace or repair `session.messages`
+ * directly); otherwise markers are merged into the live messages so
+ * those edits are never lost. Sessions without any tree surface simply
+ * return their live messages.
+ */
+export function sessionContextMessages(session: unknown): Message[] {
+  const live = (session as { messages?: unknown } | undefined)?.messages;
+  const messages = Array.isArray(live) ? (live as Message[]) : [];
+  const events = activeSessionEvents(session) as SessionEvent[] | undefined;
+  const getContextMessages = (
+    session as { getContextMessages?: unknown } | undefined
+  )?.getContextMessages;
+  if (typeof getContextMessages === "function") {
+    try {
+      const projected = (getContextMessages as () => unknown).call(session);
+      if (Array.isArray(projected)) {
+        const containsLive = (candidates: Message[]): boolean => {
+          let matched = 0;
+          for (const message of candidates) {
+            if (
+              matched < messages.length &&
+              sameMessage(message, messages[matched])
+            ) {
+              matched++;
+            }
+          }
+          return matched === messages.length;
+        };
+        if (!events) {
+          if (containsLive(projected as Message[])) {
+            return projected as Message[];
+          }
+        } else {
+          const fromEvents = contextMessagesFromEntries(events);
+          const messageEvents = events.filter(
+            (e) => eventToMessage(e) !== null,
+          ).length;
+          const markerCount = Math.max(0, fromEvents.length - messageEvents);
+          if (
+            projected.length === messages.length + markerCount &&
+            containsLive(projected as Message[])
+          ) {
+            return projected as Message[];
+          }
+        }
+      }
+    } catch {
+      // Fall through to merging markers into the live messages.
+    }
+  }
+  if (!events?.some(isContextMarkerEntry)) return messages;
+  const merged: Message[] = [];
+  let index = 0;
+  for (const event of events) {
+    if (isContextMarkerEntry(event)) {
+      merged.push(...contextMessagesFromEntries([event]));
+      continue;
+    }
+    const message = eventToMessage(event);
+    if (message) {
+      merged.push(index < messages.length ? messages[index++] : message);
+    }
+  }
+  while (index < messages.length) merged.push(messages[index++]);
+  return merged;
+}
+
+export interface SessionCompactionMemory {
+  summary: string;
+  coveredCount: number;
+  checkpoint: import("../context/manager.js").MemoryCheckpoint | null;
+}
+
+/**
+ * Latest compaction checkpoint on the active path, with coverage
+ * recomputed in model-context coordinates (branch-summary markers count
+ * as messages). A checkpoint stored against `session.messages` counts
+ * therefore still slices the context history at the right place after
+ * navigation. Returns null when the active path carries no compaction.
+ */
+export function sessionCompactionMemory(
+  session: unknown,
+): SessionCompactionMemory | null {
+  const events = activeSessionEvents(session);
+  if (!events) return null;
+  let index = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]?.type === "context_compacted") {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return null;
+  const latest = events[index];
+  const summary = typeof latest.summary === "string" ? latest.summary : null;
+  if (!summary) return null;
+  const context = sessionContextMessages(session);
+  const stored =
+    typeof latest.coveredCount === "number" &&
+    Number.isFinite(latest.coveredCount)
+      ? Math.max(0, Math.floor(latest.coveredCount))
+      : undefined;
+  const before = events.slice(0, index) as SessionEvent[];
+  const eventsDescribePath =
+    typeof (session as { getContextMessages?: unknown } | undefined)
+      ?.getContextMessages === "function" ||
+    before.some((e) => eventToMessage(e) !== null || isContextMarkerEntry(e));
+  const covered = eventsDescribePath
+    ? contextMessagesFromEntries(before).length
+    : (stored ?? 0);
+  const coveredCount = Math.min(covered, context.length);
+  const checkpoint =
+    latest.schemaVersion === 1
+      ? {
+          ...(latest as unknown as import("../context/manager.js").MemoryCheckpoint),
+          coveredCount,
+        }
+      : null;
+  return { summary, coveredCount, checkpoint };
+}
+
+/** Provider/model/variant selection last recorded on the active path. */
+export function sessionSelectionForSession(session: unknown): SessionSelection {
+  const events = activeSessionEvents(session) ?? [];
+  return sessionSelectionFromEvents(events as unknown as SessionEvent[]);
 }
 
 export class AgentRuntime {
@@ -810,10 +989,11 @@ export class AgentRuntime {
     focus?: string,
     signal?: AbortSignal,
   ): Promise<string | null> {
+    this.restoreContextMemory(session);
     this.syncStaticContext(false, this.activeFiles(session));
     const summary = await this.contextManager.compactHistory(
       this.workspace,
-      session.messages,
+      sessionContextMessages(session),
       focus,
       signal,
     );
@@ -1308,7 +1488,30 @@ export class AgentRuntime {
     return { action: "continue" };
   }
 
-  /** Explicit state refresh when the CLI switches sessions. */
+  /**
+   * Rebuild compaction memory from the active path: a checkpoint on an
+   * abandoned branch must not hide this branch's messages, and one on
+   * this branch keeps its (recomputed) coverage. Sessions without an
+   * events projection keep the manager's current memory.
+   */
+  restoreContextMemory(session: unknown): void {
+    if (!activeSessionEvents(session)) return;
+    const memory = sessionCompactionMemory(session);
+    this.contextManager.setSessionMemory(
+      memory?.summary ?? null,
+      memory?.coveredCount,
+      memory?.checkpoint ?? null,
+    );
+  }
+
+  /**
+   * Explicit state refresh when the CLI switches sessions or navigates
+   * the session tree: goal, todos, compaction memory, instruction
+   * baseline, and variant selection all rebuild from the active path.
+   * A saved model on the current provider is applied directly; switching
+   * providers stays with the caller, which owns provider construction —
+   * use `sessionSelectionForSession` for that decision.
+   */
   restoreSessionState(session: unknown): void {
     const goalEvent = latestEvent(session, "goal_updated") as
       { goal?: unknown } | undefined;
@@ -1329,6 +1532,28 @@ export class AgentRuntime {
       this.todoStore = ledgerEvent
         ? TodoStore.fromJSON(ledgerEvent.todos)
         : new TodoStore();
+    }
+    const selection = sessionSelectionForSession(session);
+    if (selection.variant) this.setVariant(selection.variant);
+    if (
+      selection.model &&
+      (!selection.provider || selection.provider === this.provider.id) &&
+      selection.model !== this.model
+    ) {
+      this.model = selection.model;
+      this.contextManager.setProvider(this.provider, this.model);
+      this.contextUsed = undefined;
+    }
+    this.restoreContextMemory(session);
+    if (activeSessionEvents(session)) {
+      const stored = latestEvent(session, "instruction_baseline");
+      this.contextManager.setInstructionState(
+        stored?.schemaVersion === 1 &&
+          Array.isArray(stored.baseline) &&
+          Array.isArray(stored.updates)
+          ? (stored as unknown as InstructionBaselineState)
+          : null,
+      );
     }
     this.emitGoalState();
     this.emitLedgerState();
@@ -1496,20 +1721,10 @@ export class AgentRuntime {
     let turnMessages: Message[] = [];
     let postTurnMs = 0;
     let emittedTiming = false;
-    // Restore any persisted session memory for resumed sessions.
-    const latest = latestEvent(session, "context_compacted");
-    const summary = typeof latest?.summary === "string" ? latest.summary : null;
-    const restoredCheckpoint =
-      summary && latest?.schemaVersion === 1
-        ? (latest as unknown as import("../context/manager.js").MemoryCheckpoint)
-        : null;
-    this.contextManager.setSessionMemory(
-      summary,
-      typeof latest?.coveredCount === "number"
-        ? Math.min(latest.coveredCount, session.messages.length)
-        : undefined,
-      restoredCheckpoint,
-    );
+    // Restore any persisted session memory for resumed sessions. Coverage
+    // is recomputed against the active path, so navigating to a branch
+    // without (or with) a checkpoint neither loses nor inherits coverage.
+    this.restoreContextMemory(session);
     this.restoreTodos(session);
     this.restoreGoal(session);
     const repaired = repairDanglingToolCalls(session.messages);
@@ -1678,7 +1893,7 @@ export class AgentRuntime {
           lastBatchEndedAt === null ? 0 : buildStartedAt - lastBatchEndedAt;
         const messages = await this.contextManager.build(
           this.workspace,
-          session.messages,
+          sessionContextMessages(session),
           signal,
         );
         const buildMs = Date.now() - buildStartedAt;
@@ -2450,19 +2665,7 @@ export class AgentRuntime {
     signal: AbortSignal,
     options?: { tools?: Tool[]; requestId?: string },
   ): Promise<string> {
-    const latest = latestEvent(session, "context_compacted");
-    const summary = typeof latest?.summary === "string" ? latest.summary : null;
-    const restoredCheckpoint =
-      summary && latest?.schemaVersion === 1
-        ? (latest as unknown as import("../context/manager.js").MemoryCheckpoint)
-        : null;
-    this.contextManager.setSessionMemory(
-      summary,
-      typeof latest?.coveredCount === "number"
-        ? Math.min(latest.coveredCount, session.messages.length)
-        : undefined,
-      restoredCheckpoint,
-    );
+    this.restoreContextMemory(session);
     this.restoreTodos(session);
     this.restoreGoal(session);
 
@@ -2471,7 +2674,7 @@ export class AgentRuntime {
 
     this.syncStaticContext(false, this.activeFiles(session));
 
-    const sessionMessages = [...session.messages];
+    const sessionMessages = [...sessionContextMessages(session)];
     const history: Message[] = [
       ...sessionMessages,
       { role: "user", content: [{ type: "text", text: input }] },
