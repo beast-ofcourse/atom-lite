@@ -660,6 +660,50 @@ test("the page is served only with the run token", async () => {
   }
 });
 
+// Reason: static client assets revalidate with a content ETag and compress,
+// so a reload is 304s instead of the full payload; the token-bearing index
+// page itself stays no-store.
+test("static assets carry an etag, revalidate, and gzip; the page stays no-store", async () => {
+  const built = buildRuntime([{ text: "hi" }]);
+  const server = await start(built);
+  try {
+    const assetUrl = `http://127.0.0.1:${server.port}/styles.css?token=${server.token}`;
+    const first = await fetch(assetUrl, {
+      headers: { "accept-encoding": "identity" },
+    });
+    assert.equal(first.status, 200);
+    const etag = first.headers.get("etag") ?? "";
+    assert.match(etag, /^"[0-9a-f]{32}"$/);
+    assert.equal(
+      first.headers.get("cache-control"),
+      "private, max-age=0, must-revalidate",
+    );
+    assert.match(await first.text(), /\[hidden\]/);
+
+    const revalidated = await fetch(assetUrl, {
+      headers: { "if-none-match": etag },
+    });
+    assert.equal(revalidated.status, 304);
+    assert.equal(await revalidated.text(), "");
+
+    const gzipped = await fetch(assetUrl, {
+      headers: { "accept-encoding": "gzip" },
+    });
+    assert.equal(gzipped.status, 200);
+    assert.equal(gzipped.headers.get("content-encoding"), "gzip");
+    assert.match(await gzipped.text(), /\[hidden\]/);
+
+    const page = await fetch(server.url, {
+      headers: { "accept-encoding": "identity" },
+    });
+    assert.equal(page.headers.get("cache-control"), "no-store");
+    assert.equal(page.headers.get("etag"), null);
+    await page.text();
+  } finally {
+    await server.close();
+  }
+});
+
 // Reason: spec (ticket 09) — the configured UI theme maps onto light/dark for
 // the web surface, and no-colour defaults to light.
 test("the web theme follows the configured theme", async () => {

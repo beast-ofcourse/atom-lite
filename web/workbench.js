@@ -32,6 +32,10 @@ export function createWorkbench(deps) {
   let returnFocus = null;
   let sequence = 0;
   let restoreGeneration = 0;
+  // Tab registration runs synchronously after createWorkbench while the
+  // async restore is still probing files; persisting in that window would
+  // clobber the saved layout with the not-yet-restored (empty) tab list.
+  let restoreSettled = false;
   let dragging = false;
   let open = false;
   let closeTimer = 0;
@@ -102,18 +106,24 @@ export function createWorkbench(deps) {
   scrim.addEventListener("click", () => setOpen(false), { signal });
   document.body.append(scrim);
 
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "icon-btn wb-toggle";
-  toggle.setAttribute("aria-label", "Open workbench");
-  toggle.setAttribute("aria-controls", element.id);
-  toggle.setAttribute("aria-expanded", "false");
-  toggle.title = "Workbench (Ctrl+Shift+R)";
-  toggle.innerHTML =
-    '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>';
-  toggle.addEventListener("click", () => setOpen(!open), { signal });
-  const toggleHost = deps.toggleHost ?? document.querySelector(".head-right");
-  toggleHost?.append(toggle);
+  // The page ships a static toggle so the header is complete before this
+  // module loads on demand; adopt it when the host provides one and let the
+  // host drive toggling through the api instead of a second listener.
+  const adoptedToggle = Boolean(deps.toggleButton);
+  const toggle = deps.toggleButton ?? document.createElement("button");
+  if (!adoptedToggle) {
+    toggle.type = "button";
+    toggle.className = "icon-btn wb-toggle";
+    toggle.setAttribute("aria-label", "Open workbench");
+    toggle.setAttribute("aria-controls", element.id);
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.title = "Workbench (Ctrl+Shift+R)";
+    toggle.innerHTML =
+      '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>';
+    toggle.addEventListener("click", () => setOpen(!open), { signal });
+    const toggleHost = deps.toggleHost ?? document.querySelector(".head-right");
+    toggleHost?.append(toggle);
+  }
 
   function storageKey(name) {
     return `atom-lite.workbench.${encodeURIComponent(workspace)}.${name}`;
@@ -415,11 +425,12 @@ export function createWorkbench(deps) {
     if (activeId !== null && focusPane)
       paneHosts.get(activeId)?._pane?.focus?.();
     renderStrip();
-    persist();
+    if (restoreSettled) persist();
   }
 
   function insertTab(tab, { save = true, focusPane = false } = {}) {
     restoreGeneration += 1;
+    restoreSettled = true;
     const entry = {
       id: typeof tab.id === "string" && tab.id ? tab.id : nextId(),
       kind: typeof tab.kind === "string" ? tab.kind : "file",
@@ -841,6 +852,7 @@ export function createWorkbench(deps) {
 
   async function restore() {
     const generation = ++restoreGeneration;
+    restoreSettled = false;
     const data = readJSON("layout", {}) ?? {};
     setWidth(Number(data.width) || DEFAULT_WIDTH);
     const candidates = sanitizeTabs(data.tabs);
@@ -853,7 +865,9 @@ export function createWorkbench(deps) {
     );
     if (generation !== restoreGeneration || workspace !== deps.getWorkspace())
       return;
-    tabs.push(...candidates.filter((_, index) => present[index]));
+    restoreSettled = true;
+    const kept = candidates.filter((_, index) => present[index]);
+    tabs.push(...kept);
     const savedRecent = readJSON("recent", []);
     if (Array.isArray(savedRecent)) {
       for (const entry of savedRecent.slice(0, RECENT_LIMIT)) {
@@ -864,6 +878,9 @@ export function createWorkbench(deps) {
     activeId = tabs.some((tab) => tab.id === data.activeId)
       ? data.activeId
       : (tabs[0]?.id ?? null);
+    // Persist a pruned layout once, so tabs for files that no longer exist
+    // are not re-probed (and 404) on every boot.
+    if (kept.length !== candidates.length) persist();
     render();
   }
 
@@ -1141,7 +1158,7 @@ export function createWorkbench(deps) {
     recent.length = 0;
     tabMenu.remove();
     element.remove();
-    toggle.remove();
+    if (!adoptedToggle) toggle.remove();
     scrim.remove();
     document.body.classList.remove("wb-open", "wb-resizing");
   }
@@ -1151,6 +1168,7 @@ export function createWorkbench(deps) {
   const api = {
     element,
     destroy,
+    toggleOpen,
     openTab,
     closeTab,
     focusTab,

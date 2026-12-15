@@ -91,7 +91,7 @@ All values live in `styles.css` as custom properties on `:root` (dark) with a
 | `--border-strong`  | `rgba(255,255,255,.24)`                                        | `rgba(13,13,13,.2)`                                                  | control boundaries, scrollbar     |
 | `--text`           | `#ececec`                                                      | `#0d0d0d`                                                            | body, headings, icons             |
 | `--text-dim`       | `#b4b4b4`                                                      | `#5d5d5d`                                                            | secondary copy, metadata          |
-| `--text-faint`     | `#8f8f8f`                                                      | `#676767`                                                            | group labels, placeholders        |
+| `--text-faint`     | `#9c9c9c`                                                      | `#676767`                                                            | group labels, placeholders        |
 | `--link`           | `#7ab7ff`                                                      | `#0267ff`                                                            | inline links                      |
 | `--focus`          | `#a8c7fa`                                                      | `#0b57d0`                                                            | keyboard focus ring               |
 | `--send-bg`        | `#ffffff`                                                      | `#0d0d0d`                                                            | circular send button              |
@@ -125,7 +125,7 @@ Contrast commitments (WCAG 2.1, measured during the finish audit):
 | -------------------------- | ---- | ----- |
 | `--text` on `--bg`         | 13.6 | 19.4  |
 | `--text-dim` on `--bg`     | 7.8  | 6.6   |
-| `--text-faint` on `--bg`   | 5.0  | 5.6   |
+| `--text-faint` on `--bg`   | 5.9  | 5.6   |
 | `--link` on `--bg`         | 7.7  | 4.8   |
 | `--send-fg` on `--send-bg` | 19.4 | 19.4  |
 | placeholder on composer    | 6.4  | 6.6   |
@@ -163,7 +163,10 @@ stays at 768px. User bubbles cap at 70% of the column.
 `--radius-md` 10px, `--radius-lg` 12px, `--radius-xl` 16px, `--radius-pill`
 999px, `--radius-composer` 28px. Sidebar rows are 40px high with 6px inline
 gutters. Composer grows to 200px. Motion: one authored sidebar slide/crossfade
-at 200ms `cubic-bezier(.2,0,0,1)`; 120ms hover transitions elsewhere. Streamed
+at 200ms `cubic-bezier(.2,0,0,1)`; 120ms hover transitions elsewhere. Dialogs
+settle in with a 180ms fade/rise over a 140ms scrim fade, popovers in 120ms,
+the toast in 160ms, and tool cards expand/collapse their body over 180ms of
+grid-row motion; icon and send buttons press-scale at 120ms. Streamed
 text never animates in. The workbench dock and file-tab tree use 200ms width
 transitions, and pane switches cross-fade in 140ms; no transition runs during a
 resize drag (`body.wb-resizing`, `.files-pane.is-resizing`). Under
@@ -702,6 +705,14 @@ real screen-buffer emulator without a separate asset or build step.
 - Scrolling and streaming rendering are coalesced into one animation frame;
   the sidebar is rebuilt only on session data changes, never on control
   changes or every keystroke.
+- Static assets are delivered compressed with content-ETag revalidation
+  (repeat loads are 304s; the token-bearing index page stays `no-store`),
+  and the workbench bundle plus the `@` picker load on demand: a chat-only
+  session downloads and parses none of the file, office, PDF, review, or
+  terminal pane code until the dock or a shortcut first asks for it. A dock
+  left open in a previous visit still loads at boot. Saved layouts are not
+  persisted until the async restore settles, so synchronous tab registration
+  during boot cannot clobber them with an empty tab list.
 - Assistant and thinking deltas are presented from a bounded queue. Arrival is
   never delayed or dropped, but the visible tail advances at a readable pace;
   a finalizing turn drains faster so `turn_end` still settles promptly. While
@@ -871,6 +882,31 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   25-card transcript measured the same frame rate with the blur on and
   forced off in headless Chromium (31 fps both). Reduced-transparency
   users get the opaque fallback tokens with no blur.
+
+- **Delivery, lazy panes, and entrance motion (2026-12-15):** measured in
+  Chromium (Playwright) against the real server before/after. Cold chat load:
+  38 requests / 683KB transferred → 20 requests / 155KB (gzip with memoized
+  compression; `styles.css` 72,102 → 12,427 bytes on the wire),
+  DOMContentLoaded 297ms → 130ms. Repeat reload: 683KB → 6KB via ETag
+  revalidation (the index page remains `no-store`). The workbench bundle and
+  mention picker now load on first use (toggle, `Ctrl+Shift+R/T/J`,
+  `Ctrl+Alt+P/T/R`, the first `@`); a persisted-open dock still loads at
+  boot. Verified live: a terminal tab through approval to a working shell,
+  Files tab, mention picker, boot-with-open-dock restore, and tab layouts
+  surviving consecutive reloads — after fixing a restore race where
+  synchronous tab registration persisted an empty layout over the saved one
+  during the async probe window (a pruned layout also re-persists once, so
+  tabs for deleted files stop re-probing a 404 on every boot). Modals, the
+  approval dialog, popovers, and the toast gained short ease-out entrances
+  and tool cards animate expand/collapse over 180ms of grid-row motion
+  (verified by computed-transition sampling; headless screenshots catch
+  mid-fade frames), all collapsing under `prefers-reduced-motion`. Dark
+  `--text-faint` rose `#8f8f8f` → `#9c9c9c` so faint text on raised
+  surface/glass grounds clears 4.5:1 (4.8–5.2 measured; was 4.1–4.4). Glass
+  blur trimmed where the aurora is near-flat (shells 16px/1.4 → 12px/1.25,
+  composer 18px/1.4 → 14px/1.25). Noted, pre-existing and unchanged: with a
+  terminal focused, `Ctrl/Cmd+R` reaches readline reverse-search before the
+  workbench toggle shortcut.
 
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming

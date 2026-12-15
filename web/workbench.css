@@ -13,8 +13,8 @@
   background: var(--glass-side);
   border-left: 1px solid var(--glass-edge);
   box-shadow: var(--separation-l);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  backdrop-filter: blur(12px) saturate(1.25);
   transition:
     width 200ms var(--ease),
     flex-basis 200ms var(--ease),

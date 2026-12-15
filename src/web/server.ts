@@ -28,6 +28,7 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   openTerminalProcess,
@@ -299,6 +300,66 @@ const FILE_EXTENSIONS = new Set([
 const TOKEN_PLACEHOLDER = "__ATOM_LITE_TOKEN__";
 const THEME_PLACEHOLDER = "__ATOM_LITE_THEME__";
 const COOKIE_NAME = "atom_lite_token";
+// Static client assets are immutable per server run but revalidated every
+// load: a strong content ETag turns a reload into 304s, and gzip (memoized
+// per file) cuts the first-load transfer by roughly two thirds. The index
+// page stays no-store because it embeds the per-run token and theme.
+const STATIC_CACHE_CONTROL = "private, max-age=0, must-revalidate";
+const COMPRESSIBLE_EXTENSIONS = new Set([
+  ".html",
+  ".js",
+  ".mjs",
+  ".css",
+  ".svg",
+  ".json",
+  ".txt",
+]);
+const STATIC_GZIP_MIN_BYTES = 1024;
+interface StaticAssetEntry {
+  mtimeMs: number;
+  size: number;
+  body: Buffer;
+  etag: string;
+  gzip: Buffer | null;
+}
+const staticAssetCache = new Map<string, StaticAssetEntry>();
+
+function acceptsGzip(req: IncomingMessage): boolean {
+  return /\bgzip\b/.test(req.headers["accept-encoding"] ?? "");
+}
+
+async function staticAsset(
+  clientDir: string,
+  name: string,
+): Promise<StaticAssetEntry> {
+  const path = join(clientDir, name);
+  const stat = statSync(path);
+  const cached = staticAssetCache.get(path);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached;
+  }
+  const body = await readFile(path);
+  const entry: StaticAssetEntry = {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    body,
+    etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 32)}"`,
+    gzip:
+      COMPRESSIBLE_EXTENSIONS.has(extname(name)) &&
+      body.length >= STATIC_GZIP_MIN_BYTES
+        ? gzipSync(body)
+        : null,
+  };
+  staticAssetCache.set(path, entry);
+  return entry;
+}
+
+function ifNoneMatchMatches(header: string, etag: string): boolean {
+  return header
+    .split(",")
+    .map((part) => part.trim().replace(/^W\//, ""))
+    .some((part) => part === "*" || part === etag);
+}
 const WORKSPACE_PATH_MAX_LENGTH = 4096;
 const WORKSPACE_FILE_MAX_BYTES = 20 * 1024 * 1024;
 const WORKSPACE_MEDIA_MAX_BYTES = 256 * 1024 * 1024;
@@ -2664,29 +2725,56 @@ export async function startWebServer(
         return;
       }
       try {
-        const file = await readFile(join(clientDir, name));
         const isPage = name === "index.html";
+        const contentType = MIME[extname(name)] ?? "application/octet-stream";
+        if (!isPage) {
+          const entry = await staticAsset(clientDir, name);
+          const cacheHeaders: Record<string, string> = {
+            "cache-control": STATIC_CACHE_CONTROL,
+            etag: entry.etag,
+            vary: "Accept-Encoding",
+            "x-content-type-options": "nosniff",
+          };
+          const ifNoneMatch = req.headers["if-none-match"];
+          if (ifNoneMatch && ifNoneMatchMatches(ifNoneMatch, entry.etag)) {
+            res.writeHead(304, cacheHeaders);
+            res.end();
+            return;
+          }
+          const gzipped = acceptsGzip(req) && entry.gzip !== null;
+          const payload = gzipped ? entry.gzip! : entry.body;
+          res.writeHead(200, {
+            ...cacheHeaders,
+            "content-type": contentType,
+            "content-length": payload.length,
+            ...(gzipped ? { "content-encoding": "gzip" } : {}),
+          });
+          res.end(payload);
+          return;
+        }
+        const file = await readFile(join(clientDir, name));
         // The page and every asset it pulls in must carry the token: the
         // browser cannot be trusted to keep a cookie, and the token is what
         // stops another page on this machine from driving the agent.
-        const body = isPage
-          ? file
-              .toString("utf8")
-              .replaceAll(TOKEN_PLACEHOLDER, token)
-              .replaceAll(THEME_PLACEHOLDER, theme)
-              .replace(/\b(src|href)="\/([^"?]+)"/g, `$1="/$2?token=${token}"`)
-          : file;
-        const headers: Record<string, string> = {
-          "content-type": MIME[extname(name)] ?? "application/octet-stream",
+        const html = file
+          .toString("utf8")
+          .replaceAll(TOKEN_PLACEHOLDER, token)
+          .replaceAll(THEME_PLACEHOLDER, theme)
+          .replace(/\b(src|href)="\/([^"?]+)"/g, `$1="/$2?token=${token}"`);
+        const plain = Buffer.from(html, "utf8");
+        const gzipped =
+          acceptsGzip(req) && plain.length >= STATIC_GZIP_MIN_BYTES;
+        const payload = gzipped ? gzipSync(plain) : plain;
+        res.writeHead(200, {
+          "content-type": contentType,
+          "content-length": payload.length,
           "cache-control": "no-store",
+          vary: "Accept-Encoding",
           "x-content-type-options": "nosniff",
-        };
-        if (isPage) {
-          headers["set-cookie"] =
-            `${COOKIE_NAME}=${token}; Path=/; SameSite=Strict`;
-        }
-        res.writeHead(200, headers);
-        res.end(body);
+          "set-cookie": `${COOKIE_NAME}=${token}; Path=/; SameSite=Strict`,
+          ...(gzipped ? { "content-encoding": "gzip" } : {}),
+        });
+        res.end(payload);
       } catch {
         res.writeHead(404, { "content-type": "text/plain" });
         res.end("not found\n");

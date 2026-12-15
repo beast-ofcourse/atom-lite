@@ -29,14 +29,10 @@ import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
 import { createPacedText } from "./stream-text.js";
 import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
-import { createWorkbench } from "./workbench.js";
-import { registerFiles } from "./files.js";
-import { registerOfficePreviews } from "./office-view.js";
-import { registerPdfPreview } from "./pdf-view.js";
-import { registerReview } from "./review.js";
-import { registerTerminal } from "./terminal.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
-import { createMentionPicker } from "./mention.js";
+// The workbench bundle (workbench, files, office/pdf/review/terminal panes)
+// and the @ mention picker load on demand via ensureWorkbench() /
+// ensureMentionPicker() below, so a chat-only session never parses them.
 import {
   normalizeTodos,
   todoCounts,
@@ -1451,9 +1447,12 @@ function toolCard(toolCallId, name, args, status = "running") {
 
   const body = document.createElement("div");
   body.className = "tool-body";
+  const inner = document.createElement("div");
+  inner.className = "tool-body-inner";
   const output = document.createElement("pre");
   output.className = "tool-output";
-  body.append(output);
+  inner.append(output);
+  body.append(inner);
 
   head.addEventListener("click", () => {
     const collapsed = card.classList.toggle("tool-collapsed");
@@ -1540,7 +1539,7 @@ function appendToolDiff(card, lines) {
   if (!block) {
     block = document.createElement("div");
     block.className = "diff-block";
-    card.querySelector(".tool-body")?.append(block);
+    card.querySelector(".tool-body-inner")?.append(block);
   }
   block.replaceChildren();
 
@@ -2368,12 +2367,75 @@ function clearCompactionNotice() {
 
 const todoInner = todoPanel.querySelector(".todo-inner");
 
+let workbenchPromise = null;
+
+function ensureWorkbench() {
+  if (workbench) return Promise.resolve(workbench);
+  if (!workbenchPromise) {
+    workbenchPromise = (async () => {
+      const [wb, files, office, pdf, review, terminal] = await Promise.all([
+        import("./workbench.js"),
+        import("./files.js"),
+        import("./office-view.js"),
+        import("./pdf-view.js"),
+        import("./review.js"),
+        import("./terminal.js"),
+      ]);
+      workbench = wb.createWorkbench(deps);
+      document.getElementById("app").append(workbench.element);
+      files.registerFiles(deps);
+      office.registerOfficePreviews(deps);
+      pdf.registerPdfPreview(deps);
+      review.registerReview(deps);
+      terminal.registerTerminal(deps);
+      deps.registerTabType("tasks", createTasksPane);
+      workbench.element
+        .querySelector(".wb-tabs")
+        ?.addEventListener("click", syncTodoPanel);
+      return workbench;
+    })().catch((error) => {
+      workbenchPromise = null;
+      showToast(`Workbench failed to load: ${error.message}`, "error");
+      return null;
+    });
+  }
+  return workbenchPromise;
+}
+
+let mentionPickerPromise = null;
+
+function ensureMentionPicker() {
+  if (mentionPickerPromise) return mentionPickerPromise;
+  mentionPickerPromise = import("./mention.js")
+    .then((mod) => {
+      mod.createMentionPicker(deps, inputEl);
+      // The keystroke that triggered the load predates the picker's listener;
+      // replay one input event so it sees the current value.
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    })
+    .catch(() => {
+      mentionPickerPromise = null;
+    });
+  return mentionPickerPromise;
+}
+
 function ensureWorkbenchOpen() {
-  if (workbench?.element.hidden) document.querySelector(".wb-toggle")?.click();
+  if (!workbench) {
+    void ensureWorkbench().then((wb) => {
+      if (wb) ensureWorkbenchOpen();
+    });
+    return;
+  }
+  if (workbench.element.hidden) workbench.toggleOpen();
 }
 
 function openTasksTab() {
-  if (!workbench) return;
+  if (!workbench) {
+    void ensureWorkbench().then((wb) => {
+      if (wb) openTasksTab();
+    });
+    return;
+  }
   ensureWorkbenchOpen();
   workbench.openTab({ id: "tasks", kind: "tasks", title: "Tasks" });
   syncTodoPanel();
@@ -4560,6 +4622,13 @@ inputEl.addEventListener("input", () => {
   }
   resizeInput();
   syncSendState();
+  const caret = inputEl.selectionStart;
+  if (
+    caret !== null &&
+    /(^|\s)@[^\s@]*$/.test(inputEl.value.slice(0, caret))
+  ) {
+    void ensureMentionPicker();
+  }
   updateSlashMenu();
 });
 
@@ -4819,6 +4888,45 @@ document.addEventListener("keydown", (event) => {
     openWorkspaceModal();
     return;
   }
+  // Workbench shortcuts live in the lazily loaded workbench module; until it
+  // has loaded once, load it here and replay the intent.
+  if (!workbench && modifier && event.shiftKey && event.key.toLowerCase() === "r") {
+    event.preventDefault();
+    void ensureWorkbench().then((wb) => {
+      if (wb) ensureWorkbenchOpen();
+    });
+    return;
+  }
+  if (!workbench && modifier && event.shiftKey && event.key.toLowerCase() === "t") {
+    event.preventDefault();
+    void ensureWorkbench().then((wb) => {
+      if (!wb) return;
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "T",
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    return;
+  }
+  if (
+    !workbench &&
+    modifier &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === "j"
+  ) {
+    event.preventDefault();
+    void ensureWorkbench().then((wb) => {
+      if (wb) openTasksTab();
+    });
+    return;
+  }
   if (
     modifier &&
     !event.shiftKey &&
@@ -4826,7 +4934,7 @@ document.addEventListener("keydown", (event) => {
     event.code === "Backquote"
   ) {
     event.preventDefault();
-    if (!workbench.focusTerminal()) openTerminalTab();
+    if (!workbench?.focusTerminal()) openTerminalTab();
     return;
   }
   if (modifier && event.altKey && !event.shiftKey) {
@@ -4930,7 +5038,7 @@ document.addEventListener("keydown", (event) => {
   // key or an active turn would also be stopped.
   if (workbench && !workbench.element.hidden) {
     event.preventDefault();
-    document.querySelector(".wb-toggle")?.click();
+    workbench.toggleOpen();
     return;
   }
   if (turnActive && !readOnly) {
@@ -4966,7 +5074,12 @@ async function attachWorkspaceFile(path) {
 }
 
 function openFileTab() {
-  if (!workbench) return;
+  if (!workbench) {
+    void ensureWorkbench().then((wb) => {
+      if (wb) openFileTab();
+    });
+    return;
+  }
   ensureWorkbenchOpen();
   if (document.getElementById("wb-pane-files")) workbench.focusTab("files");
   else workbench.openTab({ id: "files", kind: "file", title: "Files" });
@@ -4976,7 +5089,12 @@ function openFileTab() {
 }
 
 function openTerminalTab() {
-  if (!workbench) return;
+  if (!workbench) {
+    void ensureWorkbench().then((wb) => {
+      if (wb) openTerminalTab();
+    });
+    return;
+  }
   ensureWorkbenchOpen();
   const count = [...workbench.element.querySelectorAll(".wb-tab-title")].filter(
     (label) => label.textContent.startsWith("Terminal"),
@@ -4991,7 +5109,12 @@ function openTerminalTab() {
 }
 
 function openReviewTab() {
-  if (!workbench) return;
+  if (!workbench) {
+    void ensureWorkbench().then((wb) => {
+      if (wb) openReviewTab();
+    });
+    return;
+  }
   ensureWorkbenchOpen();
   workbench.openTab({ id: "review", kind: "review", title: "Review" });
 }
@@ -5039,19 +5162,19 @@ const deps = {
   toggleHost: document.querySelector(".head-right"),
 };
 
-workbench = createWorkbench(deps);
-document.getElementById("app").append(workbench.element);
-
-registerFiles(deps);
-registerOfficePreviews(deps);
-registerPdfPreview(deps);
-registerReview(deps);
-registerTerminal(deps);
-createMentionPicker(deps, inputEl);
-deps.registerTabType("tasks", createTasksPane);
-workbench.element
-  .querySelector(".wb-tabs")
-  .addEventListener("click", syncTodoPanel);
+deps.toggleButton = document.getElementById("wb-toggle");
+deps.toggleButton?.addEventListener("click", () => {
+  void ensureWorkbench().then((wb) => wb?.toggleOpen());
+});
+// A dock left open in a previous visit loads now, mirroring the old eager
+// boot; a closed dock stays unloaded until first use.
+if (
+  storageGet(
+    `atom-lite.workbench.${encodeURIComponent(workspacePath)}.open`,
+  ) === "true"
+) {
+  void ensureWorkbench();
+}
 
 renderAgentLabel();
 syncSendState();
