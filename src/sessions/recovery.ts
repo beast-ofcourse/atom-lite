@@ -210,13 +210,14 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
         }
         if (
           type === "session_started" ||
+          type === "session" ||
           type === "user_message" ||
           type === "session_renamed" ||
           type === "session_directory_changed"
         ) {
           const event = parseCounted(offset, end);
           if (event?.type === type) {
-            if (type === "session_started") {
+            if (type === "session_started" || type === "session") {
               started ??= event;
               if (
                 !parentSession &&

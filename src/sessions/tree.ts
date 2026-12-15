@@ -354,6 +354,23 @@ export function activeMessageCount(
   );
 }
 
+/**
+ * A leaf is cloneable only when its active path contains something besides
+ * the session header and label bookkeeping. Fresh sessions and sessions
+ * truncated to zero messages therefore report "Nothing to clone yet".
+ */
+export function hasCloneablePath(
+  entries: readonly SessionEvent[],
+  leafId: string | null,
+): boolean {
+  return getActivePath(entries, leafId).some(
+    (entry) =>
+      entry.type !== "session_started" &&
+      entry.type !== "session" &&
+      !isLabelEntry(entry),
+  );
+}
+
 const COMPACTION_ID_LIST_FIELDS = ["keptEntryIds", "coveredEntryIds"];
 const COMPACTION_ID_FIELDS = [
   "firstKeptEntryId",
@@ -402,12 +419,33 @@ export function copyEntriesForNewSession(
   targetId: string | null,
   newSessionId: string,
   parentSessionId?: string,
+  meta?: { workspace?: string; provider?: string; ensureHeader?: boolean },
 ): SessionEvent[] {
   const normalized = normalizeEntries(entries);
   if (!targetId) return [];
-  const chain = getActivePath(normalized, targetId).filter(
+  let chain = getActivePath(normalized, targetId).filter(
     (e) => !isLabelEntry(e),
   );
+  if (chain.length === 0) return [];
+  if (meta?.ensureHeader && chain[0].type !== "session_started") {
+    const createdAt = nowIso();
+    chain = [
+      {
+        type: "session_started",
+        timestamp: createdAt,
+        sessionId: newSessionId,
+        seq: 1,
+        id: randomUUID(),
+        parentId: null,
+        createdAt,
+        version: SESSION_HEADER_VERSION,
+        workspace: meta?.workspace ?? "",
+        provider: meta?.provider ?? "fake",
+        ...(parentSessionId ? { parentSession: parentSessionId } : {}),
+      },
+      ...chain,
+    ];
+  }
   const copiedIds = new Set(chain.map((e) => e.id as string));
   let stampedHeader = false;
   const copies: SessionEvent[] = chain.map((entry, i) => {
@@ -428,6 +466,10 @@ export function copyEntriesForNewSession(
           typeof entry.timestamp === "string" ? entry.timestamp : nowIso();
       }
       if (parentSessionId) copy.parentSession = parentSessionId;
+      if (typeof copy.workspace !== "string" && meta?.workspace !== undefined)
+        copy.workspace = meta.workspace;
+      if (typeof copy.provider !== "string" && meta?.provider !== undefined)
+        copy.provider = meta.provider;
     }
     return copy;
   });

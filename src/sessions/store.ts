@@ -38,6 +38,7 @@ import {
   activeMessageCount,
   contextMessagesFromEntries,
   copyEntriesForNewSession,
+  hasCloneablePath,
   isLabelEntry,
   normalizeEntries,
   type AppendBranchSummaryInput,
@@ -376,7 +377,8 @@ export class InMemorySession extends SessionBase {
   }
 
   clone(): InMemorySession {
-    if (!this.tree.leafId) throw new Error("Nothing to clone yet");
+    if (!hasCloneablePath(this.tree.entries, this.tree.leafId))
+      throw new Error("Nothing to clone yet");
     return this.copyTo(this.tree.leafId);
   }
 
@@ -387,6 +389,7 @@ export class InMemorySession extends SessionBase {
       targetId,
       freshId,
       this.id,
+      { workspace: this.workspace, provider: this.provider },
     );
     const reborn = new InMemorySession(freshId, this.workspace, this.provider, {
       parentSession: this.id,
@@ -465,15 +468,16 @@ export class JsonlSession extends SessionBase {
     const resumed = rawEvents.length > 0;
     this.initTree(entries);
 
-    // Ensure session_started exists. Copied initial logs already carry one
-    // (an empty fork gets a fresh synthesized start as its only entry).
-    let started: SessionEvent | undefined;
+    // Ensure session_started exists for brand-new logs only. Resuming a
+    // legacy log without a header must not rewrite or extend it; its
+    // derived tree stays read-compatible in place. An empty fork gets a
+    // fresh synthesized start as its only entry.
     const hasStarted = this.tree.entries.some(
       (e) => e.type === "session_started",
     );
-    if (!hasStarted && (!options.queueInitialLog || entries.length === 0)) {
+    if (!resumed && !hasStarted && (!options.queueInitialLog || entries.length === 0)) {
       const ts = nowIso();
-      started = this.tree.append({
+      const started = this.tree.append({
         type: "session_started",
         timestamp: ts,
         createdAt: ts,
@@ -493,14 +497,12 @@ export class JsonlSession extends SessionBase {
       options.header ??
       split.header;
 
-    // A resumed session already has a log on disk, so a synthesized start
-    // event is written immediately. A new session stays in memory until its
-    // first message, so creating one and quitting leaves no empty log.
+    // A resumed session already has a log on disk. A new session stays in
+    // memory until its first message, so creating one and quitting leaves no
+    // empty log.
     this.persisted = resumed || options.queueInitialLog === true;
     if (options.queueInitialLog) {
       this.queueBacklog();
-    } else if (started && resumed) {
-      this.persist(started);
     }
   }
 
@@ -699,6 +701,8 @@ export class JsonlSession extends SessionBase {
 
   /** Clone this session's active path through its store. */
   async clone(): Promise<JsonlSession> {
+    if (!hasCloneablePath(this.tree.entries, this.tree.leafId))
+      throw new Error("Nothing to clone yet");
     return this.storeForCopy().cloneFrom(this);
   }
 
@@ -811,8 +815,10 @@ function scanLargeLog(filePath: string): LargeLogSummary {
   let messageCount = scanned.messageCount;
   if (scanned.hasTreeFields) {
     try {
-      const normalized = normalizeEntries(recoverTail(filePath).events);
-      eventCount = normalized.length;
+      const recovered = recoverTail(filePath).events;
+      const { entries } = splitSessionHeader(recovered);
+      const normalized = normalizeEntries(entries);
+      eventCount = recovered.length;
       messageCount = activeMessageCount(
         normalized,
         normalized.at(-1)?.id ?? null,
@@ -966,25 +972,35 @@ export class JsonlSessionStore {
       if (validBytes > 0 && !endsWithNewline) {
         appendFileSync(filePath, "\n");
       }
-      // Derive workspace/provider from session_started (which also carries
-      // the versioned header fields); the newest directory change in the
-      // log wins. Workspace derivation is session-wide (all entries), not
-      // active-branch scoped.
-      const entries = events;
-      const started = entries.find((e) => e.type === "session_started") as any;
+      // Derive workspace/provider from a leading versioned header or from
+      // session_started (which carries the header fields on our logs); the
+      // newest directory change in the log wins. Workspace derivation is
+      // session-wide (all entries), not active-branch scoped.
+      const split = splitSessionHeader(events);
+      const started = split.entries.find(
+        (e) => e.type === "session_started",
+      ) as any;
       const baseWorkspace =
-        typeof started?.workspace === "string"
+        (typeof split.header?.workspace === "string"
+          ? split.header.workspace
+          : undefined) ??
+        (typeof started?.workspace === "string"
           ? started.workspace
-          : process.cwd();
-      const workspace = sessionWorkspaceFromEvents(entries, baseWorkspace);
+          : process.cwd());
+      const workspace = sessionWorkspaceFromEvents(
+        split.entries,
+        baseWorkspace,
+      );
       const provider =
-        typeof started?.provider === "string" ? started.provider : "fake";
+        split.header?.provider ??
+        (typeof started?.provider === "string" ? started.provider : "fake");
       return new JsonlSession({
         id,
         workspace,
         provider,
         filePath,
-        events: entries,
+        events,
+        header: split.header,
         store: this,
         lock,
       });
@@ -1124,15 +1140,22 @@ export class JsonlSessionStore {
         out.push(entry);
         continue;
       }
+      let rawEvents: SessionEvent[] = [];
       let events: SessionEvent[] = [];
+      let header: SessionHeader | undefined;
       try {
-        events = normalizeEntries(recoverTail(filePath).events);
+        rawEvents = recoverTail(filePath).events;
+        const split = splitSessionHeader(rawEvents);
+        header = split.header;
+        events = normalizeEntries(split.entries);
       } catch {
+        rawEvents = [];
         events = [];
       }
       const started = events.find((e) => e.type === "session_started") as any;
       const baseWorkspace =
-        typeof started?.workspace === "string" ? started.workspace : "";
+        (typeof header?.workspace === "string" ? header.workspace : undefined) ??
+        (typeof started?.workspace === "string" ? started.workspace : "");
       const ws = sessionWorkspaceFromEvents(events, baseWorkspace);
       // A workspace-scoped listing only includes logs that prove they belong
       // to that workspace. A log with no workspace metadata is not offered
@@ -1142,22 +1165,25 @@ export class JsonlSessionStore {
         id,
         workspace: ws || workspace || "",
         provider:
-          typeof started?.provider === "string" ? started.provider : "fake",
+          header?.provider ??
+          (typeof started?.provider === "string" ? started.provider : "fake"),
         createdAt:
+          header?.createdAt ??
           (typeof started?.createdAt === "string"
             ? started.createdAt
-            : undefined) ?? events[0]?.timestamp,
+            : undefined) ??
+          rawEvents[0]?.timestamp,
         updatedAt:
           events[events.length - 1]?.timestamp ?? stat.mtime.toISOString(),
-        eventCount: events.length,
+        eventCount: rawEvents.length,
         filePath,
         title: sessionTitleFromEvents(events),
         messageCount: activeMessageCount(events, events.at(-1)?.id ?? null),
         searchText: sessionSearchText(events),
         parentSession:
-          typeof started?.parentSession === "string"
+          (typeof started?.parentSession === "string"
             ? started.parentSession
-            : undefined,
+            : undefined) ?? header?.parentSession,
       });
     }
     // Sort by updatedAt desc.
@@ -1277,7 +1303,8 @@ export class JsonlSessionStore {
    */
   async cloneFrom(source: JsonlSession): Promise<JsonlSession> {
     const leafId = source.getLeafId();
-    if (!leafId) throw new Error("Nothing to clone yet");
+    if (!hasCloneablePath(source.getEntries(), leafId))
+      throw new Error("Nothing to clone yet");
     await source.flush();
     return this.createCopiedSession(source, leafId);
   }
@@ -1293,6 +1320,11 @@ export class JsonlSessionStore {
       targetId,
       newId,
       source.id,
+      {
+        workspace: source.workspace,
+        provider: source.provider,
+        ensureHeader: true,
+      },
     );
     const header = createSessionHeader({
       id: newId,
