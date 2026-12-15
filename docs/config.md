@@ -266,6 +266,8 @@ Monetary fields appear only for models with configured prices.
 | --------------- | ------------------------ | ------- | --------------------------------------------------------- |
 | `enabled`       | boolean                  | `true`  | Persist sessions as JSONL.                                |
 | `retentionDays` | positive integer \| null | `null`  | Delete sessions older than this. `null` keeps everything. |
+| `treeFilterMode` | `"default" \| "no-tools" \| "user-only" \| "labeled-only" \| "all"` | `"default"` | Initial filter for the `/tree` selector. Changing the filter in the selector writes the new mode to your user config. See [Commands](./commands.md#session-tree). |
+| `branchSummarySkipPrompt` | boolean | `false` | Skip the branch-summary prompt when you navigate the session tree. `true` navigates with no summary; `false` asks on each navigation. |
 
 A session is written on its first message. Creating a session and quitting
 without sending one leaves no JSONL file behind.
@@ -286,6 +288,7 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 | `vimMode`      | boolean | `false`  | Reserved for the optional modal editor.                                                  |
 | `showThinking` | boolean | `true`   | Initial thinking display; `/thinking` toggles it for the session.                        |
 | `startupSummary` | string | `"compact"` | Startup listing of loaded context files, skills, prompts, extensions, and MCP servers: `compact` (one-line sections), `expanded` (scope-grouped paths), or `off` (hidden; extension issues still shown). `Ctrl+O` expands/collapses alongside tool output. |
+| `doubleEscapeAction` | `"tree" \| "fork" \| "none"` | `"tree"` | Action for two `Escape` presses in quick succession on an empty editor: `tree` opens `/tree`, `fork` opens the `/fork` picker, and `none` disables the gesture. See [Commands](./commands.md#session-tree). |
 
 `auto` uses the terminal's colour-scheme report when available, then
 `COLORFGBG`, then falls back to `dark`. `--no-color` and a non-empty `NO_COLOR`

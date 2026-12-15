@@ -28,6 +28,54 @@ Listing a large log (over 256 KiB) does not parse its message payloads: one raw 
 
 Selection events record the provider profile, model, and variant. Resume restores all three in the terminal and in the browser, and shows a notice only when the restored selection differs from the current one. Switching Sessions in the browser restores that Session's variant and broadcasts it to the tab. A new Session starts from the per-model default in `modelVariants`. See [Config](./config.md#modelvariants).
 
+## Session tree
+
+A session log is an append-only tree, not a single chain. Each entry records a stable `id` and the `id` of its parent entry. Sending a message after you move the leaf adds a child of the new leaf. The old branch stays on disk, and you can navigate back to it with `/tree`. See [Commands](./commands.md#session-tree) for the selector, fork, and clone flows.
+
+New logs start with a versioned `session_started` header entry. The header carries the format `version`, the session id, the workspace, the provider, and the creation time. A forked or cloned session also carries `parentSession`, the id of the session it came from. Every later entry carries its own stable `id`, a `parentId` (`null` for a root), and a `seq` number. Sequence numbers increase in append order across the whole file, not per branch. The parent chain gives the order within a branch. File order lists children oldest first, and it sets the default leaf on load.
+
+The leaf is runtime state. It is not stored in the log. On load, the leaf is the last entry in file order, so a resumed session reopens at its most recently appended entry. Moving the leaf without appending an entry is not persisted across a restart. Sending a message, adding a label, or adding a branch summary on the new branch appends an entry there, and that branch becomes the leaf on the next load. Label changes and branch summaries append through the normal durable write queue, so a crash does not lose a completed action. An entry whose parent is missing is an orphan. Orphans appear as extra roots in the tree. No entry is dropped for a missing parent.
+
+The active branch is the path from a root to the leaf. The transcript, the model context, the web view, and extension session views show that path. Goal, todo, instruction baseline, and provider and model selection also rebuild from that path when you navigate or resume. Title, rename, workspace, creation time, and the parent link belong to the whole session, not to one branch. Rename events apply whichever branch they were appended on.
+
+Listing, search, and retention read the stored log. Search covers every entry in the log, including abandoned branches, so content you explored but did not continue stays findable. The message count in the session list and picker counts the active branch only. Forked and cloned sessions appear as normal sessions. Each one is its own file with its own retention and deletion lifecycle.
+
+### Legacy logs
+
+A log written before the tree format has no header entry and no `id` or `parentId` fields. Atom-lite loads it as one linear chain in file order. Entry ids derive from the existing sequence numbers, so the chain is stable across reloads. Entries you append after that load can point at those derived ids. A legacy file is not rewritten just to add a header or tree fields.
+
+### Labels
+
+Press `shift+l` in the `/tree` selector to label the selected entry. A label is stored as its own append-only entry that targets the labeled entry. The latest label entry for a target wins. Submit an empty label to remove it. Labels show inline in the tree as `[label]`, take part in selector search, and can show timestamps when you toggle them with `shift+t`.
+
+A label entry is bookkeeping, not a message. It never appears in the transcript or the model context, and the default tree view hides it. Like other appended entries, a label entry advances the leaf and goes through the durable write queue. A later entry can therefore have a label entry as its parent. Labels on retained entries survive a fork or clone, and they are written onto those entries in the new log.
+
+### Branch summaries
+
+When you navigate away from a branch, you can summarize the entries you abandon. The summary covers the entries between your old leaf and the common ancestor of the new target. It includes a selected user or custom message that leaves the context. You can add custom instructions, and generation uses the active model.
+
+The summary is stored as a `branch_summary` entry at the navigation target. That entry becomes the new leaf. On the new branch, the model context carries the summary as a branch-summary marker. The abandoned branch keeps its original entries and does not gain the summary. You can label the summary entry like any other entry. Generation runs before the leaf moves, so a failure, a missing model, or a cancellation leaves the leaf where it was. If you move forward along the same path, nothing is abandoned, so no summary entry is written. A branch summary is not a compaction summary. Compaction replaces earlier context on its branch. A branch summary adds context about a branch you left. A branch summary entry records the text, the old leaf, the target, whether you gave custom instructions, the time, and usage when the model reports it.
+
+### Fork and clone
+
+`/fork` and `/clone` write a new session file and switch to it. Pending writes in the source session flush first, so the copy includes the newest entries. The source session is not modified. The new log gets a new session id, fresh sequence numbers in path order, and the source session id in its header `parentSession` field. It opens in the source workspace with the source provider. Entry ids from the copied path stay the same. Session ids in copied entries are rewritten to the new session. Labels on copied entries carry over, and compaction entries keep pointing at the correct copied entries.
+
+`/fork` copies the path up to the parent of the selected user message. Forking before the first user message copies no entries, so the new session starts empty but still links to the source. `/clone` copies the active path up to the current leaf. It does not copy entries from abandoned branches.
+
+Before the switch, Atom-lite takes the new session lock and then releases the source lock. One live writer per file still holds. If the fork or clone fails before the switch, the partial new session is removed and the source session stays active. The parent link is stored in the header metadata. The session list has no lineage view.
+
+In-memory sessions from `--no-session` support the same tree, fork, clone, and label operations in memory. They write no log file.
+
+### Undo, compaction, and other branches
+
+Undo and edit-and-rerun truncate the active branch at the requested message count. Entries after that point on the active branch, and descendants attached only to them, leave the log. The durable log is rewritten, so dropped turns do not return on reload. Other branches stay intact. Sequence numbers continue after the highest retained entry. Navigating, forking, or cloning clears the undo and redo stacks, so file snapshots from one branch never apply to another.
+
+A compaction checkpoint applies only when it sits on the active path. A branch that diverges before a compaction does not inherit that summary. A branch that includes the compaction keeps its coverage. Coverage is recomputed against the active path when you navigate or resume.
+
+The web UI renders the active branch through the existing session projection. There are no new web tree controls and no protocol changes. Extension session views read the active branch and its stable entry ids through the existing session store. There are no new extension hooks for tree navigation, fork, or clone.
+
+Tree settings live under `sessions` and `ui` in [Config](./config.md#sessions): `treeFilterMode`, `branchSummarySkipPrompt`, and `doubleEscapeAction`.
+
 ## Ownership
 
 While a session is open, a sibling `<sessionId>.jsonl.lock` file records the owning process. The terminal and the browser server both take this lock, so one session cannot be driven from two places at once. The refusal names the holder. A lock left by a killed process is reclaimed automatically.

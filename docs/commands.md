@@ -60,12 +60,15 @@ Criteria may span multiple lines. `/goal set` starts a turn with the statement w
 | ------------------------------------------------------------ | ---------------------------------------------------------------- |
 | `/rename [rename <title>]` (alias `/session`)                | Show session info or set the title.                              |
 | `/sessions [all]`                                            | Resume a session from this workspace, or from all workspaces.    |
+| `/tree [entry-id] [--summarize\|--no-summary]`               | Browse the session tree, or navigate directly to an entry.       |
+| `/fork`                                                      | Fork the session before a chosen user message.                   |
+| `/clone`                                                     | Clone the current branch into a new session.                     |
 | `/cd <directory>` (alias `/chdir`)                           | Change the working directory for tools and status.               |
 | `/search <query>`                                            | Print matching sessions with snippets.                           |
 | `/new` (alias `/clear`)                                      | Start a new session.                                             |
 | `/compact [focus]`                                           | Compact older context now.                                       |
 | `/diff [--stat] [path]`                                      | Show workspace changes against git `HEAD`.                       |
-| `/undo`                                                      | Revert the last turn's file changes and conversation pointer.    |
+| `/undo`                                                      | Revert the last turn's file changes and conversation pointer, on the active branch only. |
 | `/redo`                                                      | Restore what `/undo` removed.                                    |
 | `/btw <question>`                                            | Ask a side question from session context (no tools, no history). |
 | `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                           |
@@ -75,6 +78,71 @@ Criteria may span multiple lines. `/goal set` starts a turn with the statement w
 `/steer` queues the message if a turn is running; otherwise it starts a new turn. Press `alt+x` to pull the newest undelivered queued message back into the input for editing; in the web UI, each queued message row also has a revert icon that pulls back that message.
 
 `/cd` expands `~` and `~/...`, then requires an existing directory. It is rejected while a turn is active. The new directory becomes the workspace for tools and the status line, and a `session_directory_changed` event restores it on resume.
+
+## Session tree
+
+`/tree` opens a selector for the whole session log as a tree. Branches keep their abandoned entries on disk, so you can return to any point. See [Sessions](./sessions.md#session-tree) for the log format and branch model.
+
+```text
+/tree
+/tree <entry-id> --no-summary
+/fork
+/clone
+```
+
+With no argument, `/tree` opens the selector at the current leaf. The selector marks the active path, the current leaf, and any `[label]` on an entry. An empty session reports `No entries in session`.
+
+With an entry id, `/tree <entry-id>` navigates directly, without the selector. The first token that does not start with `--` is the entry id. `--summarize` summarizes the abandoned branch, and `--no-summary` skips the summary. If you give both flags, `--no-summary` wins. The flags apply only with an entry id. An unknown id reports `unknown session entry: <id>` and does not move the leaf.
+
+Select an entry to navigate:
+
+- A user or custom message moves the leaf to just before that message and puts its text in the editor. The editor text is set only when the editor is empty, so a draft you are typing is never overwritten. Selecting the current leaf when it is a user message follows the same rule, so you can edit and resend your latest prompt.
+- Any other entry moves the leaf to that entry.
+- Selecting the point that is already the current leaf does nothing and reports `Already at this point`.
+- A successful navigation reports `Navigated to selected point`, rerenders the transcript from the new active branch, and rebuilds the goal, todos, and provider and model selection from that branch. It also clears the undo and redo stacks.
+
+Before the leaf moves, navigation stops a running turn and restores queued messages to the editor. While a compaction is running, navigation is refused with a message that tells you to wait for the compaction or tree navigation to finish.
+
+Unless `sessions.branchSummarySkipPrompt` is `true`, navigation asks what to do with the abandoned branch: `No summary`, `Summarize`, or `Summarize with custom prompt`. Escape in that prompt returns to the selector at the same selection. `Summarize with custom prompt` opens a text prompt for extra instructions; cancelling it returns to the choice prompt. The summary is generated with the active model before the leaf moves. If generation is cancelled with Escape, the selector reopens at the same selection. If generation fails, or no model is available, the error is shown and the leaf does not move. Set `sessions.branchSummarySkipPrompt` to `true` to skip the prompt and navigate with no summary. See [Config](./config.md#sessions).
+
+### Tree selector controls
+
+The selector shows this help row: `↑↓ move · ←/→ page · ctrl/alt+←/→ branch · ctrl+x copy · shift+l label · shift+t label time · filters ctrl+d/t/u/l/a · ctrl+o/ctrl+shift+o cycle · type to search · enter select · esc close`.
+
+| Key                                              | Action                                                                                                    |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `↑` / `↓`                                        | Move the selection.                                                                                       |
+| `←` / `→`, `PageUp` / `PageDown`                 | Page through the visible rows.                                                                            |
+| `ctrl+←` / `alt+←`                               | Fold the selected branch, or move to the start of the branch segment above.                               |
+| `ctrl+→` / `alt+→`                               | Unfold the selected branch, or move to the start of the branch segment below.                             |
+| `ctrl+x`                                         | Copy the selected entry's text. Reports `Copied selected message to clipboard`, `Selected entry has no text to copy`, or `Copy failed: <error>`. |
+| `shift+l`                                        | Edit the selected entry's label. `Enter` saves, `Escape` cancels, and an empty value removes the label.   |
+| `shift+t`                                        | Toggle label timestamps.                                                                                  |
+| `ctrl+d` / `ctrl+t` / `ctrl+u` / `ctrl+l` / `ctrl+a` | Set the default, no-tools, user-only, labeled-only, or all filter. Pressing the active filter key again returns to the default view. |
+| `ctrl+o` / `ctrl+shift+o`                        | Cycle to the next or previous filter mode. Changing the filter saves it to `sessions.treeFilterMode`.    |
+| Type                                             | Search by message text or label. Every word must match. `Backspace` edits the search.                      |
+| `Enter`                                          | Select the entry and navigate.                                                                            |
+| `Escape`                                         | Clear an active search first; press again to close the selector. `ctrl+c` also closes it.                 |
+
+Filter modes:
+
+- `default` hides bookkeeping and settings entries (labels, custom entries, model and thinking changes, session info and renames, and context edits). It also hides assistant messages with no text that contain only tool calls, unless that message is the current leaf. Error and aborted assistant replies stay visible.
+- `no-tools` is the default view without tool results.
+- `user-only` shows user messages only.
+- `labeled-only` shows entries that carry a label.
+- `all` shows every entry. Usage records are never shown.
+
+Filters apply before folding. When a filter or search hides the selected entry, the selection moves to the nearest visible ancestor.
+
+### Fork and clone
+
+`/fork` lists every user message in the session tree, including messages on abandoned branches, oldest first, with the newest preselected. Select a message to create a new session that contains the history before that message. The new session opens in the same workspace, the selected message text goes into the editor, and the status reads `Forked to new session`. Forking before the first user message creates an empty session and still puts that message in the editor. With no user messages, `/fork` reports `No messages to fork from`. The source session is unchanged. See [Sessions](./sessions.md#fork-and-clone).
+
+`/clone` copies the current active branch, up to the current leaf, into a new session in the same workspace. It clears the editor and reports `Cloned to new session`. With no leaf to copy, it reports `Nothing to clone yet`. The source session is unchanged.
+
+### Double-Escape
+
+Press `Escape` twice in quick succession, within 500 ms, on an empty editor to open the session tree. Set `ui.doubleEscapeAction` to `fork` to open the fork picker instead, or to `none` to disable the gesture. The gesture does nothing when the editor has text, a modal is open, shell mode is active, or a turn is running. Single `Escape` keeps its current meaning: it cancels the active turn or exits shell mode. See [Config](./config.md#ui) and [CLI](./cli.md#terminal-interface).
 
 ## Extensions and skills
 
