@@ -324,6 +324,105 @@ test("header-only sessions are not cloneable until a conversation entry exists",
   }
 });
 
+// Regression (ticket 09): interactive startup records provider/model/
+// variant selection, and /rename records a title, before any message
+// exists. Those bookkeeping entries alone must not make the session
+// cloneable — cloning an empty session stays a clear no-op (spec story 62).
+test("startup and rename metadata alone do not make a session cloneable", async () => {
+  const { dir, store } = makeStore();
+  try {
+    const fresh = store.create({
+      workspace: "/w",
+      provider: "fake",
+      id: "meta-empty",
+    });
+    fresh.appendEvent({
+      type: "provider_selected",
+      provider: "fake",
+      model: "test-model",
+      variant: "medium",
+    });
+    await assert.rejects(() => store.cloneFrom(fresh), /Nothing to clone yet/);
+    await assert.rejects(() => fresh.clone(), /Nothing to clone yet/);
+
+    fresh.appendEvent({
+      type: "model_switched",
+      provider: "fake",
+      model: "other-model",
+    });
+    fresh.appendEvent({ type: "variant_selected", variant: "high" });
+    await assert.rejects(() => store.cloneFrom(fresh), /Nothing to clone yet/);
+
+    const renamed = store.create({
+      workspace: "/w",
+      provider: "fake",
+      id: "renamed-empty",
+    });
+    renamed.appendEvent({ type: "session_renamed", title: "Notes" });
+    await assert.rejects(
+      () => store.cloneFrom(renamed),
+      /Nothing to clone yet/,
+    );
+    await assert.rejects(() => renamed.clone(), /Nothing to clone yet/);
+    renamed.releaseLock?.();
+
+    const mem = new InMemorySession("mem-meta-empty", "/w");
+    mem.appendEvent?.({ type: "provider_selected", provider: "fake" });
+    assert.throws(() => mem.clone(), /Nothing to clone yet/);
+
+    // Once a real message exists the same path clones normally.
+    fresh.appendMessage(user("real prompt"));
+    await fresh.flush?.();
+    const cloned = await store.cloneFrom(fresh);
+    assert.deepEqual(texts(cloned), ["real prompt"]);
+    cloned.releaseLock?.();
+    fresh.releaseLock?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A branch summary attached at the header is substantive context on the
+// active path, so a session carrying only header + summary still clones.
+test("a branch summary on the header path is cloneable", async () => {
+  const { dir, store } = makeStore();
+  try {
+    const session = store.create({
+      workspace: "/w",
+      provider: "fake",
+      id: "summary-clone",
+    });
+    session.appendMessage(user("abandoned attempt"));
+    const abandonedLeaf = session.getLeafId() as string;
+    const header = session.getEntries()[0];
+    assert.equal(header.type, "session_started");
+    session.setLeafId(header.id as string);
+    session.appendBranchSummary({
+      summary: "tried the abandoned route",
+      targetId: header.id as string,
+      fromLeafId: abandonedLeaf,
+    });
+    await session.flush?.();
+
+    const cloned = await store.cloneFrom(session);
+    assert.deepEqual(texts(cloned), []);
+    assert.ok(
+      cloned
+        .getEntries()
+        .some(
+          (e) =>
+            e.type === "branch_summary" &&
+            e.summary === "tried the abandoned route",
+        ),
+      "the branch summary is copied into the clone",
+    );
+    cloned.releaseLock?.();
+    session.releaseLock?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("large foreign-header logs list the active-branch count and lineage", () => {
   const { dir, store } = makeStore();
   try {

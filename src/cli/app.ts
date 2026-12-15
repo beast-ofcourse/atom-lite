@@ -3669,36 +3669,64 @@ export async function run(args: string[]): Promise<void> {
     next: Session,
     editorText: string,
   ): Promise<void> {
-    const notice = providerSwitchNotice(
-      { provider: provider.id, model: currentModelLabel(), variant: variantId },
-      sessionSelectionForSession(next),
-    );
-    session = next;
-    sessionTrusted = false;
-    if (next.workspace !== process.cwd()) {
-      try {
-        process.chdir(next.workspace);
-      } catch {
-        appendLine(
-          `could not enter session directory ${next.workspace}`,
-          theme.tokens.error,
-        );
+    const previous = session;
+    const previousTrusted = sessionTrusted;
+    const previousCwd = process.cwd();
+    try {
+      const notice = providerSwitchNotice(
+        {
+          provider: provider.id,
+          model: currentModelLabel(),
+          variant: variantId,
+        },
+        sessionSelectionForSession(next),
+      );
+      session = next;
+      sessionTrusted = false;
+      if (next.workspace !== process.cwd()) {
+        try {
+          process.chdir(next.workspace);
+        } catch {
+          appendLine(
+            `could not enter session directory ${next.workspace}`,
+            theme.tokens.error,
+          );
+        }
       }
+      runtime.setWorkspace(next.workspace);
+      refreshStartupSummary();
+      cwdLabel = headerLabel();
+      runtime.resetContextUsage();
+      runtime.restoreSessionState(next);
+      undoManager.clear(next);
+      syncGoalPanel();
+      restoreTranscript(next);
+      await restoreSessionSelection();
+      if (notice) appendLine(notice, theme.tokens.warning);
+      input.setText(editorText);
+      refreshInputBorder(editorText);
+      updateStatus();
+      tui.requestRender();
+    } catch (error) {
+      // Activation failed part-way: restore the source session as active
+      // (its lock was never released) and let the caller discard `next`.
+      session = previous;
+      sessionTrusted = previousTrusted;
+      try {
+        if (process.cwd() !== previousCwd) process.chdir(previousCwd);
+        runtime.setWorkspace(previous.workspace);
+        refreshStartupSummary();
+        cwdLabel = headerLabel();
+        runtime.restoreSessionState(previous);
+        syncGoalPanel();
+        restoreTranscript(previous);
+        updateStatus();
+        tui.requestRender();
+      } catch {
+        // Best effort: the source session pointer is already restored.
+      }
+      throw error;
     }
-    runtime.setWorkspace(next.workspace);
-    refreshStartupSummary();
-    cwdLabel = headerLabel();
-    runtime.resetContextUsage();
-    runtime.restoreSessionState(next);
-    undoManager.clear(next);
-    syncGoalPanel();
-    restoreTranscript(next);
-    await restoreSessionSelection();
-    if (notice) appendLine(notice, theme.tokens.warning);
-    input.setText(editorText);
-    refreshInputBorder(editorText);
-    updateStatus();
-    tui.requestRender();
   }
 
   function treeSwitchDeps() {

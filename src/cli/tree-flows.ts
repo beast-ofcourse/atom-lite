@@ -1,3 +1,4 @@
+import { unlinkSync } from "node:fs";
 import type { BranchSummaryResult } from "../sessions/branch-summary.js";
 import type { SessionEvent } from "../sessions/events.js";
 import {
@@ -270,6 +271,32 @@ function errorText(error: unknown): string {
 }
 
 /**
+ * Remove a just-created fork/clone whose activation failed: release its
+ * lock and delete its log, so no stray session file remains and the source
+ * stays the active, locked session.
+ */
+function discardFailedSession(next: unknown): void {
+  const candidate = next as {
+    releaseLock?: () => void;
+    filePath?: unknown;
+  } | null;
+  try {
+    candidate?.releaseLock?.();
+  } catch {
+    // Best-effort cleanup.
+  }
+  if (typeof candidate?.filePath === "string") {
+    for (const path of [candidate.filePath, `${candidate.filePath}.lock`]) {
+      try {
+        unlinkSync(path);
+      } catch {
+        // Best-effort cleanup.
+      }
+    }
+  }
+}
+
+/**
  * Fork the source session before `entryId`, switch to the copy, and leave
  * the selected message text in the editor. A failed fork leaves the source
  * active (and locked) with no new session adopted.
@@ -292,13 +319,13 @@ export async function forkSessionAt<Source extends SessionSwitchSource, Next>(
   try {
     await deps.activate(next, editorText);
   } catch (error) {
+    discardFailedSession(next);
     const message = errorText(error);
     deps.report(`fork failed: ${message}`, true);
     return { status: "failed", error: message };
-  } finally {
-    // Release the source lock only once the new session is the active one.
-    if (deps.getSession() !== source) source.releaseLock?.();
   }
+  // Release the source lock only once the new session is the active one.
+  if (deps.getSession() !== source) source.releaseLock?.();
   deps.report("Forked to new session");
   return { status: "switched", session: next };
 }
@@ -325,12 +352,12 @@ export async function cloneCurrentSession<
   try {
     await deps.activate(next, "");
   } catch (error) {
+    discardFailedSession(next);
     const message = errorText(error);
     deps.report(`clone failed: ${message}`, true);
     return { status: "failed", error: message };
-  } finally {
-    if (deps.getSession() !== source) source.releaseLock?.();
   }
+  if (deps.getSession() !== source) source.releaseLock?.();
   deps.report("Cloned to new session");
   return { status: "switched", session: next };
 }

@@ -355,9 +355,28 @@ export function activeMessageCount(
 }
 
 /**
+ * Header/session/selection metadata the app writes before (or without) any
+ * conversation. A path containing only these entries is still an empty
+ * session, even though the leaf exists.
+ */
+const CLONE_BOOKKEEPING_ENTRY_TYPES = new Set([
+  "session_started",
+  "session",
+  "session_info",
+  "session_resumed",
+  "session_renamed",
+  "session_directory_changed",
+  "provider_selected",
+  "model_switched",
+  "variant_selected",
+]);
+
+/**
  * A leaf is cloneable only when its active path contains something besides
- * the session header and label bookkeeping. Fresh sessions and sessions
- * truncated to zero messages therefore report "Nothing to clone yet".
+ * the session header, label bookkeeping, and selection/rename metadata.
+ * Fresh sessions (including ones where startup already recorded a provider
+ * selection or a rename) and sessions truncated to zero messages therefore
+ * report "Nothing to clone yet".
  */
 export function hasCloneablePath(
   entries: readonly SessionEvent[],
@@ -365,9 +384,7 @@ export function hasCloneablePath(
 ): boolean {
   return getActivePath(entries, leafId).some(
     (entry) =>
-      entry.type !== "session_started" &&
-      entry.type !== "session" &&
-      !isLabelEntry(entry),
+      !CLONE_BOOKKEEPING_ENTRY_TYPES.has(entry.type) && !isLabelEntry(entry),
   );
 }
 

@@ -649,6 +649,51 @@ test("a failed clone keeps the source active and locked", async () => {
   source.releaseLock?.();
 });
 
+// Regression (ticket 09, spec story 69): when activation fails after the
+// copy was created, the copy's file and lock are discarded and the source
+// stays active and locked — no stray new session is left behind.
+test("a clone whose activation fails leaves no stray file and keeps the source locked", async () => {
+  const h = storeHarness();
+  const { source } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  const before = h.jsonlFiles();
+  h.deps.activate = async () => {
+    throw new Error("activate boom");
+  };
+  const outcome = await cloneCurrentSession(h.deps);
+  assert.equal(outcome.status, "failed");
+  assert.equal(h.current(), source);
+  assert.match(h.statuses[0].message, /clone failed: activate boom/);
+  assert.deepEqual(h.jsonlFiles(), before, "discarded clone file is removed");
+  assert.ok(
+    existsSync(`${source.filePath}.lock`),
+    "source lock is retained on activation failure",
+  );
+  source.releaseLock?.();
+});
+
+test("a fork whose activation fails after switching still discards the copy and keeps the source locked", async () => {
+  const h = storeHarness();
+  const { source, target } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  const before = h.jsonlFiles();
+  h.deps.activate = async (next: any) => {
+    h.setCurrent(next);
+    throw new Error("activate boom");
+  };
+  const outcome = await forkSessionAt(h.deps, target, "fork target");
+  assert.equal(outcome.status, "failed");
+  assert.match(h.statuses[0].message, /fork failed: activate boom/);
+  assert.deepEqual(h.jsonlFiles(), before, "discarded fork file is removed");
+  assert.ok(
+    existsSync(`${source.filePath}.lock`),
+    "source lock is not released when activation fails",
+  );
+  source.releaseLock?.();
+});
+
 test("double-escape tracker fires only on a second press inside the window", () => {
   const tracker = new DoubleEscapeTracker();
   assert.equal(tracker.isArmed(), false);
