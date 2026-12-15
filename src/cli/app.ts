@@ -1558,7 +1558,7 @@ export async function run(args: string[]): Promise<void> {
 
   const selectListTheme = {
     selectedPrefix: (s: string) => theme.tokens.accent(s),
-    selectedText: (s: string) => theme.tokens.selection(s),
+    selectedText: (s: string) => s,
     description: (s: string) => theme.tokens.dim(s),
     scrollInfo: (s: string) => theme.tokens.dim(s),
     noMatch: (s: string) => theme.tokens.dim(s),
