@@ -15,6 +15,7 @@ The command prints a localhost URL with a per-run token. Treat that URL as a sec
 - The page and every asset carry the run token. Requests with a foreign `Origin` or `Host` are rejected.
 - The first tab controls the session. Later tabs are read-only viewers and take over if the controller leaves.
 - The terminal and server take the same per-session lock, so they cannot drive one log at once.
+- The browser renders the active session-tree branch through the existing session projection. Tree navigation, fork, and clone are terminal commands. The web protocol is unchanged and has no tree controls. See [Sessions](./sessions.md#session-tree).
 - The workbench reads the workspace through token-guarded `/tree`, `/file`, and `/diff` endpoints. Writes go through an explicit, revision-checked `/file` request.
 - Media plays through a token-guarded `/media` read that supports byte ranges and has its own 256 MB cap. Office engines load from a token-guarded, same-origin `/engine` route that serves only allowlisted package assets. These responses carry `no-store` and `x-content-type-options: nosniff`, and symlinks that leave the workspace are rejected. Workspace HTML and SVG are still served as text.
 
