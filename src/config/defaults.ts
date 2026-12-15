@@ -70,6 +70,7 @@ export const DEFAULT_CONFIG = {
     mouse: true,
     vimMode: false,
     showThinking: true,
+    startupSummary: "compact",
   },
   keybindings: {
     jumpBottom: "ctrl+b",

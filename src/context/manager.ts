@@ -3,6 +3,7 @@ import type { ProviderAdapter } from "../providers/types.js";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import {
+  existingInstructionPaths,
   INSTRUCTION_NAMES,
   loadProjectInstructions,
   loadProjectInstructionsAsync,
@@ -290,6 +291,11 @@ export class ContextManager {
         ...discovered,
       ],
     };
+  }
+
+  /** Instruction files that exist and load for `workspace`, in load order. */
+  loadedInstructionPaths(workspace: string): string[] {
+    return existingInstructionPaths(this.instructionPaths(workspace).paths);
   }
 
   /** Current instruction text from disk, using the existing stat-signature cache. */

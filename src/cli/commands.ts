@@ -30,6 +30,7 @@ export interface PromptTemplate {
   description: string;
   content: string;
   source: "user" | "project";
+  path: string;
 }
 
 export type LoadedSkill = Pick<Skill, "name" | "description">;
@@ -141,6 +142,7 @@ export function discoverPromptTemplates(
         description,
         content: content.trim(),
         source,
+        path: filePath,
       });
     }
   };

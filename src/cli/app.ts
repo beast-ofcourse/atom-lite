@@ -680,6 +680,7 @@ export async function run(args: string[]): Promise<void> {
     | "report"
     | "doctor"
     | "doctorJson"
+    | "diagnostics"
     | "stageExtensions"
     | "commitStaged"
   >;
@@ -737,6 +738,7 @@ export async function run(args: string[]): Promise<void> {
       },
       doctorJson: () =>
         realExtensionLoader ? realExtensionLoader.doctorJson() : "[]",
+      diagnostics: () => realExtensionLoader?.diagnostics() ?? [],
       stageExtensions: async () => {
         realExtensionLoader ??= await buildExtensionLoader();
         return realExtensionLoader.stageExtensions();
@@ -906,6 +908,11 @@ export async function run(args: string[]): Promise<void> {
     typeof (provider as any).compact === "function",
   );
 
+  // Declared before the MCP wiring below so refresh callbacks can no-op
+  // safely until the component exists and its first snapshot is built.
+  let startupSummary: InstanceType<typeof StartupSummary> | undefined;
+  let startupSummaryReady = false;
+
   const contextManager = new ContextManager({
     systemPrompt: baseSystemPrompt,
     compactionStrategy,
@@ -1062,6 +1069,7 @@ export async function run(args: string[]): Promise<void> {
 
   mcpManager.onToolsChanged = () => {
     runtime.setTools(currentTools(true));
+    refreshStartupSummary();
   };
 
   await extensionDispatch("session_start", {
@@ -1430,6 +1438,7 @@ export async function run(args: string[]): Promise<void> {
     { ApprovalPrompt },
     { QuestionPromptView },
     { Banner },
+    { StartupSummary },
     { StreamText, STREAM_LIVE_LINES, STREAM_SEAL_BATCH },
     { ThinkingBlock },
     { Transcript },
@@ -1453,6 +1462,7 @@ export async function run(args: string[]): Promise<void> {
     import("./approval-prompt.js"),
     import("./question-prompt.js"),
     import("./banner.js"),
+    import("./startup-summary.js"),
     import("./stream-text.js"),
     import("./thinking-block.js"),
     import("./transcript.js"),
@@ -1493,7 +1503,9 @@ export async function run(args: string[]): Promise<void> {
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
-  const content = new VStack([banner, transcript.container]);
+  startupSummary = new StartupSummary(theme);
+  startupSummary.setMode(config.ui.startupSummary);
+  const content = new VStack([banner, startupSummary, transcript.container]);
   const output = new ScrollView(content, {
     follow: "end",
     primary: true,
@@ -1615,6 +1627,67 @@ export async function run(args: string[]): Promise<void> {
     extensionCommands: collectExtensionCommands(),
     promptTemplates,
   });
+
+  function buildStartupSummaryData() {
+    const issues: Array<{
+      path: string;
+      message: string;
+      level: "error" | "warning";
+    }> = [];
+    for (const diagnostic of extensionLoader.diagnostics()) {
+      if (diagnostic.status === "error" || diagnostic.status === "skipped") {
+        issues.push({
+          path: diagnostic.entryPath,
+          message: diagnostic.error ?? diagnostic.status,
+          level: "error",
+        });
+      }
+      for (const warning of diagnostic.warnings ?? []) {
+        issues.push({
+          path: diagnostic.entryPath,
+          message: warning,
+          level: "warning",
+        });
+      }
+    }
+    const mcpServers = mcpManager.status();
+    for (const server of mcpServers) {
+      if (server.state === "failed" && server.lastError) {
+        issues.push({
+          path: server.name,
+          message: server.lastError,
+          level: "error",
+        });
+      }
+    }
+    return {
+      workspace: process.cwd(),
+      contextFiles: contextManager.loadedInstructionPaths(process.cwd()),
+      skills: cachedSkillRegistry().list(),
+      prompts: promptTemplates,
+      extensions: extensionLoader
+        .loadedExtensions()
+        .filter((e) => e.status === "loaded")
+        .map((e) => ({ id: e.id, origin: e.origin, entryPath: e.entryPath })),
+      mcpServers,
+      issues,
+    };
+  }
+
+  function refreshStartupSummary(): void {
+    if (!startupSummaryReady || !startupSummary) return;
+    startupSummary.setData(buildStartupSummaryData());
+    tui.requestRender();
+  }
+
+  if (startupSummary) {
+    startupSummary.setData(buildStartupSummaryData());
+    if (config.ui.startupSummary === "expanded") {
+      startupSummary.setExpanded(true);
+    }
+    startupSummaryReady = true;
+  }
+
   let registrySkillSignature = skillSignature;
   function refreshCommandRegistry(force = false): void {
     const sig = skillCacheSignature(process.cwd());
@@ -2232,6 +2305,7 @@ export async function run(args: string[]): Promise<void> {
     }
     session.workspace = resolved;
     runtime.setWorkspace(resolved);
+    refreshStartupSummary();
     cwdLabel = headerLabel();
     const event = { type: "session_directory_changed", directory: resolved };
     if (session.appendDurableEvent) session.appendDurableEvent(event);
@@ -2402,6 +2476,7 @@ export async function run(args: string[]): Promise<void> {
       scheme: terminalScheme,
     });
     banner.setTheme(theme);
+    startupSummary?.setTheme(theme);
     transcript.setTheme(theme);
     thinkingText?.setTheme(theme);
     statusBar.setTheme(theme);
@@ -3410,6 +3485,7 @@ export async function run(args: string[]): Promise<void> {
     thinkingText?.end();
     thinkingText = null;
     banner.setTheme(theme);
+    startupSummary?.setTheme(theme);
 
     const messages = Array.isArray(next?.messages) ? next.messages : [];
 
@@ -3543,6 +3619,7 @@ export async function run(args: string[]): Promise<void> {
       }
     }
     runtime.setWorkspace(session.workspace);
+    refreshStartupSummary();
     cwdLabel = headerLabel();
     session.appendEvent?.({ type: "session_resumed", from: previous.id });
     runtime.resetContextUsage();
@@ -3753,6 +3830,7 @@ export async function run(args: string[]): Promise<void> {
     for (const box of toolBoxes) {
       box.setExpanded(expandTools);
     }
+    startupSummary?.setExpanded(expandTools);
     tui.requestRender();
   }
 
@@ -3885,6 +3963,7 @@ export async function run(args: string[]): Promise<void> {
       }
     }
     refreshCommandRegistry(true);
+    refreshStartupSummary();
     appendLine(
       `extensions: ${extensionLoader.processedCount()} reloaded (see /extensions)`,
     );

@@ -285,6 +285,7 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 | `mouse`        | boolean | `true`   | Capture mouse events for wheel scrolling and click-to-focus in interactive TTY sessions. |
 | `vimMode`      | boolean | `false`  | Reserved for the optional modal editor.                                                  |
 | `showThinking` | boolean | `true`   | Initial thinking display; `/thinking` toggles it for the session.                        |
+| `startupSummary` | string | `"compact"` | Startup listing of loaded context files, skills, prompts, extensions, and MCP servers: `compact` (one-line sections), `expanded` (scope-grouped paths), or `off` (hidden; extension issues still shown). `Ctrl+O` expands/collapses alongside tool output. |
 
 `auto` uses the terminal's colour-scheme report when available, then
 `COLORFGBG`, then falls back to `dark`. `--no-color` and a non-empty `NO_COLOR`

@@ -1,9 +1,5 @@
 import { readFileSync, existsSync, statSync, realpathSync } from "node:fs";
-import {
-  readFile as readFileAsync,
-  realpath as realpathAsync,
-  stat as statAsync,
-} from "node:fs/promises";
+import { readFile as readFileAsync, stat as statAsync } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
 export const INSTRUCTION_NAMES = ["AGENTS.md", "CLAUDE.md", "MEMORY.md"];
@@ -69,6 +65,27 @@ export function discoverInstructionPaths(
   }
 }
 
+/** Existing files among `candidates`, deduped by resolved path, order preserved. */
+export function existingInstructionPaths(candidates: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    // Dedup by resolved path so the same file isn't counted twice
+    // (e.g. when CLAUDE.md and AGENTS.md resolve to the same path).
+    let key = candidate;
+    try {
+      key = realpathSync(candidate);
+    } catch {
+      key = candidate;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(candidate);
+  }
+  return out;
+}
+
 export function loadProjectInstructions(
   workspace: string,
   maxBytes: number,
@@ -76,32 +93,18 @@ export function loadProjectInstructions(
   extraPaths: string[] = [],
   userMemoryPath?: string,
 ): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const pushFile = (p: string): void => {
-    if (!existsSync(p)) return;
-    // Dedup by resolved path so the same file isn't loaded twice
-    // (e.g. when CLAUDE.md and AGENTS.md resolve to the same path).
-    let key = p;
-    try {
-      key = realpathSync(p);
-    } catch {
-      key = p;
-    }
-    if (seen.has(key)) return;
-    seen.add(key);
+  const candidates = [
+    ...(userInstructionsPath ? [userInstructionsPath] : []),
+    ...(userMemoryPath ? [userMemoryPath] : []),
+    ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
+    ...extraPaths,
+  ];
+  return existingInstructionPaths(candidates).map((p) => {
     const buf = readFileSync(p);
-    out.push(
-      basename(p) === "MEMORY.md"
-        ? buf.toString("utf8")
-        : buf.subarray(0, maxBytes).toString("utf8"),
-    );
-  };
-  if (userInstructionsPath) pushFile(userInstructionsPath);
-  if (userMemoryPath) pushFile(userMemoryPath);
-  for (const name of INSTRUCTION_NAMES) pushFile(join(workspace, name));
-  for (const path of extraPaths) pushFile(path);
-  return out;
+    return basename(p) === "MEMORY.md"
+      ? buf.toString("utf8")
+      : buf.subarray(0, maxBytes).toString("utf8");
+  });
 }
 
 export async function loadProjectInstructionsAsync(
@@ -117,18 +120,7 @@ export async function loadProjectInstructionsAsync(
     ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
     ...extraPaths,
   ];
-  const [existing, resolved] = await Promise.all([
-    Promise.all(candidates.map((p) => statAsync(p).catch(() => null))),
-    Promise.all(candidates.map((p) => realpathAsync(p).catch(() => p))),
-  ]);
-  const seen = new Set<string>();
-  const unique: string[] = [];
-  candidates.forEach((p, i) => {
-    if (!existing[i]) return;
-    if (seen.has(resolved[i])) return;
-    seen.add(resolved[i]);
-    unique.push(p);
-  });
+  const unique = existingInstructionPaths(candidates);
   const bufs = await Promise.all(unique.map((p) => readFileAsync(p)));
   return bufs.map((buf, i) =>
     basename(unique[i]) === "MEMORY.md"

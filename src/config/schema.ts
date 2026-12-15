@@ -233,6 +233,7 @@ export const UiConfigSchema = z
     mouse: z.boolean().default(true),
     vimMode: z.boolean().default(false),
     showThinking: z.boolean().default(true),
+    startupSummary: z.enum(["compact", "expanded", "off"]).default("compact"),
   })
   .strict();
 
