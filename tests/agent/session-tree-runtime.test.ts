@@ -577,7 +577,10 @@ test("legacy session doubles without tree APIs keep message-only context", async
 test("context projection follows live edits when the event log disagrees", () => {
   const session = new InMemorySession("ctx-edit", "/w");
   session.appendMessage(user("root"));
-  session.appendMessage({ role: "assistant", content: [{ type: "text", text: "draft" }] });
+  session.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "draft" }],
+  });
   const edited = session.messages.at(-1)!;
   edited.content = [{ type: "text", text: "edited in place" }];
 
