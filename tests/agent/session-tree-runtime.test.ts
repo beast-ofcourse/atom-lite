@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AgentRuntime,
+  sessionContextMessages,
   sessionSelectionForSession,
 } from "../../dist/agent/loop.js";
 import { ContextManager } from "../../dist/context/manager.js";
@@ -571,4 +572,63 @@ test("legacy session doubles without tree APIs keep message-only context", async
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("context projection follows live edits when the event log disagrees", () => {
+  const session = new InMemorySession("ctx-edit", "/w");
+  session.appendMessage(user("root"));
+  session.appendMessage({ role: "assistant", content: [{ type: "text", text: "draft" }] });
+  const edited = session.messages.at(-1)!;
+  edited.content = [{ type: "text", text: "edited in place" }];
+
+  const context = sessionContextMessages(session);
+  assert.equal(
+    (context.at(-1)!.content as any)[0].text,
+    "edited in place",
+    "a caller edit to session.messages must not be lost to the stale projection",
+  );
+});
+
+test("context projection keeps live tool results the event log normalizes", () => {
+  const session = new InMemorySession("ctx-tool", "/w");
+  session.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "calling" }],
+    toolCalls: [{ id: "c1", name: "read", arguments: { path: "a.txt" } }],
+  });
+  session.appendMessage({
+    role: "tool",
+    toolCallId: "c1",
+    name: "read",
+    content: "body",
+  });
+
+  const context = sessionContextMessages(session);
+  const tool = context.find((m) => m.role === "tool") as any;
+  assert.equal(tool?.content, "body");
+  assert.equal(
+    tool?.isError,
+    undefined,
+    "the live tool result is returned, not the event-normalized copy",
+  );
+});
+
+test("context projection merges markers in path order", () => {
+  const session = new InMemorySession("ctx-marker", "/w");
+  session.appendMessage(user("before"));
+  session.appendEvent({ type: "branch_summary", summary: "side branch" });
+  session.appendMessage(user("after"));
+
+  const texts = sessionContextMessages(session).map((m) =>
+    typeof m.content === "string" ? m.content : (m.content as any)[0]?.text,
+  );
+  assert.equal(texts.length, 3);
+  assert.equal(texts[0], "before");
+  assert.match(texts[1], /side branch/);
+  assert.equal(texts[2], "after");
+});
+
+test("context projection returns live messages for sessions without tree APIs", () => {
+  const messages: Message[] = [user("legacy")];
+  assert.equal(sessionContextMessages({ messages }), messages);
 });

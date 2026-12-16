@@ -266,6 +266,40 @@ function sameMessage(a: unknown, b: unknown): boolean {
   }
 }
 
+/** Whether `candidates` contains `messages` in order (greedy match). */
+function containsMessages(candidates: Message[], messages: Message[]): boolean {
+  let matched = 0;
+  for (const message of candidates) {
+    if (matched < messages.length && sameMessage(message, messages[matched])) {
+      matched += 1;
+    }
+  }
+  return matched === messages.length;
+}
+
+/** Live messages with branch-summary and custom-message markers merged in
+ * path order. Returns the live array untouched when there is nothing to merge. */
+function mergeContextMarkers(
+  events: SessionEvent[],
+  messages: Message[],
+): Message[] {
+  if (!events.some(isContextMarkerEntry)) return messages;
+  const merged: Message[] = [];
+  let index = 0;
+  for (const event of events) {
+    if (isContextMarkerEntry(event)) {
+      merged.push(...contextMessagesFromEntries([event]));
+      continue;
+    }
+    const message = eventToMessage(event);
+    if (message) {
+      merged.push(index < messages.length ? messages[index++] : message);
+    }
+  }
+  while (index < messages.length) merged.push(messages[index++]);
+  return merged;
+}
+
 /**
  * Model-context history for a session: live messages plus branch-summary
  * and custom-message markers from the active path, in path order. The
@@ -282,59 +316,54 @@ export function sessionContextMessages(session: unknown): Message[] {
   const getContextMessages = (
     session as { getContextMessages?: unknown } | undefined
   )?.getContextMessages;
+
+  if (events) {
+    const fromEvents = contextMessagesFromEntries(events);
+    let messageEvents = 0;
+    for (const event of events) {
+      if (eventToMessage(event) !== null) messageEvents += 1;
+    }
+    const markerCount = Math.max(0, fromEvents.length - messageEvents);
+    const expected = messages.length + markerCount;
+    if (
+      fromEvents.length !== expected ||
+      !containsMessages(fromEvents, messages)
+    ) {
+      // The store projects these same events, so a projection that disagrees
+      // with them cannot be returned; skip rebuilding it.
+      return mergeContextMarkers(events, messages);
+    }
+    if (typeof getContextMessages === "function") {
+      try {
+        const projected = (getContextMessages as () => unknown).call(session);
+        if (
+          Array.isArray(projected) &&
+          projected.length === expected &&
+          containsMessages(projected as Message[], messages)
+        ) {
+          return projected as Message[];
+        }
+      } catch {
+        // Fall through to merging markers into the live messages.
+      }
+    }
+    return mergeContextMarkers(events, messages);
+  }
+
   if (typeof getContextMessages === "function") {
     try {
       const projected = (getContextMessages as () => unknown).call(session);
-      if (Array.isArray(projected)) {
-        const containsLive = (candidates: Message[]): boolean => {
-          let matched = 0;
-          for (const message of candidates) {
-            if (
-              matched < messages.length &&
-              sameMessage(message, messages[matched])
-            ) {
-              matched++;
-            }
-          }
-          return matched === messages.length;
-        };
-        if (!events) {
-          if (containsLive(projected as Message[])) {
-            return projected as Message[];
-          }
-        } else {
-          const fromEvents = contextMessagesFromEntries(events);
-          const messageEvents = events.filter(
-            (e) => eventToMessage(e) !== null,
-          ).length;
-          const markerCount = Math.max(0, fromEvents.length - messageEvents);
-          if (
-            projected.length === messages.length + markerCount &&
-            containsLive(projected as Message[])
-          ) {
-            return projected as Message[];
-          }
-        }
+      if (
+        Array.isArray(projected) &&
+        containsMessages(projected as Message[], messages)
+      ) {
+        return projected as Message[];
       }
     } catch {
-      // Fall through to merging markers into the live messages.
+      // Fall through to the live messages.
     }
   }
-  if (!events?.some(isContextMarkerEntry)) return messages;
-  const merged: Message[] = [];
-  let index = 0;
-  for (const event of events) {
-    if (isContextMarkerEntry(event)) {
-      merged.push(...contextMessagesFromEntries([event]));
-      continue;
-    }
-    const message = eventToMessage(event);
-    if (message) {
-      merged.push(index < messages.length ? messages[index++] : message);
-    }
-  }
-  while (index < messages.length) merged.push(messages[index++]);
-  return merged;
+  return messages;
 }
 
 export interface SessionCompactionMemory {
