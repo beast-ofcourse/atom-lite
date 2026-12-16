@@ -126,11 +126,11 @@ The selector shows this help row: `↑↓ move · ←/→ page · ctrl/alt+←/�
 
 Filter modes:
 
-- `default` hides bookkeeping and settings entries (labels, custom entries, model and thinking changes, session info and renames, and context edits). It also hides assistant messages with no text that contain only tool calls, unless that message is the current leaf. Error and aborted assistant replies stay visible.
+- `default` hides bookkeeping and settings entries (labels, custom entries, provider, model, and variant selection, goal and todo updates, session info and renames, and context edits) and usage records. It also hides assistant messages with no text that contain only tool calls, unless that message is the current leaf. The current leaf is always shown in this view. Error and aborted assistant replies stay visible.
 - `no-tools` is the default view without tool results.
 - `user-only` shows user messages only.
 - `labeled-only` shows entries that carry a label.
-- `all` shows every entry. Usage records are never shown.
+- `all` shows every entry, including usage records and tool-only assistant entries.
 
 Filters apply before folding. When a filter or search hides the selected entry, the selection moves to the nearest visible ancestor.
 

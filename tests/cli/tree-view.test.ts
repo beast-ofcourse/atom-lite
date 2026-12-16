@@ -1,3 +1,7 @@
+// Contract: the pure tree-view model — flattening, the five filter modes
+// (spec stories 18-23: default hides bookkeeping/tool-only/usage but never
+// the current leaf; `all` shows every entry), search, folding, and
+// nearest-visible-ancestor selection.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTree } from "../../dist/sessions/tree.js";
@@ -201,7 +205,7 @@ test("all five filter modes select their entry sets", () => {
     "no-tools": ["u1", "a1", "u2"],
     "user-only": ["u1", "u2"],
     "labeled-only": ["u1"],
-    all: ["s0", "u1", "t1", "a1", "m1", "l1", "u2"],
+    all: ["s0", "u1", "aTool", "t1", "a1", "m1", "l1", "us1", "u2"],
   };
   for (const [filterMode, expected] of Object.entries(cases)) {
     const rows = buildTreeViewRows({
@@ -445,4 +449,73 @@ test("horizontal clipping keeps the gutter and the selected row anchor visible",
     lines.every((l) => /^› |^  /.test(l)),
     lines.join("\n"),
   );
+});
+
+test("default view hides Atom-lite bookkeeping entries, all view shows them", () => {
+  const entries = [
+    ev("session_started", "s0", null, { workspace: "/w", provider: "fake" }),
+    ev("provider_selected", "p1", "s0", { provider: "fake" }),
+    user("u1", "p1", "first prompt"),
+    ev("goal_updated", "g1", "u1", { goal: null }),
+    assistant("a1", "g1", "first reply"),
+    ev("skill_loaded", "sk1", "a1", { name: "demo" }),
+    ev("approval_requested", "ap1", "sk1", {}),
+    ev("todos_updated", "td1", "ap1", { todos: [] }),
+    ev("config_change", "cc1", "td1", {}),
+    user("u2", "cc1", "second prompt"),
+  ];
+  const nodes = buildTree(entries, "u2");
+  const defaults = buildTreeViewRows({ nodes, currentLeafId: "u2" });
+  assert.deepEqual(ids(defaults), ["u1", "a1", "u2"]);
+  const noTools = buildTreeViewRows({
+    nodes,
+    currentLeafId: "u2",
+    filterMode: "no-tools",
+  });
+  assert.deepEqual(ids(noTools), ["u1", "a1", "u2"]);
+  const all = buildTreeViewRows({
+    nodes,
+    currentLeafId: "u2",
+    filterMode: "all",
+  });
+  assert.deepEqual(ids(all), [
+    "s0",
+    "p1",
+    "u1",
+    "g1",
+    "a1",
+    "sk1",
+    "ap1",
+    "td1",
+    "cc1",
+    "u2",
+  ]);
+});
+
+test("the current leaf is never hidden by the default or no-tools view", () => {
+  // A label entry that advanced the leaf stays visible with the leaf marker.
+  const labelLeaf = buildTreeViewRows({
+    nodes: buildTree(linearEntries(), "l1"),
+    currentLeafId: "l1",
+  });
+  assert.ok(ids(labelLeaf).includes("l1"), ids(labelLeaf).join(","));
+  assert.match(rowById(labelLeaf, "l1").line, /●/);
+
+  const usageLeaf = buildTreeViewRows({
+    nodes: buildTree(linearEntries(), "us1"),
+    currentLeafId: "us1",
+    filterMode: "no-tools",
+  });
+  assert.ok(ids(usageLeaf).includes("us1"), ids(usageLeaf).join(","));
+  assert.match(rowById(usageLeaf, "us1").line, /●/);
+});
+
+test("all view includes usage records and tool-only assistant entries", () => {
+  const rows = buildTreeViewRows({
+    nodes: buildTree(linearEntries(), "u2"),
+    currentLeafId: "u2",
+    filterMode: "all",
+  });
+  assert.ok(ids(rows).includes("us1"), "usage record is shown in all");
+  assert.ok(ids(rows).includes("aTool"), "tool-only assistant is shown in all");
 });

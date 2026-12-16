@@ -66,9 +66,17 @@ const SELECTION_EVENT_TYPES = new Set([
   "variant_selected",
 ]);
 
+/** Minimal event shape selection recovery reads. */
+export interface SelectionEventLike {
+  type?: string;
+  provider?: unknown;
+  model?: unknown;
+  variant?: unknown;
+}
+
 /** Provider/model/variant last selected inside a session, newest event wins. */
 export function sessionSelectionFromEvents(
-  events: SessionEvent[],
+  events: readonly SelectionEventLike[],
 ): SessionSelection {
   let provider: string | undefined;
   let model: string | undefined;
@@ -78,7 +86,11 @@ export function sessionSelectionFromEvents(
       provider = typeof event.provider === "string" ? event.provider : provider;
       continue;
     }
-    if (!SELECTION_EVENT_TYPES.has(event.type)) continue;
+    if (
+      typeof event.type !== "string" ||
+      !SELECTION_EVENT_TYPES.has(event.type)
+    )
+      continue;
     if (typeof event.provider === "string") provider = event.provider;
     if (typeof event.model === "string") model = event.model;
     if (typeof event.variant === "string") variant = event.variant;

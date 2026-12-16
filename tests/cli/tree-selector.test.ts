@@ -1,3 +1,6 @@
+// Contract: the interactive tree selector component — keyboard navigation,
+// search, filters, folding, label editing/copying, and selection callbacks
+// against a fake TUI container (spec stories 12-17, 21-23, 45-52, 87).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { visibleWidth } from "@earendil-works/pi-tui";
