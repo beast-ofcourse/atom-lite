@@ -252,7 +252,7 @@ textarea {
 
 .app {
   display: flex;
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
   min-height: 0;
   overflow: hidden;
 }
@@ -1391,12 +1391,10 @@ body.sidebar-collapsed .sidebar-toggle-main,
 }
 
 .msg-body.streaming {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.msg-body.streaming::after {
-  content: "";
+.stream-caret {
   display: inline-block;
   width: 2px;
   height: 1em;
@@ -2389,10 +2387,52 @@ body.suppressed-chat .suppressed-summary {
 /* ---------- composer ---------- */
 
 .composer-area {
+  position: relative;
   padding: var(--space-2) max(var(--space-4), env(safe-area-inset-right))
     max(10px, env(safe-area-inset-bottom))
     max(var(--space-4), env(safe-area-inset-left));
   min-width: 0;
+}
+
+.jump-latest {
+  position: absolute;
+  top: -44px;
+  left: 50%;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-pill);
+  background: var(--glass-card);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+  cursor: pointer;
+  transition:
+    color 120ms var(--ease),
+    border-color 120ms var(--ease);
+}
+
+.jump-latest[hidden] {
+  display: none;
+}
+
+.jump-latest:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.jump-latest .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .composer-wrap {
@@ -3547,6 +3587,17 @@ body.is-empty .home {
   }
 }
 
+@keyframes sheet-in {
+  from {
+    opacity: 0.4;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @keyframes pop-in {
   from {
     opacity: 0;
@@ -3998,7 +4049,17 @@ body.is-empty .home {
   }
 
   .main-head {
+    gap: 4px;
     padding: env(safe-area-inset-top) var(--space-2) 0;
+  }
+
+  .main-head > * {
+    flex-shrink: 0;
+  }
+
+  .model-chip {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .transcript {
@@ -4040,11 +4101,30 @@ body.is-empty .home {
   }
 
   .modal-layer {
+    place-items: end stretch;
+    padding: 0;
+  }
+
+  .modal-layer .modal {
+    width: 100%;
+    max-width: none;
+    max-height: min(86dvh, 760px);
+    padding: var(--space-5);
+    padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0;
+    animation: sheet-in 180ms var(--ease);
+  }
+
+  #image-modal.modal-layer {
+    place-items: center;
     padding: var(--space-3);
   }
 
-  .modal {
-    padding: var(--space-5);
+  #image-modal .modal {
+    width: min(920px, 100%);
+    max-height: calc(100dvh - 24px);
+    border-radius: var(--radius-xl);
+    animation: none;
   }
 
   .popover {
@@ -4053,9 +4133,43 @@ body.is-empty .home {
   }
 }
 
+@media (max-width: 480px) {
+  .role {
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+  }
+
+  .role::before {
+    width: 8px;
+    height: 8px;
+  }
+}
+
 @media (max-width: 420px) {
   .msg-assistant {
     gap: 10px;
+  }
+
+  .composer-chips {
+    overflow: hidden;
+  }
+
+  .composer-chip {
+    min-width: 0;
+  }
+
+  .composer-chip > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-chip .icon {
+    flex: 0 0 auto;
   }
 
   .msg-avatar {
@@ -4128,6 +4242,36 @@ body.is-empty .home {
     opacity: 1;
   }
 
+  .main-head .icon-btn {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+  }
+
+  .model-chip {
+    min-height: 40px;
+  }
+
+  .composer-chip {
+    min-height: 32px;
+  }
+
+  .session-item,
+  .popover-item,
+  .menu-item {
+    min-height: 44px;
+  }
+
+  .session-menu-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .jump-latest {
+    min-height: 40px;
+    padding: 0 14px;
+  }
+
   .mic {
     width: 40px;
     height: 40px;
@@ -4151,6 +4295,14 @@ body.is-empty .home {
   }
 }
 
+@media (pointer: coarse) and (max-width: 900px) {
+  .main-head .agent-chip {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -4163,7 +4315,7 @@ body.is-empty .home {
     animation: none;
   }
 
-  .msg-body.streaming::after {
+  .stream-caret {
     animation: none;
     opacity: 1;
   }

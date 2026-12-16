@@ -27,7 +27,7 @@
 
 import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
-import { createPacedText } from "./stream-text.js";
+import { createPacedText, firstChangedBlock } from "./stream-text.js";
 import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 // The workbench bundle (workbench, files, office/pdf/review/terminal panes)
@@ -42,6 +42,7 @@ import {
 
 const TOKEN = window.__ATOM_TOKEN__ || "";
 const transcriptEl = document.getElementById("transcript");
+const jumpLatestEl = document.getElementById("jump-latest");
 let renderTarget = transcriptEl;
 const metaEl = document.getElementById("meta");
 const modelNameEl = document.getElementById("model-name");
@@ -218,6 +219,8 @@ let paletteItems = [];
 let paletteIndex = 0;
 let sessionRenderTimer = null;
 let scrollFrame = null;
+let scrollSettleFrames = 0;
+let lastScrollTop = 0;
 let themeMode = "system";
 let currentVariant = "default";
 let currentMode = "yolo";
@@ -405,7 +408,7 @@ function highlightCode(code, language) {
   }
 }
 
-function renderFence(tokens, idx) {
+function renderFence(tokens, idx, options, env) {
   const token = tokens[idx];
   const info = (token.info ?? "").trim().split(/\s+/)[0] ?? "";
   const language = info || "text";
@@ -423,7 +426,9 @@ function renderFence(tokens, idx) {
       "</div>"
     );
   }
-  const highlighted = highlightCode(token.content, info);
+  // The tail fence is still growing; highlighting it every paint is wasted
+  // work, so it stays plain until it closes and becomes a stable block.
+  const highlighted = env?.streamTail ? "" : highlightCode(token.content, info);
   const code = highlighted || escapeHtml(token.content);
   return (
     '<div class="code-block">' +
@@ -483,6 +488,149 @@ function renderMarkdown(text) {
   }
   markdownCache.set(text, html);
   return html;
+}
+
+const STREAM_PAINT_MS = 80;
+const STREAM_PAINT_SLOW_MS = 180;
+const STREAM_PAINT_SLOW_CHARS = 20_000;
+const STREAM_VOID_TAGS = new Set([
+  "BR",
+  "HR",
+  "IMG",
+  "INPUT",
+  "VIDEO",
+  "AUDIO",
+  "IFRAME",
+  "CANVAS",
+  "SVG",
+]);
+
+/**
+ * Top-level Markdown blocks as HTML. A stream parses the whole answer each
+ * tick, but finished blocks compare equal and stay in the DOM untouched.
+ */
+function markdownBlocks(text) {
+  if (!markdown) return [escapeHtml(text).replaceAll("\n", "<br>")];
+  const env = {};
+  const tokens = markdown.parse(text, env);
+  const blocks = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (depth === 0) start = index;
+    depth += token.nesting;
+    if (depth === 0) {
+      env.streamTail = index === tokens.length - 1;
+      blocks.push(
+        markdown.renderer.render(
+          tokens.slice(start, index + 1),
+          markdown.options,
+          env,
+        ),
+      );
+    }
+  }
+  return blocks.filter(Boolean);
+}
+
+/** Paints streamed Markdown, replacing only the blocks that changed. */
+function createMarkdownPainter(body) {
+  const caret = document.createElement("span");
+  caret.className = "stream-caret";
+  caret.setAttribute("aria-hidden", "true");
+  const template = document.createElement("template");
+  let blocks = [];
+  let nodes = [];
+  let pendingSource = "";
+  let timer = null;
+  let lastPaint = 0;
+
+  function placeCaret() {
+    const last = nodes.at(-1)?.at(-1) ?? null;
+    if (!last) {
+      body.append(caret);
+      return;
+    }
+    if (last.nodeType !== Node.ELEMENT_NODE) {
+      last.after(caret);
+      return;
+    }
+    let target = last;
+    while (target.lastElementChild) target = target.lastElementChild;
+    if (
+      STREAM_VOID_TAGS.has(target.tagName) ||
+      target.tagName === "BUTTON" ||
+      target.tagName === "A"
+    ) {
+      target.after(caret);
+    } else {
+      target.append(caret);
+    }
+  }
+
+  function paint(source) {
+    lastPaint = performance.now();
+    const next = markdownBlocks(source);
+    const from = firstChangedBlock(blocks, next);
+    if (from === blocks.length && next.length === blocks.length) return;
+    for (let index = from; index < nodes.length; index += 1) {
+      for (const node of nodes[index]) node.remove();
+    }
+    nodes.length = from;
+    caret.remove();
+    const fragment = document.createDocumentFragment();
+    for (let index = from; index < next.length; index += 1) {
+      template.innerHTML = next[index];
+      const added = [...template.content.childNodes];
+      for (const node of added) fragment.append(node);
+      nodes.push(added);
+    }
+    body.append(fragment);
+    blocks = next;
+    placeCaret();
+  }
+
+  function paintInterval() {
+    return pendingSource.length > STREAM_PAINT_SLOW_CHARS
+      ? STREAM_PAINT_SLOW_MS
+      : STREAM_PAINT_MS;
+  }
+
+  return {
+    push(source) {
+      pendingSource = source;
+      if (timer !== null) return;
+      if (nodes.length === 0) {
+        paint(source);
+        return;
+      }
+      const wait = Math.max(
+        0,
+        paintInterval() - (performance.now() - lastPaint),
+      );
+      timer = setTimeout(() => {
+        timer = null;
+        paint(pendingSource);
+      }, wait);
+    },
+    finalize(source) {
+      pendingSource = source;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      paint(pendingSource);
+      caret.remove();
+    },
+    cancel() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      blocks = [];
+      nodes = [];
+      caret.remove();
+    },
+  };
 }
 
 /* ---------------- mermaid ---------------- */
@@ -756,6 +904,7 @@ function beginTranscriptView() {
   clearRewriteFlash();
   syncSendState();
   transcriptEl.replaceChildren();
+  lastScrollTop = transcriptEl.scrollTop;
   toolCards.clear();
   stopSuppressedLiveLine();
   turnSuppressedOwners = [];
@@ -764,6 +913,7 @@ function beginTranscriptView() {
   setHome(true);
   clearQueued();
   stickToBottom = true;
+  syncJumpLatest();
   return viewToken;
 }
 
@@ -1086,29 +1236,27 @@ function assistantBlock() {
     const body = document.createElement("div");
     body.className = "msg-body msg-markdown streaming";
     body.dataset.raw = "";
+    body.setAttribute("aria-busy", "true");
     const token = viewToken;
-    let shownChars = 0;
+    const painter = createMarkdownPainter(body);
     streamSinks.set(
       body,
       createPacedText({
         onUpdate(visible) {
           if (token !== viewToken || !body.isConnected) return;
-          if (visible.length < shownChars) {
-            body.textContent = visible;
-          } else if (visible.length > shownChars) {
-            body.append(document.createTextNode(visible.slice(shownChars)));
-          }
-          shownChars = visible.length;
+          painter.push(visible);
           scrollToEnd();
         },
         onFinalize(raw) {
           if (token !== viewToken || !body.isConnected) return;
-          body.innerHTML = renderMarkdown(raw);
+          painter.finalize(raw);
           body.classList.remove("streaming");
+          body.removeAttribute("aria-busy");
           wrap.classList.remove("live");
           renderMermaidBlocks();
           scrollToEnd();
         },
+        onCancel: () => painter.cancel(),
       }),
     );
 
@@ -1635,15 +1783,71 @@ function finishToolCard(card, result) {
   scrollToEnd();
 }
 
+/** True when the reader has scrolled away from the tail. */
+function awayFromEnd() {
+  return (
+    transcriptEl.scrollHeight -
+      transcriptEl.scrollTop -
+      transcriptEl.clientHeight >
+    200
+  );
+}
+
+function syncJumpLatest() {
+  if (!jumpLatestEl) return;
+  jumpLatestEl.hidden = stickToBottom || !awayFromEnd();
+}
+
+let settleTimer = null;
+let settleUntil = 0;
+
+/** Keeps following late layout (lazy blocks, images) for a moment after a pin. */
+function settleScrollToEnd(duration = 800) {
+  settleUntil = performance.now() + duration;
+  if (settleTimer !== null) return;
+  const tick = () => {
+    settleTimer = null;
+    if (!stickToBottom || performance.now() > settleUntil) return;
+    if (
+      transcriptEl.scrollTop + transcriptEl.clientHeight <
+      transcriptEl.scrollHeight - 1
+    ) {
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+    settleTimer = setTimeout(tick, 100);
+  };
+  settleTimer = setTimeout(tick, 100);
+}
+
 function scrollToEnd(force = false) {
   if (renderTarget !== transcriptEl) return;
-  if (force) stickToBottom = true;
+  if (force) {
+    stickToBottom = true;
+    scrollSettleFrames = 0;
+    settleScrollToEnd();
+  }
   if (!stickToBottom) return;
   if (scrollFrame) return;
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = null;
     if (!stickToBottom) return;
-    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    const height = transcriptEl.scrollHeight;
+    transcriptEl.scrollTop = height;
+    // Blocks that measure after paint grow the box; follow them next frame.
+    if (transcriptEl.scrollHeight !== height && scrollSettleFrames < 30) {
+      scrollSettleFrames += 1;
+      scrollToEnd();
+    } else {
+      scrollSettleFrames = 0;
+    }
+    syncJumpLatest();
+  });
+}
+
+if (jumpLatestEl) {
+  jumpLatestEl.addEventListener("click", () => {
+    scrollToEnd(true);
+    syncJumpLatest();
   });
 }
 
@@ -1677,6 +1881,7 @@ function appendHistoryEvents(events, closeTail = false) {
         body.dataset.raw = text;
         body.innerHTML = renderMarkdown(text);
         body.classList.remove("streaming");
+        body.removeAttribute("aria-busy");
         body.closest(".msg-assistant")?.classList.remove("live");
         assistantNode = null;
       }
@@ -1720,6 +1925,7 @@ function loadEarlierHistory() {
   const boundary = loadEarlierBoundary();
   if (boundary) transcriptEl.insertBefore(boundary, transcriptEl.firstChild);
   stickToBottom = false;
+  syncJumpLatest();
   renderMermaidBlocks();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
@@ -3277,7 +3483,8 @@ function openMcpModal() {
 /* ---------------- providers ---------------- */
 
 function providerStatus(provider) {
-  if (!provider.requiresKey) return provider.local ? "local · no key" : "no key";
+  if (!provider.requiresKey)
+    return provider.local ? "local · no key" : "no key";
   if (provider.hasKey) return "key saved";
   return provider.keyEnv ? `needs key (${provider.keyEnv})` : "needs key";
 }
@@ -3865,8 +4072,7 @@ function handleEvent(event) {
       renderGoal();
       break;
     case "goal_review_started":
-      goalReviewNotice =
-        "Background reviewer agent running — do not interrupt";
+      goalReviewNotice = "Background reviewer agent running — do not interrupt";
       renderGoalReviewNotice();
       break;
     case "goal_review_verdict":
@@ -4800,10 +5006,7 @@ inputEl.addEventListener("input", () => {
   resizeInput();
   syncSendState();
   const caret = inputEl.selectionStart;
-  if (
-    caret !== null &&
-    /(^|\s)@[^\s@]*$/.test(inputEl.value.slice(0, caret))
-  ) {
+  if (caret !== null && /(^|\s)@[^\s@]*$/.test(inputEl.value.slice(0, caret))) {
     void ensureMentionPicker();
   }
   updateSlashMenu();
@@ -5022,9 +5225,44 @@ document.addEventListener("click", (event) => {
   closePopovers();
 });
 
+let viewportFrame = null;
+
+/**
+ * iOS keeps the layout viewport under the keyboard. While an editable field
+ * is focused, follow the visual viewport so the composer and sheets stay
+ * reachable; Android resizes the layout viewport itself and needs nothing.
+ */
+function syncViewportHeight() {
+  if (viewportFrame) return;
+  viewportFrame = requestAnimationFrame(() => {
+    viewportFrame = null;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const active = document.activeElement;
+    const editing =
+      active instanceof HTMLElement &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
+    const shrunk = viewport.height < window.innerHeight - 80;
+    const sameWidth = Math.abs(viewport.width - window.innerWidth) <= 2;
+    if (editing && shrunk && sameWidth) {
+      document.documentElement.style.setProperty(
+        "--app-height",
+        `${Math.round(viewport.height)}px`,
+      );
+    } else {
+      document.documentElement.style.removeProperty("--app-height");
+    }
+  });
+}
+
+window.visualViewport?.addEventListener("resize", syncViewportHeight);
+document.addEventListener("focusin", syncViewportHeight);
+document.addEventListener("focusout", syncViewportHeight);
+
 window.addEventListener("resize", () => {
   closePopovers(slashMenu.hidden ? null : slashMenu);
   if (!slashMenu.hidden) placeSlashMenu();
+  if (stickToBottom) scrollToEnd();
 });
 transcriptEl.addEventListener(
   "scroll",
@@ -5035,11 +5273,15 @@ transcriptEl.addEventListener(
     if (allPopovers().some((popover) => !popover.hidden)) {
       closePopovers(slashMenu.hidden ? null : slashMenu);
     }
+    // Content growth never fires this handler, so only an upward move means
+    // the reader left the tail; a programmatic pin always moves down.
+    const top = transcriptEl.scrollTop;
     const remaining =
-      transcriptEl.scrollHeight -
-      transcriptEl.scrollTop -
-      transcriptEl.clientHeight;
-    stickToBottom = remaining <= 120;
+      transcriptEl.scrollHeight - top - transcriptEl.clientHeight;
+    if (remaining <= 120) stickToBottom = true;
+    else if (top < lastScrollTop - 1) stickToBottom = false;
+    lastScrollTop = top;
+    syncJumpLatest();
   },
   { passive: true },
 );
@@ -5067,14 +5309,24 @@ document.addEventListener("keydown", (event) => {
   }
   // Workbench shortcuts live in the lazily loaded workbench module; until it
   // has loaded once, load it here and replay the intent.
-  if (!workbench && modifier && event.shiftKey && event.key.toLowerCase() === "r") {
+  if (
+    !workbench &&
+    modifier &&
+    event.shiftKey &&
+    event.key.toLowerCase() === "r"
+  ) {
     event.preventDefault();
     void ensureWorkbench().then((wb) => {
       if (wb) ensureWorkbenchOpen();
     });
     return;
   }
-  if (!workbench && modifier && event.shiftKey && event.key.toLowerCase() === "t") {
+  if (
+    !workbench &&
+    modifier &&
+    event.shiftKey &&
+    event.key.toLowerCase() === "t"
+  ) {
     event.preventDefault();
     void ensureWorkbench().then((wb) => {
       if (!wb) return;

@@ -5,7 +5,15 @@ export const STREAM_FRAME_MS = 16;
 export const STREAM_CHARS_PER_FRAME = 512;
 export const STREAM_FINAL_MULTIPLIER = 4;
 
-export function createPacedText({ onUpdate, onFinalize }) {
+/** Index of the first changed block; everything before it can stay rendered. */
+export function firstChangedBlock(previous, next) {
+  const limit = Math.min(previous.length, next.length);
+  let index = 0;
+  while (index < limit && previous[index] === next[index]) index += 1;
+  return index;
+}
+
+export function createPacedText({ onUpdate, onFinalize, onCancel }) {
   let queue = [];
   let visible = "";
   let raw = "";
@@ -84,6 +92,7 @@ export function createPacedText({ onUpdate, onFinalize }) {
       finalizing = false;
       done = true;
       started = false;
+      onCancel?.();
     },
   };
 }

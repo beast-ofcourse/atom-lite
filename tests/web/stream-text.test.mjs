@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   createPacedText,
+  firstChangedBlock,
   STREAM_FRAME_MS,
   STREAM_CHARS_PER_FRAME,
   STREAM_FINAL_MULTIPLIER,
@@ -66,6 +67,22 @@ test("finalize delivers the complete raw text", async () => {
 
   await waitFor(() => finalized !== undefined);
   assert.equal(finalized, "hello world");
+});
+
+test("firstChangedBlock keeps the unchanged prefix", () => {
+  assert.equal(firstChangedBlock([], []), 0);
+  assert.equal(firstChangedBlock(["a"], []), 0);
+  assert.equal(firstChangedBlock(["a", "b"], ["a", "b"]), 2);
+  assert.equal(firstChangedBlock(["a", "b"], ["a", "c"]), 1);
+  assert.equal(firstChangedBlock(["a"], ["a", "b"]), 1);
+});
+
+test("cancel notifies its owner so a painter can drop pending work", () => {
+  let cancelled = false;
+  const stream = createPacedText({ onCancel: () => (cancelled = true) });
+  stream.push("hello");
+  stream.cancel();
+  assert.equal(cancelled, true);
 });
 
 test("cancel stops further updates and finalization", async () => {

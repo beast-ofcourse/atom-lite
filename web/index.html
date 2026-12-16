@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
     <meta name="color-scheme" content="dark light" />
     <title>Atom-lite</title>
@@ -83,6 +83,10 @@
       <symbol id="i-arrow-up" viewBox="0 0 24 24">
         <path d="M12 19V5" />
         <path d="m5 12 7-7 7 7" />
+      </symbol>
+      <symbol id="i-arrow-down" viewBox="0 0 24 24">
+        <path d="M12 5v14" />
+        <path d="m5 12 7 7 7-7" />
       </symbol>
       <symbol id="i-revert" viewBox="0 0 24 24">
         <path d="M9 14 4 9l5-5" />
@@ -446,6 +450,12 @@
         <main class="transcript" id="transcript" aria-live="polite"></main>
 
         <footer class="composer-area">
+          <button class="jump-latest" id="jump-latest" type="button" hidden>
+            <svg class="icon" aria-hidden="true">
+              <use href="#i-arrow-down"></use>
+            </svg>
+            <span>Latest</span>
+          </button>
           <div class="composer-wrap">
             <div class="home" id="home">
               <h2 class="home-title">What can I help with?</h2>

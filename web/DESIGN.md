@@ -198,9 +198,11 @@ collapse.
   greeting above it. After the first message it docks to the bottom of the main
   column without moving the transcript.
 - At `≤768px` the sidebar becomes an overlay drawer over a scrim; the main
-  header gains a menu button and the composer loses its side margin. Code
-  blocks, tables, and tool output scroll inside themselves; the page body never
-  scrolls horizontally.
+  header gains a menu button and the composer loses its side margin. Overlay
+  dialogs dock as bottom sheets (the image lightbox stays centered), and at
+  `≤480px` the role chip collapses to its status dot so the model name keeps
+  readable width. Code blocks, tables, and tool output scroll inside
+  themselves; the page body never scrolls horizontally.
 
 ## Components
 
@@ -715,9 +717,11 @@ real screen-buffer emulator without a separate asset or build step.
   during boot cannot clobber them with an empty tab list.
 - Assistant and thinking deltas are presented from a bounded queue. Arrival is
   never delayed or dropped, but the visible tail advances at a readable pace;
-  a finalizing turn drains faster so `turn_end` still settles promptly. While
-  text streams, the body is plain text with a quiet caret and gets one full
-  markdown render at the end, avoiding a reparse of the whole answer per frame.
+  a finalizing turn drains faster so `turn_end` still settles promptly.
+  Assistant text renders as Markdown while it streams: the answer is parsed
+  each paint, but completed top-level blocks stay in the DOM and only the
+  changed tail is replaced, throttled to 80ms (180ms past 20k characters). A
+  quiet inline caret marks the tail until the final paint.
 - History is windowed to the latest 80 events with an explicit `Load earlier
 messages` boundary. Loading more preserves scroll position. Markdown HTML and
   tool-card lookups are cached, Mermaid diagrams render only near the viewport,
@@ -775,10 +779,15 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   full; the observed session switch after load was ~23ms. Mermaid diagrams
   render on approach to the viewport. 0 console errors in an isolated page.
 - **Streaming:** a provider that emits 200 thinking and 200 text deltas in one
-  burst presented them in 18 and 9 visible steps respectively; the final
-  markdown render happens once per answer. The stream caret disappears when
-  the final render settles. No entrance animation is attached to streamed text.
-  Scroll updates are coalesced to one frame and respect user scroll-up.
+  burst presented them in 18 and 9 visible steps respectively. Assistant text
+  stays rendered Markdown throughout: headings, lists, tables, quotes and code
+  blocks are already in the DOM while the caret is live, and later paints only
+  replace blocks that changed. The stream caret disappears when the final
+  render settles. No entrance animation is attached to streamed text. Scroll
+  updates are coalesced to one frame, and content growth never cancels
+  follow-the-tail; only an upward scroll does. A `Latest` pill returns to the
+  tail after the reader scrolls away, and a pinned view re-settles when lazy
+  blocks finish measuring.
 
 - **Turn stats and context window (2026-11-18):** with a timed provider that
   reported 240 output tokens over one 420ms call, the finished reply showed
