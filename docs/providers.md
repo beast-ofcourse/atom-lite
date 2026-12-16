@@ -19,11 +19,11 @@ A provider profile names an endpoint, a model, and a credential source.
 
 ## Adapters
 
-| `type`              | Adapter                   | Use with                                                                                                           |
-| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `openai-compatible` | `OpenAICompatibleAdapter` | LM Studio, llama.cpp, Kilo, FreeAI, Freepi, Token Harbor, OpenAI, Anthropic, OpenRouter, Groq, Mistral, xAI, SubQ. |
-| `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                                                            |
-| `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                                                               |
+| `type`              | Adapter                   | Use with                                                                                                                                                                          |
+| ------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai-compatible` | `OpenAICompatibleAdapter` | LM Studio, llama.cpp, Kilo, FreeAI, Freepi, Token Harbor, Requesty, AIHubMix, Pollinations, OpenAI, Anthropic, OpenRouter, Groq, Mistral, xAI, Z.ai, Cloudflare Workers AI, SubQ. |
+| `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                                                                                                                           |
+| `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                                                                                                                              |
 
 Every profile requires `type` and `model`. `baseUrl` defaults per adapter. A profile can also set `headers`, `options`, `think`, `keepAlive`, and `contextWindow`. See [Config](./config.md#providersname) for the full field table.
 
@@ -80,6 +80,60 @@ atom-lite --provider subq
 ```
 
 SubQ also serves `subq-snap-1.3` for fast structured decisions. Savant always reasons: select `low`, `high`, or `max` effort with `/effort`.
+
+## Z.ai
+
+The built-in `zai` preset points at `https://api.z.ai/api/paas/v4` with `glm-4.7-flash`. Create an API key at [https://z.ai/manage-apikey/apikey-list](https://z.ai/manage-apikey/apikey-list), then set `ZAI_API_KEY` or pick Z.ai in `/provider` and paste the key when prompted:
+
+```bash
+export ZAI_API_KEY="your-key"
+atom-lite --provider zai
+```
+
+`glm-4.7-flash`, `glm-4.5-flash`, and `glm-4.6v-flash` are free. Effort levels (`low`, `high`, `max`) apply to GLM-5.2 and newer; the free Flash models reason by default without an effort control.
+
+## Cloudflare Workers AI
+
+The built-in `cloudflare` preset points at the Workers AI OpenAI-compatible endpoint, whose URL contains your account id. Export both values before connecting:
+
+```bash
+export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+export CLOUDFLARE_API_TOKEN="your-token"
+atom-lite --provider cloudflare
+```
+
+Create an API token with Workers AI access at [https://dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens). The default model is `@cf/openai/gpt-oss-120b`; the free allowance is 10,000 neurons per day. The `${CLOUDFLARE_ACCOUNT_ID}` placeholder in the preset base URL is expanded from the environment when the profile is created.
+
+## Requesty
+
+The built-in `requesty` preset points at `https://router.requesty.ai/v1` with `nvidia/nemotron-3-ultra-550b-a55b`. Create an API key at [https://app.requesty.ai/api-keys](https://app.requesty.ai/api-keys), then set `REQUESTY_API_KEY` or pick Requesty in `/provider`:
+
+```bash
+export REQUESTY_API_KEY="your-key"
+atom-lite --provider requesty
+```
+
+Free models share a limit of 200 requests per day for new organizations.
+
+## AIHubMix
+
+The built-in `aihubmix` preset points at `https://aihubmix.com/v1` with `coding-glm-5.3-free`. Create an API key at [https://console.aihubmix.com/workspaces/default/keys](https://console.aihubmix.com/workspaces/default/keys), then set `AIHUBMIX_API_KEY` or pick AIHubMix in `/provider`:
+
+```bash
+export AIHUBMIX_API_KEY="your-key"
+atom-lite --provider aihubmix
+```
+
+Free models start with 10 trial calls. A one-time $1 top-up switches the account to daily quotas: 100 requests and 1M tokens per day.
+
+## Pollinations
+
+The built-in `pollinations` preset points at `https://gen.pollinations.ai/v1` with `openai/gpt-5.4-nano`. It works without a key on the anonymous tier; set `POLLINATIONS_API_KEY` from [https://enter.pollinations.ai/keys](https://enter.pollinations.ai/keys) for higher limits:
+
+```bash
+export POLLINATIONS_API_KEY="your-key"
+atom-lite --provider pollinations
+```
 
 ## Interactive setup
 

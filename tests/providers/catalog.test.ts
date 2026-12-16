@@ -25,10 +25,15 @@ test("catalog includes hosted and local provider presets", () => {
     "freeai",
     "freepi",
     "tokenharbor",
+    "requesty",
+    "aihubmix",
+    "pollinations",
     "openai",
     "anthropic",
     "google",
     "openrouter",
+    "zai",
+    "cloudflare",
     "subq",
     "ollama",
   ]) {
@@ -128,6 +133,45 @@ test("the model catalog wins over preset defaults", () => {
   });
   assert.equal(resolved.reasoning, false);
   assert.deepEqual(resolved.variants, []);
+});
+
+test("new hosted presets declare model defaults", () => {
+  assert.equal(presetModelDefaults("zai", "glm-4.7-flash")?.reasoning, false);
+  assert.deepEqual(presetModelDefaults("zai", "glm-5.3")?.reasoningOptions, [
+    { type: "effort", values: ["low", "high", "max"] },
+  ]);
+  assert.equal(
+    presetModelDefaults("requesty", "google/gemma-4-31b-it")?.reasoning,
+    false,
+  );
+  assert.equal(
+    presetModelDefaults("aihubmix", "gemma-4-31b-it-free")?.reasoning,
+    false,
+  );
+  assert.equal(presetModelDefaults("cloudflare", "unknown")?.reasoning, true);
+  assert.equal(presetModelDefaults("pollinations", "unknown")?.reasoning, true);
+  const resolved = resolveModelCapabilities("zai", "future-glm", {
+    presetDefaults: presetModelDefaults("zai", "future-glm"),
+  });
+  assert.deepEqual(
+    resolved.variants.map((variant) => variant.id),
+    ["default", "low", "high", "max"],
+  );
+});
+
+test("cloudflare base URL expands the account id", () => {
+  const previous = process.env.CLOUDFLARE_ACCOUNT_ID;
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acct123";
+  try {
+    const cfg = materializeProviderConfig(getPreset("cloudflare")!);
+    assert.equal(
+      cfg.baseUrl,
+      "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1",
+    );
+  } finally {
+    if (previous === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    else process.env.CLOUDFLARE_ACCOUNT_ID = previous;
+  }
 });
 
 test("availableProviderNames includes configured and credential-backed profiles", () => {

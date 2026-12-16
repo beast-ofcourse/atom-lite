@@ -122,6 +122,65 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: "requesty",
+    label: "Requesty",
+    description: "One key across many providers (free models)",
+    type: "openai-compatible",
+    baseUrl: "https://router.requesty.ai/v1",
+    model: "nvidia/nemotron-3-ultra-550b-a55b",
+    requiresKey: true,
+    keyEnv: "REQUESTY_API_KEY",
+    keyUrl: "https://app.requesty.ai/api-keys",
+    fallbackModels: [
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "google/gemma-4-31b-it",
+    ],
+    modelDefaults: {
+      "*": { reasoning: true },
+      "google/gemma-4-31b-it": { reasoning: false },
+    },
+  },
+  {
+    id: "aihubmix",
+    label: "AIHubMix",
+    description: "Many models through one key (free models)",
+    type: "openai-compatible",
+    baseUrl: "https://aihubmix.com/v1",
+    model: "coding-glm-5.3-free",
+    requiresKey: true,
+    keyEnv: "AIHUBMIX_API_KEY",
+    keyUrl: "https://console.aihubmix.com/workspaces/default/keys",
+    fallbackModels: [
+      "coding-glm-5.3-free",
+      "coding-glm-5.4-free",
+      "dots-3-note-preview-free",
+    ],
+    modelDefaults: {
+      "*": {
+        reasoning: true,
+        reasoningOptions: [{ type: "effort", values: ["low", "high", "max"] }],
+      },
+      "gemma-4-31b-it-free": { reasoning: false },
+      "gemma-4-26b-a4b-it-free": { reasoning: false },
+    },
+  },
+  {
+    id: "pollinations",
+    label: "Pollinations",
+    description: "Open multi-model API (anonymous tier)",
+    type: "openai-compatible",
+    baseUrl: "https://gen.pollinations.ai/v1",
+    model: "openai/gpt-5.4-nano",
+    requiresKey: false,
+    keyEnv: "POLLINATIONS_API_KEY",
+    fallbackModels: [
+      "openai/gpt-5.4-nano",
+      "openai/gpt-4o-mini",
+      "qwen/qwen3.8-27b",
+    ],
+    modelDefaults: { "*": { reasoning: true } },
+  },
+  {
     id: "openai",
     label: "OpenAI",
     description: "Official OpenAI API",
@@ -215,6 +274,44 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     fallbackModels: ["grok-3-mini", "grok-3", "grok-2-latest"],
   },
   {
+    id: "zai",
+    label: "Z.ai",
+    description: "GLM models with free Flash models",
+    type: "openai-compatible",
+    baseUrl: "https://api.z.ai/api/paas/v4",
+    model: "glm-4.7-flash",
+    requiresKey: true,
+    keyEnv: "ZAI_API_KEY",
+    keyUrl: "https://z.ai/manage-apikey/apikey-list",
+    fallbackModels: ["glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"],
+    modelDefaults: {
+      "*": {
+        reasoning: true,
+        reasoningOptions: [{ type: "effort", values: ["low", "high", "max"] }],
+      },
+      "glm-4.7-flash": { reasoning: false },
+      "glm-4.5-flash": { reasoning: false },
+      "glm-4.6v-flash": { reasoning: false },
+    },
+  },
+  {
+    id: "cloudflare",
+    label: "Cloudflare Workers AI",
+    description: "Serverless inference with a daily free allowance",
+    type: "openai-compatible",
+    baseUrl:
+      "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+    model: "@cf/openai/gpt-oss-120b",
+    requiresKey: true,
+    keyEnv: "CLOUDFLARE_API_TOKEN",
+    keyUrl: "https://dash.cloudflare.com/profile/api-tokens",
+    fallbackModels: [
+      "@cf/openai/gpt-oss-120b",
+      "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    ],
+    modelDefaults: { "*": { reasoning: true } },
+  },
+  {
     id: "subq",
     label: "SubQ",
     description: "Savant long-context and Snap models",
@@ -269,6 +366,14 @@ export function getPreset(id: string): ProviderPreset | undefined {
   return PROVIDER_PRESETS.find((p) => p.id === id);
 }
 
+/** Replace `${NAME}` with the environment value; unset names stay literal. */
+export function expandEnv(value: string): string {
+  return value.replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
+    (match, name) => process.env[name] ?? match,
+  );
+}
+
 /** Preset-declared capability defaults for one model, `"*"` merged under an exact id. */
 export function presetModelDefaults(
   provider: string,
@@ -301,7 +406,9 @@ export function materializeProviderConfig(
     model: (existing?.model as string | undefined) ?? preset.model,
     apiKeyEnv: preset.keyEnv ?? null,
   };
-  if (preset.baseUrl) out.baseUrl = existing?.baseUrl ?? preset.baseUrl;
+  if (preset.baseUrl) {
+    out.baseUrl = existing?.baseUrl ?? expandEnv(preset.baseUrl);
+  }
   if (preset.headers) {
     out.headers = mergeHeaders(
       preset.headers,
