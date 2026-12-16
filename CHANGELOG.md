@@ -6,6 +6,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.5 — 2026-12-16
+
+### Added
+
+- `sessions`: the JSONL log is now an append-only tree. Every entry carries a stable id, a parent id, and a global sequence number; new logs start with a versioned header, and legacy logs load unchanged as a linear chain. Labels and branch summaries are stored as ordinary entries, and fork/clone write a new session linked to its source.
+- `cli`: `/tree [entry-id] [--summarize|--no-summary]`, `/fork`, and `/clone`. The tree selector folds branches, searches, filters, copies text, edits labels, and navigates the active branch; a double `Escape` on an empty editor opens it.
+- `runtime`: goal, todos, instruction baseline, compaction checkpoints, provider/model/variant selection, and undo/redo follow the active branch after navigation, resume, fork, or clone.
+- `extensions`: the Pi session manager is backed by the shared session tree store, so extension views read the active branch and stable entry ids.
+- `config`: `sessions.treeFilterMode`, `sessions.branchSummarySkipPrompt`, `ui.doubleEscapeAction`, and `ui.startupSummary`.
+- `tui`: startup summary of loaded context files, skills, prompts, extensions, and MCP servers. Compact by default, expanded with the tools toggle, refreshed on reload and MCP changes.
+- `tui`: vertical padding in the user message box.
+- `web`: glass islands surface treatment for the sidebar, main pane, ledger, workbench, composer, tool cards, and user bubbles, with opaque fallbacks for reduced-transparency users.
+
+### Changed
+
+- `cli`: tool boxes render as one neutral theme-aware panel instead of a saturated full-width wash; status stays in foreground colour, diffs tint only changed rows, and boxes recolor on theme switch.
+- `tools`: oversized tool output keeps both ends within the byte cap, bash keeps the tail of spilled output, grep emits shared context lines once, task status omits a running job's output, and edit/write/read/lsp errors name ids, lines, hashes, media, sizes, and 1-based columns.
+- `agent`: the goal tool is advertised only when a goal exists, and the question tool only when the client can render it.
+- `sessions`: listing a large log (over 256 KiB) uses one raw scan for title, workspace, and counts instead of parsing message payloads; deep search text parses only when searched.
+
+### Fixed
+
+- `sessions`: hardened tree operations, filters, and branch selection; fixed legacy headers, header-only clones, and copied lineage; guarded empty-session clones and cleaned up failed activation.
+- `tui`: picker and autocomplete selections no longer carry a white highlight.
+- `web`: terminal repaints keep focus and output on theme changes, and fast divider drags resize reliably.
+- `agent`: post-batch LSP diagnostics are recorded with the tool result, so a resumed session matches the live turn.
+- `runtime`: the RW lock no longer deadlocks when the signal is already aborted.
+- `agent`: completion nudges reset after progress and are capped per turn; empty provider responses retry with changed input.
+- `providers`: fetch abort listeners stay attached, so a streaming body remains cancellable.
+- `lsp`: language servers are killed synchronously at process exit.
+- `test`: the runner has a timeout, so a hung test cannot block the suite.
+- `eval`: the fix-syntax-error prompt matches its grader, and persona-denies-write attempts the edit so the deny path is exercised.
+
+### Performance
+
+- `cli`: startup is 17.3% faster (measured; 750.2 ms → 620.6 ms median, 15 interleaved runs) by loading the shortcut table with the TUI. The pi-tui/marked subtree no longer loads in headless runs.
+- `agent`: provider-bound context is 74% smaller over 49 real sessions (measured; 54.1M → 14.0M characters). Older tool results, bulk arguments, and image attachments are elided by age, and token estimates count only wire fields. Instructions and the skill index move ahead of history for prefix caching, and the skill index shrinks from 34,958 to 26,334 characters.
+- `providers`: OpenAI-compatible requests send tools before messages, add session cache-affinity headers, and the cache warmer reuses the real tool set with `max_tokens: 1`.
+- `agent`: the active-path projection reuses the session tree index, and the redundant store projection is skipped in tool turns. Measured on a 2400-message loop workload: turn time -16.2%, between-step gap -25%.
+- `web`: static assets are gzip-compressed and ETag-revalidated (repeat loads 683KB → 6KB), and the workbench bundle and @ picker load on demand (cold chat load 683KB → 155KB). Workbench layout persistence waits for restore, and motion and dark-theme contrast are polished.
+
 ## v1.0.4 — 2026-12-14
 
 ### Added
