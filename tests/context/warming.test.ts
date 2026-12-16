@@ -79,3 +79,27 @@ test("warming stops after its duration", () => {
   assert.equal(h.warmer.active, false);
   assert.equal(h.timers.length, 0);
 });
+
+test("a warming tick sends the same tools and a minimal completion", async () => {
+  const requests: any[] = [];
+  const tools = [{ name: "read", description: "", parameters: {} }];
+  const warmer = new CacheWarmer({
+    provider: {
+      generate: async (request: any) => {
+        requests.push(request);
+        return { usage: { cacheRead: 10 } };
+      },
+    } as any,
+    model: "m",
+    getMessages: () => [{ role: "system", content: "stable prefix" }],
+    getTools: () => tools,
+    intervalMs: 1000,
+    durationMs: 10000,
+    schedule: () => 1,
+    cancel: () => {},
+  });
+  warmer.start();
+  await warmer.tick();
+  assert.deepEqual(requests[0].tools, tools);
+  assert.equal(requests[0].options.max_tokens, 1);
+});

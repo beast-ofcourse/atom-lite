@@ -492,3 +492,38 @@ test("instruction change made by a tool mid-turn is picked up next iteration", a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A tool whose subsystem cannot answer costs tokens on every request and a
+// call that can only fail. The goal tool needs a user-set goal, and the
+// question tool needs a client that can render a prompt.
+test("provider tools omit subsystems that are not active", async () => {
+  const { goalTool, questionTool, readTool } = await import(
+    "../../dist/tools/index.js"
+  );
+  const runtime = new AgentRuntime({
+    provider: new FakeProvider([{ text: "done" }]),
+    tools: [readTool, goalTool, questionTool],
+    codeMode: { enabled: false },
+  });
+  const names = () => runtime.providerTools().map((t) => t.definition.name);
+  assert.deepEqual(names(), ["read"]);
+
+  runtime.setGoal("ship the feature");
+  assert.deepEqual(names(), ["read", "goal"]);
+
+  runtime.clearGoal();
+  assert.deepEqual(names(), ["read"]);
+
+  const interactive = new AgentRuntime({
+    provider: new FakeProvider([{ text: "done" }]),
+    tools: [readTool, goalTool, questionTool],
+    codeMode: { enabled: false },
+    questions: {
+      ask: async () => ({ answers: [] }),
+    } as never,
+  });
+  assert.deepEqual(
+    interactive.providerTools().map((t) => t.definition.name),
+    ["read", "question"],
+  );
+});

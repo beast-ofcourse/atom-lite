@@ -346,3 +346,61 @@ test("edit inserts replacement text literally", async () => {
     "replaced $& $1 $$ $' `y`",
   );
 });
+
+// A failed edit must return enough to correct itself in one step: an
+// ambiguous match names the line numbers, and a miss shows the nearby text.
+test("edit failures are actionable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  writeFileSync(join(dir, "f.ts"), "const a = 1;\nconst a = 2;\n");
+  const ambiguous = await editTool.execute(
+    {
+      id: "1",
+      name: "edit",
+      arguments: { path: "f.ts", old_string: "const a =", new_string: "let a =" },
+    },
+    ctx(dir),
+  );
+  assert.equal(ambiguous.isError, true);
+  assert.match(ambiguous.content, /EDIT_AMBIGUOUS_MATCH: 2 matches at lines 1, 2/);
+
+  const miss = await editTool.execute(
+    {
+      id: "2",
+      name: "edit",
+      arguments: {
+        path: "f.ts",
+        old_string: "const a = 2;\nconst b = 3;",
+        new_string: "x",
+      },
+    },
+    ctx(dir),
+  );
+  assert.equal(miss.isError, true);
+  assert.match(miss.content, /EDIT_NOT_FOUND/);
+  assert.match(miss.content, /line 2/);
+  assert.match(miss.content, /2: const a = 2;/);
+});
+
+test("edit replaceAll rewrites every occurrence in one call", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  writeFileSync(join(dir, "g.ts"), "foo(1)\nfoo(2)\nfoo(3)\n");
+  const r = await editTool.execute(
+    {
+      id: "1",
+      name: "edit",
+      arguments: {
+        path: "g.ts",
+        old_string: "foo(",
+        new_string: "bar(",
+        replaceAll: true,
+      },
+    },
+    ctx(dir),
+  );
+  assert.ok(!r.isError, r.content);
+  assert.match(r.content, /3 occurrences/);
+  assert.equal(
+    readFileSync(join(dir, "g.ts"), "utf8"),
+    "bar(1)\nbar(2)\nbar(3)\n",
+  );
+});

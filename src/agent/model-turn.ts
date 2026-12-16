@@ -90,6 +90,7 @@ export async function* runModelTurn(
     options,
     variant: request.variant,
     requestId: request.requestId,
+    sessionId: request.sessionId,
     onSerialized: request.onSerialized,
     onRetry: request.onRetry,
   };

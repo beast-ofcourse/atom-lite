@@ -389,6 +389,20 @@ export class LspClient {
     return this.sendRequest("workspace/symbol", { query });
   }
 
+  /**
+   * Synchronous kill for `process.on("exit")`, where the event loop is gone
+   * and no promise continuation can run. Graceful shutdown belongs there
+   * only when the caller can still await it.
+   */
+  kill(): void {
+    this.exited = true;
+    try {
+      this.proc.kill();
+    } catch {
+      // Best effort.
+    }
+  }
+
   async shutdown(): Promise<void> {
     if (this.exited || this.shuttingDown) return;
     this.shuttingDown = true;
@@ -401,8 +415,6 @@ export class LspClient {
       if (this.readyResolved) {
         await this.sendRequest("shutdown", null).catch(() => {});
         this.sendNotification("exit", null);
-      } else {
-        console.error("NOT_READY");
       }
     } catch {
       // Best effort.

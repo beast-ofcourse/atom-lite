@@ -6,6 +6,28 @@ const estimateCache = new WeakMap<object, number>();
 const ESCAPE_PATTERN = /["\\\u0000-\u001f\ud800-\udfff]/g;
 const LEGACY_ESTIMATE = new Error("estimate requires legacy serialization");
 
+// Session-only fields: no adapter serializes them, and a reasoning block or a
+// full-file diff routinely outweighs everything that reaches the provider, so
+// counting them compacts far too early.
+const NON_WIRE_KEYS = new Set(["thinking", "diff"]);
+
+/** Drop fields that no provider adapter sends, so calls that reason about the wire see what it carries. */
+export function stripNonWireFields<T extends object>(message: T): T {
+  let present = false;
+  for (const key of NON_WIRE_KEYS) {
+    if (key in message) {
+      present = true;
+      break;
+    }
+  }
+  if (!present) return message;
+  const wire: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(message)) {
+    if (!NON_WIRE_KEYS.has(key)) wire[key] = value;
+  }
+  return wire as T;
+}
+
 export function estimateMessageTokens(message: unknown): number {
   if (message !== null && typeof message === "object") {
     const cached = estimateCache.get(message as object);
@@ -75,7 +97,7 @@ function serializedLength(value: unknown): number | undefined {
   let length = 2;
   let kept = 0;
   for (const key of keys) {
-    if (key === "images") continue;
+    if (key === "images" || NON_WIRE_KEYS.has(key)) continue;
     const entry: unknown = (value as Record<string, unknown>)[key];
     const entryLength = serializedLength(entry);
     if (entryLength === undefined) continue;

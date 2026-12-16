@@ -101,3 +101,25 @@ test("resolveRoot and matchesExtension", () => {
   assert.equal(resolveRoot(server, "/etc/hostname", ws), null);
   assert.equal(matchesExtension(server, file), true);
 });
+
+test("kill stops a spawned server synchronously", async () => {
+  const { LspClient } = await import("../../dist/lsp/client.js");
+  const ws = mkdtempSync(join(tmpdir(), "lsp-kill-"));
+  const client = new LspClient(
+    {
+      id: "fake",
+      command: "node",
+      args: [FAKE],
+      extensions: [".ts"],
+      rootMarkers: [],
+    } as any,
+    ws,
+  );
+  await client.ready;
+  const child = (client as any).proc;
+  const exited = new Promise<void>((resolve) => child.once("exit", resolve));
+  client.kill();
+  await exited;
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
+  assert.equal((client as any).exited, true);
+});

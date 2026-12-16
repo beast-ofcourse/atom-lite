@@ -104,6 +104,20 @@ After a compaction, one continuation message names the goal, criteria, current t
 
 Compaction settings live under `context` in [Config](./config.md#context): `compactAtPercent`, `keepTokens`, `buffer`, `compactEveryNTurns`, `reserveOutputTokens`, and `compactionModel`.
 
+### Provider context
+
+Every model request re-sends the conversation, so what stays inside it decides the bill. The provider-bound message list is trimmed without touching the session transcript, and retention steps down by age:
+
+| Age (newest first) | What the model sees                                      |
+| ------------------ | -------------------------------------------------------- |
+| First 2 results    | The full result.                                         |
+| Next 6 results     | The first 1200 characters plus an omission notice.       |
+| Older results      | The first 300 characters plus an omission notice.         |
+
+Tool arguments follow the same age: a string argument above 200 characters in a call whose result was trimmed keeps its first 120 characters, so a written file body stops being re-sent while its path and every short argument stay. Image attachments on tool results follow it too: only the newest results keep them, and an older one is replaced by a one-line note. Trimming is monotonic, so a message that was trimmed once stays trimmed and the cached prefix only changes near the tail. The full output of every trimmed result remains in the session log.
+
+Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal, ledger, and active-file list change every step and form a small trailing section instead. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
+
 ## Retention
 
 `sessions.retentionDays` deletes sessions older than the configured age. `null` keeps everything. See [Config](./config.md#sessions).

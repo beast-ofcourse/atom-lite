@@ -381,10 +381,9 @@ export async function run(args: string[]): Promise<void> {
     lspApi = await import("../lsp/index.js");
     lspApi.initLsp(config, process.cwd());
   }
-  const shutdownLspOnce = () => {
-    void lspApi?.shutdownLsp();
-  };
-  process.on("exit", shutdownLspOnce);
+  // Exit handlers cannot await: kill spawned language servers synchronously
+  // so none outlives the CLI.
+  process.on("exit", () => lspApi?.killLsp());
   // Modes that own a long-running loop (serve) install a hook so shutdown
   // waits for their final events before the process exits.
   let shutdownHook: (() => Promise<void>) | undefined;

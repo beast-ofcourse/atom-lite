@@ -13,7 +13,7 @@ const PositionSchema = z
   .object({
     path: z.string(),
     line: z.number().int().positive(),
-    character: z.number().int().nonnegative().default(1),
+    character: z.number().int().positive().default(1),
   })
   .strict();
 
@@ -74,13 +74,13 @@ export const lspDefinitionTool: Tool = {
   definition: {
     name: "lsp_definition",
     description:
-      "Find the definition of a symbol using LSP. Lines are 1-based.",
+      "Find the definition of a symbol using LSP. Lines and columns are 1-based.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string" },
         line: { type: "integer", minimum: 1 },
-        character: { type: "integer", minimum: 0 },
+        character: { type: "integer", minimum: 1 },
       },
       required: ["path", "line"],
       additionalProperties: false,
@@ -105,7 +105,7 @@ export const lspDefinitionTool: Tool = {
     const data = await lsp.definition(
       resolved,
       parsed.data.line,
-      parsed.data.character || 1,
+      parsed.data.character,
     );
     return result(call, data ?? []);
   },
@@ -116,13 +116,13 @@ export const lspReferencesTool: Tool = {
   annotations: { readOnlyHint: true },
   definition: {
     name: "lsp_references",
-    description: "Find references to a symbol using LSP. Lines are 1-based.",
+    description: "Find references to a symbol using LSP. Lines and columns are 1-based.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string" },
         line: { type: "integer", minimum: 1 },
-        character: { type: "integer", minimum: 0 },
+        character: { type: "integer", minimum: 1 },
       },
       required: ["path", "line"],
       additionalProperties: false,
@@ -147,7 +147,7 @@ export const lspReferencesTool: Tool = {
     const data = await lsp.references(
       resolved,
       parsed.data.line,
-      parsed.data.character || 1,
+      parsed.data.character,
     );
     return result(call, data ?? []);
   },

@@ -91,6 +91,12 @@ class RWLock {
       };
 
       if (tryAcquire()) return;
+      // An already-aborted signal never fires its listener again, so queueing
+      // here would wait forever.
+      if (signal?.aborted) {
+        reject(new Error("USER_CANCELLED"));
+        return;
+      }
 
       this.queue.push(waiter);
       if (signal) {

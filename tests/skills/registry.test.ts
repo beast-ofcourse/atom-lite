@@ -90,3 +90,49 @@ test("missing project skills dir still yields a signature", () => {
   rmSync(join(ws, ".agents", "skills"), { recursive: true, force: true });
   assert.equal(typeof skillCacheSignature(ws), "string");
 });
+
+// A YAML block scalar is a common way to write a multi-line description; the
+// line-based parser used to keep only the ">" marker, leaving the skill
+// unroutable.
+test("block scalar descriptions are folded into one string", () => {
+  const ws = mkdtempSync(join(tmpdir(), "skills-block-"));
+  const dir = join(ws, ".agents", "skills", "folded");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    `---\nname: folded\ndescription: >\n  First line of meaning.\n  Use when the second line matters.\n---\nbody\n`,
+  );
+  const reg = new DefaultSkillRegistry(ws);
+  const skill = reg.list().find((s) => s.name === "folded");
+  assert.equal(
+    skill?.description,
+    "First line of meaning. Use when the second line matters.",
+  );
+  assert.match(reg.indexText(ws), /- folded: First line of meaning/);
+});
+
+// The index is billed on every request, so a long description is cut at a
+// sentence boundary and keeps the trigger sentence when it fits.
+test("index caps long descriptions at a sentence boundary", () => {
+  const ws = mkdtempSync(join(tmpdir(), "skills-cap-"));
+  const long =
+    "First sentence explains the job in detail, with a list of files: a.txt, b.txt, and more of them, e.g. this one. " +
+    "A middle sentence that is not a trigger and can be dropped without losing the routing signal. " +
+    "Use when the user asks for this exact thing.";
+  skillDir(ws, "capped", JSON.stringify(long));
+  skillDir(ws, "short", "tiny");
+  const reg = new DefaultSkillRegistry(ws);
+  const index = reg.indexText(ws);
+  const line = index.split("\n").find((l) => l.includes("- capped:"))!;
+  assert.ok(line.length < long.length + 10, line);
+  assert.match(line, /^\- capped: First sentence/);
+  assert.match(line, /Use when the user asks for this exact thing\./);
+  assert.doesNotMatch(line, /middle sentence/);
+});
+
+test("workspace skill paths render relative to the workspace", () => {
+  const ws = mkdtempSync(join(tmpdir(), "skills-rel-"));
+  skillDir(ws, "here", "ok");
+  const reg = new DefaultSkillRegistry(ws);
+  assert.match(reg.indexText(ws), /\(\.agents\/skills\/here\/SKILL\.md\)/);
+});

@@ -101,6 +101,36 @@ const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
 const LSP_DIAGNOSTICS_GRACE_MS = 500;
 const MAX_GOAL_REVIEW_ROUNDS = 2;
 
+/**
+ * Keep both ends of an oversized tool result. The head carries the command,
+ * file header, or first hits; the tail carries the failures, test summary, or
+ * last lines — the part the model would otherwise re-run the tool to see.
+ * The limit is a byte cap, so non-ASCII output is measured in bytes too.
+ */
+function truncateToolOutput(content: string, limit: number): string {
+  if (Buffer.byteLength(content, "utf8") <= limit) return content;
+  const buf = Buffer.from(content, "utf8");
+  const noticeReserve = 80;
+  if (limit <= noticeReserve) {
+    return buf.subarray(0, limit).toString("utf8");
+  }
+  let headBytes = Math.ceil((limit - noticeReserve) * 0.6);
+  let tailBytes = limit - noticeReserve - headBytes;
+  for (;;) {
+    let headEnd = headBytes;
+    while (headEnd > 0 && (buf[headEnd] & 0xc0) === 0x80) headEnd--;
+    let tailStart = buf.length - tailBytes;
+    while (tailStart < buf.length && (buf[tailStart] & 0xc0) === 0x80) tailStart++;
+    const head = buf.subarray(0, headEnd).toString("utf8");
+    const tail = buf.subarray(tailStart).toString("utf8");
+    const notice = `\n[OUTPUT_TRUNCATED: ${content.length - head.length - tail.length} chars omitted from the middle]\n`;
+    const result = head + notice + tail;
+    if (Buffer.byteLength(result, "utf8") <= limit) return result;
+    headBytes = Math.floor(headBytes * 0.8);
+    tailBytes = Math.floor(tailBytes * 0.8);
+  }
+}
+
 function goalReviewExhaustedText(rounds: number, summary?: string): string {
   return `\n\nGoal not verified: independent review did not pass after ${rounds} round(s)${summary ? ` — ${summary}` : ""}. The goal remains active. Run /goal resume to re-verify, /goal complete to accept as-is, or /goal clear to drop it.`;
 }
@@ -425,6 +455,7 @@ export class AgentRuntime {
   private providerToolsCache: {
     version: number;
     surface: CodeModeSurface;
+    availability: string;
     source: AgentRuntimeOptions["tools"];
     tools: AgentRuntimeOptions["tools"];
   } | null = null;
@@ -543,6 +574,7 @@ export class AgentRuntime {
         provider: this.provider as any,
         model: this.model,
         getMessages: () => this.lastBuiltMessages,
+        getTools: () => this.providerTools().map((tool) => tool.definition),
         intervalMs:
           config && typeof config.interval === "number"
             ? config.interval
@@ -733,23 +765,43 @@ export class AgentRuntime {
   /** Tools offered to the model directly; hidden tools stay callable from Code Mode scripts. */
   providerTools(): AgentRuntimeOptions["tools"] {
     const surface = this.codeModeSurface();
+    const availability = this.toolAvailabilityKey();
     const cache = this.providerToolsCache;
     if (
       cache &&
       cache.version === this.toolsetVersion &&
       cache.surface === surface &&
+      cache.availability === availability &&
       cache.source === this.tools
     ) {
       return cache.tools;
     }
-    const tools = selectProviderTools(this.tools, surface);
+    const tools = selectProviderTools(this.tools, surface).filter((tool) =>
+      this.toolAvailable(tool.definition.name),
+    );
     this.providerToolsCache = {
       version: this.toolsetVersion,
       surface,
+      availability,
       source: this.tools,
       tools,
     };
     return tools;
+  }
+
+  /**
+   * A tool whose subsystem is inactive is not advertised: it costs tokens in
+   * every request and a call can only fail. Goal state is user-controlled and
+   * the question bridge exists only in interactive clients.
+   */
+  private toolAvailable(name: string): boolean {
+    if (name === "goal") return this.goalStore.get() !== null;
+    if (name === "question") return this.questions !== undefined;
+    return true;
+  }
+
+  private toolAvailabilityKey(): string {
+    return `${this.goalStore.get() ? "goal" : ""}|${this.questions ? "ask" : ""}`;
   }
 
   /** Whether the configured dispatch has a handler for `event`. Absent a
@@ -1829,6 +1881,8 @@ export class AgentRuntime {
     await this.dispatchExtension("turn_start", { type: "turn_start" });
     let completionNudges = 0;
     const maxCompletionNudges = 3;
+    const maxCompletionNudgesPerTurn = 12;
+    let totalCompletionNudges = 0;
     const goalReviewBudget = { localNudges: 0 };
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
@@ -2146,6 +2200,17 @@ export class AgentRuntime {
           if (!streamedText && !messageText && !hasToolCalls) {
             if (emptyResponses < maxEmptyResponses) {
               emptyResponses++;
+              // Retry with a changed input: an identical request would
+              // usually return the same empty completion.
+              session.appendMessage({
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: "Your previous response was empty. Reply with either the answer or the next tool call.",
+                  },
+                ],
+              });
               continue;
             }
             throw new Error("PROVIDER_EMPTY_RESPONSE");
@@ -2305,9 +2370,11 @@ export class AgentRuntime {
           if (
             this.toolMap.has("todo") &&
             completionNudges < maxCompletionNudges &&
+            totalCompletionNudges < maxCompletionNudgesPerTurn &&
             this.todoStore.openCount() > 0
           ) {
             completionNudges += 1;
+            totalCompletionNudges += 1;
             this.onEvent?.({
               type: "task_ledger_open",
               pending: this.todoStore.openCount(),
@@ -2524,13 +2591,11 @@ export class AgentRuntime {
           .map((c: any) => resultMap.get(c.id))
           .filter(Boolean);
         for (const r of orderedResults) {
-          if (
-            typeof r.content === "string" &&
-            r.content.length > this.limits.maxToolOutputBytes
-          ) {
-            r.content =
-              r.content.slice(0, this.limits.maxToolOutputBytes) +
-              "\n[OUTPUT_TRUNCATED: tool output exceeded configured limit]";
+          if (typeof r.content === "string") {
+            r.content = truncateToolOutput(
+              r.content,
+              this.limits.maxToolOutputBytes,
+            );
           }
           recorder.recordToolResult(r);
         }
@@ -2540,6 +2605,9 @@ export class AgentRuntime {
         overflowRetries = 0;
         streamRetries = 0;
         errorRetries = 0;
+        // A tool batch is progress: a later premature stop deserves its own
+        // completion nudge, and the ledger stops carrying the nudge line.
+        completionNudges = 0;
 
         if (
           execResults.some((result: any) => result?.name === "todo") &&

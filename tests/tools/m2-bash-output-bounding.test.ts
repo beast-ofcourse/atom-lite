@@ -158,3 +158,28 @@ test("bash flushes decoder and forward buffers at close", async () => {
   assert.match(tail.content, /stdout:\ntail-without-newline/);
   assert.equal(forwarded.join(""), "tail-without-newline");
 });
+
+test("oversized output keeps the end, where failures are reported", async () => {
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: {
+        command: `node -e "process.stdout.write('HEAD-LINE\\n'); for(let i=0;i<20000;i++) process.stdout.write('noise line '+i+'\\n'); process.stdout.write('FAIL src/app.ts:42 expected 1 got 2\\n')"`,
+      },
+    },
+    ctx({ maxToolOutputBytes: 4096 }),
+  );
+  const path = artifactPath(r.content);
+  try {
+    assert.match(r.content, /HEAD-LINE/);
+    assert.match(r.content, /output tail:/);
+    assert.match(r.content, /FAIL src\/app\.ts:42/);
+    assert.ok(
+      r.content.length < 6000,
+      `result should stay near the cap, got ${r.content.length}`,
+    );
+  } finally {
+    if (path) unlinkSync(path);
+  }
+});

@@ -6,6 +6,8 @@ export interface WarmingOptions {
   };
   model: string;
   getMessages(): Message[] | null;
+  /** Tool definitions of the last real request, so the warmed prefix matches. */
+  getTools?(): unknown[] | undefined;
   intervalMs: number;
   durationMs: number;
   schedule?: (fn: () => void, ms: number) => number;
@@ -57,10 +59,13 @@ export class CacheWarmer {
     const messages = this.options.getMessages();
     if (!messages || messages.length === 0) return;
     try {
+      // Same prefix as the last real request (messages and tools), with the
+      // smallest possible completion: only the cache entry matters.
       const response = await this.options.provider.generate({
         model: this.options.model,
         messages,
-        tools: [],
+        tools: this.options.getTools?.() ?? [],
+        options: { max_tokens: 1 },
       });
       const usage = response?.usage;
       const reportsCounters =

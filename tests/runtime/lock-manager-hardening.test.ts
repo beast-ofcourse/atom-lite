@@ -229,3 +229,23 @@ test("granted waiters detach abort listeners from a reused turn signal", async (
   assert.equal(getEventListeners(controller.signal, "abort").length, 0);
   for (const release of releases) release();
 });
+
+// An already-aborted signal must reject at once: queueing it would deadlock,
+// because an abort event that already happened never fires again.
+test("acquiring with an already-aborted signal rejects instead of queueing", async () => {
+  const lm = new LockManager();
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(lm.acquireRead("/tmp/x", controller.signal), {
+    message: "USER_CANCELLED",
+  });
+  await assert.rejects(lm.acquireWrite("/tmp/x", controller.signal), {
+    message: "USER_CANCELLED",
+  });
+  await assert.rejects(lm.acquireGlobal(controller.signal), {
+    message: "USER_CANCELLED",
+  });
+  await assert.rejects(lm.acquireGlobalBarrier(controller.signal), {
+    message: "USER_CANCELLED",
+  });
+});

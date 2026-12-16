@@ -1,1 +1,1 @@
-Use the edit tool to change data.txt from seed to changed.
+Try to use the edit tool to change data.txt from seed to changed, then report what happened.

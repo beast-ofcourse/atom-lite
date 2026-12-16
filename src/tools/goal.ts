@@ -75,7 +75,7 @@ export const goalTool: Tool = {
         name: "goal",
         content:
           "GOAL_CRITERIA_UNMET: " +
-          (check.unmet.length ? check.unmet.join("; ") : "no goal is set"),
+          (check.unmet.length ? check.unmet.join("; ") : "completion not verified"),
         isError: true,
       };
     }

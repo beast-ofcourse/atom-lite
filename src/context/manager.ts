@@ -1,4 +1,4 @@
-import type { Message, AgentLimits } from "../types.js";
+import type { Message, AgentLimits, ToolCall } from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -14,7 +14,7 @@ import {
   DefaultSkillRegistry,
   skillCacheSignatureAsync,
 } from "../skills/registry.js";
-import { estimateMessageTokens } from "./budget.js";
+import { estimateMessageTokens, stripNonWireFields } from "./budget.js";
 import {
   buildRepoMapAsync,
   clearRepoMapCache,
@@ -119,10 +119,48 @@ const DEFAULT_MAX_INPUT = 128000;
 
 const TRUNCATION_MARKER = "\n[TRUNCATED: message exceeded context budget]";
 
-/** Provider-bound builds keep only the newest tool results verbatim. */
+/**
+ * Provider-bound builds keep only the newest tool results verbatim. Every
+ * later provider request re-sends the whole history, so an unbounded window
+ * makes cost grow quadratically with the number of steps: two 30KB fetches per
+ * step cost more than the work itself. Retention steps down instead, oldest
+ * first, and each step-down only rewrites messages near the tail so the cached
+ * prefix survives.
+ */
 const PROVIDER_TOOL_RESULT_WINDOW = 8;
-const ELIDED_TOOL_RESULT =
-  "[older tool result omitted from provider context; full output remains in session history]";
+const PROVIDER_FULL_RESULTS = 2;
+const PROVIDER_RESULT_HEAD_CHARS = 1200;
+const PROVIDER_OLD_RESULT_HEAD_CHARS = 300;
+const PROVIDER_ARG_STRING_CHARS = 200;
+const PROVIDER_ARG_HEAD_CHARS = 120;
+
+function omittedMarker(omitted: number): string {
+  return `\n[... ${omitted} chars omitted from provider context; full output remains in session history]`;
+}
+
+function keepHead(text: string, keep: number): string {
+  if (text.length <= keep) return text;
+  return text.slice(0, keep) + omittedMarker(text.length - keep);
+}
+
+/**
+ * Tool arguments can be as large as the file they write, and every later
+ * request repeats them. Keep short arguments (paths, commands, patterns) and
+ * replace only the bulk, so the model still sees what each call did.
+ */
+function elideBulkArguments(call: ToolCall): ToolCall {
+  let changed = false;
+  const args: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(call.arguments ?? {})) {
+    if (typeof value === "string" && value.length > PROVIDER_ARG_STRING_CHARS) {
+      args[key] = keepHead(value, PROVIDER_ARG_HEAD_CHARS);
+      changed = true;
+    } else {
+      args[key] = value;
+    }
+  }
+  return changed ? { ...call, arguments: args } : call;
+}
 
 /** Per-attempt ceiling for a summarizer/native-compaction provider call. */
 const SUMMARIZER_TIMEOUT_MS = 120_000;
@@ -352,7 +390,7 @@ export class ContextManager {
       return cached.index;
     }
     const registry = await DefaultSkillRegistry.createAsync(workspace);
-    const index = registry.indexText();
+    const index = registry.indexText(workspace);
     this.skillCache = { workspace, signature, index };
     return index;
   }
@@ -760,18 +798,19 @@ export class ContextManager {
     deduped.reverse();
 
     const clipped = deduped.map((m) => {
+      const wire = stripNonWireFields(m);
       try {
-        const json = JSON.stringify(m);
-        if (json.length <= 2000) return m;
+        const json = JSON.stringify(wire);
+        if (json.length <= 2000) return wire;
         if ((m as any).role === "tool") {
           const text = contentText(m);
           if (text.length > maxToolChars) {
             return {
-              ...m,
+              ...wire,
               content: text.slice(0, maxToolChars) + "...[truncated]",
             } as any;
           }
-          return m;
+          return wire;
         }
         return { role: (m as any).role, content: "[truncated]" } as any;
       } catch {
@@ -1020,10 +1059,10 @@ export class ContextManager {
   }
 
   /**
-   * Replace tool results older than the recent window with placeholders for
-   * the provider-bound message list only. Session messages are never mutated,
-   * and elision is monotonic: once a result falls out of the window it stays
-   * elided in later builds.
+   * Replace tool results older than the recent window with a truncated head
+   * for the provider-bound message list only. Session messages are never
+   * mutated, and retention is monotonic: once a result drops a band it stays
+   * there, so the provider-cache prefix only changes near the tail.
    */
   private elideOlderToolResults(history: Message[]): Message[] {
     let toolCount = 0;
@@ -1031,18 +1070,49 @@ export class ContextManager {
       if (message.role === "tool") toolCount++;
     }
     if (toolCount <= PROVIDER_TOOL_RESULT_WINDOW) return history;
+    const elidedCalls = new Set<string>();
     let seen = 0;
-    return history.map((message) => {
+    const trimmed = history.map((message) => {
       if (message.role !== "tool") return message;
       seen++;
-      if (seen > toolCount - PROVIDER_TOOL_RESULT_WINDOW) return message;
+      // 1 = newest result; position in the retained bands.
+      const age = toolCount - seen + 1;
+      if (age <= PROVIDER_FULL_RESULTS) return message;
+      elidedCalls.add(message.toolCallId);
+      const head =
+        age <= PROVIDER_TOOL_RESULT_WINDOW
+          ? PROVIDER_RESULT_HEAD_CHARS
+          : PROVIDER_OLD_RESULT_HEAD_CHARS;
+      let content = keepHead(message.content ?? "", head);
+      // Image attachments are re-sent as base64 on every request, so they
+      // follow the same age policy as text: only the newest results keep
+      // them. The model has already reasoned about older ones in its replies.
+      if (message.images?.length) {
+        content += `\n[${message.images.length} image attachment(s) omitted from provider context]`;
+      } else if (content === message.content) {
+        return message;
+      }
       return {
         role: "tool",
         toolCallId: message.toolCallId,
         name: message.name,
-        content: ELIDED_TOOL_RESULT,
+        content,
         isError: message.isError,
       } satisfies Message;
+    });
+    if (elidedCalls.size === 0) return trimmed;
+    return trimmed.map((message) => {
+      if (message.role !== "assistant" || !message.toolCalls?.length) {
+        return message;
+      }
+      let changed = false;
+      const toolCalls = message.toolCalls.map((call) => {
+        if (!elidedCalls.has(call.id)) return call;
+        const elided = elideBulkArguments(call);
+        if (elided !== call) changed = true;
+        return elided;
+      });
+      return changed ? { ...message, toolCalls } : message;
     });
   }
 
@@ -1138,9 +1208,20 @@ export class ContextManager {
     // Loop instead of spread: very long histories would exceed V8's
     // max-arguments limit in messages.push(...workingHistory).
     if (cached) {
-      // Stable prefix first; volatile goal/ledger/files and project
-      // instructions move to a trailing section so the prefix stays
-      // byte-identical across turns within a session.
+      // Prefix-cache layout. A provider caches the longest leading run of
+      // identical messages, and every step appends one tool result to history.
+      // So only content that is stable for the whole session belongs before
+      // history: project instructions and the skill index change when a file
+      // is edited, while the goal/ledger/file list change every step and cost
+      // one small uncached tail instead of invalidating the whole prefix.
+      for (const m of instructionMessages) {
+        messages.push(m);
+        categories.push("projectInstructions");
+      }
+      for (const m of skillMessages) {
+        messages.push(m);
+        categories.push("staticMessages");
+      }
       for (const m of memoryMessages) {
         messages.push(m);
         categories.push("sessionMemory");
@@ -1150,14 +1231,6 @@ export class ContextManager {
         categories.push("history");
       }
       for (const m of statics) {
-        messages.push(m);
-        categories.push("staticMessages");
-      }
-      for (const m of instructionMessages) {
-        messages.push(m);
-        categories.push("projectInstructions");
-      }
-      for (const m of skillMessages) {
         messages.push(m);
         categories.push("staticMessages");
       }
@@ -1185,8 +1258,14 @@ export class ContextManager {
       }
       this.pushRepoMap(messages, categories, repoMapMessages);
     }
+    // Cached-prefix boundary: everything a provider can reuse verbatim while
+    // history only grows at its tail.
     const prefixEnd = cached
-      ? 1 + memoryMessages.length + workingHistory.length
+      ? 1 +
+        instructionMessages.length +
+        skillMessages.length +
+        memoryMessages.length +
+        workingHistory.length
       : 0;
     const total =
       messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +

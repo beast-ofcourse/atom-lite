@@ -136,7 +136,11 @@ test("unregisterProvider removes the provider from host model selection", async 
 
     assert.deepEqual(removed, ["bridge"]);
     assert.equal(modelCache.has("bridge"), false);
-    assert.deepEqual(availableProviderNames(config).sort(), ["keep"]);
+    // Compare only the names this test controls: ambient API keys add presets
+    // to the selectable set, and that is not what this contract is about.
+    const names = availableProviderNames(config);
+    assert.ok(names.includes("keep"));
+    assert.ok(!names.includes("bridge"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

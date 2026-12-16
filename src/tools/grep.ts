@@ -176,6 +176,8 @@ async function grepJs(
     for (const scan of scans) {
       if (!scan || scan.matched.length === 0) continue;
       const { rel, lines } = scan;
+      const matchedSet = new Set(scan.matched);
+      let lastEmitted = -1;
       for (const i of scan.matched) {
         counts.set(rel, (counts.get(rel) ?? 0) + 1);
         if (outputMode === "content") {
@@ -183,11 +185,16 @@ async function grepJs(
           if (context > 0) {
             const ctxStart = Math.max(0, i - context);
             const ctxEnd = Math.min(lines.length - 1, i + context);
-            for (let j = ctxStart; j <= ctxEnd; j++) {
-              const prefix = j === i ? `${rel}:${j + 1}:` : `${rel}-${j + 1}-`;
+            // Adjacent matches share context lines; emit each line once and
+            // mark a shared line as a match when it is one.
+            for (let j = Math.max(ctxStart, lastEmitted + 1); j <= ctxEnd; j++) {
+              const prefix = matchedSet.has(j)
+                ? `${rel}:${j + 1}:`
+                : `${rel}-${j + 1}-`;
               const line = `${prefix} ${lines[j]}`;
               if (output.length + line.length + 1 > cap) break;
               output += line + "\n";
+              lastEmitted = j;
             }
           } else {
             const line = `${rel}:${i + 1}: ${lines[i]}`;

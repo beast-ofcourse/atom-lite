@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { createWriteStream, statSync, unlinkSync } from "node:fs";
+import {
+  closeSync,
+  createWriteStream,
+  fstatSync,
+  openSync,
+  readSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
@@ -20,6 +28,35 @@ const ArgsSchema = z
     background: z.boolean().optional(),
   })
   .strict();
+
+/** Bytes of the end of an oversized output kept in the result itself. */
+const OUTPUT_TAIL_BYTES = 8 * 1024;
+
+/**
+ * Read the last bytes of a spilled output file. A failure's cause sits at the
+ * end of a build or test log, so returning only the first cap bytes forces the
+ * model to re-run the command or page through the artifact.
+ */
+function readOutputTail(path: string, maxBytes: number): string {
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const size = fstatSync(fd).size;
+      const length = Math.min(maxBytes, size);
+      if (length <= 0) return "";
+      const buf = Buffer.alloc(length);
+      readSync(fd, buf, 0, length, size - length);
+      if (buf.includes(0)) return "";
+      const text = buf.toString("utf8");
+      // The window can start mid-line and mid-character; drop the partial head.
+      return text.slice(Math.max(text.indexOf("\n") + 1, 0));
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
+}
 
 export const bashTool: Tool = {
   definition: {
@@ -413,8 +450,25 @@ export const bashTool: Tool = {
               "warning: shell-based file editing detected; prefer the edit/write tools for hash-guarded, diffable changes",
             );
           }
-          if (stdout) parts.push(`stdout:\n${stdout}`);
+          const tailBudget = Math.min(
+            OUTPUT_TAIL_BYTES,
+            Math.floor(cap / 3),
+          );
+          const tail = outputPath
+            ? readOutputTail(outputPath, tailBudget)
+            : "";
+          const metadataReserve = 512;
+          const headBudget = Math.max(
+            0,
+            cap - tail.length - metadataReserve,
+          );
+          const stdoutHead =
+            tail && stdout.length > headBudget
+              ? stdout.slice(0, headBudget)
+              : stdout;
+          if (stdoutHead) parts.push(`stdout:\n${stdoutHead}`);
           if (stderr) parts.push(`stderr:\n${stderr}`);
+          if (tail) parts.push(`output tail:\n${tail}`);
           const failed = code !== 0 || timedOut || killedByAbort;
           finish({
             toolCallId: call.id,

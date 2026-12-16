@@ -134,6 +134,15 @@ export const taskTool: Tool = {
         ),
       };
     }
+    const notFound = (): ToolResult => ({
+      toolCallId: call.id,
+      name: "task",
+      content: `TASK_NOT_FOUND: no job "${id}". Jobs: ${mgr
+        .list()
+        .map((t) => t.id)
+        .join(", ") || "(none)"}`,
+      isError: true,
+    });
     if (!id) {
       return {
         toolCallId: call.id,
@@ -144,34 +153,20 @@ export const taskTool: Tool = {
     }
     if (action === "status" || action === "output") {
       const t = mgr.get(id);
-      if (!t)
-        return {
-          toolCallId: call.id,
-          name: "task",
-          content: "TASK_NOT_FOUND",
-          isError: true,
-        };
-      return { toolCallId: call.id, name: "task", content: JSON.stringify(t) };
+      if (!t) return notFound();
+      // A running job's output changes every poll; the output action is the
+      // one that asks for it. A finished job's output is final and included.
+      const running = t.status === "running";
+      const view = action === "status" && running ? { ...t, output: undefined } : t;
+      return { toolCallId: call.id, name: "task", content: JSON.stringify(view) };
     }
     if (action === "cancel") {
       const t = mgr.cancel(id);
-      if (!t)
-        return {
-          toolCallId: call.id,
-          name: "task",
-          content: "TASK_NOT_FOUND",
-          isError: true,
-        };
+      if (!t) return notFound();
       return { toolCallId: call.id, name: "task", content: JSON.stringify(t) };
     }
     const outcome = await mgr.waitDetailed(id, timeoutMs ?? 30_000, ctx.signal);
-    if (!outcome?.task)
-      return {
-        toolCallId: call.id,
-        name: "task",
-        content: "TASK_NOT_FOUND",
-        isError: true,
-      };
+    if (!outcome?.task) return notFound();
     const failed =
       outcome.task.status === "failed" ||
       outcome.task.status === "timed_out" ||

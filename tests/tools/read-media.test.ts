@@ -72,7 +72,7 @@ test("read rejects images and PDFs when the model has no vision support", async 
   for (const name of ["pic.png", "doc.pdf"]) {
     const result = await read(dir, { path: name }, { supportsVision: false });
     assert.equal(result.isError, true);
-    assert.match(result.content, /vision not supported/);
+    assert.match(result.content, /UNSUPPORTED_MEDIA: .* no vision support/);
   }
 });
 
@@ -87,7 +87,7 @@ test("read reports missing vision before the media size limit", async () => {
     { supportsVision: false },
   );
   assert.equal(result.isError, true);
-  assert.match(result.content, /vision not supported/);
+  assert.match(result.content, /UNSUPPORTED_MEDIA: .* no vision support/);
   assert.doesNotMatch(result.content, /MEDIA_TOO_LARGE/);
 });
 

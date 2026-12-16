@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContextManager } from "../../dist/context/manager.js";
@@ -8,6 +8,7 @@ import { FakeProvider } from "../../dist/providers/fake.js";
 import { ConfigSchema } from "../../dist/config/schema.js";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
+import { estimateMessageTokens } from "../../dist/context/budget.js";
 import type { Message } from "../../dist/types.js";
 import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
 
@@ -34,7 +35,7 @@ function serialize(messages: Message[]): string {
   return JSON.stringify(messages);
 }
 
-test("automatic mode keeps the stable prefix identical while volatile context changes", async () => {
+test("automatic mode keeps the cached prefix identical when per-step context changes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cachemode-"));
   const cm = manager("automatic", dir);
   const history: Message[] = [
@@ -56,16 +57,41 @@ test("automatic mode keeps the stable prefix identical while volatile context ch
     ledger: "TASK TWO",
     files: "FILE B",
   });
-  writeFileSync(join(dir, "AGENTS.md"), "INSTRUCTIONS VERSION TWO");
   cm.invalidateCaches();
   const second = await cm.build(dir, history);
 
-  const volatileCount = 4; // goal, ledger, active files, project instruction
+  // The goal, ledger, and active-file list change every step, so they sit in a
+  // trailing tail that never invalidates the cached prefix.
+  const volatileCount = 3; // goal, ledger, active files
   const prefix = (messages: Message[]) =>
     serialize(messages.slice(0, messages.length - volatileCount));
   assert.equal(prefix(first), prefix(second));
   assert.ok(serialize(first).includes("GOAL VERSION ONE"));
   assert.ok(serialize(second).includes("A COMPLETELY DIFFERENT GOAL"));
+});
+
+test("project instructions are cached with the prefix, not re-sent as a tail", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cachemode-instr-"));
+  const cm = manager("automatic", dir);
+  const history: Message[] = [
+    { role: "user", content: [{ type: "text", text: "question one" }] },
+  ];
+  writeFileSync(join(dir, "AGENTS.md"), "INSTRUCTIONS VERSION ONE");
+  cm.invalidateCaches();
+  const first = await cm.build(dir, history);
+
+  // Embedded instructions land ahead of history: an edited file costs one
+  // prefix miss, then every later step reuses the cached copy.
+  assert.deepEqual(
+    first.map((m) => m.role),
+    ["system", "system", "user"],
+  );
+  assert.equal(first[1].content, "INSTRUCTIONS VERSION ONE");
+
+  writeFileSync(join(dir, "AGENTS.md"), "INSTRUCTIONS VERSION TWO");
+  cm.invalidateCaches();
+  const second = await cm.build(dir, history);
+  assert.equal(second[1].content, "INSTRUCTIONS VERSION TWO");
 });
 
 test("off mode preserves the original message order and automatic mode only relocates volatile messages", async () => {
@@ -184,4 +210,47 @@ test("caching mode validates under the strict config schema and defaults to expl
     "explicit",
   );
   assert.throws(() => ConfigSchema.parse({ context: { cacheMode: "bogus" } }));
+});
+
+test("only the small per-step tail is sent uncached", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cachemode-cost-"));
+  const skillDir = join(dir, ".agents", "skills", "demo");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(
+    join(skillDir, "SKILL.md"),
+    "---\nname: demo\ndescription: usage rules\n---\nbody\n",
+  );
+  writeFileSync(join(dir, "AGENTS.md"), "PROJECT RULES");
+  const cm = manager("explicit", dir);
+  cm.setStaticContext({ goal: "GOAL", ledger: "LEDGER", files: "FILES" });
+  const history: Message[] = [];
+  for (let i = 0; i < 20; i++) {
+    history.push({ role: "user", content: [{ type: "text", text: `q${i}` }] });
+    history.push({
+      role: "assistant",
+      content: [{ type: "text", text: `a${i}` }],
+    });
+  }
+
+  const built = await cm.build(dir, history);
+  const roles = built.map((m) => m.role);
+  assert.deepEqual(roles.slice(0, 3), ["system", "system", "system"]);
+  // Instructions and the skill index sit ahead of history, so the provider
+  // caches them for the whole session instead of re-billing them every step.
+  assert.equal(built[1].content, "PROJECT RULES");
+  assert.match(String(built[2].content), /demo: usage rules/);
+  assert.deepEqual(roles.slice(3), [
+    ...Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? "user" : "assistant")),
+    "system",
+    "system",
+    "system",
+  ]);
+
+  const tokens = (messages: Message[]) =>
+    messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
+  const tail = tokens(built.slice(-3));
+  assert.ok(
+    tail < tokens(built) * 0.05,
+    `uncached tail ${tail} tokens of ${tokens(built)} total`,
+  );
 });

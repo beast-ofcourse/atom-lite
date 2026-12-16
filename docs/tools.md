@@ -16,6 +16,8 @@ Atom-lite ships built-in tools. The model chooses which to call; the runtime val
 | `todo`      | Maintain the session task ledger.                                |
 | `question`  | Ask you to choose an option or type an answer mid-turn.          |
 
+Two tools are offered only when they can act: `goal` appears once the session has a goal (see [Goals](./goals.md)), and `question` only in a client that can render a prompt. Advertising a tool that could only fail costs tokens on every request, so an inactive one is omitted from the request entirely.
+
 ## Reading large files
 
 `read` returns a bounded page: at most 2000 lines or 50 KiB of content, whichever comes first. The header names the path, size, hash, and returned line range. Each text line is prefixed with its 1-based number for reference; the prefix is not file content. Lines longer than 2000 characters are clamped with a visible marker. When more content remains, the result ends with `[Output truncated. Continue reading with offset: N]`. Pass that offset to the next call to resume at the exact line.
@@ -100,7 +102,7 @@ In execute mode the catalog lists each hidden tool's signature grouped by namesp
 
 A tool-call batch runs with at most `runtime.maxParallelToolCalls` (default `10`) concurrent calls. Per-file read/write locks prevent conflicting edits. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier.
 
-Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When output exceeds the cap, the full stream is saved to a file and the result includes `outputPath`. A `bash` call times out at `runtime.maxBashTimeMs` (default `120000`). A foreground command still running at that deadline moves to the background instead of being killed, keeping its collected output and reporting `outputPath`; without a background manager it is stopped as before.
+Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When output exceeds the cap, the full stream is saved to a file, the result includes `outputPath`, and the visible text keeps both ends: the first lines and the last `output tail` bytes, where a failing command reports the failure. The runtime applies the same head-and-tail rule to any tool result that is still over the cap. A `bash` call times out at `runtime.maxBashTimeMs` (default `120000`). A foreground command still running at that deadline moves to the background instead of being killed, keeping its collected output and reporting `outputPath`; without a background manager it is stopped as before.
 
 ## Background tasks
 

@@ -593,7 +593,7 @@ export const readTool: Tool = {
           return {
             toolCallId: call.id,
             name: "read",
-            content: "vision not supported by current model",
+            content: `UNSUPPORTED_MEDIA: ${displayPath} is ${mime} and the current model has no vision support.`,
             isError: true,
           };
         }
@@ -619,7 +619,7 @@ export const readTool: Tool = {
         return {
           toolCallId: call.id,
           name: "read",
-          content: "FILE_TOO_LARGE",
+          content: `FILE_TOO_LARGE: ${displayPath} is ${st.size} bytes; the read limit is ${MAX_FILE_BYTES}. Inspect a slice with bash (sed -n, head, tail) instead.`,
           isError: true,
         };
       }

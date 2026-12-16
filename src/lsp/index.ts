@@ -205,6 +205,14 @@ export async function workspaceSymbols(query: string): Promise<unknown> {
   return flat;
 }
 
+/** Synchronous kill for process-exit handlers: async cleanup cannot run there. */
+export function killLsp(): void {
+  for (const client of clients.values()) client.kill();
+  clients.clear();
+  broken.clear();
+  inFlight.clear();
+}
+
 export async function shutdownLsp(): Promise<void> {
   for (const client of clients.values()) {
     await client.shutdown().catch(() => {});

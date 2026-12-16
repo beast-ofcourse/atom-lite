@@ -83,10 +83,9 @@ test("invalid actions, missing ids, and unknown ids return model-visible errors"
     (await run(store, { action: "complete" })).content,
     /TODO_ID_REQUIRED/,
   );
-  assert.match(
-    (await run(store, { action: "remove", id: "missing" })).content,
-    /TODO_NOT_FOUND/,
-  );
+  const missing = await run(store, { action: "remove", id: "missing" });
+  assert.match(missing.content, /TODO_NOT_FOUND/);
+  assert.match(missing.content, /Ledger ids: A/);
   assert.match(
     (await run(store, { action: "add" })).content,
     /TOOL_ARGUMENT_INVALID|TODO_CONTENT_REQUIRED/,

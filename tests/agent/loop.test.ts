@@ -643,3 +643,73 @@ test("a failed compaction does not double-summarize in one step", async () => {
     1,
   );
 });
+
+test("oversized tool output keeps its head and tail, not just its head", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-truncate-"));
+  const body = `HEAD-MARK${"m".repeat(4000)}TAIL-MARK`;
+  const bigTool: Tool = {
+    definition: {
+      name: "big",
+      description: "returns a large body",
+      parameters: { type: "object", properties: {} },
+    },
+    async execute(call) {
+      return { toolCallId: call.id, name: "big", content: body };
+    },
+  };
+  const provider = new FakeProvider([
+    { toolCalls: [{ id: "c1", name: "big", arguments: {} }] },
+    { text: "done" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [bigTool],
+    limits: { maxToolOutputBytes: 1000 },
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  const result = session.messages.find((m) => m.role === "tool") as {
+    content: string;
+  };
+  assert.ok(result.content.startsWith("HEAD-MARK"));
+  assert.ok(result.content.endsWith("TAIL-MARK"));
+  assert.match(result.content, /OUTPUT_TRUNCATED: \d+ chars omitted/);
+  assert.ok(result.content.length <= 1000);
+});
+
+test("oversized tool output respects the byte cap for multibyte text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const big = "开头标记\n" + "汉字内容".repeat(4000) + "\n结尾标记";
+  const bigTool: Tool = {
+    definition: {
+      name: "big",
+      description: "returns multibyte text",
+      parameters: { type: "object", properties: {} },
+    },
+    async execute(call) {
+      return { toolCallId: call.id, name: "big", content: big };
+    },
+  };
+  const provider = new FakeProvider([
+    { toolCalls: [{ id: "c1", name: "big", arguments: {} }] },
+    { text: "done" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [bigTool],
+    limits: { maxToolOutputBytes: 1000 },
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  const result = session.messages.find((m) => m.role === "tool") as {
+    content: string;
+  };
+  assert.ok(Buffer.byteLength(result.content, "utf8") <= 1000);
+  assert.ok(result.content.startsWith("开头标记"));
+  assert.ok(result.content.endsWith("结尾标记"));
+  assert.match(result.content, /OUTPUT_TRUNCATED: \d+ chars omitted/);
+});

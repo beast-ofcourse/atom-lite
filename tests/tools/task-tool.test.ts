@@ -51,7 +51,7 @@ test("unknown task id reports TASK_NOT_FOUND", async () => {
       { id: "1", name: "task", arguments: { action, id: "missing" } },
       ctx(new BackgroundTaskManager()),
     );
-    assert.equal(r.content, "TASK_NOT_FOUND");
+    assert.match(r.content, /^TASK_NOT_FOUND/);
     assert.equal(r.isError, true);
   }
 });

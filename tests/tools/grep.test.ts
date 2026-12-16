@@ -238,3 +238,30 @@ test("glob filter narrows when ripgrep is unavailable", async () => {
     else process.env.PATH = originalPath;
   }
 });
+
+// Adjacent matches inside one file share context lines; the fallback must not
+// print the same line twice (that doubled the tokens the model read).
+test("JS fallback emits each context line once for adjacent matches", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  writeFileSync(
+    join(ws, "a.txt"),
+    ["l1", "needle one", "needle two", "l4", "l5"].join("\n") + "\n",
+  );
+  const emptyBin = mkdtempSync(join(tmpdir(), "grep-no-rg-"));
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyBin;
+    const r = await grepTool.execute(
+      call({ pattern: "needle", context: 1 }),
+      ctx(ws),
+    );
+    const lines = r.content.split("\n");
+    assert.equal(lines.length, new Set(lines).size, r.content);
+    assert.equal(lines.length, 4);
+    assert.match(r.content, /a\.txt:2: needle one/);
+    assert.match(r.content, /a\.txt:3: needle two/);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
+});

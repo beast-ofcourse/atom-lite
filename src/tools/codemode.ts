@@ -206,7 +206,9 @@ async function runFetch(
     }
   } finally {
     clearTimeout(timer);
-    if (ctx?.signal) ctx.signal.removeEventListener("abort", onAbort);
+    // The abort listener stays: the response body is read later by the
+    // script, and aborting the controller is what cancels that read. The
+    // listener is `once` and dies with the signal.
   }
   return new mod.Extension.StreamingResponse(response, hops > 0);
 }

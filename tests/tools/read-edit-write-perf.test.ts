@@ -47,7 +47,7 @@ test("read detects a single-byte change after a cached page", async () => {
     },
     { workspace: dir, signal: new AbortController().signal } as any,
   );
-  assert.equal(staleEdit.content, "FILE_CHANGED_SINCE_READ");
+  assert.match(staleEdit.content, /^FILE_CHANGED_SINCE_READ/);
 
   const staleWrite = await writeTool.execute(
     {
@@ -61,7 +61,7 @@ test("read detects a single-byte change after a cached page", async () => {
     },
     { workspace: dir, signal: new AbortController().signal } as any,
   );
-  assert.equal(staleWrite.content, "FILE_CHANGED_SINCE_READ");
+  assert.match(staleWrite.content, /^FILE_CHANGED_SINCE_READ/);
   assert.equal(readFileSync(path, "utf8"), "alpha\nbeta\ngammX\n");
 });
 

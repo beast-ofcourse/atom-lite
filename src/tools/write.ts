@@ -88,7 +88,8 @@ export const writeTool: Tool = {
         return {
           toolCallId: call.id,
           name: "write",
-          content: "FILE_CHANGED_SINCE_READ",
+          content:
+            "FILE_CHANGED_SINCE_READ: the file changed since it was read. Read it again for the current sha256, then retry.",
           isError: true,
         };
       }
@@ -97,7 +98,7 @@ export const writeTool: Tool = {
           toolCallId: call.id,
           name: "write",
           content:
-            "TOOL_ARGUMENT_INVALID: expected_hash required when replacing an existing file",
+            "TOOL_ARGUMENT_INVALID: expected_hash is required to replace an existing file. Read the file first, then pass the sha256 from its header.",
           isError: true,
         };
       }

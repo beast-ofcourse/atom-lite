@@ -122,6 +122,8 @@ export interface ModelRequest {
   variant?: ModelVariant;
   signal?: AbortSignal;
   requestId?: string;
+  /** Stable per-conversation id used for provider-side prompt-cache affinity. */
+  sessionId?: string;
   /** Reports time spent serializing the provider request body. */
   onSerialized?: (elapsedMs: number) => void;
   /** Reports a provider-side retry wait before the next attempt. */

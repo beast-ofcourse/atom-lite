@@ -33,8 +33,16 @@ const ArgsSchema = z
   })
   .strict();
 
-function snapshot(ctx: ToolContext): Record<string, unknown> {
-  const store = ctx.todos;
+/** A missing id is recoverable in one step when the message lists the ids. */
+function notFoundMessage(
+  store: NonNullable<ToolContext["todos"]>,
+  id: string,
+): string {
+  const ids = store.list().map((item) => item.id);
+  return `TODO_NOT_FOUND: no item "${id}". Ledger ids: ${ids.length ? ids.join(", ") : "(empty)"}`;
+}
+
+function snapshot(ctx: ToolContext): Record<string, unknown> {  const store = ctx.todos;
   if (!store) return { available: false, todos: [] };
   return {
     available: true,
@@ -194,7 +202,7 @@ export const todoTool: Tool = {
         return {
           toolCallId: call.id,
           name: "todo",
-          content: "TODO_NOT_FOUND",
+          content: notFoundMessage(store, id),
           isError: true,
         };
       }
@@ -211,7 +219,7 @@ export const todoTool: Tool = {
         return {
           toolCallId: call.id,
           name: "todo",
-          content: "TODO_NOT_FOUND",
+          content: notFoundMessage(store, id),
           isError: true,
         };
       }
@@ -231,7 +239,7 @@ export const todoTool: Tool = {
       return {
         toolCallId: call.id,
         name: "todo",
-        content: "TODO_NOT_FOUND",
+        content: notFoundMessage(store, id),
         isError: true,
       };
     }
