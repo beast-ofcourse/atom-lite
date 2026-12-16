@@ -98,7 +98,6 @@ type DispatchDecision = {
 const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
 const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
-const LSP_DIAGNOSTICS_GRACE_MS = 500;
 const MAX_GOAL_REVIEW_ROUNDS = 2;
 
 /**
@@ -2665,12 +2664,11 @@ export class AgentRuntime {
           });
 
           // Diagnostics land in the result before it is recorded, so the live
-          // context and the session log carry the same content. Once the grace
-          // period is over, late results are dropped rather than updating one
-          // copy only.
-          let diagnosticsSettled = false;
+          // context and the session log carry the same content. Every target
+          // is bounded by the shared total budget, so awaiting them all can
+          // never outlast it.
           const appendAddition = (index: number, addition: string) => {
-            if (!addition || diagnosticsSettled) return;
+            if (!addition) return;
             const r = diagnosticTargets[index].result;
             r.content = `${r.content}${addition}`;
           };
@@ -2695,13 +2693,7 @@ export class AgentRuntime {
               }
             }),
           ).finally(() => clearTimeout(sharedTimer));
-          await Promise.race([
-            all,
-            new Promise((resolve) =>
-              setTimeout(resolve, LSP_DIAGNOSTICS_GRACE_MS),
-            ),
-          ]);
-          diagnosticsSettled = true;
+          await all;
         }
 
         for (const r of orderedResults) recorder.recordToolResult(r);
