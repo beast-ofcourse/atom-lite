@@ -3580,6 +3580,25 @@ export async function run(args: string[]): Promise<void> {
       updateStatus();
     },
     runTurn,
+    steer: async (text) => {
+      const message = text.trim();
+      if (!message) {
+        appendLine("usage: /steer <message>");
+        return;
+      }
+      if (activeTurnController) {
+        steeringQueue.push(message);
+        trackQueued(recallStack, messageQueue, steeringQueue, "steer", message);
+        appendLine(`steering: ${message}`, theme.tokens.dim);
+      } else {
+        transcript.add(new Spacer(1));
+        transcript.add(new Spacer(1));
+        transcript.add(new UserBox(`> ${message}`));
+        tui.requestRender();
+        await runTurn(message);
+      }
+      tui.requestRender();
+    },
     runUndo,
     runRedo,
     runBtw,
@@ -5365,27 +5384,6 @@ export async function run(args: string[]): Promise<void> {
     }
 
     refreshCommandRegistry();
-    if (trimmed === "/steer" || trimmed.startsWith("/steer ")) {
-      const text = trimmed.slice("/steer".length).trim();
-      if (!text) {
-        appendLine("usage: /steer <message>");
-        tui.requestRender();
-        return;
-      }
-      if (activeTurnController) {
-        steeringQueue.push(text);
-        trackQueued(recallStack, messageQueue, steeringQueue, "steer", text);
-        appendLine(`steering: ${text}`, theme.tokens.dim);
-      } else {
-        transcript.add(new Spacer(1));
-        transcript.add(new Spacer(1));
-        transcript.add(new UserBox(`> ${text}`));
-        tui.requestRender();
-        await runTurn(text);
-      }
-      tui.requestRender();
-      return;
-    }
     // One reporter for every command dispatch failure, slash or bare name, so
     // both paths surface the same attributable error line.
     const reportCommandFailure = (error: unknown): void => {

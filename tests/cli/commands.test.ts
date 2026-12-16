@@ -97,6 +97,7 @@ function fakeContext() {
     listAgents: () => AGENTS,
     activateAgent: (name) => calls.push(`agent:${name}`),
     runTurn: async (prompt) => calls.push(`turn:${prompt}`),
+    steer: async (text) => calls.push(`steer:${text}`),
     openTreeSelector: () => calls.push("tree-picker"),
     openForkSelector: () => calls.push("fork-picker"),
     cloneCurrentLeaf: () => calls.push("clone-leaf"),
@@ -140,6 +141,7 @@ test("registry lists every built-in command plus skills", () => {
     "agent",
     "skills",
     "skill",
+    "steer",
     "exit",
     "review",
     "triage",
@@ -196,6 +198,17 @@ test("dispatch runs the matching handler with arguments", async () => {
     "variant:high",
     "model:gpt",
   ]);
+});
+
+test("steer dispatches through the registry with its message", async () => {
+  const registry = createCommandRegistry({ skills: SKILLS });
+  const { ctx, calls } = fakeContext();
+
+  const result = await registry.dispatch("/steer keep going", ctx);
+
+  assert.equal(result.handled, true);
+  assert.equal(result.name, "steer");
+  assert.deepEqual(calls, ["steer:keep going"]);
 });
 
 test("/codemode forwards its argument to the toggle handler", async () => {

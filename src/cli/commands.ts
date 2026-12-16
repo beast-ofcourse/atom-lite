@@ -95,6 +95,8 @@ export interface CommandContext {
   activateAgent(name: string): void;
   openAgentPicker(): void;
   runTurn(prompt: string): Promise<void>;
+  /** Queue a message into the running turn, or start one when idle. */
+  steer(text: string): Promise<void> | void;
   runUndo(): Promise<void> | void;
   runRedo(): Promise<void> | void;
   runBtw?(question: string): Promise<void> | void;
@@ -872,6 +874,16 @@ export function createCommandRegistry(
       } else {
         ctx.appendLine("btw unavailable");
       }
+    },
+  });
+
+  registry.register({
+    name: "steer",
+    description: "inject a message into the active turn",
+    category: "Session",
+    argumentHint: "<message>",
+    async run(ctx, args) {
+      await ctx.steer(args);
     },
   });
 
