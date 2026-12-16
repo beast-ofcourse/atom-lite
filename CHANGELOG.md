@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.6 — 2026-12-16
+
+### Added
+
+- `providers`: built-in presets for Token Harbor, SubQ, Z.ai, Cloudflare Workers AI, Requesty, AIHubMix, and Pollinations, with verified base URLs, key environment variables, and default models.
+- `web`: connect a provider from the `/provider` overlay. Enter a key, have it validated and saved with owner-only permissions, and switch to the provider live; key material is never sent back to the browser.
+- `web`: assistant answers render as Markdown while they stream, repainting only the Markdown block that changed.
+- `web`: a Latest pill returns the transcript to the tail after scrolling away.
+- `cli`: `/steer` is a registered command, so it appears in autocomplete, the command palette, and `/help`.
+
+### Changed
+
+- `providers`: preset capability defaults are merged below the model catalog and the user's `modelOverrides`, so hosted presets offer effort variants for models the catalog does not know.
+- `providers`: a `${NAME}` placeholder in a preset base URL expands from the environment, so Cloudflare's account-scoped endpoint works with `CLOUDFLARE_ACCOUNT_ID`.
+- `web`: the transcript follows late layout such as lazy blocks and images, and keeps following as content grows; only an upward scroll cancels it.
+- `web`: reopening a session lands at the latest message, and resizing keeps a followed transcript pinned.
+- `web`: the mobile header keeps the model name readable, the role chip collapses to its status dot under 480px, overlays dock as bottom sheets, touch targets grow on coarse pointers, and the app follows the visual viewport while the keyboard is open.
+
+### Fixed
+
+- `extensions`: regenerated the compatibility matrix so its consumer line references match the current CLI.
+
 ## v1.0.5 — 2026-12-16
 
 ### Added
