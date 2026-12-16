@@ -112,13 +112,11 @@ export function buildEntryIndex(
   return index;
 }
 
-/** Root-to-leaf chain for `leafId`; empty when the leaf is null or unknown. */
-export function getActivePath(
-  entries: readonly SessionEvent[],
+function walkActivePath(
+  index: Map<string, SessionEvent>,
   leafId: string | null,
 ): SessionEvent[] {
   if (!leafId) return [];
-  const index = buildEntryIndex(entries);
   const path: SessionEvent[] = [];
   const seen = new Set<string>();
   let current: SessionEvent | undefined = index.get(leafId);
@@ -129,6 +127,14 @@ export function getActivePath(
     current = typeof parentId === "string" ? index.get(parentId) : undefined;
   }
   return path.reverse();
+}
+
+/** Root-to-leaf chain for `leafId`; empty when the leaf is null or unknown. */
+export function getActivePath(
+  entries: readonly SessionEvent[],
+  leafId: string | null,
+): SessionEvent[] {
+  return walkActivePath(buildEntryIndex(entries), leafId);
 }
 
 export function getEntriesChildren(
@@ -658,7 +664,7 @@ export class SessionTreeState {
   }
 
   getActivePath(): SessionEvent[] {
-    return getActivePath(this.entries, this.leafId);
+    return walkActivePath(this.byId, this.leafId);
   }
 
   getTree(): SessionTreeNode[] {

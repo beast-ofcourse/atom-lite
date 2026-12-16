@@ -18,6 +18,7 @@ import {
   JsonlSessionStore,
 } from "../../dist/sessions/store.js";
 import { sessionSelectionFromEvents } from "../../dist/sessions/history.js";
+import { getActivePath } from "../../dist/sessions/tree.js";
 
 function user(text: string) {
   return { role: "user" as const, content: [{ type: "text" as const, text }] };
@@ -753,4 +754,30 @@ test("in-memory sessions support branching, labels, summaries and truncation ide
     "summary on the truncated tail is gone",
   );
   assert.equal(s.parentSession, undefined);
+});
+
+test("active path projection matches the stateless reference across leaf moves", () => {
+  const { dir, store } = makeStore();
+  try {
+    const s = store.create({ workspace: "/w", provider: "fake", id: "path1" });
+    s.appendMessage(user("root"));
+    s.appendMessage(assistant("on root"));
+    const shared = s.getLeafId();
+    s.appendMessage(user("branch a"));
+    const leafA = s.getLeafId();
+    s.setLeafId(shared);
+    s.appendMessage(user("branch b"));
+    s.appendEvent({ type: "branch_summary", summary: "side branch" });
+    const leafB = s.getLeafId();
+
+    for (const leaf of [leafA, leafB, shared, null]) {
+      s.setLeafId(leaf);
+      assert.deepEqual(
+        s.getActivePath().map((e) => e.id),
+        getActivePath(s.getEntries(), leaf).map((e) => e.id),
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
