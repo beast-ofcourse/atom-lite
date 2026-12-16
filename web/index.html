@@ -874,6 +874,72 @@
       </div>
     </div>
 
+    <div class="modal-layer" id="provider-modal" hidden>
+      <div
+        class="modal modal-wide overlay-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="provider-modal-title"
+        tabindex="-1"
+      >
+        <div class="modal-head">
+          <h2 id="provider-modal-title">Providers</h2>
+          <div class="modal-head-actions">
+            <button class="btn" id="provider-refresh" type="button">
+              Refresh
+            </button>
+            <button
+              class="icon-btn modal-close"
+              type="button"
+              data-close-modal="provider-modal"
+              aria-label="Close"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="overlay-list" id="provider-list"></div>
+        <form class="provider-key" id="provider-key-form" hidden>
+          <div class="provider-key-head">
+            <span id="provider-key-title"></span>
+            <a
+              id="provider-key-link"
+              target="_blank"
+              rel="noopener noreferrer"
+            ></a>
+          </div>
+          <div class="palette-search">
+            <input
+              id="provider-key-input"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="API key"
+              placeholder="Paste API key"
+            />
+          </div>
+          <p class="provider-key-hint" id="provider-key-hint"></p>
+          <p class="provider-key-error" id="provider-key-error" hidden></p>
+          <div class="provider-key-actions">
+            <button class="btn" id="provider-key-cancel" type="button">
+              Cancel
+            </button>
+            <button
+              class="btn btn-primary"
+              id="provider-key-save"
+              type="submit"
+            >
+              Connect
+            </button>
+          </div>
+        </form>
+        <div class="palette-foot">
+          Keys are saved on the server with owner-only permissions and never
+          sent back to the browser.
+        </div>
+      </div>
+    </div>
+
     <div class="modal-layer" id="settings-modal" hidden>
       <div
         class="modal modal-wide settings-modal"

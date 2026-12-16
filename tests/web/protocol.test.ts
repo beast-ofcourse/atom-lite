@@ -110,6 +110,8 @@ async function start(
     setEffort?: (effort: string) => void;
     defaultVariant?: (provider: string, model: string) => string | undefined;
     refreshModels?: () => Promise<any[]>;
+    providers?: () => any[];
+    connectProvider?: (id: string, apiKey: string | undefined) => any;
     rewritePrompt?: (draft: string) => Promise<string>;
     skills?: () => any[];
     mcpStatus?: () => any[];
@@ -141,6 +143,8 @@ async function start(
     setEffort: extras.setEffort,
     defaultVariant: extras.defaultVariant,
     refreshModels: extras.refreshModels,
+    providers: extras.providers,
+    connectProvider: extras.connectProvider,
     rewritePrompt: extras.rewritePrompt,
     skills: extras.skills,
     mcpStatus: extras.mcpStatus,
@@ -1611,6 +1615,35 @@ test("edit_last_prompt frames validate at the wire boundary", () => {
   );
 });
 
+test("provider frames validate at the wire boundary", () => {
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "list_providers" })),
+    { message: { type: "list_providers" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "connect_provider", id: "subq", apiKey: " k " }),
+    ),
+    { message: { type: "connect_provider", id: "subq", apiKey: "k" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "connect_provider", id: "subq", apiKey: "" }),
+    ),
+    { message: { type: "connect_provider", id: "subq" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "connect_provider" })),
+    { error: "connect_provider needs a provider id" },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "connect_provider", id: "subq", apiKey: 7 }),
+    ),
+    { error: "connect_provider apiKey must be a string" },
+  );
+});
+
 // Reason: spec — steer and recall frames are typed at the wire boundary;
 // a non-boolean steer flag is dropped, not coerced into a steering send.
 test("steer and recall frames validate at the wire boundary", () => {
@@ -2639,6 +2672,75 @@ test("a read-only viewer cannot browse directories or refresh models", async () 
   }
 });
 
+// Reason: connecting a provider writes a credential and switches the live
+// model, so it is a controller action and the key must never be echoed back.
+test("the controller connects a provider and the key is never echoed", async () => {
+  const built = buildRuntime([]);
+  const seen: Array<{ id: string; key?: string }> = [];
+  const server = await start(built, {
+    providers: () => [
+      {
+        id: "subq",
+        label: "SubQ",
+        description: "Savant long-context",
+        configured: false,
+        requiresKey: true,
+        keyEnv: "SUBQ_API_KEY",
+        keyUrl: "https://console.subq.ai",
+        local: false,
+        hasKey: false,
+      },
+    ],
+    connectProvider: async (id: string, apiKey: string | undefined) => {
+      seen.push({ id, key: apiKey });
+      if (apiKey === "bad") return { error: "SubQ rejected that API key" };
+      return {
+        provider: id,
+        model: "subq-savant-1.4",
+        models: [{ provider: id, model: "subq-savant-1.4" }],
+        variant: "default",
+      };
+    },
+  });
+  const a = new Client(server.wsUrl);
+  const b = new Client(server.wsUrl);
+  try {
+    await a.open();
+    await a.waitFor("hello");
+    await b.open();
+    const helloB = await b.waitFor("hello");
+    assert.equal(helloB.readOnly, true);
+
+    a.send({ type: "list_providers" });
+    const list = await a.waitFor("providers");
+    assert.equal(list.providers[0].id, "subq");
+
+    b.send({ type: "connect_provider", id: "subq", apiKey: "secret-key" });
+    const refused = await b.waitForNext("error");
+    assert.match(refused.message, /read-only viewer/);
+
+    a.send({ type: "connect_provider", id: "subq", apiKey: "secret-key" });
+    const changed = await a.waitFor("model_changed");
+    assert.equal(changed.provider, "subq");
+    assert.equal(seen[0].key, "secret-key");
+    assert.ok(
+      !JSON.stringify(a.messages).includes("secret-key"),
+      "the key is never sent back to the browser",
+    );
+    assert.ok(
+      !JSON.stringify(b.messages).includes("secret-key"),
+      "the key is never broadcast",
+    );
+
+    a.send({ type: "connect_provider", id: "subq", apiKey: "bad" });
+    const failed = await a.waitForNext("error");
+    assert.match(failed.message, /rejected/);
+  } finally {
+    a.close();
+    b.close();
+    await server.close();
+  }
+});
 // Reason: assistant markdown can contain local images; the server serves only
 // workspace images behind the run token and refuses path escapes.
 test("local images are served from the workspace behind the token", async () => {

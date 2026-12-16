@@ -83,7 +83,7 @@ SubQ also serves `subq-snap-1.3` for fast structured decisions. Savant always re
 
 ## Interactive setup
 
-`/provider` lists built-in providers. Selecting a hosted provider prompts for an API key with hidden input, validates it, and stores it in `~/.config/atom-lite/credentials.json` with `0600` permissions. `/model` opens a picker over every configured provider's models.
+`/provider` lists built-in providers. Selecting a hosted provider prompts for an API key with hidden input, validates it, and stores it in `~/.config/atom-lite/credentials.json` with `0600` permissions. `/model` opens a picker over every configured provider's models. The web UI offers the same flow from its `/provider` overlay.
 
 ```text
 /provider openai

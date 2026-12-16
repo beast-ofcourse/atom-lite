@@ -21,6 +21,23 @@ export interface WebModel {
   variants?: string[];
 }
 
+/** One provider preset offered by the web provider overlay. */
+export interface WebProvider {
+  id: string;
+  label: string;
+  description: string;
+  /** A profile for this provider exists in config. */
+  configured: boolean;
+  requiresKey: boolean;
+  /** Conventional environment variable for the key. */
+  keyEnv?: string;
+  /** Where a user can create a key. */
+  keyUrl?: string;
+  local: boolean;
+  /** A key is already saved or present in the environment. */
+  hasKey: boolean;
+}
+
 const KNOWN_VARIANTS = new Set([
   "default",
   "none",
@@ -178,6 +195,13 @@ export type ClientMessage =
       force?: boolean;
     }
   | { type: "refresh_models" }
+  | { type: "list_providers" }
+  | {
+      type: "connect_provider";
+      id: string;
+      /** Omitted to keep the saved key. */
+      apiKey?: string;
+    }
   | {
       type: "attach_file";
       id?: string;
@@ -316,6 +340,7 @@ export type ServerMessage =
   | { type: "prompt_rewritten"; draft: string; text: string }
   | { type: "prompt_rewrite_failed"; draft: string; message: string }
   | { type: "models"; models: WebModel[] }
+  | { type: "providers"; providers: WebProvider[] }
   | {
       type: "agents";
       agents: WebAgent[];
@@ -615,6 +640,25 @@ export function parseClientMessage(raw: string): ClientParseResult {
       };
     case "refresh_models":
       return { message: { type: "refresh_models" } };
+    case "list_providers":
+      return { message: { type: "list_providers" } };
+    case "connect_provider": {
+      if (typeof value.id !== "string" || !value.id.trim()) {
+        return { error: "connect_provider needs a provider id" };
+      }
+      if (value.apiKey !== undefined && typeof value.apiKey !== "string") {
+        return { error: "connect_provider apiKey must be a string" };
+      }
+      const apiKey =
+        typeof value.apiKey === "string" ? value.apiKey.trim() : "";
+      return {
+        message: {
+          type: "connect_provider",
+          id: value.id,
+          ...(apiKey ? { apiKey } : {}),
+        },
+      };
+    }
     case "attach_file":
       if (
         typeof value.name !== "string" ||

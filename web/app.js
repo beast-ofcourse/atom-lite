@@ -89,6 +89,17 @@ const skillsList = document.getElementById("skills-list");
 const mcpModal = document.getElementById("mcp-modal");
 const mcpList = document.getElementById("mcp-list");
 const mcpRefresh = document.getElementById("mcp-refresh");
+const providerModal = document.getElementById("provider-modal");
+const providerList = document.getElementById("provider-list");
+const providerRefresh = document.getElementById("provider-refresh");
+const providerKeyForm = document.getElementById("provider-key-form");
+const providerKeyTitle = document.getElementById("provider-key-title");
+const providerKeyLink = document.getElementById("provider-key-link");
+const providerKeyInput = document.getElementById("provider-key-input");
+const providerKeyHint = document.getElementById("provider-key-hint");
+const providerKeyError = document.getElementById("provider-key-error");
+const providerKeyCancel = document.getElementById("provider-key-cancel");
+const providerKeySave = document.getElementById("provider-key-save");
 const attachButton = document.getElementById("attach-button");
 const rewriteButton = document.getElementById("rewrite-button");
 const fileInput = document.getElementById("file-input");
@@ -215,6 +226,9 @@ let mermaidSequence = 0;
 let attachments = [];
 const cancelledUploads = new Set();
 let modelIndex = 0;
+let providersCache = [];
+let providerTarget = null;
+let providerBusy = false;
 let pendingRename = null;
 let pendingDelete = null;
 let turnActive = false;
@@ -2862,9 +2876,10 @@ function hideLayer(layer) {
   if (layer === settingsModal) {
     settingsToggle.setAttribute("aria-expanded", "false");
   }
-  if (layer === skillsModal || layer === mcpModal) {
+  if (layer === skillsModal || layer === mcpModal || layer === providerModal) {
     delete layer.dataset.pending;
   }
+  if (layer === providerModal) hideProviderKey();
 }
 
 function openModal(layer) {
@@ -3259,6 +3274,134 @@ function openMcpModal() {
   refreshMcp();
 }
 
+/* ---------------- providers ---------------- */
+
+function providerStatus(provider) {
+  if (!provider.requiresKey) return provider.local ? "local · no key" : "no key";
+  if (provider.hasKey) return "key saved";
+  return provider.keyEnv ? `needs key (${provider.keyEnv})` : "needs key";
+}
+
+function renderProviders() {
+  providerList.replaceChildren();
+  if (!Array.isArray(providersCache) || providersCache.length === 0) {
+    providerList.append(overlayEmpty("Loading providers…"));
+  } else {
+    for (const provider of providersCache) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "overlay-item";
+      button.disabled = providerBusy || readOnly || turnActive;
+      const main = document.createElement("div");
+      main.className = "overlay-item-main";
+      const title = document.createElement("div");
+      title.className = "overlay-item-title";
+      title.textContent = `${provider.configured ? "✓ " : ""}${provider.label}`;
+      const sub = document.createElement("div");
+      sub.className = "overlay-item-sub";
+      sub.textContent = `${provider.description} · ${providerStatus(provider)}`;
+      main.append(title, sub);
+      const meta = document.createElement("span");
+      meta.className = "overlay-item-meta";
+      meta.textContent = provider.id;
+      button.append(main, meta);
+      button.addEventListener("click", () => selectProvider(provider));
+      providerList.append(button);
+    }
+  }
+  providerRefresh.disabled = providerBusy;
+  providerRefresh.textContent = providerBusy ? "Connecting…" : "Refresh";
+  const pending = providerModal.dataset.pending === "1";
+  delete providerModal.dataset.pending;
+  if (pending) openModal(providerModal);
+}
+
+function refreshProviders() {
+  if (providerBusy) return;
+  send({ type: "list_providers" });
+}
+
+function openProviderModal() {
+  if (readOnly) {
+    showToast("This tab is a read-only viewer.", "warn");
+    return;
+  }
+  closePopovers();
+  providerModal.dataset.pending = "1";
+  providerList.replaceChildren(overlayEmpty("Loading providers…"));
+  providerRefresh.disabled = false;
+  openModal(providerModal);
+  refreshProviders();
+}
+
+function hideProviderKey() {
+  providerTarget = null;
+  providerKeyForm.hidden = true;
+  providerKeyInput.value = "";
+  providerKeyError.hidden = true;
+  providerKeyError.textContent = "";
+}
+
+function showProviderKey(provider) {
+  providerTarget = provider;
+  providerKeyForm.hidden = false;
+  providerKeyTitle.textContent = `${provider.label} API key`;
+  if (provider.keyUrl) {
+    providerKeyLink.hidden = false;
+    providerKeyLink.href = provider.keyUrl;
+    providerKeyLink.textContent = "create one";
+  } else {
+    providerKeyLink.hidden = true;
+    providerKeyLink.removeAttribute("href");
+  }
+  providerKeyHint.textContent = provider.hasKey
+    ? "A key is already saved. Leave it empty and press Connect to keep it."
+    : provider.keyEnv
+      ? `Saved for this server. The ${provider.keyEnv} environment variable also works.`
+      : "Saved for this server.";
+  providerKeyError.hidden = true;
+  providerKeyError.textContent = "";
+  providerKeyInput.value = "";
+  providerKeyInput.focus();
+}
+
+function selectProvider(provider) {
+  if (providerBusy || readOnly) return;
+  if (turnActive) {
+    showToast("Wait for the running turn to finish.", "warn");
+    return;
+  }
+  if (provider.requiresKey) {
+    showProviderKey(provider);
+    return;
+  }
+  connectProvider(provider, undefined);
+}
+
+function connectProvider(provider, apiKey) {
+  providerBusy = true;
+  providerKeySave.disabled = true;
+  providerKeySave.textContent = "Connecting…";
+  renderProviders();
+  send({
+    type: "connect_provider",
+    id: provider.id,
+    ...(apiKey ? { apiKey } : {}),
+  });
+}
+
+function submitProviderKey(event) {
+  event.preventDefault();
+  if (!providerTarget || providerBusy) return;
+  const key = providerKeyInput.value.trim();
+  if (!key && !providerTarget.hasKey) {
+    providerKeyError.hidden = false;
+    providerKeyError.textContent = "Enter an API key.";
+    return;
+  }
+  connectProvider(providerTarget, key || undefined);
+}
+
 /* ---------------- slash commands and palette ---------------- */
 
 const COMMANDS = [
@@ -3471,6 +3614,13 @@ const COMMANDS = [
     description: "Show connected MCP servers",
     run() {
       openMcpModal();
+    },
+  },
+  {
+    name: "provider",
+    description: "Connect an API provider",
+    run() {
+      openProviderModal();
     },
   },
 ];
@@ -3957,6 +4107,13 @@ function handleMessage(message) {
       renderRuntimeState();
       if (!modelModal.hidden) renderModelList();
       modelButton.disabled = readOnly;
+      providerBusy = false;
+      providerKeySave.disabled = false;
+      providerKeySave.textContent = "Connect";
+      if (!providerModal.hidden) {
+        hideProviderKey();
+        closeModal(providerModal);
+      }
       showToast(`Using ${currentProvider} · ${currentModel}`);
       break;
     case "directory":
@@ -3995,6 +4152,15 @@ function handleMessage(message) {
       renderRuntimeState();
       if (!modelModal.hidden) renderModelList();
       break;
+    case "providers":
+      providersCache = Array.isArray(message.providers)
+        ? message.providers
+        : [];
+      providerBusy = false;
+      providerKeySave.disabled = false;
+      providerKeySave.textContent = "Connect";
+      renderProviders();
+      break;
     case "agents":
       agentsCache = Array.isArray(message.agents) ? message.agents : [];
       activeAgent = typeof message.active === "string" ? message.active : null;
@@ -4032,6 +4198,14 @@ function handleMessage(message) {
       if (!mcpModal.hidden) {
         mcpRefresh.disabled = false;
         mcpRefresh.textContent = "Refresh";
+      }
+      providerBusy = false;
+      providerKeySave.disabled = false;
+      providerKeySave.textContent = "Connect";
+      renderProviders();
+      if (!providerKeyForm.hidden) {
+        providerKeyError.hidden = false;
+        providerKeyError.textContent = message.message;
       }
       if (pendingQuestion) {
         setQuestionBusy(false);
@@ -4597,6 +4771,9 @@ modelSearch.addEventListener("keydown", (event) => {
 });
 modelRefresh.addEventListener("click", refreshModelsLive);
 mcpRefresh.addEventListener("click", refreshMcp);
+providerRefresh.addEventListener("click", refreshProviders);
+providerKeyForm.addEventListener("submit", submitProviderKey);
+providerKeyCancel.addEventListener("click", hideProviderKey);
 
 newSessionEl.addEventListener("click", () => {
   if (readOnly) return;

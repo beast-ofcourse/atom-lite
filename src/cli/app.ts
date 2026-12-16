@@ -1170,6 +1170,63 @@ export async function run(args: string[]): Promise<void> {
         variant: variantId,
       };
     };
+    const webProviders = () =>
+      PROVIDER_PRESETS.map((preset) => {
+        const key = preset.requiresKey
+          ? resolveApiKey(preset.id, { apiKeyEnv: preset.keyEnv })
+          : null;
+        return {
+          id: preset.id,
+          label: preset.label,
+          description: preset.description,
+          configured: Boolean(profileConfig(preset.id)),
+          requiresKey: preset.requiresKey,
+          keyEnv: preset.keyEnv,
+          keyUrl: preset.keyUrl,
+          local: Boolean(preset.local),
+          hasKey: Boolean(key),
+        };
+      });
+    const webConnectProvider = async (
+      id: string,
+      apiKey: string | undefined,
+    ) => {
+      const preset = getPreset(id);
+      if (!preset) return { error: `unknown provider: ${id}` };
+      const key =
+        apiKey?.trim() ||
+        (preset.requiresKey
+          ? resolveApiKey(preset.id, { apiKeyEnv: preset.keyEnv })
+          : null);
+      if (preset.requiresKey && !key) {
+        return { error: `enter an API key for ${preset.label}` };
+      }
+      let discovered: string[] | undefined;
+      if (preset.requiresKey && key) {
+        const probe = await probeApiKey(preset, key);
+        if (probe.invalid) {
+          return { error: `${preset.label} rejected that API key` };
+        }
+        saveApiKey(preset.id, key);
+        discovered = probe.models;
+      }
+      try {
+        const chosen = await activateProviderCore(preset, discovered);
+        if (!chosen) return { error: `could not activate ${preset.label}` };
+        return {
+          provider: preset.id,
+          model: chosen,
+          models: webModels(),
+          variant: variantId,
+        };
+      } catch (err) {
+        return {
+          error: `could not activate ${preset.label}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        };
+      }
+    };
     const lanAddress = shareMode
       ? (await import("../web/lan.js")).findLanAddress()
       : undefined;
@@ -1212,6 +1269,8 @@ export async function run(args: string[]): Promise<void> {
       model: provider.model ?? "",
       models: webModels(),
       switchModel: webSwitchModel,
+      providers: webProviders,
+      connectProvider: webConnectProvider,
       agent: runtime.getPersona()?.name ?? null,
       agents: webAgents,
       switchAgent: webSwitchAgent,
@@ -2921,10 +2980,10 @@ export async function run(args: string[]): Promise<void> {
     });
   }
 
-  async function activateProvider(
+  async function activateProviderCore(
     preset: ProviderPreset,
     models?: string[],
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const existing = profileConfig(preset.id);
     const pcfg = materializeProviderConfig(preset, existing);
     (config.providers as Record<string, unknown>)[preset.id] = pcfg;
@@ -2937,7 +2996,7 @@ export async function run(args: string[]): Promise<void> {
       });
     }
     const chosen = modelByProvider.get(preset.id) ?? String(pcfg.model);
-    if (!applyProviderModelLive(preset.id, chosen)) return;
+    if (!applyProviderModelLive(preset.id, chosen)) return undefined;
     await refreshContextWindow();
     applyModelVariantDefault(preset.id, chosen);
     session.appendEvent?.({
@@ -2946,6 +3005,15 @@ export async function run(args: string[]): Promise<void> {
       model: chosen,
       variant: variantId,
     });
+    return chosen;
+  }
+
+  async function activateProvider(
+    preset: ProviderPreset,
+    models?: string[],
+  ): Promise<void> {
+    const chosen = await activateProviderCore(preset, models);
+    if (!chosen) return;
     appendLine(`provider: ${preset.label} (${preset.id}) · model: ${chosen}`);
   }
 

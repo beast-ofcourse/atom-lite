@@ -74,6 +74,7 @@ import {
   type WebAgent,
   type WebMcpServer,
   type WebModel,
+  type WebProvider,
   type WebSkill,
   type WorkspaceDiff,
   type WorkspaceDiffEntry,
@@ -83,9 +84,14 @@ import {
   type WorkspaceTreeListing,
 } from "./protocol.js";
 
-export type WebModelSwitchResult =
-  | { provider: string; model: string; models?: WebModel[]; variant?: string }
-  | { error: string };
+export interface WebModelSwitchSuccess {
+  provider: string;
+  model: string;
+  models?: WebModel[];
+  variant?: string;
+}
+
+export type WebModelSwitchResult = WebModelSwitchSuccess | { error: string };
 
 export type WebAgentSwitchResult =
   { agent: string; agents: WebAgent[] } | { error: string };
@@ -137,6 +143,13 @@ export interface WebServerOptions {
   defaultVariant?: (provider: string, model: string) => string | undefined;
   /** Fetch a live model list from every configured provider. */
   refreshModels?: () => Promise<WebModel[]>;
+  /** Provider presets offered by the web provider overlay. */
+  providers?: () => WebProvider[];
+  /** Save a key and activate a provider preset; persistence belongs to the caller. */
+  connectProvider?: (
+    id: string,
+    apiKey: string | undefined,
+  ) => WebModelSwitchResult | Promise<WebModelSwitchResult>;
   /** Rewrite a composer draft through the hidden prompt-engineer model. */
   rewritePrompt?: (draft: string) => Promise<string>;
   /** Skills available to the runtime, for the /skills overlay. */
@@ -1854,13 +1867,7 @@ export async function startWebServer(
     revalidateVariant();
   };
 
-  const switchModel = async (
-    provider: string,
-    model: string,
-  ): Promise<void> => {
-    if (!options.switchModel) throw new Error("model switching is disabled");
-    const result = await options.switchModel(provider, model);
-    if ("error" in result) throw new Error(result.error);
+  const applySwitchResult = (result: WebModelSwitchSuccess): void => {
     providerName = result.provider;
     currentModel = result.model;
     if (result.models && result.models.length > 0) models = result.models;
@@ -1880,12 +1887,33 @@ export async function startWebServer(
     } else {
       revalidateVariant();
     }
+  };
+
+  const switchModel = async (
+    provider: string,
+    model: string,
+  ): Promise<void> => {
+    if (!options.switchModel) throw new Error("model switching is disabled");
+    const result = await options.switchModel(provider, model);
+    if ("error" in result) throw new Error(result.error);
+    applySwitchResult(result);
     session.appendEvent?.({
       type: "model_switched",
       provider: providerName,
       model: currentModel,
       variant: currentVariant,
     });
+  };
+
+  const connectProvider = async (
+    id: string,
+    apiKey: string | undefined,
+  ): Promise<void> => {
+    if (!options.connectProvider) throw new Error("provider setup is disabled");
+    const result = await options.connectProvider(id, apiKey);
+    if ("error" in result) throw new Error(result.error);
+    applySwitchResult(result);
+    broadcast({ type: "providers", providers: options.providers?.() ?? [] });
   };
 
   const applyDefaultVariant = (): void => {
@@ -3030,6 +3058,19 @@ export async function startWebServer(
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;
         void switchModel(message.provider, message.model).catch((err) =>
+          fail(client, err),
+        );
+        return;
+      case "list_providers":
+        sendTo(client, {
+          type: "providers",
+          providers: options.providers?.() ?? [],
+        });
+        return;
+      case "connect_provider":
+        if (!requireController(client)) return;
+        if (rejectWhileTurnRunning(client)) return;
+        void connectProvider(message.id, message.apiKey).catch((err) =>
           fail(client, err),
         );
         return;

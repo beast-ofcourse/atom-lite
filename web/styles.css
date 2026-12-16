@@ -3772,6 +3772,52 @@ body.is-empty .home {
   outline-offset: 2px;
 }
 
+.provider-key {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.provider-key[hidden] {
+  display: none;
+}
+
+.provider-key-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.provider-key-head a {
+  color: var(--focus);
+  font-size: var(--text-xs);
+}
+
+.provider-key-hint,
+.provider-key-error {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.provider-key-hint {
+  color: var(--text-faint);
+}
+
+.provider-key-error {
+  color: var(--danger);
+}
+
+.provider-key-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .palette {
   padding: var(--space-3);
 }
