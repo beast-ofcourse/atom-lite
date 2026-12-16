@@ -2626,7 +2626,6 @@ export class AgentRuntime {
               this.limits.maxToolOutputBytes,
             );
           }
-          recorder.recordToolResult(r);
         }
         lastBatchEndedAt = Date.now();
 
@@ -2637,22 +2636,6 @@ export class AgentRuntime {
         // A tool batch is progress: a later premature stop deserves its own
         // completion nudge, and the ledger stops carrying the nudge line.
         completionNudges = 0;
-
-        if (
-          execResults.some((result: any) => result?.name === "todo") &&
-          this.toolMap.has("todo")
-        ) {
-          this.persistTodos(session);
-          this.emitLedgerState();
-        }
-        if (
-          goalStatusBeforeTools !== this.goalStore.status ||
-          goalReviewBeforeTools !==
-            JSON.stringify(this.goalStore.get()?.review ?? null)
-        ) {
-          this.persistGoal(session);
-          this.emitGoalState();
-        }
 
         const diagnosticTargets = execResults.flatMap((r) => {
           const call = toolCalls.find((c) => c.id === r.toolCallId);
@@ -2681,24 +2664,15 @@ export class AgentRuntime {
             );
           });
 
+          // Diagnostics land in the result before it is recorded, so the live
+          // context and the session log carry the same content. Once the grace
+          // period is over, late results are dropped rather than updating one
+          // copy only.
+          let diagnosticsSettled = false;
           const appendAddition = (index: number, addition: string) => {
-            if (!addition) return;
+            if (!addition || diagnosticsSettled) return;
             const r = diagnosticTargets[index].result;
-            try {
-              r.content = `${r.content}${addition}`;
-              for (let k = session.messages.length - 1; k >= 0; k--) {
-                const message = session.messages[k];
-                if (
-                  message.role === "tool" &&
-                  message.toolCallId === r.toolCallId
-                ) {
-                  message.content += addition;
-                  break;
-                }
-              }
-            } catch {
-              // Best effort.
-            }
+            r.content = `${r.content}${addition}`;
           };
           const all = Promise.all(
             diagnosticTargets.map(async ({ filePath }, index) => {
@@ -2727,6 +2701,25 @@ export class AgentRuntime {
               setTimeout(resolve, LSP_DIAGNOSTICS_GRACE_MS),
             ),
           ]);
+          diagnosticsSettled = true;
+        }
+
+        for (const r of orderedResults) recorder.recordToolResult(r);
+
+        if (
+          execResults.some((result: any) => result?.name === "todo") &&
+          this.toolMap.has("todo")
+        ) {
+          this.persistTodos(session);
+          this.emitLedgerState();
+        }
+        if (
+          goalStatusBeforeTools !== this.goalStore.status ||
+          goalReviewBeforeTools !==
+            JSON.stringify(this.goalStore.get()?.review ?? null)
+        ) {
+          this.persistGoal(session);
+          this.emitGoalState();
         }
 
         if (budgetExceeded) {

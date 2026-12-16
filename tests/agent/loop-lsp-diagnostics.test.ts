@@ -153,6 +153,28 @@ test("post-batch LSP diagnostics are concurrent under one total budget", async (
       assert.ok(message);
       assert.ok(message.content.includes(`fast diag ${file}`));
     }
+
+    // The durable log must carry what the live turn saw: diagnostics are
+    // attached before the tool result is recorded.
+    const toolEvents = session.events.filter(
+      (e: any) => e.type === "tool_result",
+    );
+    for (const [index, file] of files.entries()) {
+      const id = `w${index}`;
+      const event: any = toolEvents.find((e: any) => e.toolCallId === id);
+      const message = toolMessages.find((m) => m.toolCallId === id);
+      assert.ok(event, `missing tool result event ${id}`);
+      assert.equal(
+        event.content,
+        message?.content,
+        `session log diverged from live context for ${file}`,
+      );
+      assert.equal(
+        event.content.includes("LSP diagnostics"),
+        fastFiles.includes(file),
+        `diagnostics persistence wrong for ${file}`,
+      );
+    }
   } finally {
     await shutdownLsp();
   }
