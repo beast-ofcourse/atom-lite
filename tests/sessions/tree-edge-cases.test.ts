@@ -423,6 +423,74 @@ test("a branch summary on the header path is cloneable", async () => {
   }
 });
 
+// Regression: an orphan user message (parent missing from the log) is a
+// root target — navigating to it moves the leaf to null instead of a
+// dangling parent id that setLeafId would reject.
+test("orphan user and custom messages resolve to a null root leaf", () => {
+  const session = new InMemorySession("orphan", "/w", "fake", {
+    entries: [
+      {
+        type: "user_message",
+        id: "orphan-u",
+        parentId: "missing-parent",
+        timestamp: "2026-05-01T00:00:00.000Z",
+        sessionId: "orphan",
+        seq: 1,
+        message: user("orphaned prompt"),
+      },
+      {
+        type: "custom_message",
+        id: "orphan-c",
+        parentId: "also-missing",
+        timestamp: "2026-05-01T00:01:00.000Z",
+        sessionId: "orphan",
+        seq: 2,
+        content: "orphaned note",
+      },
+    ],
+  });
+  const userTarget = session.resolveNavigationTarget("orphan-u");
+  assert.ok(userTarget);
+  assert.equal(userTarget.newLeafId, null);
+  assert.equal(userTarget.editorText, "orphaned prompt");
+  assert.doesNotThrow(() => session.setLeafId(userTarget.newLeafId));
+
+  const customTarget = session.resolveNavigationTarget("orphan-c");
+  assert.ok(customTarget);
+  assert.equal(customTarget.newLeafId, null);
+});
+
+// Regression: /new records goal/todo state before any conversation, so a
+// fresh session carrying only that bookkeeping must not be cloneable.
+test("goal and todo bookkeeping alone do not make a session cloneable", async () => {
+  const { dir, store } = makeStore();
+  try {
+    const fresh = store.create({
+      workspace: "/w",
+      provider: "fake",
+      id: "goal-todo-empty",
+    });
+    fresh.appendEvent({ type: "goal_updated", goal: null });
+    fresh.appendEvent({ type: "todos_updated", todos: [] });
+    await assert.rejects(() => store.cloneFrom(fresh), /Nothing to clone yet/);
+    await assert.rejects(() => fresh.clone(), /Nothing to clone yet/);
+
+    const mem = new InMemorySession("mem-goal-empty", "/w");
+    mem.appendEvent?.({ type: "goal_updated", goal: null });
+    mem.appendEvent?.({ type: "todos_updated", todos: [] });
+    assert.throws(() => mem.clone(), /Nothing to clone yet/);
+
+    fresh.appendMessage(user("real prompt"));
+    await fresh.flush?.();
+    const cloned = await store.cloneFrom(fresh);
+    assert.deepEqual(texts(cloned), ["real prompt"]);
+    cloned.releaseLock?.();
+    fresh.releaseLock?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("large foreign-header logs list the active-branch count and lineage", () => {
   const { dir, store } = makeStore();
   try {

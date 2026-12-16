@@ -14,6 +14,7 @@ import {
 import { ContextManager } from "../../dist/context/manager.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 import { GoalStore } from "../../dist/runtime/goal.js";
+import { DEFAULT_VARIANT_ID } from "../../dist/providers/model-catalog.js";
 import type { ProviderAdapter } from "../../dist/providers/types.js";
 import type { Message, ModelRequest } from "../../dist/types.js";
 
@@ -454,6 +455,83 @@ test("a saved model on the current provider is restored with its variant", async
       model: "model-branch-a",
       variant: "variant-a",
     });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Regression (spec story 81): navigating to a branch whose path carries no
+// provider/model/variant selection resets to the defaults instead of
+// leaking the abandoned branch's switched model and variant.
+test("selection does not leak from an abandoned branch into a branch without one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-tree-leak-"));
+  try {
+    const session = new InMemorySession("leak1", dir);
+    session.appendMessage(user("shared root"));
+    const shared = entryByText(session, "shared root");
+
+    session.appendEvent({
+      type: "model_switched",
+      provider: "recording",
+      model: "model-branch-a",
+      variant: "variant-a",
+    });
+    const leafA = session.getLeafId();
+
+    session.setLeafId(shared.id);
+    session.appendMessage(user("branch b prompt"));
+    const leafB = session.getLeafId();
+
+    const provider = new RecordingProvider([
+      { text: "a" },
+      { text: "b" },
+      { text: "a2" },
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [],
+      model: "initial-model",
+      contextManager: makeContextManager(dir, provider),
+    });
+
+    session.setLeafId(leafA);
+    runtime.restoreSessionState(session);
+    assert.equal(runtime.getVariant(), "variant-a");
+    await runtime.runAgentTurn(
+      "on A",
+      session as any,
+      new AbortController().signal,
+    );
+    assert.equal(provider.requests[0].model, "model-branch-a");
+
+    session.setLeafId(leafB);
+    assert.deepEqual(sessionSelectionForSession(session), {
+      provider: undefined,
+      model: undefined,
+    });
+    runtime.restoreSessionState(session);
+    assert.equal(runtime.getVariant(), DEFAULT_VARIANT_ID);
+    await runtime.runAgentTurn(
+      "on B",
+      session as any,
+      new AbortController().signal,
+    );
+    assert.equal(
+      provider.requests[1].model,
+      "initial-model",
+      "branch B falls back to the initial model, not branch A's",
+    );
+
+    session.setLeafId(leafA);
+    runtime.restoreSessionState(session);
+    assert.equal(runtime.getVariant(), "variant-a");
+    await runtime.runAgentTurn(
+      "back on A",
+      session as any,
+      new AbortController().signal,
+    );
+    assert.equal(provider.requests[2].model, "model-branch-a");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

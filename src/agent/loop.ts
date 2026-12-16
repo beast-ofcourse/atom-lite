@@ -199,6 +199,8 @@ export function activeSessionEvents(
       const path = (getActivePath as () => unknown).call(session);
       if (Array.isArray(path)) return path as SessionEventLike[];
     } catch {
+      // A throwing projection must not break restore; callers fall back
+      // to the session's live messages.
       return undefined;
     }
   }
@@ -362,12 +364,13 @@ export function sessionCompactionMemory(
 /** Provider/model/variant selection last recorded on the active path. */
 export function sessionSelectionForSession(session: unknown): SessionSelection {
   const events = activeSessionEvents(session) ?? [];
-  return sessionSelectionFromEvents(events as unknown as SessionEvent[]);
+  return sessionSelectionFromEvents(events);
 }
 
 export class AgentRuntime {
   private provider: AgentRuntimeOptions["provider"];
   private model: string;
+  private readonly initialModel: string;
   private workspace: string;
   private approvals: AgentRuntimeOptions["approvals"];
   private questions: AgentRuntimeOptions["questions"];
@@ -434,6 +437,7 @@ export class AgentRuntime {
   constructor(options: AgentRuntimeOptions) {
     this.provider = options.provider;
     this.model = options.model ?? options.provider.model ?? "default";
+    this.initialModel = this.model;
     this.workspace = options.workspace ?? process.cwd();
     this.approvals = options.approvals;
     this.questions = options.questions;
@@ -1539,15 +1543,20 @@ export class AgentRuntime {
         : new TodoStore();
     }
     const selection = sessionSelectionForSession(session);
+    const hasProjection = activeSessionEvents(session) !== undefined;
     if (selection.variant) this.setVariant(selection.variant);
-    if (
-      selection.model &&
-      (!selection.provider || selection.provider === this.provider.id) &&
-      selection.model !== this.model
-    ) {
-      this.model = selection.model;
-      this.contextManager.setProvider(this.provider, this.model);
-      this.contextUsed = undefined;
+    else if (hasProjection) this.setVariant(DEFAULT_VARIANT_ID);
+    const providerMatches =
+      !selection.provider || selection.provider === this.provider.id;
+    if (providerMatches) {
+      const targetModel = hasProjection
+        ? (selection.model ?? this.initialModel)
+        : selection.model;
+      if (targetModel && targetModel !== this.model) {
+        this.model = targetModel;
+        this.contextManager.setProvider(this.provider, this.model);
+        this.contextUsed = undefined;
+      }
     }
     this.restoreContextMemory(session);
     if (activeSessionEvents(session)) {

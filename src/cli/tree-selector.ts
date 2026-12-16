@@ -25,24 +25,6 @@ import {
   type TreeViewRow,
 } from "./tree-view.js";
 
-export type { TreeFilterMode } from "./tree-view.js";
-export {
-  buildTreeView,
-  buildTreeViewRows,
-  clipTreeViewLines,
-  nextTreeFilterMode,
-  treeEntryCopyText,
-  treeEntrySummary,
-  windowTreeViewRows,
-} from "./tree-view.js";
-export type {
-  TreeLabelOverride,
-  TreeView,
-  TreeViewInput,
-  TreeViewRow,
-  TreeViewWindow,
-} from "./tree-view.js";
-
 export const TREE_SELECTOR_HELP =
   "↑↓ move · ←/→ page · ctrl/alt+←/→ branch · ctrl+x copy · shift+l label · shift+t label time · filters ctrl+d/t/u/l/a · ctrl+o/ctrl+shift+o cycle · type to search · enter select · esc close";
 

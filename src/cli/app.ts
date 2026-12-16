@@ -96,12 +96,15 @@ import {
   hasTreeEntries,
   listForkMessages,
   navigateTreeSelection,
+  TreeOperationGuard,
+  TREE_COMPACTION_WAIT_MESSAGE,
   type BranchSummaryChoice,
 } from "./tree-flows.js";
 import { FileUsageLedger } from "../usage/ledger.js";
 import { DefaultAgentRegistry } from "../agents/registry.js";
 import { resolveConfiguredAgent } from "../agents/selection.js";
 import {
+  JsonlSession,
   JsonlSessionStore,
   InMemorySession,
   type Session,
@@ -410,6 +413,10 @@ export async function run(args: string[]): Promise<void> {
   const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
   const modelCache = new Map<string, { models: string[]; at: number }>();
   if (modelOverride) modelByProvider.set(provider.id, modelOverride);
+  const startupModelByProvider = new Map(modelByProvider);
+  if (!startupModelByProvider.has(provider.id)) {
+    startupModelByProvider.set(provider.id, provider.model ?? "default");
+  }
   const useTools = !positional.includes("__notools__");
   const builtInTools = useTools
     ? [
@@ -1820,6 +1827,7 @@ export async function run(args: string[]): Promise<void> {
   let showThinking = config.ui.showThinking;
   let expandTools = false;
   let uiModalOpen = false;
+  const treeOperationGuard = new TreeOperationGuard();
   let closeActiveOverlay: (() => void) | undefined;
   const dialogBoundary = new DialogBoundary();
   const toolBoxes: InstanceType<typeof ToolBox>[] = [];
@@ -2623,7 +2631,9 @@ export async function run(args: string[]): Promise<void> {
     }
   }
 
-  async function restoreSessionSelection(): Promise<void> {
+  async function restoreSessionSelection(
+    resetMissingSelection = false,
+  ): Promise<void> {
     const saved = sessionSelectionFromEvents(session.events);
     let switched = false;
     if (saved.provider && saved.provider !== provider.id) {
@@ -2637,10 +2647,25 @@ export async function run(args: string[]): Promise<void> {
       }
     } else if (saved.model && saved.model !== currentModelLabel()) {
       switched = applyProviderModelLive(provider.id, saved.model);
+    } else if (resetMissingSelection && !saved.model) {
+      const configured = profileConfig(provider.id)?.model;
+      const fallback =
+        startupModelByProvider.get(provider.id) ??
+        (typeof configured === "string" ? configured : undefined);
+      if (fallback && fallback !== currentModelLabel()) {
+        switched = applyProviderModelLive(provider.id, fallback);
+      }
     }
     if (switched) await refreshContextWindow();
     if (saved.variant) {
       applyModelVariant(provider.id, currentModelLabel(), saved.variant);
+    } else if (resetMissingSelection) {
+      const key = `${provider.id}/${currentModelLabel()}`;
+      applyModelVariant(
+        provider.id,
+        currentModelLabel(),
+        config.modelVariants?.[key] ?? DEFAULT_VARIANT_ID,
+      );
     }
   }
 
@@ -3647,7 +3672,7 @@ export async function run(args: string[]): Promise<void> {
     runtime.restoreSessionState(next);
     syncGoalPanel();
     restoreTranscript(next);
-    await restoreSessionSelection();
+    await restoreSessionSelection(true);
     const title = sessionTitleFromEvents(next.events);
     appendLine(
       `resumed session ${session.id}: ${title} (${session.messages.length} messages)`,
@@ -3701,7 +3726,7 @@ export async function run(args: string[]): Promise<void> {
       undoManager.clear(next);
       syncGoalPanel();
       restoreTranscript(next);
-      await restoreSessionSelection();
+      await restoreSessionSelection(true);
       if (notice) appendLine(notice, theme.tokens.warning);
       input.setText(editorText);
       refreshInputBorder(editorText);
@@ -3723,7 +3748,7 @@ export async function run(args: string[]): Promise<void> {
         updateStatus();
         tui.requestRender();
       } catch {
-        // Best effort: the source session pointer is already restored.
+        // Rollback failure must not mask the activation error rethrown below.
       }
       throw error;
     }
@@ -3732,16 +3757,19 @@ export async function run(args: string[]): Promise<void> {
   function treeSwitchDeps() {
     return {
       getSession: () => session,
+      guard: treeOperationGuard,
+      isCompactionInProgress: () => runtime.isCompactionInProgress(),
       fork: async (source: Session, entryId: string) => {
-        const forkBefore = (source as any).forkBefore;
-        if (typeof forkBefore === "function")
-          return forkBefore.call(source, entryId);
-        return store.forkFrom(source as any, entryId);
+        if (typeof source.forkBefore === "function")
+          return source.forkBefore(entryId);
+        if (source instanceof JsonlSession)
+          return store.forkFrom(source, entryId);
+        throw new Error("session does not support forking");
       },
       clone: async (source: Session) => {
-        const clone = (source as any).clone;
-        if (typeof clone === "function") return clone.call(source);
-        return store.cloneFrom(source as any);
+        if (typeof source.clone === "function") return source.clone();
+        if (source instanceof JsonlSession) return store.cloneFrom(source);
+        throw new Error("session does not support cloning");
       },
       activate: activateCopiedSession,
       report: reportTreeStatus,
@@ -3753,10 +3781,19 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function openForkSelectorFlow(): void {
+    if (treeOperationGuard.isActive() || runtime.isCompactionInProgress()) {
+      reportTreeStatus(TREE_COMPACTION_WAIT_MESSAGE, true);
+      return;
+    }
     const messages = listForkMessages(session.getEntries());
     if (messages.length === 0) {
       appendLine("No messages to fork from");
       tui.requestRender();
+      return;
+    }
+    const token = treeOperationGuard.tryAcquire();
+    if (!token) {
+      reportTreeStatus(TREE_COMPACTION_WAIT_MESSAGE, true);
       return;
     }
     uiModalOpen = true;
@@ -3773,15 +3810,23 @@ export async function run(args: string[]): Promise<void> {
       maxVisible: 15,
       onSelect: (item) => {
         uiModalOpen = false;
-        const picked = messages.find((message) => message.entryId === item.value);
+        treeOperationGuard.release(token);
+        const picked = messages.find(
+          (message) => message.entryId === item.value,
+        );
         void forkSessionAt(treeSwitchDeps(), item.value, picked?.text ?? "");
       },
       onCancel: () => {
         uiModalOpen = false;
+        treeOperationGuard.release(token);
       },
       restoreFocus: () => tui.setFocus(input),
     });
-    closeActiveOverlay = picker.close;
+    closeActiveOverlay = () => {
+      picker.close();
+      treeOperationGuard.release(token);
+      uiModalOpen = false;
+    };
   }
 
   async function abortActiveTurnForTreeNavigation(): Promise<void> {
@@ -3897,11 +3942,8 @@ export async function run(args: string[]): Promise<void> {
     dropdownContainer.addChild(wrapper);
     tui.requestRender();
     const removeInput = tui.addInputListener((data: string) => {
-      if (matchesKey(data, Key.escape)) {
-        controller.abort();
-        return { consume: true };
-      }
-      return undefined;
+      if (matchesKey(data, Key.escape)) controller.abort();
+      return { consume: true };
     });
     let cleaned = false;
     return () => {
@@ -3926,7 +3968,7 @@ export async function run(args: string[]): Promise<void> {
     undoManager.clear(session);
     syncGoalPanel();
     restoreTranscript(session);
-    await restoreSessionSelection();
+    await restoreSessionSelection(true);
     if (notice) appendLine(notice, theme.tokens.warning);
     updateStatus();
     tui.requestRender();
@@ -3939,6 +3981,7 @@ export async function run(args: string[]): Promise<void> {
     await navigateTreeSelection(
       {
         session,
+        guard: treeOperationGuard,
         report: reportTreeStatus,
         abortActiveTurn: abortActiveTurnForTreeNavigation,
         isCompactionInProgress: () => runtime.isCompactionInProgress(),
@@ -3975,9 +4018,18 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function openTreeSelectorFlow(initialSelectedId?: string | null): void {
+    if (treeOperationGuard.isActive() || runtime.isCompactionInProgress()) {
+      reportTreeStatus(TREE_COMPACTION_WAIT_MESSAGE, true);
+      return;
+    }
     if (!hasTreeEntries(session.getEntries())) {
       appendLine("No entries in session");
       tui.requestRender();
+      return;
+    }
+    const token = treeOperationGuard.tryAcquire();
+    if (!token) {
+      reportTreeStatus(TREE_COMPACTION_WAIT_MESSAGE, true);
       return;
     }
     uiModalOpen = true;
@@ -3992,10 +4044,12 @@ export async function run(args: string[]): Promise<void> {
       theme,
       onSelect: (entryId) => {
         uiModalOpen = false;
+        treeOperationGuard.release(token);
         void navigateTreeEntry(entryId);
       },
       onCancel: () => {
         uiModalOpen = false;
+        treeOperationGuard.release(token);
       },
       onLabelChange: (entryId, label) => {
         applyTreeLabel(session, entryId, label);
@@ -4013,7 +4067,11 @@ export async function run(args: string[]): Promise<void> {
       },
       restoreFocus: () => tui.setFocus(input),
     });
-    closeActiveOverlay = selector.close;
+    closeActiveOverlay = () => {
+      selector.close();
+      treeOperationGuard.release(token);
+      uiModalOpen = false;
+    };
   }
 
   function renameSession(title: string): void {
@@ -4704,7 +4762,7 @@ export async function run(args: string[]): Promise<void> {
         doubleEscapeEligible({
           action: config.ui.doubleEscapeAction,
           editorText: input.getText(),
-          modalOpen: uiModalOpen,
+          modalOpen: uiModalOpen || treeOperationGuard.isActive(),
           shellMode,
           activeTurn: activeTurnController !== null,
         })
@@ -5192,6 +5250,10 @@ export async function run(args: string[]): Promise<void> {
   };
 
   input.onSubmit = async (value: string) => {
+    if (uiModalOpen || treeOperationGuard.isActive()) {
+      input.setText(value);
+      return;
+    }
     const trimmed = value.trim();
     input.setText("");
     refreshInputBorder("");

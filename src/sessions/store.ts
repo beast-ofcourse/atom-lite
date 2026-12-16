@@ -110,46 +110,29 @@ export interface Session {
   // attaches to the current leaf, branching when the leaf is mid-tree.
 
   getLeafId(): string | null;
-  /** Move the runtime leaf; projections rebuild from the new active path. */
   setLeafId(id: string | null): void;
   getLeafEntry(): SessionEvent | undefined;
   getEntry(id: string): SessionEvent | undefined;
-  /** Every entry in the log, in file order (labels and abandoned branches included). */
   getEntries(): SessionEvent[];
-  /** Raw root-to-leaf entries for the current leaf (labels included). */
   getActivePath(): SessionEvent[];
-  /** Whole-tree projection: roots with nested children, resolved labels, active-path/leaf markers. */
   getTree(): SessionTreeNode[];
-  /** Direct children of a parent entry, oldest first; roots when parentId is null. */
   getChildren(parentId: string | null): SessionEvent[];
-  /** Resolved labels by target entry id (latest label entry wins). */
   getLabels(): Map<string, string>;
   getLabel(entryId: string): string | undefined;
-  /**
-   * Append a label entry targeting `entryId`, parented at the current leaf.
-   * The label entry advances the leaf but is hidden from messages/events.
-   * An empty (whitespace-only) label clears the target's label.
-   */
+  /** Appends a label entry at the leaf; an empty label clears the target's. */
   setLabel(entryId: string, label: string): SessionEvent;
-  /**
-   * Append a branch-summary entry parented at the navigation target
-   * (default: the current leaf); it becomes the new leaf and projects into
-   * `events` and the model context on its branch only.
-   */
+  /** Appends a summary at the target (default: leaf) on its branch only. */
   appendBranchSummary(input: AppendBranchSummaryInput): SessionEvent;
-  /**
-   * Resolve a tree-selection target: user/custom messages target their
-   * parent and return their text for the editor; any other entry targets
-   * itself. `isNoOp` is set when the resolved leaf equals the current leaf.
-   */
   resolveNavigationTarget(entryId: string): TreeNavigationTarget | undefined;
-  /** Entries abandoned between an old leaf and a new target, oldest first. */
   collectBranchSummaryEntries(
     oldLeafId: string | null,
     newLeafId: string | null,
   ): { entries: SessionEvent[]; commonAncestorId: string | null };
-  /** Active-path model context: messages plus branch-summary markers. */
   getContextMessages(): Message[];
+  /** Copy the path before `entryId` into a new session linked to this one. */
+  forkBefore?(entryId: string): Session | Promise<Session>;
+  /** Copy the active path into a new session linked to this one. */
+  clone?(): Session | Promise<Session>;
 }
 
 function createSessionHeader(input: {
@@ -977,9 +960,7 @@ export class JsonlSessionStore {
       // newest directory change in the log wins. Workspace derivation is
       // session-wide (all entries), not active-branch scoped.
       const split = splitSessionHeader(events);
-      const started = split.entries.find(
-        (e) => e.type === "session_started",
-      ) as any;
+      const started = split.entries.find((e) => e.type === "session_started");
       const baseWorkspace =
         (typeof split.header?.workspace === "string"
           ? split.header.workspace
@@ -1152,7 +1133,7 @@ export class JsonlSessionStore {
         rawEvents = [];
         events = [];
       }
-      const started = events.find((e) => e.type === "session_started") as any;
+      const started = events.find((e) => e.type === "session_started");
       const baseWorkspace =
         (typeof header?.workspace === "string" ? header.workspace : undefined) ??
         (typeof started?.workspace === "string" ? started.workspace : "");

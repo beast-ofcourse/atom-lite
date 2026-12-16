@@ -256,15 +256,16 @@ export function resolveTreeNavigationTarget(
   entryId: string,
   leafId: string | null,
 ): TreeNavigationTarget | undefined {
-  const entry = buildEntryIndex(entries).get(entryId);
+  const index = buildEntryIndex(entries);
+  const entry = index.get(entryId);
   if (!entry) return undefined;
   const isUserOrCustom =
     entry.type === "user_message" || isCustomMessageEntry(entry);
-  const newLeafId = isUserOrCustom
-    ? typeof entry.parentId === "string"
+  const parentId =
+    typeof entry.parentId === "string" && index.has(entry.parentId)
       ? entry.parentId
-      : null
-    : (entry.id as string);
+      : null;
+  const newLeafId = isUserOrCustom ? parentId : (entry.id as string);
   return {
     entryId,
     entry,
@@ -354,37 +355,51 @@ export function activeMessageCount(
   );
 }
 
-/**
- * Header/session/selection metadata the app writes before (or without) any
- * conversation. A path containing only these entries is still an empty
- * session, even though the leaf exists.
- */
-const CLONE_BOOKKEEPING_ENTRY_TYPES = new Set([
+const BOOKKEEPING_ENTRY_TYPES = new Set([
   "session_started",
   "session",
   "session_info",
   "session_resumed",
   "session_renamed",
+  "session_ended",
+  "session_shutdown",
   "session_directory_changed",
   "provider_selected",
   "model_switched",
   "variant_selected",
+  "model_change",
+  "thinking_level_change",
+  "context_edit",
+  "custom",
+  "config_change",
+  "skill_loaded",
+  "goal_updated",
+  "todos_updated",
+  "instruction_baseline",
+  "goal_review",
+  "turn_timing",
+  "approval_requested",
+  "approval_granted",
+  "approval_denied",
 ]);
+
+/** State-only entries with no conversation content of their own. */
+export function isBookkeepingEntry(entry: SessionEvent): boolean {
+  return isLabelEntry(entry) || BOOKKEEPING_ENTRY_TYPES.has(entry.type);
+}
 
 /**
  * A leaf is cloneable only when its active path contains something besides
- * the session header, label bookkeeping, and selection/rename metadata.
- * Fresh sessions (including ones where startup already recorded a provider
- * selection or a rename) and sessions truncated to zero messages therefore
- * report "Nothing to clone yet".
+ * bookkeeping. Fresh sessions (startup already recorded selection and
+ * goal/todo state) and sessions truncated to zero messages therefore report
+ * "Nothing to clone yet".
  */
 export function hasCloneablePath(
   entries: readonly SessionEvent[],
   leafId: string | null,
 ): boolean {
   return getActivePath(entries, leafId).some(
-    (entry) =>
-      !CLONE_BOOKKEEPING_ENTRY_TYPES.has(entry.type) && !isLabelEntry(entry),
+    (entry) => !isBookkeepingEntry(entry),
   );
 }
 

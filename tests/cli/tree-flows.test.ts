@@ -1,3 +1,7 @@
+// Contract: /tree navigation, /fork, and /clone flows through the fake
+// session/TUI seams, including the exclusive tree-operation guard, the
+// compaction refusal, summary dialog outcomes, and fork/clone activation
+// failure cleanup (spec stories 24-44, 53-69).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -23,6 +27,8 @@ import {
   hasTreeEntries,
   listForkMessages,
   navigateTreeSelection,
+  TreeOperationGuard,
+  TREE_COMPACTION_WAIT_MESSAGE,
   type TreeNavigationDeps,
 } from "../../dist/cli/tree-flows.js";
 import { saveTreeFilterMode } from "../../dist/config/write.js";
@@ -118,6 +124,11 @@ test("hasTreeEntries ignores header and startup bookkeeping", () => {
   session.appendEvent?.({ type: "provider_selected", provider: "fake" });
   session.appendEvent?.({ type: "model_switched", provider: "fake" });
   assert.equal(hasTreeEntries(session.getEntries()), false);
+  // A fresh /new session records goal/todo state before any conversation;
+  // that bookkeeping alone still counts as an empty tree.
+  session.appendEvent?.({ type: "goal_updated", goal: null });
+  session.appendEvent?.({ type: "todos_updated", todos: [] });
+  assert.equal(hasTreeEntries(session.getEntries()), false);
   session.appendMessage({
     role: "user",
     content: [{ type: "text", text: "hello" }],
@@ -145,9 +156,29 @@ test("listForkMessages covers abandoned branches oldest first with single-line e
     role: "user",
     content: [{ type: "text", text: "real prompt" }],
   });
-  const onlyReal = listForkMessages(empty.getEntries());
-  assert.equal(onlyReal.length, 1);
-  assert.equal(onlyReal[0].text, "real prompt");
+  // Every user message is listed, including textless ones (spec story 53).
+  const all = listForkMessages(empty.getEntries());
+  assert.equal(all.length, 2);
+  assert.equal(all[0].text, "   ");
+  assert.equal(all[0].excerpt, "(no text)");
+  assert.equal(all[1].text, "real prompt");
+});
+
+test("listForkMessages includes an image-only user message with a fallback excerpt", () => {
+  const session = new InMemorySession("s-img", "/tmp/ws", "fake");
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "image", data: "aGVsbG8=", mime: "image/png" }] as any,
+  });
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "after image" }],
+  });
+  const items = listForkMessages(session.getEntries());
+  assert.equal(items.length, 2);
+  assert.equal(items[0].text, "");
+  assert.equal(items[0].excerpt, "[image]");
+  assert.equal(items[1].text, "after image");
 });
 
 test("applyTreeLabel sets and clears through the session label API", () => {
@@ -456,6 +487,166 @@ test("navigation refuses while compaction is in progress, after aborting the tur
   assert.deepEqual(h.calls, ["abort"]);
   assert.equal(h.statuses.length, 1);
   assert.match(h.statuses[0].message, /Wait for the current compaction/);
+});
+
+// Regression (spec story 32): while one tree operation holds the latch,
+// navigation, fork, and clone attempts are refused with the wait message
+// and leave leaf, session, files, and editor untouched.
+test("tree operations are refused while the guard is held and work after release", async () => {
+  const { session, u2, a2 } = branchedSession();
+  const guard = new TreeOperationGuard();
+  const token = guard.tryAcquire();
+  assert.ok(token);
+
+  const h = navHarness(session, { guard });
+  h.editor.text = "draft";
+  const navOutcome = await navigateTreeSelection(h.deps, u2, {
+    summarize: false,
+  });
+  assert.equal(navOutcome.status, "busy");
+  assert.equal(session.getLeafId(), a2);
+  assert.equal(h.editor.text, "draft");
+  assert.deepEqual(h.calls, [], "no abort, dialog, or generation runs");
+  assert.deepEqual(h.messages(), [TREE_COMPACTION_WAIT_MESSAGE]);
+  assert.equal(h.statuses[0].isError, true);
+
+  guard.release(token);
+  const after = await navigateTreeSelection(h.deps, u2, {
+    summarize: false,
+  });
+  assert.equal(after.status, "navigated");
+  assert.equal(guard.isActive(), false, "latch clears after success");
+});
+
+test("fork and clone are refused while the guard is held or compaction runs", async () => {
+  const h = storeHarness();
+  const { source, target } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  const before = h.jsonlFiles();
+  const guard = new TreeOperationGuard();
+  const token = guard.tryAcquire();
+  assert.ok(token);
+  h.deps.guard = guard;
+
+  const forkOutcome = await forkSessionAt(h.deps, target, "fork target");
+  assert.equal(forkOutcome.status, "busy");
+  const cloneOutcome = await cloneCurrentSession(h.deps);
+  assert.equal(cloneOutcome.status, "busy");
+  assert.equal(h.current(), source);
+  assert.deepEqual(h.calls, [], "activation never runs while busy");
+  assert.deepEqual(h.jsonlFiles(), before, "no session file is created");
+  assert.ok(
+    h.statuses.every((s) => s.message === TREE_COMPACTION_WAIT_MESSAGE),
+  );
+
+  guard.release(token);
+  h.deps.isCompactionInProgress = () => true;
+  const compactClone = await cloneCurrentSession(h.deps);
+  assert.equal(compactClone.status, "busy");
+  assert.equal(h.current(), source);
+  assert.deepEqual(h.jsonlFiles(), before);
+  delete h.deps.isCompactionInProgress;
+
+  const cloned = await cloneCurrentSession(h.deps);
+  assert.equal(cloned.status, "switched");
+  assert.equal(guard.isActive(), false, "latch clears after clone success");
+  h.current().releaseLock?.();
+  source.releaseLock?.();
+});
+
+test("reopening the selector after cancel or abort is not refused by the latch", async () => {
+  const { session, u2, a1 } = branchedSession();
+  const guard = new TreeOperationGuard();
+
+  // Cancel at the summary choice: the reopened selector navigates directly.
+  const cancelled = navHarness(session, {
+    guard,
+    chooseSummary: async () => undefined,
+  });
+  let reopenOutcome: any;
+  const outcome = await navigateTreeSelection(cancelled.deps, u2, {
+    reopenSelector: async () => {
+      const reopened = navHarness(session, { guard });
+      reopenOutcome = await navigateTreeSelection(reopened.deps, u2, {
+        summarize: false,
+      });
+    },
+  });
+  assert.equal(outcome.status, "cancelled");
+  assert.equal(reopenOutcome.status, "navigated");
+  assert.equal(session.getLeafId(), a1);
+  assert.equal(guard.isActive(), false, "latch is free after cancel + reopen");
+
+  // Abort during summarization likewise releases before reopening.
+  session.setLeafId(
+    session
+      .getEntries()
+      .find((e: any) => e.type === "assistant_message" && e.parentId === u2)
+      ?.id as string,
+  );
+  const aborted = navHarness(session, {
+    guard,
+    generateSummary: async () => ({
+      custom: false,
+      fromLeafId: session.getLeafId(),
+      targetId: a1,
+      commonAncestorId: null,
+      aborted: true,
+    }),
+  });
+  let reopenAfterAbort: any;
+  const abortOutcome = await navigateTreeSelection(aborted.deps, u2, {
+    summarize: true,
+    reopenSelector: async () => {
+      const reopened = navHarness(session, { guard });
+      reopenAfterAbort = await navigateTreeSelection(reopened.deps, u2, {
+        summarize: false,
+      });
+    },
+  });
+  assert.equal(abortOutcome.status, "summary-aborted");
+  assert.equal(reopenAfterAbort.status, "navigated");
+  assert.equal(guard.isActive(), false, "latch is free after abort + reopen");
+});
+
+test("the latch clears after a summary error and after fork activation failure", async () => {
+  const { session, u2 } = branchedSession();
+  const guard = new TreeOperationGuard();
+  const failing = navHarness(session, {
+    guard,
+    generateSummary: async () =>
+      ({
+        custom: false,
+        fromLeafId: session.getLeafId(),
+        targetId: null,
+        commonAncestorId: null,
+        error: "No model available for summarization",
+      }) as any,
+  });
+  const errorOutcome = await navigateTreeSelection(failing.deps, u2, {
+    summarize: true,
+  });
+  assert.equal(errorOutcome.status, "summary-error");
+  assert.equal(guard.isActive(), false, "latch clears after summary error");
+
+  const h = storeHarness();
+  const { source, target } = seededStoreSession(h.store);
+  await source.flush();
+  h.setCurrent(source);
+  h.deps.guard = guard;
+  h.deps.activate = async () => {
+    throw new Error("activate boom");
+  };
+  const forkOutcome = await forkSessionAt(h.deps, target, "fork target");
+  assert.equal(forkOutcome.status, "failed");
+  assert.equal(
+    guard.isActive(),
+    false,
+    "latch clears after activation failure",
+  );
+  assert.equal(h.current(), source);
+  source.releaseLock?.();
 });
 
 function storeHarness() {

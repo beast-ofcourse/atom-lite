@@ -6,6 +6,7 @@ import {
 import { contentPartsText, type SessionEvent } from "../sessions/events.js";
 import {
   entryText,
+  isBookkeepingEntry,
   isBranchSummaryEntry,
   isCustomMessageEntry,
   type SessionTreeNode,
@@ -13,9 +14,6 @@ import {
 
 export type TreeFilterMode =
   "default" | "no-tools" | "user-only" | "labeled-only" | "all";
-
-/** Pi-compatible alias. */
-export type FilterMode = TreeFilterMode;
 
 export const TREE_FILTER_MODES: readonly TreeFilterMode[] = [
   "default",
@@ -88,13 +86,15 @@ interface ToolCallInfo {
   arguments: Record<string, unknown>;
 }
 
-type AnyRecord = Record<string, any>;
+type UnknownRecord = Record<string, unknown>;
 
-function asRecord(value: unknown): AnyRecord | undefined {
-  return value && typeof value === "object" ? (value as AnyRecord) : undefined;
+function asRecord(value: unknown): UnknownRecord | undefined {
+  return value && typeof value === "object"
+    ? (value as UnknownRecord)
+    : undefined;
 }
 
-function messageOf(entry: SessionEvent): AnyRecord | undefined {
+function messageOf(entry: SessionEvent): UnknownRecord | undefined {
   return asRecord(entry.message);
 }
 
@@ -165,20 +165,8 @@ function isToolOnlyAssistant(
   return !assistantIsErrorOrAborted(entry);
 }
 
-const SETTINGS_TYPES = new Set([
-  "label",
-  "context_edit",
-  "custom",
-  "model_change",
-  "thinking_level_change",
-  "session_info",
-  "session_renamed",
-  "session_started",
-  "session",
-]);
-
 function isSettingsEntry(entry: SessionEvent): boolean {
-  if (SETTINGS_TYPES.has(entry.type)) return true;
+  if (isBookkeepingEntry(entry)) return true;
   return entry.type === "extension_entry" && !isCustomMessageEntry(entry);
 }
 
@@ -228,7 +216,7 @@ function formatReadLineRange(offset: unknown, limit: unknown): string {
   return `:${start}-${end}`;
 }
 
-function firstArgString(args: AnyRecord, keys: string[]): string {
+function firstArgString(args: UnknownRecord, keys: string[]): string {
   for (const key of keys) {
     const value = args[key];
     if (value !== undefined && value !== null && value !== "")
@@ -237,7 +225,7 @@ function firstArgString(args: AnyRecord, keys: string[]): string {
   return "";
 }
 
-function formatToolCall(name: string, args: AnyRecord): string {
+function formatToolCall(name: string, args: UnknownRecord): string {
   switch (name) {
     case "read": {
       const path = firstArgString(args, ["path", "file_path"]);
@@ -577,8 +565,7 @@ export function buildTreeView(input: TreeViewInput): TreeView {
 
   let filtered = flat.filter((node) => {
     const entry = node.entry;
-    if (entry.type === "usage") return false;
-    if (isToolOnlyAssistant(entry, entry.id === leafId)) return false;
+    const isCurrentLeaf = entry.id === leafId;
     const { label } = resolveLabel(node, input.labelOverrides);
     let passes: boolean;
     switch (filterMode) {
@@ -586,7 +573,12 @@ export function buildTreeView(input: TreeViewInput): TreeView {
         passes = isUserEntry(entry);
         break;
       case "no-tools":
-        passes = !isSettingsEntry(entry) && !isToolResultEntry(entry);
+        passes =
+          !isSettingsEntry(entry) &&
+          !isToolResultEntry(entry) &&
+          entry.type !== "usage" &&
+          !isToolOnlyAssistant(entry, isCurrentLeaf);
+        if (isCurrentLeaf) passes = true;
         break;
       case "labeled-only":
         passes = label !== undefined;
@@ -595,7 +587,11 @@ export function buildTreeView(input: TreeViewInput): TreeView {
         passes = true;
         break;
       default:
-        passes = !isSettingsEntry(entry);
+        passes =
+          !isSettingsEntry(entry) &&
+          entry.type !== "usage" &&
+          !isToolOnlyAssistant(entry, isCurrentLeaf);
+        if (isCurrentLeaf) passes = true;
         break;
     }
     if (!passes) return false;

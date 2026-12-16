@@ -362,7 +362,7 @@ export class PiSessionManager {
     }
     for (const local of this.entries) {
       if (byId.has(local.id)) continue;
-      byId.set(local.id, {
+      const event: SessionEvent = {
         type: EXTENSION_ENTRY_EVENT,
         entryType:
           local.type === CUSTOM_MESSAGE_ENTRY ? CUSTOM_MESSAGE_ENTRY : "custom",
@@ -374,8 +374,10 @@ export class PiSessionManager {
         id: local.id,
         parentId: local.parentId,
         timestamp: local.timestamp,
-        ...(typeof local.seq === "number" ? { seq: local.seq } : {}),
-      } as unknown as SessionEvent);
+        sessionId: this.session?.id ?? "",
+        seq: typeof local.seq === "number" ? local.seq : 0,
+      };
+      byId.set(local.id, event);
     }
     if (!byId.has(target)) return this.getEntries();
     const localById = new Map(this.entries.map((entry) => [entry.id, entry]));
