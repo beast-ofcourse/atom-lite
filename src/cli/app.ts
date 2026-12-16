@@ -44,7 +44,6 @@ import {
   type MessageQueueEntry,
   type RecallEntry,
 } from "./queued-messages.js";
-import { buildShortcutRows, ShortcutTable } from "./shortcuts.js";
 import { borderKind, isShellDraft, shellTriggerCommand } from "./shell-mode.js";
 import { altDAction } from "./editor-delete.js";
 import type { PickerItem } from "./picker.js";
@@ -1468,6 +1467,7 @@ export async function run(args: string[]): Promise<void> {
     { installEditorKeybindings },
     { DialogBoundary },
     { formatTurnStats },
+    { buildShortcutRows, ShortcutTable },
   ] = await Promise.all([
     import("@earendil-works/pi-tui"),
     import("./picker.js"),
@@ -1493,6 +1493,7 @@ export async function run(args: string[]): Promise<void> {
     import("./editor-keybindings.js"),
     import("../extensions/ui.js"),
     import("./turn-stats.js"),
+    import("./shortcuts.js"),
   ]);
   installEditorKeybindings();
 
