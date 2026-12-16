@@ -19,11 +19,11 @@ A provider profile names an endpoint, a model, and a credential source.
 
 ## Adapters
 
-| `type`              | Adapter                   | Use with                                                                                       |
-| ------------------- | ------------------------- | ---------------------------------------------------------------------------------------------- |
-| `openai-compatible` | `OpenAICompatibleAdapter` | LM Studio, llama.cpp, Kilo, FreeAI, Freepi, OpenAI, Anthropic, OpenRouter, Groq, Mistral, xAI. |
-| `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                                        |
-| `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                                           |
+| `type`              | Adapter                   | Use with                                                                                                           |
+| ------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `openai-compatible` | `OpenAICompatibleAdapter` | LM Studio, llama.cpp, Kilo, FreeAI, Freepi, Token Harbor, OpenAI, Anthropic, OpenRouter, Groq, Mistral, xAI, SubQ. |
+| `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                                                            |
+| `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                                                               |
 
 Every profile requires `type` and `model`. `baseUrl` defaults per adapter. A profile can also set `headers`, `options`, `think`, `keepAlive`, and `contextWindow`. See [Config](./config.md#providersname) for the full field table.
 
@@ -58,6 +58,28 @@ atom-lite --provider freepi
 ```
 
 > **Note:** Freepi is ad-supported. On the first turn of a session it asks you to reply `I agree` to its Terms and Privacy Policy before it answers or runs tools. Freepi states it may store prompts, code, and tool outputs for advertising and training, and may sell or license that data. Reply in chat only when you accept those terms.
+
+## Token Harbor
+
+The built-in `tokenharbor` preset points at `https://tokenharbor.ai/v1` with `deepseek-v4.1-flash:free`. Create a Universal Key at [https://tokenharbor.ai/dashboard/api-keys](https://tokenharbor.ai/dashboard/api-keys), then set `TOKENHARBOR_API_KEY` or pick Token Harbor in `/provider` and paste the key when prompted:
+
+```bash
+export TOKENHARBOR_API_KEY="your-key"
+atom-lite --provider tokenharbor
+```
+
+Token Harbor is a gateway over many model providers. Model IDs ending in `:free` use the free tier and never charge your balance; `/model` lists the rest of the catalog after live discovery.
+
+## SubQ
+
+The built-in `subq` preset points at `https://api.subq.ai/v1` with `subq-savant-1.4`, the long-context model that reads up to 4M tokens. Create an API key in the [SubQ console](https://console.subq.ai), then set `SUBQ_API_KEY` or pick SubQ in `/provider` and paste the key when prompted:
+
+```bash
+export SUBQ_API_KEY="your-key"
+atom-lite --provider subq
+```
+
+SubQ also serves `subq-snap-1.3` for fast structured decisions. Savant always reasons: select `low`, `high`, or `max` effort with `/effort`.
 
 ## Interactive setup
 
@@ -144,3 +166,9 @@ The status line shows the active variant only when the model has variants. You
 can also set `keybindings.cycleThinking` to cycle through them. The choice
 applies from the next turn and becomes that model's default. See
 [Commands](./commands.md#model) and [Config](./config.md#modelvariants).
+
+Built-in presets declare reasoning defaults for models the catalog does not
+know, so every hosted preset offers variants: SubQ Savant exposes `low`,
+`high`, and `max` effort, and other hosted presets fall back to effort
+variants. The models.dev catalog still wins for models it lists, and
+`modelOverrides` wins over both.

@@ -9,10 +9,12 @@ import {
   getPreset,
   isLikelyChatModel,
   materializeProviderConfig,
+  presetModelDefaults,
   probeApiKey,
   PROVIDER_PRESETS,
   type ProviderPreset,
 } from "../../dist/providers/catalog.js";
+import { resolveModelCapabilities } from "../../dist/providers/model-catalog.js";
 import { saveApiKey } from "../../dist/config/credentials.js";
 import { filterPickerItems } from "../../dist/cli/picker.js";
 
@@ -22,10 +24,12 @@ test("catalog includes hosted and local provider presets", () => {
     "kilo",
     "freeai",
     "freepi",
+    "tokenharbor",
     "openai",
     "anthropic",
     "google",
     "openrouter",
+    "subq",
     "ollama",
   ]) {
     assert.ok(ids.includes(id), `missing preset ${id}`);
@@ -33,6 +37,12 @@ test("catalog includes hosted and local provider presets", () => {
   assert.equal(getPreset("anthropic")?.type, "openai-compatible");
   assert.equal(getPreset("google")?.type, "gemini");
   assert.equal(getPreset("ollama")?.requiresKey, false);
+  assert.equal(getPreset("subq")?.baseUrl, "https://api.subq.ai/v1");
+  assert.equal(getPreset("subq")?.keyEnv, "SUBQ_API_KEY");
+  assert.deepEqual(getPreset("subq")?.fallbackModels, [
+    "subq-savant-1.4",
+    "subq-snap-1.3",
+  ]);
 });
 
 test("free presets are key-required openai-compatible profiles", () => {
@@ -48,6 +58,12 @@ test("free presets are key-required openai-compatible profiles", () => {
       baseUrl: "https://inference.freepi.ai/v1",
       model: "deepseek-v4.1-flash",
       keyEnv: "FREEPI_API_KEY",
+    },
+    {
+      id: "tokenharbor",
+      baseUrl: "https://tokenharbor.ai/v1",
+      model: "deepseek-v4.1-flash:free",
+      keyEnv: "TOKENHARBOR_API_KEY",
     },
   ];
   for (const expected of cases) {
@@ -73,6 +89,45 @@ test("materializeProviderConfig keeps an existing model choice", () => {
   assert.equal(cfg.type, "openai-compatible");
   assert.equal(cfg.baseUrl, "https://api.openai.com/v1");
   assert.equal(cfg.apiKeyEnv, "OPENAI_API_KEY");
+});
+
+test("hosted presets fall back to effort variants", () => {
+  assert.deepEqual(presetModelDefaults("freeai", "unknown-model"), {
+    reasoning: true,
+  });
+  assert.equal(presetModelDefaults("ollama", "unknown-model"), undefined);
+});
+
+test("preset model defaults supply variant levels", () => {
+  const savant = presetModelDefaults("subq", "subq-savant-1.4");
+  assert.equal(savant?.reasoning, true);
+  assert.deepEqual(savant?.reasoningOptions, [
+    { type: "effort", values: ["low", "high", "max"] },
+  ]);
+  const resolved = resolveModelCapabilities("subq", "subq-savant-1.4", {
+    presetDefaults: savant,
+  });
+  assert.deepEqual(
+    resolved.variants.map((variant) => variant.id),
+    ["default", "low", "high", "max"],
+  );
+  assert.equal(presetModelDefaults("subq", "subq-snap-1.3"), undefined);
+  assert.equal(
+    presetModelDefaults("tokenharbor", "deepseek-v4.1-flash:free")?.reasoning,
+    false,
+  );
+  assert.equal(
+    presetModelDefaults("tokenharbor", "claude-opus-5.5")?.reasoning,
+    true,
+  );
+});
+
+test("the model catalog wins over preset defaults", () => {
+  const resolved = resolveModelCapabilities("openai", "gpt-4o-mini", {
+    presetDefaults: { reasoning: true },
+  });
+  assert.equal(resolved.reasoning, false);
+  assert.deepEqual(resolved.variants, []);
 });
 
 test("availableProviderNames includes configured and credential-backed profiles", () => {

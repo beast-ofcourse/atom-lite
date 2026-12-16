@@ -284,6 +284,12 @@ export function deriveVariants(
 
 export interface ResolveOptions {
   profileContextWindow?: number;
+  /** Preset-declared fallback used only when the model catalog has no entry. */
+  presetDefaults?: {
+    reasoning?: boolean;
+    reasoningOptions?: ReasoningOption[];
+    thinkingLevelMap?: ThinkingLevelMap;
+  };
   override?: Partial<CatalogEntry>;
   liveMetadata?: unknown;
 }
@@ -294,6 +300,7 @@ export function resolveModelCapabilities(
   options: ResolveOptions = {},
 ): ModelInfo {
   const catalog = catalogLookup(provider, model);
+  const preset = options.presetDefaults;
   const override = options.override;
   const liveWindow =
     typeof options.liveMetadata === "number"
@@ -310,20 +317,26 @@ export function resolveModelCapabilities(
   const reasoning =
     typeof override?.reasoning === "boolean"
       ? override.reasoning
-      : (catalog?.reasoning ?? false);
+      : (catalog?.reasoning ?? preset?.reasoning ?? false);
   const reasoningOptions =
-    override?.reasoningOptions ?? catalog?.reasoningOptions;
+    override?.reasoningOptions ??
+    catalog?.reasoningOptions ??
+    preset?.reasoningOptions;
+  const thinkingLevelMap =
+    override?.thinkingLevelMap ??
+    catalog?.thinkingLevelMap ??
+    preset?.thinkingLevelMap;
   return {
     id: model,
     contextWindow,
     maxTokens,
     reasoning,
-    thinkingLevelMap: override?.thinkingLevelMap ?? catalog?.thinkingLevelMap,
+    thinkingLevelMap,
     variants: deriveVariants(
       reasoning,
       reasoningOptions,
       maxTokens,
-      override?.thinkingLevelMap ?? catalog?.thinkingLevelMap,
+      thinkingLevelMap,
     ),
   };
 }

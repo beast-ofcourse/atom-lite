@@ -1,9 +1,18 @@
 import type { Config } from "../config/schema.js";
+import type { ReasoningOption } from "@opencode-ai/models";
+import type { ThinkingLevelMap } from "../types.js";
 import { loadCredentials } from "../config/credentials.js";
 import { createProvider } from "./factory.js";
 import { mergeHeaders, type HeaderMap } from "./http-headers.js";
 
 export type ProviderType = "openai-compatible" | "ollama" | "gemini";
+
+/** Capability defaults a preset declares for its models. */
+export interface PresetModelDefaults {
+  reasoning?: boolean;
+  reasoningOptions?: ReasoningOption[];
+  thinkingLevelMap?: ThinkingLevelMap;
+}
 
 export interface ProviderPreset {
   id: string;
@@ -21,6 +30,11 @@ export interface ProviderPreset {
   headers?: Record<string, string>;
   /** Shown before live model discovery completes (and as an offline fallback). */
   fallbackModels: string[];
+  /**
+   * Capability defaults keyed by model id; `"*"` applies to every model and an
+   * exact id wins over it. User `modelOverrides` still take precedence.
+   */
+  modelDefaults?: Record<string, PresetModelDefaults>;
   local?: boolean;
 }
 
@@ -44,6 +58,12 @@ const GEMINI_FALLBACKS = [
   "gemini-2.5-pro",
   "gemini-2.0-flash",
 ];
+
+// Savant always reasons: effort is low, high, or max, and "none" is rejected.
+const SUBQ_SAVANT_DEFAULTS: PresetModelDefaults = {
+  reasoning: true,
+  reasoningOptions: [{ type: "effort", values: ["low", "high", "max"] }],
+};
 
 /**
  * Curated provider catalog. Hosted providers use the OpenAI-compatible adapter
@@ -84,6 +104,22 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     keyEnv: "FREEPI_API_KEY",
     keyUrl: "https://freepi.ai/dashboard/api",
     fallbackModels: ["deepseek-v4.1-flash"],
+  },
+  {
+    id: "tokenharbor",
+    label: "Token Harbor",
+    description: "Many models through one key (free tier)",
+    type: "openai-compatible",
+    baseUrl: "https://tokenharbor.ai/v1",
+    model: "deepseek-v4.1-flash:free",
+    requiresKey: true,
+    keyEnv: "TOKENHARBOR_API_KEY",
+    keyUrl: "https://tokenharbor.ai/dashboard/api-keys",
+    fallbackModels: ["deepseek-v4.1-flash:free"],
+    modelDefaults: {
+      "*": { reasoning: true },
+      "deepseek-v4.1-flash:free": { reasoning: false },
+    },
   },
   {
     id: "openai",
@@ -179,6 +215,22 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     fallbackModels: ["grok-3-mini", "grok-3", "grok-2-latest"],
   },
   {
+    id: "subq",
+    label: "SubQ",
+    description: "Savant long-context and Snap models",
+    type: "openai-compatible",
+    baseUrl: "https://api.subq.ai/v1",
+    model: "subq-savant-1.4",
+    requiresKey: true,
+    keyEnv: "SUBQ_API_KEY",
+    keyUrl: "https://console.subq.ai",
+    fallbackModels: ["subq-savant-1.4", "subq-snap-1.3"],
+    modelDefaults: {
+      "subq-savant-1.4": SUBQ_SAVANT_DEFAULTS,
+      "subq-savant-latest": SUBQ_SAVANT_DEFAULTS,
+    },
+  },
+  {
     id: "ollama",
     label: "Ollama",
     description: "Local Ollama runtime",
@@ -215,6 +267,25 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 
 export function getPreset(id: string): ProviderPreset | undefined {
   return PROVIDER_PRESETS.find((p) => p.id === id);
+}
+
+/** Preset-declared capability defaults for one model, `"*"` merged under an exact id. */
+export function presetModelDefaults(
+  provider: string,
+  model: string,
+): PresetModelDefaults | undefined {
+  const preset = getPreset(provider);
+  if (!preset) return undefined;
+  const declared = preset.modelDefaults;
+  if (!declared) {
+    // Hosted endpoints get effort variants by default; the model catalog still
+    // wins whenever it knows the model. Local runtimes stay bare.
+    return preset.requiresKey && !preset.local
+      ? { reasoning: true }
+      : undefined;
+  }
+  const merged = { ...declared["*"], ...declared[model] };
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 /**

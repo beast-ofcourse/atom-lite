@@ -168,6 +168,7 @@ import {
   getPreset,
   listModelsForProvider,
   materializeProviderConfig,
+  presetModelDefaults,
   probeApiKey,
   providerLabel,
   PROVIDER_PRESETS,
@@ -1126,7 +1127,7 @@ export async function run(args: string[]): Promise<void> {
       return resolveModelCapabilities(profile, model, {
         profileContextWindow:
           typeof configuredWindow === "number" ? configuredWindow : undefined,
-        override: config.modelOverrides?.[`${profile}/${model}`],
+        ...capabilityOptions(profile, model),
         liveMetadata,
       });
     };
@@ -2526,7 +2527,7 @@ export async function run(args: string[]): Promise<void> {
     const profile = provider.id;
     const model = currentModelLabel();
     const pcfg = profileConfig(profile);
-    const override = config.modelOverrides?.[`${profile}/${model}`];
+    const caps = capabilityOptions(profile, model);
     let liveMetadata: unknown;
     if (typeof provider.getModelInfo === "function") {
       try {
@@ -2541,7 +2542,7 @@ export async function run(args: string[]): Promise<void> {
         typeof pcfg?.contextWindow === "number"
           ? pcfg.contextWindow
           : undefined,
-      override: override as any,
+      ...caps,
       liveMetadata,
     });
     currentModelCapabilities = resolved;
@@ -2585,7 +2586,7 @@ export async function run(args: string[]): Promise<void> {
     const resolved = resolveModelCapabilities(profile, model, {
       profileContextWindow: profileConfig(profile)?.contextWindow as
         number | undefined,
-      override: config.modelOverrides?.[`${profile}/${model}`],
+      ...capabilityOptions(profile, model),
     });
     variantId = clampVariant(resolved, requested) ?? DEFAULT_VARIANT_ID;
     runtime.setVariants(resolved.variants ?? []);
@@ -2692,6 +2693,14 @@ export async function run(args: string[]): Promise<void> {
       Record<string, unknown> | undefined;
   }
 
+  /** Preset capability defaults plus the user's `modelOverrides` for one model. */
+  function capabilityOptions(profile: string, model: string) {
+    return {
+      presetDefaults: presetModelDefaults(profile, model),
+      override: config.modelOverrides?.[`${profile}/${model}`],
+    };
+  }
+
   /** Ensure a preset profile exists in the in-memory config. */
   function ensureProfile(profile: string): Record<string, unknown> | undefined {
     let pcfg = profileConfig(profile);
@@ -2754,7 +2763,7 @@ export async function run(args: string[]): Promise<void> {
                   typeof pcfg?.contextWindow === "number"
                     ? pcfg.contextWindow
                     : undefined,
-                override: config.modelOverrides?.[`${name}/${model}`],
+                ...capabilityOptions(name, model),
               });
         items.push({
           value,
@@ -3683,10 +3692,7 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function reportTreeStatus(message: string, isError = false): void {
-    appendLine(
-      message,
-      isError ? theme.tokens.error : theme.tokens.text,
-    );
+    appendLine(message, isError ? theme.tokens.error : theme.tokens.text);
     tui.requestRender();
   }
 
