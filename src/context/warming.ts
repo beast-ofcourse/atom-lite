@@ -1,15 +1,20 @@
 import type { Message } from "../types.js";
 import { hoistToolImages } from "./tool-media.js";
 
+const DEFAULT_INTERVAL_MS = 240_000;
+const CACHE_LIFETIME_FRACTION = 0.9;
+
 export interface WarmingOptions {
   provider: {
     generate(request: any): Promise<any>;
+    /** Resolved prompt-cache lifetime; the "auto" interval derives from it. */
+    cacheTtlMs?: number;
   };
   model: string;
   getMessages(): Message[] | null;
   /** Tool definitions of the last real request, so the warmed prefix matches. */
   getTools?(): unknown[] | undefined;
-  intervalMs: number;
+  intervalMs: number | "auto";
   durationMs: number;
   schedule?: (fn: () => void, ms: number) => number;
   cancel?: (handle: number) => void;
@@ -20,10 +25,17 @@ export class CacheWarmer {
   active = false;
   private intervalHandle: number | undefined;
   private durationHandle: number | undefined;
+  private readonly intervalMs: number;
   private readonly schedule: (fn: () => void, ms: number) => number;
   private readonly cancel: (handle: number) => void;
 
   constructor(private readonly options: WarmingOptions) {
+    this.intervalMs =
+      options.intervalMs === "auto"
+        ? options.provider.cacheTtlMs
+          ? Math.round(options.provider.cacheTtlMs * CACHE_LIFETIME_FRACTION)
+          : DEFAULT_INTERVAL_MS
+        : options.intervalMs;
     this.schedule =
       options.schedule ??
       ((fn, ms) => setInterval(fn, ms) as unknown as number);
@@ -38,7 +50,7 @@ export class CacheWarmer {
     this.active = true;
     this.intervalHandle = this.schedule(
       () => void this.tick(),
-      this.options.intervalMs,
+      this.intervalMs,
     );
     this.durationHandle = this.schedule(
       () => this.stop(),

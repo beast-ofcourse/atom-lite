@@ -1,6 +1,8 @@
 // Contract: cache warming pings reuse the last context, stop on a reported
 // cache miss, never treat a provider that reports no counters as a miss, and
-// respect a bounded duration.
+// respect a bounded duration. The "auto" interval is 90% of the provider's
+// resolved prompt-cache lifetime, or four minutes when no lifetime is known;
+// explicit intervals are scheduled unchanged.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CacheWarmer } from "../../dist/context/warming.js";
@@ -9,7 +11,11 @@ type Timer = { handle: number; fn: () => void; ms: number };
 
 function harness(
   responses: any[],
-  options: { intervalMs?: number; durationMs?: number } = {},
+  options: {
+    intervalMs?: number | "auto";
+    durationMs?: number;
+    cacheTtlMs?: number;
+  } = {},
 ) {
   const timers: Timer[] = [];
   let nextHandle = 1;
@@ -17,6 +23,9 @@ function harness(
   const provider = {
     id: "test",
     model: "m",
+    ...(options.cacheTtlMs !== undefined
+      ? { cacheTtlMs: options.cacheTtlMs }
+      : {}),
     generate: async (request: any) => {
       requests.push(request);
       return {
@@ -70,6 +79,24 @@ test("providers reporting no cache counters never count as a miss", async () => 
   await h.warmer.tick();
   assert.equal(h.warmer.active, true);
   assert.ok(h.timers.length > 0);
+});
+
+test('the "auto" interval is 90% of the provider cache lifetime', () => {
+  const h = harness([], { intervalMs: "auto", cacheTtlMs: 3_600_000 });
+  h.warmer.start();
+  assert.equal(h.timers[0].ms, 3_240_000);
+});
+
+test('the "auto" interval falls back to four minutes without a cache lifetime', () => {
+  const h = harness([], { intervalMs: "auto" });
+  h.warmer.start();
+  assert.equal(h.timers[0].ms, 240_000);
+});
+
+test("an explicit interval is scheduled unchanged", () => {
+  const h = harness([], { intervalMs: 5_000, cacheTtlMs: 3_600_000 });
+  h.warmer.start();
+  assert.equal(h.timers[0].ms, 5_000);
 });
 
 test("warming stops after its duration", () => {
