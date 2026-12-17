@@ -16,7 +16,7 @@ Supported batch schemas: `[1]`. A daily cron (`0 4 * * *` UTC) prunes `events` o
 
 ## Deploy
 
-Run these steps in order. Ticket 09 owns the real deployment; do not substitute guessed ids or secrets.
+Run these steps in order. The live deployment (2026-12-17) is below; reproduce it exactly rather than substituting guessed ids or secrets.
 
 ```bash
 cd infra/telemetry
@@ -33,6 +33,17 @@ npx wrangler secret put TELEMETRY_HASH_KEY
 npx wrangler secret put TELEMETRY_STATS_TOKEN
 npm run deploy
 ```
+
+### Current deployment
+
+| Item           | Value                                                                              |
+| -------------- | ---------------------------------------------------------------------------------- |
+| Worker         | `atom-lite-telemetry` at `https://atom-lite-telemetry.beastcreates46.workers.dev`  |
+| D1 database    | `atom-lite-telemetry`, id `b916ee94-ae5f-4c51-9f08-969dc9d5b2f1`                   |
+| Cron           | `0 4 * * *` UTC                                                                    |
+| Client default | `DEFAULT_TELEMETRY_ENDPOINT` in `src/telemetry/config.ts` points at the Worker URL |
+
+Secrets live only in the Worker (`TELEMETRY_HASH_KEY`, `TELEMETRY_STATS_TOKEN`), never in this repository.
 
 Generate each secret value locally and enter it at the prompt; never commit a secret or paste one into a tracked file:
 

@@ -5,7 +5,7 @@ compatibility_date = "2025-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "atom-lite-telemetry"
-database_id = "00000000-0000-4000-8000-000000000000"
+database_id = "b916ee94-ae5f-4c51-9f08-969dc9d5b2f1"
 migrations_dir = "migrations"
 
 [triggers]

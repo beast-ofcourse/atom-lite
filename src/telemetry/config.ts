@@ -1,5 +1,5 @@
 export const DEFAULT_TELEMETRY_ENDPOINT =
-  "https://atom-lite-telemetry.workers.dev";
+  "https://atom-lite-telemetry.beastcreates46.workers.dev";
 
 export interface TelemetryConfigInput {
   enabled?: boolean;
