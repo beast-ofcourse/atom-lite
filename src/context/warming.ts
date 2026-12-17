@@ -25,17 +25,10 @@ export class CacheWarmer {
   active = false;
   private intervalHandle: number | undefined;
   private durationHandle: number | undefined;
-  private readonly intervalMs: number;
   private readonly schedule: (fn: () => void, ms: number) => number;
   private readonly cancel: (handle: number) => void;
 
   constructor(private readonly options: WarmingOptions) {
-    this.intervalMs =
-      options.intervalMs === "auto"
-        ? options.provider.cacheTtlMs
-          ? Math.round(options.provider.cacheTtlMs * CACHE_LIFETIME_FRACTION)
-          : DEFAULT_INTERVAL_MS
-        : options.intervalMs;
     this.schedule =
       options.schedule ??
       ((fn, ms) => setInterval(fn, ms) as unknown as number);
@@ -45,12 +38,20 @@ export class CacheWarmer {
         clearInterval(handle as unknown as ReturnType<typeof setInterval>));
   }
 
+  /** Resolved per start: a provider switch can change the cache lifetime. */
+  private intervalMs(): number {
+    const configured = this.options.intervalMs;
+    if (configured !== "auto") return configured;
+    const ttl = this.options.provider.cacheTtlMs;
+    return ttl ? Math.round(ttl * CACHE_LIFETIME_FRACTION) : DEFAULT_INTERVAL_MS;
+  }
+
   start(): void {
     if (this.active) return;
     this.active = true;
     this.intervalHandle = this.schedule(
       () => void this.tick(),
-      this.intervalMs,
+      this.intervalMs(),
     );
     this.durationHandle = this.schedule(
       () => this.stop(),
