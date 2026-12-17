@@ -112,8 +112,7 @@ test("an overflowing prefix request retries with the serialized form", async () 
         message.role === "user" &&
         Array.isArray(message.content) &&
         message.content.some(
-          (part) =>
-            part.type === "text" && part.text.includes("question 0"),
+          (part) => part.type === "text" && part.text.includes("question 0"),
         ),
     ),
     "fallback carries the serialized transcript",
