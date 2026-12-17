@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+// Eval runs are automated: state that intent explicitly instead of relying on
+// inference, so no in-process telemetry can ever reach the dataset.
+process.env.ATOM_LITE_TELEMETRY = "0";
+process.env.ATOM_LITE_EVAL = "1";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../dist/config/load.js";
 import { createProvider } from "../dist/providers/factory.js";

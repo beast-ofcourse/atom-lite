@@ -8,7 +8,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -139,6 +145,24 @@ test("a headless run sends a valid batch with no prompt or workspace text", asyn
       existsSync(join(dirs.configHome, "atom-lite", "telemetry-state.json")),
       true,
     );
+    // Erasure wire path: the stored install id deletes exactly its own rows.
+    const state = JSON.parse(
+      readFileSync(
+        join(dirs.configHome, "atom-lite", "telemetry-state.json"),
+        "utf8",
+      ),
+    ) as { installId: string };
+    const erase = await fetch(`${url}/v1/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ schema: 1, installId: state.installId }),
+    });
+    assert.equal(erase.status, 204);
+    assert.deepEqual(
+      hits.map((hit) => hit.url),
+      [...hits.slice(0, -1).map(() => "/v1/events"), "/v1/delete"],
+    );
+    assert.equal(JSON.parse(hits.at(-1)!.body).installId, state.installId);
     // The notice goes to stderr, never into the JSON result stream.
     assert.doesNotMatch(result.stdout, /telemetry is on/);
   });

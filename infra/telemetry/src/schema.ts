@@ -117,6 +117,7 @@ export const COMMANDS = [
   "approval",
   "doctor",
   "mcp",
+  "telemetry",
   "export",
   "theme",
   "skills",

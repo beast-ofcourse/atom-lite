@@ -45,6 +45,8 @@ npm run deploy
 
 Secrets live only in the Worker (`TELEMETRY_HASH_KEY`, `TELEMETRY_STATS_TOKEN`), never in this repository.
 
+Release check: before a release, confirm the deployed Worker's supported schema matches `src/schema.ts` (`SUPPORTED_SCHEMAS`), `DEFAULT_TELEMETRY_ENDPOINT` in `src/telemetry/config.ts` still points at the deployed Worker, and `docs/telemetry.md` matches the taxonomy.
+
 Generate each secret value locally and enter it at the prompt; never commit a secret or paste one into a tracked file:
 
 ```bash

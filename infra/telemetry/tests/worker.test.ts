@@ -9,7 +9,15 @@ import handler from "../src/index.ts";
 import { countRows, createHarness, storedText } from "./fake-d1.ts";
 
 const validBatch = JSON.parse(
-  readFileSync(new URL("./fixtures/valid-batch.json", import.meta.url), "utf8"),
+  // One canonical fixture shared with the client builder tests (spec seam 5):
+  // the Worker suite must accept exactly what the client emits.
+  readFileSync(
+    new URL(
+      "../../../tests/telemetry/fixtures/valid-batch.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
 ) as { schema: number; events: Record<string, unknown>[] };
 
 function postEvents(body: unknown, headers?: Record<string, string>): Request {

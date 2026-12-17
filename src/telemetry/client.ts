@@ -353,19 +353,30 @@ class TelemetryClientImpl implements TelemetryEmitter {
       this.intervalHandle = null;
     }
     if (!this.enabled || this.endpoint === null) return;
-    // Settle any in-flight flush first: sending the same queue twice would
-    // double-count install/heartbeat/session_start in the dataset.
-    if (this.flushPromise) await this.flushPromise;
+    // Exit is bounded by one flush timeout in total: settle an in-flight flush
+    // only within the remaining budget (sending the same queue twice would
+    // double-count events), then spend what is left on one final batch.
+    const deadline = Date.now() + this.flushTimeoutMs;
+    if (this.flushPromise) {
+      await Promise.race([
+        this.flushPromise,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, this.flushTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    }
     try {
-      // Single attempt: exit latency is bounded by one timeout, not a retry loop.
-      await this.flushOnce(1);
+      await this.flushOnce(1, 1, deadline);
     } catch {
       // Swallowed: shutdown must never throw or delay exit beyond budget.
     }
   }
 
   async erase(): Promise<boolean> {
-    if (!this.enabled || this.endpoint === null) return false;
+    // Deliberately ignores the enabled flag: erasure is an explicit user
+    // action and must work even while telemetry is turned off.
+    if (this.endpoint === null) return false;
     try {
       const installId = this.identity.peekInstallId();
       if (installId === null) return false;
@@ -451,11 +462,20 @@ class TelemetryClientImpl implements TelemetryEmitter {
     return batch;
   }
 
-  private async flushOnce(maxFailedAttempts: number): Promise<void> {
+  private async flushOnce(
+    maxFailedAttempts: number,
+    maxBatches = Number.POSITIVE_INFINITY,
+    deadline = Number.POSITIVE_INFINITY,
+  ): Promise<void> {
     if (this.endpoint === null) return;
     const url = joinTelemetryEndpoint(this.endpoint, "/v1/events");
     let failures = 0;
-    while (failures < maxFailedAttempts) {
+    let batches = 0;
+    while (
+      failures < maxFailedAttempts &&
+      batches < maxBatches &&
+      Date.now() < deadline
+    ) {
       const queued = this.queue.readAll() as unknown as TelemetryEvent[];
       if (queued.length === 0) return;
       const batch = this.nextBatch(queued);
@@ -469,19 +489,24 @@ class TelemetryClientImpl implements TelemetryEmitter {
       }
       let status: number | null = null;
       try {
-        status = (await this.transport(url, body, this.flushTimeoutMs)).status;
+        const timeout = Number.isFinite(deadline)
+          ? Math.max(1, Math.min(this.flushTimeoutMs, deadline - Date.now()))
+          : this.flushTimeoutMs;
+        status = (await this.transport(url, body, timeout)).status;
       } catch {
         failures++;
         continue;
       }
       if (status >= 200 && status < 300) {
         this.queue.dropSent(batch.length);
+        batches++;
         continue;
       }
       if (status === 400) {
         // Poisons the batch for the current schema: drop so a taxonomy change
         // cannot wedge old queue entries forever.
         this.queue.dropSent(batch.length);
+        batches++;
         continue;
       }
       failures++;

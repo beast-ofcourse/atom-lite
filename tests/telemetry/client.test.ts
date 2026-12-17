@@ -280,6 +280,18 @@ test("erase posts install id to /v1/delete and reports status", async () => {
   assert.equal(payload.installId, bank.identity.peekInstallId());
   status = 500;
   assert.equal(await bank.client.erase(), false);
+  const off = createTelemetryClient({
+    config: resolveTelemetryConfig(
+      { enabled: false, endpoint: "https://telemetry.example.com" },
+      {},
+    ),
+    identity: bank.identity,
+    queue: bank.queue,
+    transport: async () => ({ status: 204 }),
+    flushIntervalMs: 0,
+  });
+  assert.equal(await off.erase(), true, "erasure must work while disabled");
+  await off.shutdown();
   await bank.client.shutdown();
 });
 

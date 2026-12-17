@@ -196,7 +196,9 @@ const runCli = (args, stdinText) =>
       {
         cwd: ROOT,
         stdio: ["pipe", "pipe", "ignore"],
-        env: process.env,
+        // Benchmarks are automated runs: keep them out of the telemetry
+        // dataset and their timing free of telemetry I/O.
+        env: { ...process.env, ATOM_LITE_TELEMETRY: "0" },
       },
     );
     let firstOutput = 0;

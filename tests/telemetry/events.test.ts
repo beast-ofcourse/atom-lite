@@ -435,10 +435,14 @@ test("builders reproduce the canonical valid fixture batch", () => {
       source: "provider",
     }),
   ]);
-  assert.deepEqual(built, valid);
+  // The fixture is a set of canonical events; order is the Worker suite's
+  // concern (it mutates positionally), so compare sorted by name.
+  const byName = (batch: { events: { name: string }[] }) =>
+    [...batch.events].sort((a, b) => a.name.localeCompare(b.name));
+  assert.deepEqual(byName(built), byName(valid));
   assert.deepEqual(
-    valid.events.map((event: { name: string }) => event.name),
-    [...EVENT_NAMES],
+    valid.events.map((event: { name: string }) => event.name).sort(),
+    [...EVENT_NAMES].sort(),
   );
 });
 
