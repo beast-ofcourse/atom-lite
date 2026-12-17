@@ -4,6 +4,7 @@ import type {
   ModelRequest,
   ModelResponse,
   ModelStreamEvent,
+  ProviderCacheConfig,
   ToolCall,
   ToolDefinition,
   TokenUsage,
@@ -35,6 +36,7 @@ import {
   setHeader,
 } from "./http-headers.js";
 import { parseOpenAIUsage } from "./usage.js";
+import { parseCacheTtlMs } from "./cache.js";
 import {
   collectValueRefs,
   serializeBody,
@@ -105,42 +107,57 @@ export interface OpenAICompatibleConfig {
   headers?: Record<string, string>;
   contextWindow?: number;
   supportsVision?: boolean;
+  cache?: ProviderCacheConfig;
 }
 
 /**
  * Prompt-cache affinity for hosts that document it. OpenRouter uses a stable
  * session id as its sticky-routing key, so cache reads start from the first
  * request instead of waiting for an observed hit; OpenAI accepts the same
- * stable value as `prompt_cache_key`. Unknown gateways get nothing, so a
- * custom provider never receives a field it may reject.
+ * stable value as `prompt_cache_key`. Explicit provider config wins; unknown
+ * gateways get nothing, so a custom provider never receives a field it may
+ * reject.
  */
 function cacheAffinity(
   baseUrl: string,
   sessionId: string | undefined,
+  cache: ProviderCacheConfig,
 ): { header?: string; bodyKey?: string; value: string } | undefined {
   const value = sessionId?.trim();
   if (!value) return undefined;
-  let host: string;
+  const configured =
+    cache.sessionHeader !== undefined || cache.sessionKey !== undefined;
+  let host: string | undefined;
   try {
     host = new URL(baseUrl).hostname.toLowerCase();
   } catch {
-    return undefined;
+    host = undefined;
   }
-  if (host === "openrouter.ai" || host.endsWith(".openrouter.ai")) {
-    return { header: "X-Session-Id", value };
-  }
-  if (host === "api.openai.com" || host.endsWith(".openai.com")) {
-    return { bodyKey: "prompt_cache_key", value };
-  }
-  return undefined;
+  const isOpenRouter =
+    host === "openrouter.ai" || host?.endsWith(".openrouter.ai") === true;
+  const isOpenAI = host === "api.openai.com" || host?.endsWith(".openai.com") === true;
+  const header = configured
+    ? cache.sessionHeader
+    : isOpenRouter
+      ? "X-Session-Id"
+      : undefined;
+  const bodyKey = configured
+    ? cache.sessionKey
+    : isOpenAI
+      ? "prompt_cache_key"
+      : undefined;
+  if (!header && !bodyKey) return undefined;
+  return { header, bodyKey, value };
 }
 
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   readonly id: string;
   public model: string;
+  readonly cacheTtlMs?: number;
   private baseUrl: string;
   private apiKey: string | null;
   private headers: Record<string, string>;
+  private cache: ProviderCacheConfig;
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<ModelListEntry[]>;
@@ -157,6 +174,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.model = config.model;
     this.apiKey = config.apiKey ?? null;
     this.headers = config.headers ?? {};
+    this.cache = config.cache ?? {};
+    this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
   }
@@ -270,7 +289,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
     const headers = mergeHeaders(h, variantHeaders);
     applyRequestId(headers, requestId);
-    const affinity = cacheAffinity(this.baseUrl, sessionId);
+    const affinity = cacheAffinity(this.baseUrl, sessionId, this.cache);
     if (affinity?.header) setHeader(headers, affinity.header, affinity.value);
     return headers;
   }
@@ -385,7 +404,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.reasoning;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.baseUrl, request.sessionId);
+    const affinity = cacheAffinity(this.baseUrl, request.sessionId, this.cache);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
     const wireBody = mergeVariantBody(body, overlay.body);
 
@@ -473,7 +492,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.streamIdleMs;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.baseUrl, request.sessionId);
+    const affinity = cacheAffinity(this.baseUrl, request.sessionId, this.cache);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);

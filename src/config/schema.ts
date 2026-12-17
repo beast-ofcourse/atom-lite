@@ -49,6 +49,20 @@ export const ProviderConfigSchema = z
     contextWindow: z.number().int().positive().optional(),
     /** Whether the model supports image/vision input. Overrides provider metadata. */
     supportsVision: z.boolean().optional(),
+    /** Prompt-cache controls; unset fields send nothing. */
+    cache: z
+      .object({
+        sessionHeader: z.string().min(1).optional(),
+        sessionKey: z.string().min(1).optional(),
+        markers: z.enum(["none", "anthropic"]).optional(),
+        ttl: z
+          .string()
+          .regex(/^\d+(?:ms|s|m|h|d)$/, "expected a duration like 5m or 1h")
+          .optional(),
+        cachedContent: z.string().min(1).optional(),
+      })
+      .strict()
+      .optional(),
     /** Provider-level compaction policy. Model settings override it. */
     compactionStrategy: CompactionStrategySchema.optional(),
     /** Per-model compaction policy overrides. */

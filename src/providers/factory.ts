@@ -17,6 +17,7 @@ interface ProviderConfig {
   keepAlive?: string | number | undefined;
   think?: boolean;
   options?: Record<string, unknown>;
+  cache?: import("../types.js").ProviderCacheConfig;
 }
 
 export function createProvider(
@@ -41,6 +42,7 @@ export function createProvider(
       headers: pcfg.headers,
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
+      cache: pcfg.cache,
     });
   }
   if (pcfg.type === "ollama") {

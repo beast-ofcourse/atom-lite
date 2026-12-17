@@ -13,6 +13,8 @@ export interface ProviderAdapter {
   readonly id: string;
   /** Concrete model currently selected by this adapter, when known. */
   readonly model?: string;
+  /** Resolved prompt-cache lifetime in milliseconds, when the provider has one. */
+  readonly cacheTtlMs?: number;
   generate(request: ModelRequest): Promise<ModelResponse>;
   /** Optional provider-managed compaction that returns an opaque checkpoint. */
   compact?(request: {
