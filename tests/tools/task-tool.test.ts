@@ -2,8 +2,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bashTool, taskTool } from "../../dist/tools/index.js";
-import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
-import { readFileSync } from "node:fs";
+import {
+  BackgroundTaskManager,
+  createTaskStore,
+} from "../../dist/runtime/background-tasks.js";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ToolContext } from "../../dist/tools/types.js";
 
 function ctx(mgr: BackgroundTaskManager | undefined): ToolContext {
@@ -164,6 +169,96 @@ test("task start without a registered producer fails explicitly", async () => {
   );
   assert.equal(result.content, "NO_PRODUCER_FOR_image");
   assert.equal(result.isError, true);
+});
+
+// Regression: the manager throws on capacity; the tool must surface that
+// as a structured COMMAND_FAILED result, not throw through execute().
+test("task start beyond capacity returns COMMAND_FAILED and skips the producer", async () => {
+  const mgr = new BackgroundTaskManager();
+  let invoked = 0;
+  mgr.registerProducer("subagent", async () => {
+    invoked++;
+    return new Promise<string>(() => {});
+  });
+  for (let i = 0; i < 4; i++) mgr.startProducedJob("subagent");
+  const result = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: { action: "start", kind: "subagent", params: { prompt: "x" } },
+    },
+    ctx(mgr),
+  );
+  assert.match(result.content, /^COMMAND_FAILED: too many background tasks/);
+  assert.equal(result.isError, true);
+  assert.equal(invoked, 4, "producer not invoked for the rejected start");
+  mgr.cancelAll();
+});
+
+// Code Mode jobs are created by execute with background:true, not by task
+// start; advertising codemode here only earned a NO_PRODUCER dead end.
+test("task start rejects kind codemode at the schema", async () => {
+  const result = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: { action: "start", kind: "codemode", params: { code: "return 1" } },
+    },
+    ctx(new BackgroundTaskManager()),
+  );
+  assert.match(result.content, /^TOOL_ARGUMENT_INVALID/);
+  assert.equal(result.isError, true);
+});
+
+// Regression: a lost (restart-stranded) job waited as success because the
+// failed-status set omitted "lost".
+test("task wait reports a lost job as an error", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-lost-wait-"));
+  try {
+    const store = createTaskStore("session", dir);
+    store.save({
+      id: "bg-1",
+      type: "codemode",
+      command: "script",
+      status: "running",
+      output: "",
+      exitCode: null,
+      signal: null,
+      startedAt: 1,
+      truncated: false,
+      recovery: { kind: "codemode", id: "bg-1", params: { code: "return 1" } },
+    } as never);
+    const mgr = new BackgroundTaskManager();
+    mgr.setStore(store);
+    const result = await taskTool.execute(
+      { id: "1", name: "task", arguments: { action: "wait", id: "bg-1" } },
+      ctx(mgr),
+    );
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content).status, "lost");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Regression: list embedded recovery descriptors, whose params carry Code
+// Mode source and supervised tokens, into every summary response.
+test("task list omits recovery descriptors", async () => {
+  const mgr = new BackgroundTaskManager();
+  mgr.startJob({
+    kind: "codemode",
+    title: "script",
+    recovery: { kind: "codemode", id: "pending", params: { code: "SECRET_SCRIPT" } },
+    run: async () => "done",
+  });
+  const result = await taskTool.execute(
+    { id: "1", name: "task", arguments: { action: "list" } },
+    ctx(mgr),
+  );
+  assert.doesNotMatch(result.content, /SECRET_SCRIPT/);
+  assert.doesNotMatch(result.content, /"recovery"/);
+  const listed = JSON.parse(result.content);
+  assert.equal(listed[0].type, "codemode");
 });
 
 test("foreground timeout moves the command to the background", async () => {

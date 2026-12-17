@@ -1076,7 +1076,11 @@ export async function run(args: string[]): Promise<void> {
       );
       registerCancel(() => child.kill("SIGTERM"));
       let stderr = "";
-      child.stderr?.on("data", (c: Buffer) => (stderr += c.toString()));
+      child.stderr?.on("data", (c: Buffer) => {
+        // Keep only the tail: a chatty failing command must not grow
+        // this string without bound for the life of the job.
+        stderr = (stderr + c.toString()).slice(-8192);
+      });
       child.on("error", reject);
       child.on("close", (code) =>
         code === 0 ? resolve() : reject(new Error(stderr || `exit ${code}`)),

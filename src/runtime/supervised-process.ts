@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   statSync,
@@ -218,16 +219,48 @@ export function waitSupervised(
   });
 }
 
+/** Pids on this host whose command line carries the job token. The
+ * supervised shell forks subshells that keep the group alive; matching by
+ * token finds them even after the leader pid exits. */
+function tokenPids(target: SupervisedProcess): number[] {
+  if (process.platform !== "linux") {
+    return sameProcess(target) ? [target.pid] : [];
+  }
+  const pids: number[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return sameProcess(target) ? [target.pid] : [];
+  }
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const cmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8");
+      if (cmdline.includes(target.token)) pids.push(Number(entry));
+    } catch {
+      // Process exited mid-scan or is not ours to inspect.
+    }
+  }
+  return pids;
+}
+
 export function terminateSupervised(
   target: SupervisedProcess,
   signal: NodeJS.Signals = "SIGTERM",
 ): void {
-  if (!sameProcess(target)) return;
+  const members = tokenPids(target);
+  if (members.length === 0) return;
+  // Signal the whole group first (leader may be gone while forked
+  // subshells keep it alive), then any token-matched stragglers.
   try {
     globalThis.process.kill(-target.pid, signal);
   } catch {
+    // Group already gone; individual members below may still exist.
+  }
+  for (const pid of members) {
     try {
-      globalThis.process.kill(target.pid, signal);
+      globalThis.process.kill(pid, signal);
     } catch {
       // Already gone.
     }

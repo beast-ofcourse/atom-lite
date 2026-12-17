@@ -2,7 +2,14 @@
 // Integration-level: real child processes, short commands, bounded waits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -443,3 +450,196 @@ test("finished records are pruned so the manager cannot grow unbounded", async (
   assert.equal(mgr.get(ids[5]), undefined, "old records pruned");
   assert.ok(mgr.get(ids[39]), "newest record retained");
 });
+
+// Regression: produced jobs bypassed the concurrency cap entirely, so a
+// model could launch unbounded subagents/images. Rejected starts must not
+// invoke the producer.
+test("produced jobs respect the concurrency cap without invoking the producer", async () => {
+  const mgr = new BackgroundTaskManager();
+  let invoked = 0;
+  mgr.registerProducer("subagent", async () => {
+    invoked++;
+    return new Promise<string>(() => {});
+  });
+  const jobs = [];
+  for (let i = 0; i < 4; i++) jobs.push(mgr.startProducedJob("subagent"));
+  assert.throws(() => mgr.startProducedJob("subagent"), {
+    message: /too many background tasks/,
+  });
+  assert.equal(invoked, 4, "fifth producer never invoked");
+  mgr.cancelAll();
+  for (const job of jobs) await mgr.wait(job.id, 5000);
+});
+
+// Regression: a second startJob with an existing id silently overwrote the
+// tracked entry and orphaned the first job (timer, waiters, callback).
+test("duplicate job id is rejected instead of overwriting the tracked job", async () => {
+  const mgr = new BackgroundTaskManager();
+  mgr.startJob({
+    kind: "subagent",
+    id: "bg-99",
+    run: () => new Promise<string>(() => {}),
+  });
+  assert.throws(
+    () =>
+      mgr.startJob({ kind: "image", id: "bg-99", run: async () => "second" }),
+    { message: /duplicate background job id/ },
+  );
+  assert.equal(mgr.get("bg-99")?.type, "subagent", "original still tracked");
+  mgr.cancelAll();
+});
+
+// Regression: store.save kept only the last 32 records overall, evicting
+// still-running jobs (and deleting their live output files) once enough
+// shorter jobs finished around them.
+test("task store keeps running records beyond the finished cap", () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-store-running-"));
+  try {
+    const store = createTaskStore("session", dir);
+    const base = {
+      type: "subagent" as const,
+      command: "x",
+      output: "",
+      exitCode: null,
+      signal: null,
+      startedAt: 1,
+      truncated: false,
+    };
+    store.save({ ...base, id: "bg-1", status: "running" });
+    for (let i = 2; i <= 34; i++) {
+      store.save({ ...base, id: `bg-${i}`, status: "completed" });
+    }
+    const loaded = store.load();
+    assert.ok(
+      loaded.some((t) => t.id === "bg-1" && t.status === "running"),
+      "running record survived pruning",
+    );
+    assert.ok(
+      loaded.filter((t) => t.status !== "running").length <= 32,
+      "finished records still bounded",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Regression: a throwing store.save during settle propagated out of the
+// completion handler, so waiters never resolved and the host crashed with
+// an unhandled rejection.
+test("settle survives a throwing store and still resolves waiters", async () => {
+  const mgr = new BackgroundTaskManager();
+  let saves = 0;
+  mgr.setStore({
+    load: () => [],
+    save: () => {
+      if (++saves > 1) throw new Error("disk full");
+    },
+    remove: () => {},
+  });
+  const job = mgr.startJob({ kind: "subagent", run: async () => "quick" });
+  const done = await mgr.wait(job.id, 5000);
+  assert.equal(done?.status, "completed");
+});
+
+// Regression: an onComplete observer exception propagated out of settle
+// into cancel/exit handlers.
+test("a throwing onComplete observer does not break settle or cancel", async () => {
+  const mgr = new BackgroundTaskManager();
+  mgr.setOnComplete(() => {
+    throw new Error("observer blew up");
+  });
+  const job = mgr.startJob({
+    kind: "subagent",
+    run: () => new Promise<string>(() => {}),
+  });
+  const cancelled = mgr.cancel(job.id);
+  assert.equal(cancelled?.status, "cancelled");
+  assert.equal((await mgr.wait(job.id, 5000))?.status, "cancelled");
+});
+
+// Regression: setTimeout overflows above 2^31-1 and fires after ~1ms, so a
+// huge wait budget reported timed_out immediately instead of waiting.
+test("waitDetailed clamps huge budgets instead of overflowing the timer", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({
+    kind: "subagent",
+    run: () => new Promise<string>(() => {}),
+  });
+  const controller = new AbortController();
+  const waiting = mgr.waitDetailed(job.id, 1e12, controller.signal);
+  setTimeout(() => controller.abort(), 60);
+  const outcome = await waiting;
+  assert.equal(outcome?.timedOut, false, "abort won over the clamped timer");
+  assert.equal(outcome?.task?.status, "running");
+  mgr.cancel(job.id);
+});
+
+// Regression: finished records accumulated without bound when jobs were
+// started through startJob/adopt paths that never pruned.
+test("finished records are pruned for produced/internal jobs too", async () => {
+  const mgr = new BackgroundTaskManager();
+  for (let i = 0; i < 40; i++) {
+    const job = mgr.startJob({ kind: "subagent", run: async () => "ok" });
+    await mgr.wait(job.id, 5000);
+  }
+  assert.ok(
+    mgr.list().length <= 33,
+    `retained ${mgr.list().length}, want bounded`,
+  );
+});
+
+// Regression: an output-file write failure on completion threw inside the
+// promise handler before settle, leaving the job running forever.
+test("output write failure does not wedge completion", async () => {
+  const mgr = new BackgroundTaskManager();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const job = mgr.startJob({
+    kind: "subagent",
+    run: async () => {
+      await gate;
+      return "late output";
+    },
+  });
+  assert.ok(job.outputPath);
+  unlinkSync(job.outputPath!);
+  mkdirSync(job.outputPath!);
+  try {
+    release();
+    const done = await mgr.wait(job.id, 5000);
+    assert.equal(done?.status, "completed");
+    assert.match(done?.output ?? "", /late output/);
+  } finally {
+    rmSync(job.outputPath!, { recursive: true, force: true });
+  }
+});
+
+// Regression: cancelling a supervised shell sent SIGTERM only. A wrapper
+// that ignores SIGTERM kept running (and writing) after the job reported
+// cancelled; escalation must reach surviving group members by token.
+test(
+  "cancel escalates to SIGKILL for a TERM-ignoring supervised shell",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "task-cancel-kill-"));
+    const heartbeat = join(dir, "hb.log");
+    const mgr = new BackgroundTaskManager();
+    try {
+      const job = mgr.start(
+        `trap '' TERM; while true; do date +%s%N >> ${heartbeat}; sleep 0.05; done`,
+        process.cwd(),
+        process.env,
+      );
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(mgr.cancel(job.id)?.status, "cancelled");
+      // SIGKILL escalation lands ~1s after cancel; heartbeat must plateau.
+      await new Promise((r) => setTimeout(r, 1600));
+      const size1 = readFileSync(heartbeat, "utf8").length;
+      await new Promise((r) => setTimeout(r, 500));
+      const size2 = readFileSync(heartbeat, "utf8").length;
+      assert.equal(size2, size1, "orphaned shell kept writing after cancel");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

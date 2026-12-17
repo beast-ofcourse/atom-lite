@@ -576,6 +576,41 @@ test("background completion injects the result and resumes through steering", as
   assert.equal(steering.length, 0, "synthetic resume message was consumed");
 });
 
+// Regression: abort-path cancelAll settled every running job as cancelled,
+// and each pushed a steering notice into the next turn. Cancelled jobs
+// already reported themselves through the task tool result.
+test("cancelled background jobs do not inject steering notices", async () => {
+  const steering: string[] = [];
+  const tasks = new BackgroundTaskManager();
+  const provider = new FakeProvider([{ text: "unused" }]);
+  new AgentRuntime({
+    provider,
+    workspace: process.cwd(),
+    tools: [],
+    backgroundTasks: tasks,
+    steeringQueue: steering,
+  });
+  const stuck = tasks.startJob({
+    kind: "subagent",
+    run: () => new Promise<string>(() => {}),
+  });
+  tasks.cancel(stuck.id);
+  const quick = tasks.startJob({
+    kind: "subagent",
+    run: async () => "quick done",
+  });
+  await tasks.wait(quick.id, 5000);
+  assert.equal(
+    steering.filter((s) => s.includes(stuck.id)).length,
+    0,
+    "no notice for the cancelled job",
+  );
+  assert.ok(
+    steering.some((s) => s.includes(quick.id) && s.includes("completed")),
+    "completed jobs still notify",
+  );
+});
+
 // Contract: plain user messages, however long or repeated, never populate the
 // ledger now that runtime capture is gone.
 test("repeated plain requests leave the task ledger empty", async () => {

@@ -8,7 +8,7 @@ const ArgsSchema = z
     action: z.enum(["status", "output", "wait", "cancel", "list", "start"]),
     id: z.string().optional(),
     timeoutMs: z.number().int().positive().optional(),
-    kind: z.enum(["subagent", "image", "codemode"]).optional(),
+    kind: z.enum(["subagent", "image"]).optional(),
     params: z.record(z.string(), z.unknown()).optional(),
     title: z.string().optional(),
     description: z.string().optional(),
@@ -22,7 +22,7 @@ export const taskTool: Tool = {
   definition: {
     name: "task",
     description:
-      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image, codemode) and params to launch work; shell jobs start through the bash tool with background:true. status/output inspect, wait blocks with a timeout, cancel stops, and list enumerates. A wait result includes timed_out when the deadline expired.",
+      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image) and params to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, and list enumerates. A wait result includes timed_out when the deadline expired.",
     parameters: {
       type: "object",
       properties: {
@@ -34,7 +34,7 @@ export const taskTool: Tool = {
         timeoutMs: { type: "integer", minimum: 1 },
         kind: {
           type: "string",
-          enum: ["subagent", "image", "codemode"],
+          enum: ["subagent", "image"],
         },
         params: { type: "object" },
         title: { type: "string" },
@@ -112,25 +112,36 @@ export const taskTool: Tool = {
       if (path !== undefined) fields.path = path;
       if (model !== undefined) fields.model = model;
       if (agent !== undefined) fields.agent = agent;
-      const job = mgr.startProducedJob(kind, params ?? {}, fields);
-      return {
-        toolCallId: call.id,
-        name: "task",
-        content: JSON.stringify({
-          task_id: job.id,
-          status: "running",
-          outputPath: job.outputPath,
-          notice:
-            "Job started in the background. You will be notified when it finishes; do not poll.",
-        }),
-      };
+      try {
+        const job = mgr.startProducedJob(kind, params ?? {}, fields);
+        return {
+          toolCallId: call.id,
+          name: "task",
+          content: JSON.stringify({
+            task_id: job.id,
+            status: "running",
+            outputPath: job.outputPath,
+            notice:
+              "Job started in the background. You will be notified when it finishes; do not poll.",
+          }),
+        };
+      } catch (err) {
+        return {
+          toolCallId: call.id,
+          name: "task",
+          content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+          isError: true,
+        };
+      }
     }
     if (action === "list") {
       return {
         toolCallId: call.id,
         name: "task",
         content: JSON.stringify(
-          mgr.list().map((t) => ({ ...t, output: undefined })),
+          // Recovery descriptors embed launch params (Code Mode source,
+          // supervised paths/tokens); list is a summary, not a replay log.
+          mgr.list().map(({ output: _o, recovery: _r, ...t }) => t),
         ),
       };
     }
@@ -170,7 +181,8 @@ export const taskTool: Tool = {
     const failed =
       outcome.task.status === "failed" ||
       outcome.task.status === "timed_out" ||
-      outcome.task.status === "cancelled";
+      outcome.task.status === "cancelled" ||
+      outcome.task.status === "lost";
     return {
       toolCallId: call.id,
       name: "task",

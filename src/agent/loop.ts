@@ -560,6 +560,10 @@ export class AgentRuntime {
         status: t.status,
         exitCode: t.exitCode,
       });
+      // Cancelled jobs need no steering notice: a task-tool cancel already
+      // reported itself to the model, and abort-path cancelAll would
+      // otherwise inject one stale notice per job into the next turn.
+      if (t.status === "cancelled") return;
       const notice = `[background task completed] Task ${t.id} (${t.type}) finished with status ${t.status} (exit ${t.exitCode ?? "null"}). Output:\n${t.output}\nContinue only if the result changes what you are doing; otherwise answer the user.`;
       if (this.steeringQueue) this.steeringQueue.push(notice);
       else

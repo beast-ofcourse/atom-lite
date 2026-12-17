@@ -5,11 +5,12 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { userConfigDir } from "../config/paths.js";
 import { terminateProcessTree } from "../security/process.js";
 import {
@@ -127,6 +128,14 @@ export function createTaskStore(
   const dir = baseDir;
   const key = createHash("sha256").update(namespace).digest("hex").slice(0, 16);
   const path = join(dir, `${key}.json`);
+  // Atomic replace: a crash mid-write leaves the previous file intact
+  // instead of corrupt JSON that load() would silently discard.
+  const writeAll = (records: BackgroundTask[]): void => {
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${path}.tmp-${randomUUID()}`;
+    writeFileSync(tmp, JSON.stringify(records));
+    renameSync(tmp, path);
+  };
   return {
     load() {
       if (!existsSync(path)) return [];
@@ -138,21 +147,26 @@ export function createTaskStore(
       }
     },
     save(task) {
-      mkdirSync(dir, { recursive: true });
       const all = this.load().filter((t) => t.id !== task.id);
       all.push(task);
-      const kept = all.slice(-MAX_FINISHED);
-      for (const dropped of all.slice(0, -MAX_FINISHED)) {
-        deleteOutputFile(dropped.outputPath);
-      }
-      writeFileSync(path, JSON.stringify(kept));
+      // Bound finished records only. Dropping by total count would evict
+      // still-running records (and delete their live output files) once
+      // more than MAX_FINISHED shorter jobs finish around them.
+      const finished = all.filter((t) => t.status !== "running");
+      const dropped = finished.slice(
+        0,
+        Math.max(0, finished.length - MAX_FINISHED),
+      );
+      for (const record of dropped) deleteOutputFile(record.outputPath);
+      const droppedIds = new Set(dropped.map((t) => t.id));
+      writeAll(all.filter((t) => !droppedIds.has(t.id)));
     },
     remove(id) {
       if (!existsSync(path)) return;
       const all = this.load();
       const removed = all.find((t) => t.id === id);
       deleteOutputFile(removed?.outputPath);
-      writeFileSync(path, JSON.stringify(all.filter((t) => t.id !== id)));
+      writeAll(all.filter((t) => t.id !== id));
     },
   };
 }
@@ -192,6 +206,31 @@ export class BackgroundTaskManager {
     return this.producers.has(kind);
   }
 
+  /** Capacity for externally started work: background shell commands and
+   * produced jobs (subagents, images). Internal tracking jobs created via
+   * startJob directly (Code Mode foreground waits, goal review) are
+   * exempt — they wrap work the caller already owns. */
+  private assertCapacity(): void {
+    this.prune();
+    const running = [...this.tasks.values()].filter(
+      (t) => t.status === "running",
+    ).length;
+    if (running >= MAX_CONCURRENT) {
+      throw new Error("too many background tasks");
+    }
+  }
+
+  /** Persistence is best-effort: a failed save must never break settling,
+   * block waiters, or crash the host via an observer exception. The
+   * in-memory record stays canonical for the life of the process. */
+  private persist(record: BackgroundTask): void {
+    try {
+      this.store?.save(record);
+    } catch {
+      // Store unavailable (disk full, permissions); job state still settles.
+    }
+  }
+
   startProducedJob(
     kind: JobKind,
     params: Record<string, unknown> = {},
@@ -199,6 +238,9 @@ export class BackgroundTaskManager {
   ): BackgroundTask {
     const producer = this.producers.get(kind);
     if (!producer) throw new Error(`NO_PRODUCER_FOR_${kind}`);
+    // Check capacity before invoking the producer so a rejected start has
+    // no side effects (no model call, no child process).
+    this.assertCapacity();
     let cancelWork: (() => void) | undefined;
     let work: Promise<string>;
     try {
@@ -210,13 +252,19 @@ export class BackgroundTaskManager {
     } catch (err) {
       work = Promise.reject(err);
     }
-    return this.startJob({
-      ...fields,
-      kind,
-      recovery: { kind, id: "pending", params },
-      cancel: () => cancelWork?.(),
-      run: () => work,
-    });
+    try {
+      return this.startJob({
+        ...fields,
+        kind,
+        recovery: { kind, id: "pending", params },
+        cancel: () => cancelWork?.(),
+        run: () => work,
+      });
+    } catch (err) {
+      // Registration failed after the producer started; stop the orphan.
+      cancelWork?.();
+      throw err;
+    }
   }
 
   setStore(store: TaskStore): void {
@@ -226,6 +274,9 @@ export class BackgroundTaskManager {
       if (Number.isFinite(sequence) && sequence > this.counter) {
         this.counter = sequence;
       }
+      // A corrupt store with duplicate ids must not crash restore or
+      // double-register watchers; the first record wins.
+      if (this.tasks.has(record.id)) continue;
       if (record.status !== "running") {
         this.recordRestored(record);
         continue;
@@ -254,7 +305,7 @@ export class BackgroundTaskManager {
       if (record.type === "codemode") {
         record.status = "lost";
         record.error = "PROCESS_LOST_ON_RESTART";
-        store.save(record);
+        this.persist(record);
         this.recordRestored(record);
         continue;
       }
@@ -264,7 +315,7 @@ export class BackgroundTaskManager {
         record.error = "PROCESS_LOST_ON_RESTART";
         record.finishedAt = record.startedAt;
         record.durationMs = 0;
-        store.save(record);
+        this.persist(record);
         this.recordRestored(record);
         continue;
       }
@@ -321,13 +372,7 @@ export class BackgroundTaskManager {
   }
 
   start(command: string, cwd: string, env: NodeJS.ProcessEnv): BackgroundTask {
-    this.prune();
-    const running = [...this.tasks.values()].filter(
-      (t) => t.status === "running",
-    ).length;
-    if (running >= MAX_CONCURRENT) {
-      throw new Error("too many background tasks");
-    }
+    this.assertCapacity();
     const id = `bg-${++this.counter}`;
     const descriptor = spawnSupervised(
       command,
@@ -358,7 +403,7 @@ export class BackgroundTaskManager {
     this.tasks.set(id, task);
     this.attachSupervised(task, descriptor);
     const snapshot = this.snapshot(task);
-    this.store?.save(snapshot);
+    this.persist(snapshot);
     return snapshot;
   }
 
@@ -373,6 +418,9 @@ export class BackgroundTaskManager {
     priorOutput: string,
     startedAt: number,
   ): BackgroundTask {
+    // No capacity check: the command is already running in the foreground,
+    // so refusing adoption would orphan it. Retention still prunes.
+    this.prune();
     const id = `bg-${++this.counter}`;
     const task: InternalTask = {
       id,
@@ -391,21 +439,19 @@ export class BackgroundTaskManager {
     this.tasks.set(id, task);
     this.attach(task, child, priorOutput);
     const snapshot = this.snapshot(task);
-    this.store?.save(snapshot);
+    this.persist(snapshot);
     return snapshot;
   }
 
   startJob(input: StartJobInput): BackgroundTask {
-    if (input.kind === "shell") {
-      this.prune();
-      const running = [...this.tasks.values()].filter(
-        (t) => t.status === "running",
-      ).length;
-      if (running >= MAX_CONCURRENT) {
-        throw new Error("too many background tasks");
-      }
-    }
+    this.prune();
     const id = input.id ?? `bg-${++this.counter}`;
+    if (input.id && this.tasks.has(id)) {
+      // Overwriting a live entry would orphan the earlier job: its timer,
+      // waiters, and completion callback would settle a task the manager
+      // no longer tracks.
+      throw new Error(`duplicate background job id "${id}"`);
+    }
     const sequence = Number(id.replace("bg-", ""));
     if (Number.isFinite(sequence) && sequence > this.counter) {
       this.counter = sequence;
@@ -435,7 +481,7 @@ export class BackgroundTaskManager {
     this.tasks.set(id, task);
     const outputPath = writeOutputFile("", id);
     task.outputPath = outputPath;
-    this.store?.save(this.snapshot(task));
+    this.persist(this.snapshot(task));
 
     let active = true;
     task.cancelJob = () => {
@@ -549,7 +595,7 @@ export class BackgroundTaskManager {
     text: string,
     outputPath: string,
   ): void {
-    if (!text) return;
+    if (!text || task.status !== "running") return;
     task.outputPath = outputPath;
     if (task.output.length + text.length > OUTPUT_CAP) {
       task.truncated = true;
@@ -578,8 +624,15 @@ export class BackgroundTaskManager {
     text: string,
     outputPath: string,
   ): void {
-    if (!text) return;
-    appendFileSync(outputPath, text);
+    if (!text || task.status !== "running") return;
+    // The output file is a best-effort artifact; a write failure here must
+    // not wedge the job before it settles. In-memory output stays canonical.
+    try {
+      mkdirSync(dirname(outputPath), { recursive: true });
+      appendFileSync(outputPath, text);
+    } catch {
+      // Output artifact unavailable; preview in the record is unaffected.
+    }
     if (task.output.length + text.length > OUTPUT_CAP) {
       task.truncated = true;
       task.output += text.slice(
@@ -624,8 +677,7 @@ export class BackgroundTaskManager {
     });
     child.on("error", (err) => {
       const text = `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`;
-      appendFileSync(outputPath, text);
-      task.output += text;
+      this.recordOutput(task, text, outputPath);
       this.settle(task, "failed", null, null, "COMMAND_FAILED");
     });
 
@@ -657,10 +709,16 @@ export class BackgroundTaskManager {
     task.pollTimer = undefined;
     this.completedQueue.push(task.id);
     const settled = this.snapshot(task);
-    this.store?.save(settled);
-    for (const waiter of task.waiters) waiter(settled);
+    this.persist(settled);
+    const waiters = task.waiters;
     task.waiters = [];
-    this.onComplete?.(settled);
+    for (const waiter of waiters) waiter(settled);
+    try {
+      this.onComplete?.(settled);
+    } catch {
+      // Observers must not break settlement; the job is already recorded
+      // and its waiters resolved.
+    }
     return settled;
   }
 
@@ -685,8 +743,13 @@ export class BackgroundTaskManager {
       childSessionID: t.childSessionID,
       agent: t.agent,
       description: t.description,
-      metadata: t.metadata,
-      recovery: t.recovery,
+      metadata: t.metadata ? { ...t.metadata } : undefined,
+      recovery: t.recovery
+        ? {
+            ...t.recovery,
+            params: t.recovery.params ? { ...t.recovery.params } : undefined,
+          }
+        : undefined,
     };
   }
 
@@ -718,7 +781,16 @@ export class BackgroundTaskManager {
   }
 
   private cancelTask(t: InternalTask): BackgroundTask {
-    if (t.supervised) terminateSupervised(t.supervised, "SIGTERM");
+    if (t.supervised) {
+      terminateSupervised(t.supervised, "SIGTERM");
+      // A shell wrapper that ignores SIGTERM would otherwise keep running
+      // (and writing files) after its job reports cancelled.
+      const descriptor = t.supervised;
+      setTimeout(
+        () => terminateSupervised(descriptor, "SIGKILL"),
+        1000,
+      ).unref();
+    }
     const settled = this.settle(t, "cancelled", null, "SIGTERM");
     if (t.cancelJob) t.cancelJob();
     const child = t.child;
@@ -748,6 +820,13 @@ export class BackgroundTaskManager {
       return { task: this.snapshot(t), timedOut: false };
     if (signal?.aborted) return { task: this.get(id), timedOut: false };
 
+    // setTimeout overflows above 2^31-1 (fires after ~1ms with a warning),
+    // so a huge caller-supplied budget would return timed_out instantly.
+    // Clamp to the largest safe timer; non-finite budgets use the default.
+    const budget = Number.isFinite(timeoutMs)
+      ? Math.min(Math.max(0, timeoutMs), 2_147_483_647)
+      : 30_000;
+
     return new Promise<WaitOutcome>((resolve) => {
       let settled = false;
       const finish = (outcome: WaitOutcome) => {
@@ -761,7 +840,7 @@ export class BackgroundTaskManager {
       };
       const timer = setTimeout(
         () => finish({ task: this.get(id), timedOut: true }),
-        Math.max(0, timeoutMs),
+        budget,
       );
       const waiter = (task: BackgroundTask) =>
         finish({ task, timedOut: false });
