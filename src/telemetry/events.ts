@@ -138,6 +138,7 @@ export const BUILT_IN_COMMANDS = [
   "new",
   "approval",
   "doctor",
+  "update",
   "mcp",
   "telemetry",
   "export",

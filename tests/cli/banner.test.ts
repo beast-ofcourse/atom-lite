@@ -31,3 +31,24 @@ test("banner truncates instead of overflowing a narrow terminal", () => {
     assert.ok(visibleWidth(row) <= 24, `width ${visibleWidth(row)}`);
   }
 });
+
+test("the update hint renders beside the logo and can be cleared", () => {
+  const banner = new Banner(darkTheme);
+  banner.setUpdateHint("v9.9.9 available · /update");
+  const rows = banner.render(100);
+  assert.equal(rows.length, BANNER_LINES.length);
+
+  const middle = stripTerminalSequences(rows[1]);
+  assert.ok(middle.startsWith(BANNER_LINES[1]));
+  assert.match(middle, /v9\.9\.9 available · \/update/);
+
+  for (const row of banner.render(20)) {
+    assert.ok(visibleWidth(row) <= 20, `width ${visibleWidth(row)}`);
+  }
+
+  banner.setUpdateHint(null);
+  assert.deepEqual(
+    banner.render(100).map((r) => stripTerminalSequences(r).trimEnd()),
+    BANNER_LINES.map((l) => l.trimEnd()),
+  );
+});

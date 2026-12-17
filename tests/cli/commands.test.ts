@@ -73,6 +73,7 @@ function fakeContext() {
     runDoctor: async () => "ok",
     runMcp: async () => {},
     runCompact: async () => {},
+    runUpdate: async (args) => calls.push(`update:${args}`),
     runExport: async () => {},
     openModelPicker: () => calls.push("model-picker"),
     openProviderPicker: () => calls.push("provider-picker"),
@@ -504,4 +505,15 @@ test("/diff is unavailable outside a git repository", async () => {
   assert.ok(
     lines.some((l) => l.includes("diff unavailable: not a git repository")),
   );
+});
+
+test("/update delegates to the app updater and reports when unavailable", async () => {
+  const registry = createCommandRegistry();
+  const { ctx, calls, lines } = fakeContext();
+  await registry.dispatch("/update --check", ctx);
+  assert.ok(calls.includes("update:--check"));
+
+  (ctx as any).runUpdate = undefined;
+  await registry.dispatch("/update", ctx);
+  assert.ok(lines.some((line) => line.includes("update unavailable")));
 });

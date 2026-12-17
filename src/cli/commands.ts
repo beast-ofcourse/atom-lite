@@ -63,6 +63,7 @@ export interface CommandContext {
   runMcp(args: string): Promise<void> | void;
   runTelemetry?(args: string): Promise<void> | void;
   runCompact(args: string): Promise<void> | void;
+  runUpdate?(args: string): Promise<void> | void;
   runExport(args: string): Promise<void> | void;
   openModelPicker(): void;
   openProviderPicker(): void;
@@ -920,6 +921,20 @@ export function createCommandRegistry(
     category: "System",
     async run(ctx) {
       ctx.appendLine(await ctx.runDoctor());
+    },
+  });
+
+  registry.register({
+    name: "update",
+    description: "update atom-lite to the latest version",
+    category: "System",
+    argumentHint: "[--check]",
+    async run(ctx, args) {
+      if (typeof ctx.runUpdate !== "function") {
+        ctx.appendLine("update unavailable on this surface");
+        return;
+      }
+      await ctx.runUpdate(args);
     },
   });
 

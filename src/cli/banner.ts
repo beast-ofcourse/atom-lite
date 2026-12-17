@@ -1,5 +1,5 @@
 import type { Component } from "@earendil-works/pi-tui";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { darkTheme, type Theme } from "./theme.js";
 
 /** Minimal "atom" symbol mark. */
@@ -10,6 +10,7 @@ export const BANNER_LINES = ["█▄  ▄█", "  ██", "█▀  ▀█"].map
 /** Top-left startup banner, coloured through the banner theme token. */
 export class Banner implements Component {
   private theme: Theme;
+  private updateHint: string | null = null;
   private cachedWidth = -1;
   private cachedLines: string[] = [];
 
@@ -22,6 +23,13 @@ export class Banner implements Component {
     this.invalidate();
   }
 
+  /** Shown beside the mark, e.g. when a newer release is on npm. */
+  setUpdateHint(hint: string | null): void {
+    if (hint === this.updateHint) return;
+    this.updateHint = hint;
+    this.invalidate();
+  }
+
   invalidate(): void {
     this.cachedWidth = -1;
     this.cachedLines = [];
@@ -30,11 +38,20 @@ export class Banner implements Component {
   render(width: number): string[] {
     if (this.cachedWidth === width) return this.cachedLines;
     const w = Math.max(1, width);
-    // Keep block top-left; shorter rows keep relative shape.
-    this.cachedWidth = width;
-    this.cachedLines = BANNER_LINES.map((line) =>
-      this.theme.tokens.banner(truncateToWidth(line, w)),
+    const logoWidth = Math.max(
+      ...BANNER_LINES.map((line) => visibleWidth(line)),
     );
+    const hintRow = Math.floor(BANNER_LINES.length / 2);
+    const hint = this.updateHint;
+    this.cachedWidth = width;
+    this.cachedLines = BANNER_LINES.map((line, index) => {
+      const padded = line + " ".repeat(logoWidth - visibleWidth(line));
+      const suffix = hint && index === hintRow ? `  ${hint}` : "";
+      const styled =
+        this.theme.tokens.banner(padded) +
+        (suffix ? this.theme.tokens.dim(suffix) : "");
+      return truncateToWidth(styled, w);
+    });
     return this.cachedLines;
   }
 }

@@ -263,6 +263,7 @@ export const UiConfigSchema = z
     showThinking: z.boolean().default(true),
     startupSummary: z.enum(["compact", "expanded", "off"]).default("compact"),
     doubleEscapeAction: z.enum(["tree", "fork", "none"]).default("tree"),
+    updateCheck: z.boolean().default(true),
   })
   .strict();
 

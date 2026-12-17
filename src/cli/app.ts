@@ -58,6 +58,18 @@ import { altDAction } from "./editor-delete.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
 import { openUrl } from "./open-url.js";
+import { VERSION } from "../version.js";
+import {
+  checkForUpdate,
+  compareVersions,
+  fetchLatestVersion,
+  isManagedInstall,
+  resolveInstallCommand,
+  runInstaller,
+  runningEntryPath,
+  updateCheckAllowed,
+  writeUpdateCache,
+} from "./update.js";
 import {
   bareCommandName,
   createCommandRegistry,
@@ -3503,6 +3515,7 @@ export async function run(args: string[]): Promise<void> {
         write: (line) => appendLine(line),
       }),
     runCompact,
+    runUpdate,
     runExport,
     openModelPicker,
     openProviderPicker,
@@ -5403,6 +5416,61 @@ export async function run(args: string[]): Promise<void> {
     appendLine(`compacted: ${summary.slice(0, 200)}`);
   }
 
+  async function runUpdate(args: string): Promise<void> {
+    const checkOnly = (args ?? "").trim() === "--check";
+    appendLine("checking for updates…", theme.tokens.dim);
+    const latest = await fetchLatestVersion();
+    if (!latest) {
+      appendLine(
+        "could not reach the npm registry; update manually: npm install -g atom-lite@latest",
+        theme.tokens.warning,
+      );
+      return;
+    }
+    writeUpdateCache(latest);
+    if (compareVersions(latest, VERSION) <= 0) {
+      banner.setUpdateHint(null);
+      appendLine(`atom-lite v${VERSION} is up to date`, theme.tokens.text);
+      tui.requestRender();
+      return;
+    }
+    if (checkOnly) {
+      appendLine(
+        `atom-lite v${latest} is available (current v${VERSION})`,
+        theme.tokens.text,
+      );
+      return;
+    }
+    const plan = resolveInstallCommand(runningEntryPath());
+    if (plan.message) {
+      appendLine(
+        `atom-lite v${latest} is available: ${plan.message}`,
+        theme.tokens.text,
+      );
+      return;
+    }
+    appendLine(
+      `updating atom-lite v${VERSION} -> v${latest} (${plan.command} ${plan.args.join(" ")})`,
+      theme.tokens.dim,
+    );
+    const code = await runInstaller(plan, (line) =>
+      appendLine(line, theme.tokens.dim),
+    );
+    if (code === 0) {
+      banner.setUpdateHint(null);
+      appendLine(
+        `updated to v${latest} - restart atom-lite to use it`,
+        theme.tokens.text,
+      );
+    } else {
+      appendLine(
+        `update failed${code === null ? "" : ` (exit ${code})`}; run manually: ${plan.command} ${plan.args.join(" ")}`,
+        theme.tokens.warning,
+      );
+    }
+    tui.requestRender();
+  }
+
   input.onChange = (text: string) => {
     refreshInputBorder(text);
   };
@@ -5597,6 +5665,16 @@ export async function run(args: string[]): Promise<void> {
   // Pay the one-time cold render at startup so the first keystroke or wheel
   // event does not stall on layout/JIT warm-up.
   (tui as unknown as { doRender(): void }).doRender();
+  if (
+    updateCheckAllowed(process.env, config.ui.updateCheck) &&
+    isManagedInstall(runningEntryPath())
+  ) {
+    void checkForUpdate().then((latest) => {
+      if (!latest) return;
+      banner.setUpdateHint(`v${latest} available · /update`);
+      tui.requestRender();
+    });
+  }
   const configuredUntrusted =
     configuredAgent.warning !== undefined &&
     agentReg.untrusted().some((agent) => agent.name === config.runtime.agent);

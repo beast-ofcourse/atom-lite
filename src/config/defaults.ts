@@ -81,6 +81,7 @@ export const DEFAULT_CONFIG = {
     showThinking: true,
     startupSummary: "compact",
     doubleEscapeAction: "tree",
+    updateCheck: true,
   },
   keybindings: {
     jumpBottom: "ctrl+b",

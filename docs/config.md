@@ -343,6 +343,7 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 | `showThinking`       | boolean                      | `true`      | Initial thinking display; `/thinking` toggles it for the session.                                                                                                                                                                                          |
 | `startupSummary`     | string                       | `"compact"` | Startup listing of loaded context files, skills, prompts, extensions, and MCP servers: `compact` (one-line sections), `expanded` (scope-grouped paths), or `off` (hidden; extension issues still shown). `Ctrl+O` expands/collapses alongside tool output. |
 | `doubleEscapeAction` | `"tree" \| "fork" \| "none"` | `"tree"`    | Action for two `Escape` presses in quick succession on an empty editor: `tree` opens `/tree`, `fork` opens the `/fork` picker, and `none` disables the gesture. See [Commands](./commands.md#session-tree).                                                |
+| `updateCheck`        | boolean                      | `true`      | Check npm once per day for a newer release and show a hint beside the startup banner. `/update` still works when off. `ATOM_LITE_NO_UPDATE_CHECK=1` disables it too.                                                                                       |
 
 `auto` uses the terminal's colour-scheme report when available, then
 `COLORFGBG`, then falls back to `dark`. `--no-color` and a non-empty `NO_COLOR`

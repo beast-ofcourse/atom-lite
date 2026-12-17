@@ -220,7 +220,6 @@ test("ui.doubleEscapeAction parses, defaults, and rejects invalid actions", () =
   const cfg = ConfigSchema.parse({});
   assert.equal(cfg.ui.doubleEscapeAction, "tree");
   assert.equal(DEFAULT_CONFIG.ui.doubleEscapeAction, cfg.ui.doubleEscapeAction);
-
   for (const action of ["tree", "fork", "none"] as const) {
     assert.equal(
       ConfigSchema.parse({ ui: { doubleEscapeAction: action } }).ui
@@ -232,6 +231,17 @@ test("ui.doubleEscapeAction parses, defaults, and rejects invalid actions", () =
     ConfigSchema.parse({ ui: { doubleEscapeAction: "clone" } }),
   );
   assert.throws(() => ConfigSchema.parse({ ui: { doubleEscapeAction: "" } }));
+});
+
+test("ui.updateCheck defaults on and parses a boolean", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.equal(cfg.ui.updateCheck, true);
+  assert.equal(DEFAULT_CONFIG.ui.updateCheck, cfg.ui.updateCheck);
+  assert.equal(
+    ConfigSchema.parse({ ui: { updateCheck: false } }).ui.updateCheck,
+    false,
+  );
+  assert.throws(() => ConfigSchema.parse({ ui: { updateCheck: "no" } }));
 });
 
 test("invalid values fail loudly", () => {
