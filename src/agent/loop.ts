@@ -619,14 +619,14 @@ export class AgentRuntime {
       const config =
         typeof options.warming === "object" ? options.warming : null;
       this.warmer = new CacheWarmer({
-        provider: this.provider as any,
+        provider: this.provider,
         model: this.model,
         getMessages: () => this.lastBuiltMessages,
         getTools: () => this.providerTools().map((tool) => tool.definition),
         intervalMs:
           config && typeof config.interval === "number"
             ? config.interval
-            : 240_000,
+            : "auto",
         durationMs: config?.duration ?? 1_800_000,
       });
     }
