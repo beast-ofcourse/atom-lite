@@ -220,6 +220,10 @@ export interface TelemetryBatch {
   events: TelemetryEvent[];
 }
 
+// The `oneOf(...) ?? fallback` guards below are deliberately kept even though
+// the inputs are typed: this builder is the last gate before values become
+// JSON that leaves the machine, so a bad runtime value must degrade to a safe
+// enum member rather than ship as free text.
 function oneOf<T extends string>(
   value: unknown,
   allowed: readonly T[],

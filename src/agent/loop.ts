@@ -70,7 +70,11 @@ import {
 } from "../sessions/history.js";
 import { TurnRecorder } from "./turn-recorder.js";
 import type { TelemetryEmitter } from "../telemetry/client.js";
-import { classifyError } from "../telemetry/events.js";
+import {
+  classifyError,
+  type ErrorClass,
+  type ToolVia,
+} from "../telemetry/events.js";
 import type { AgentPersona } from "../agents/registry.js";
 import { composePersonaSystemPrompt } from "../agents/persona.js";
 import type { AtomEvent } from "../extensions/types.js";
@@ -1822,7 +1826,7 @@ export class AgentRuntime {
     const startedAt = Date.now();
     this.turnToolRuns = 0;
     let outcome: "completed" | "aborted" | "error" = "completed";
-    let errorClass: import("../telemetry/events.js").ErrorClass | undefined;
+    let errorClass: ErrorClass | undefined;
     try {
       return await this.runAgentTurnInner(input, session, signal, options);
     } catch (err) {
@@ -1851,7 +1855,7 @@ export class AgentRuntime {
     tool: string,
     isError: boolean | undefined,
     durationMs: number | undefined,
-    via: "direct" | "codemode",
+    via: ToolVia,
   ): void {
     if (!this.telemetry) return;
     this.turnToolRuns++;

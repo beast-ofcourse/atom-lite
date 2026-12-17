@@ -1,3 +1,6 @@
+// Reason: spec Client pipeline/Worker contract. The handler is exercised through
+// its HTTP seam against the real migration SQL, so client and server agree on one
+// schema without a Cloudflare account.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";

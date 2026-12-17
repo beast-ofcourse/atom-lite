@@ -528,110 +528,123 @@ async function groupedCounts(
   return out;
 }
 
-async function handleStats(request: Request, env: Env): Promise<Response> {
+async function authorizeStats(
+  request: Request,
+  env: Env,
+): Promise<Response | null> {
   if (!env.TELEMETRY_STATS_TOKEN) return unavailable();
   const header = request.headers.get("authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token || !(await digestsEqual(token, env.TELEMETRY_STATS_TOKEN))) {
     return statsJson({ error: "unauthorized" }, 401);
   }
+  return null;
+}
+
+const STATS_DAYS = ["1", "7", "30", "90"] as const;
+
+function daysWindow(
+  request: Request,
+  today: string,
+): { days: number; windowStart: string } | Response {
   const daysParam = new URL(request.url).searchParams.get("days");
-  if (daysParam !== null && !["1", "7", "30", "90"].includes(daysParam)) {
+  if (
+    daysParam !== null &&
+    !(STATS_DAYS as readonly string[]).includes(daysParam)
+  ) {
     return statsJson({ error: "invalid" }, 400);
   }
   const days = daysParam === null ? 7 : Number(daysParam);
-  const today = utcDay();
-  const windowStart = dayShift(today, -(days - 1));
+  return { days, windowStart: dayShift(today, -(days - 1)) };
+}
+
+// The four install distributions differ only by column.
+const INSTALL_SPLITS = [
+  ["versions", "app_version"],
+  ["platforms", "platform"],
+  ["archs", "arch"],
+  ["nodeMajors", "node_major"],
+] as const;
+
+async function collectStats(
+  env: Env,
+  today: string,
+  windowStart: string,
+): Promise<Record<string, unknown>> {
+  const active = async (offset: number): Promise<number> => {
+    const row = (await env.DB.prepare(
+      "SELECT COUNT(DISTINCT install_hash) AS n FROM daily_active WHERE day >= ?",
+    )
+      .bind(dayShift(today, -offset))
+      .first()) as { n: number } | null;
+    return Number(row?.n ?? 0);
+  };
+  const totalRow = (await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM installs",
+  ).first()) as { n: number } | null;
+  const base = "WHERE day >= ?";
+  const [active1, active7, active30, ...grouped] = await Promise.all([
+    active(0),
+    active(6),
+    active(29),
+    ...INSTALL_SPLITS.map(([, column]) =>
+      groupedCounts(
+        env,
+        `SELECT ${column} AS k, COUNT(*) AS n FROM installs WHERE last_seen_day >= ? GROUP BY ${column} ORDER BY n DESC, k ASC`,
+        [windowStart],
+      ),
+    ),
+    groupedCounts(
+      env,
+      `SELECT name AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} GROUP BY name ORDER BY n DESC, k ASC`,
+      [windowStart],
+    ),
+    groupedCounts(
+      env,
+      `SELECT outcome AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND name = 'turn_end' GROUP BY outcome ORDER BY n DESC, k ASC`,
+      [windowStart],
+    ),
+    groupedCounts(
+      env,
+      `SELECT tool AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND name = 'tool_run' GROUP BY tool ORDER BY n DESC, k ASC LIMIT 20`,
+      [windowStart],
+    ),
+    groupedCounts(
+      env,
+      `SELECT command AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND name = 'command_run' GROUP BY command ORDER BY n DESC, k ASC LIMIT 20`,
+      [windowStart],
+    ),
+    groupedCounts(
+      env,
+      `SELECT error_class AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND error_class IS NOT NULL GROUP BY error_class ORDER BY n DESC, k ASC`,
+      [windowStart],
+    ),
+  ]);
+  const installSplits = Object.fromEntries(
+    INSTALL_SPLITS.map(([key], index) => [key, grouped[index]]),
+  );
+  const [eventCounts, turnOutcomes, topTools, topCommands, errorClasses] =
+    grouped.slice(INSTALL_SPLITS.length);
+  return {
+    activeInstalls: { "1d": active1, "7d": active7, "30d": active30 },
+    installsTotal: Number(totalRow?.n ?? 0),
+    ...installSplits,
+    eventCounts,
+    turnOutcomes,
+    topTools,
+    topCommands,
+    errorClasses,
+  };
+}
+
+async function handleStats(request: Request, env: Env): Promise<Response> {
+  const denied = await authorizeStats(request, env);
+  if (denied) return denied;
+  const window = daysWindow(request, utcDay());
+  if (window instanceof Response) return window;
   try {
-    const active = async (offset: number): Promise<number> => {
-      const row = (await env.DB.prepare(
-        "SELECT COUNT(DISTINCT install_hash) AS n FROM daily_active WHERE day >= ?",
-      )
-        .bind(dayShift(today, -offset))
-        .first()) as { n: number } | null;
-      return Number(row?.n ?? 0);
-    };
-    const totalRow = (await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM installs",
-    ).first()) as { n: number } | null;
-    const base = "WHERE day >= ?";
-    const [
-      active1,
-      active7,
-      active30,
-      versions,
-      platforms,
-      archs,
-      nodeMajors,
-      eventCounts,
-      turnOutcomes,
-      topTools,
-      topCommands,
-      errorClasses,
-    ] = await Promise.all([
-      active(0),
-      active(6),
-      active(29),
-      groupedCounts(
-        env,
-        "SELECT app_version AS k, COUNT(*) AS n FROM installs WHERE last_seen_day >= ? GROUP BY app_version ORDER BY n DESC, k ASC",
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        "SELECT platform AS k, COUNT(*) AS n FROM installs WHERE last_seen_day >= ? GROUP BY platform ORDER BY n DESC, k ASC",
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        "SELECT arch AS k, COUNT(*) AS n FROM installs WHERE last_seen_day >= ? GROUP BY arch ORDER BY n DESC, k ASC",
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        "SELECT node_major AS k, COUNT(*) AS n FROM installs WHERE last_seen_day >= ? GROUP BY node_major ORDER BY n DESC, k ASC",
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        `SELECT name AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} GROUP BY name ORDER BY n DESC, k ASC`,
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        `SELECT outcome AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND name = 'turn_end' GROUP BY outcome ORDER BY n DESC, k ASC`,
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        `SELECT tool AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND name = 'tool_run' GROUP BY tool ORDER BY n DESC, k ASC LIMIT 20`,
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        `SELECT command AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND name = 'command_run' GROUP BY command ORDER BY n DESC, k ASC LIMIT 20`,
-        [windowStart],
-      ),
-      groupedCounts(
-        env,
-        `SELECT error_class AS k, COUNT(*) AS n, COUNT(DISTINCT install_hash) AS di FROM events ${base} AND error_class IS NOT NULL GROUP BY error_class ORDER BY n DESC, k ASC`,
-        [windowStart],
-      ),
-    ]);
-    return statsJson({
-      days,
-      activeInstalls: { "1d": active1, "7d": active7, "30d": active30 },
-      installsTotal: Number(totalRow?.n ?? 0),
-      versions,
-      platforms,
-      archs,
-      nodeMajors,
-      eventCounts,
-      turnOutcomes,
-      topTools,
-      topCommands,
-      errorClasses,
-    });
+    const stats = await collectStats(env, utcDay(), window.windowStart);
+    return statsJson({ days: window.days, ...stats });
   } catch {
     return unavailable();
   }

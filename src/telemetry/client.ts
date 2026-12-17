@@ -29,9 +29,6 @@ export type TelemetryTransport = (
   timeoutMs: number,
 ) => Promise<{ status: number }>;
 
-export type TelemetryFlushReason =
-  "explicit" | "startup" | "threshold" | "interval" | "shutdown";
-
 export interface SessionStartInfo {
   resumed?: boolean;
 }
@@ -68,12 +65,12 @@ export interface TelemetryErrorInfo {
 export interface TelemetryEmitter {
   sessionStart(info?: SessionStartInfo): void;
   sessionEnd(info?: SessionEndInfo): void;
-  turnEnd(info?: TurnEndInfo): void;
-  toolRun(info?: ToolRunInfo): void;
-  commandRun(info?: CommandRunInfo): void;
-  error(info?: TelemetryErrorInfo): void;
+  turnEnd(info: TurnEndInfo): void;
+  toolRun(info: ToolRunInfo): void;
+  commandRun(info: CommandRunInfo): void;
+  error(info: TelemetryErrorInfo): void;
   maybeHeartbeat(): void;
-  flush(reason?: TelemetryFlushReason): Promise<void>;
+  flush(): Promise<void>;
   shutdown(): Promise<void>;
   erase(): Promise<boolean>;
 }
@@ -175,9 +172,9 @@ export function subagentTelemetryEmitter(
     maybeHeartbeat(): void {},
     toolRun(info): void {
       base.toolRun({
-        tool: info?.tool ?? "other",
-        outcome: info?.outcome ?? "error",
-        durationMs: info?.durationMs,
+        tool: info.tool,
+        outcome: info.outcome,
+        durationMs: info.durationMs,
         via: "subagent",
       });
     },
@@ -241,7 +238,7 @@ class TelemetryClientImpl implements TelemetryEmitter {
       const schedule =
         options.setIntervalFn ?? ((callback, ms) => setInterval(callback, ms));
       const handle = schedule(() => {
-        void this.flush("interval");
+        void this.flush();
       }, intervalMs);
       const unref = (handle as { unref?: () => void } | null)?.unref;
       if (typeof unref === "function") unref.call(handle);
@@ -256,61 +253,61 @@ class TelemetryClientImpl implements TelemetryEmitter {
       this.errorsThisSession = 0;
       this.ensureInstallAndHeartbeat();
       this.enqueue({ name: "session_start", resumed: info?.resumed });
-      void this.flush("startup");
+      void this.flush();
     } catch {
       // Telemetry must never surface an error to its caller.
     }
   }
 
   sessionEnd(info?: SessionEndInfo): void {
-    this.enqueueQuietly({
+    this.enqueue({
       name: "session_end",
       durationMs: info?.durationMs,
       endReason: info?.endReason,
     });
   }
 
-  turnEnd(info?: TurnEndInfo): void {
-    this.enqueueQuietly({
+  turnEnd(info: TurnEndInfo): void {
+    this.enqueue({
       name: "turn_end",
-      outcome: info?.outcome as TurnOutcome,
-      durationMs: info?.durationMs,
-      errorClass: info?.errorClass,
-      toolCallCount: info?.toolCallCount,
+      outcome: info.outcome,
+      durationMs: info.durationMs,
+      errorClass: info.errorClass,
+      toolCallCount: info.toolCallCount,
     });
     this.errorsThisTurn.clear();
   }
 
-  toolRun(info?: ToolRunInfo): void {
-    this.enqueueQuietly({
+  toolRun(info: ToolRunInfo): void {
+    this.enqueue({
       name: "tool_run",
-      tool: info?.tool ?? "",
-      outcome: info?.outcome as ToolOutcome,
-      durationMs: info?.durationMs,
-      via: info?.via,
+      tool: info.tool,
+      outcome: info.outcome,
+      durationMs: info.durationMs,
+      via: info.via,
     });
   }
 
-  commandRun(info?: CommandRunInfo): void {
-    this.enqueueQuietly({
+  commandRun(info: CommandRunInfo): void {
+    this.enqueue({
       name: "command_run",
-      command: info?.command ?? "",
-      via: info?.via,
+      command: info.command,
+      via: info.via,
     });
   }
 
-  error(info?: TelemetryErrorInfo): void {
+  error(info: TelemetryErrorInfo): void {
     try {
       if (!this.enabled) return;
       if (this.errorsThisSession >= TELEMETRY_MAX_ERRORS_PER_SESSION) return;
-      const key = `${info?.errorClass ?? "other"}:${info?.source ?? "turn"}`;
+      const key = `${info.errorClass}:${info.source}`;
       if ((this.errorsThisTurn.get(key) ?? 0) >= 1) return;
       this.errorsThisTurn.set(key, (this.errorsThisTurn.get(key) ?? 0) + 1);
       this.errorsThisSession++;
-      this.enqueueQuietly({
+      this.enqueue({
         name: "error",
-        errorClass: info?.errorClass as ErrorClass,
-        source: info?.source as ErrorSource,
+        errorClass: info.errorClass,
+        source: info.source,
       });
     } catch {
       // Swallowed: error reporting is fire-and-forget.
@@ -326,7 +323,7 @@ class TelemetryClientImpl implements TelemetryEmitter {
     }
   }
 
-  flush(_reason?: TelemetryFlushReason): Promise<void> {
+  flush(): Promise<void> {
     if (!this.enabled || this.endpoint === null) return Promise.resolve();
     // Re-entrancy guard: interval, threshold and explicit flushes can overlap,
     // and a second concurrent read-send-drop of the same queue would
@@ -411,7 +408,7 @@ class TelemetryClientImpl implements TelemetryEmitter {
     }
   }
 
-  private enqueueQuietly(input: TelemetryEventInput): void {
+  private enqueue(input: TelemetryEventInput): void {
     try {
       if (!this.enabled) return;
       const installId =
@@ -428,29 +425,10 @@ class TelemetryClientImpl implements TelemetryEmitter {
       if (!this.persist([event])) return;
       this.pendingSinceFlush++;
       if (this.pendingSinceFlush >= TELEMETRY_AUTO_FLUSH_THRESHOLD) {
-        void this.flush("threshold");
+        void this.flush();
       }
     } catch {
       // Swallowed: enqueue is fire-and-forget.
-    }
-  }
-
-  private enqueue(input: TelemetryEventInput): void {
-    const installId =
-      this.identity.peekInstallId() ?? this.identity.ensureInstallId();
-    const event = buildEvent(
-      {
-        installId,
-        sessionId: this.sessionId,
-        ts: this.now().toISOString(),
-        app: this.app,
-      },
-      input,
-    );
-    if (!this.persist([event])) return;
-    this.pendingSinceFlush++;
-    if (this.pendingSinceFlush >= TELEMETRY_AUTO_FLUSH_THRESHOLD) {
-      void this.flush("threshold");
     }
   }
 

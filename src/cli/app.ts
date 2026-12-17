@@ -1005,6 +1005,20 @@ export async function run(args: string[]): Promise<void> {
     );
   }
   telemetry.sessionStart({ resumed: sessionOverride !== undefined });
+  // One idempotent exit path: every shutdown site (headless finally, serve
+  // hook, TUI exit, SIGTERM) funnels here so session_end is emitted once.
+  let telemetryEnded = false;
+  const endTelemetry = async (
+    endReason: "exit" | "abort" | "error" = "exit",
+  ): Promise<void> => {
+    if (telemetryEnded) return;
+    telemetryEnded = true;
+    telemetry.sessionEnd({
+      durationMs: Date.now() - telemetryStartedAt,
+      endReason,
+    });
+    await telemetry.shutdown().catch(() => {});
+  };
 
   // Built per call so reviewer runs follow later model/provider switches.
   const goalReviewer = (
@@ -1438,11 +1452,7 @@ export async function run(args: string[]): Promise<void> {
     })();
     shutdownHook = async () => {
       shutdown();
-      telemetry.sessionEnd({
-        durationMs: Date.now() - telemetryStartedAt,
-        endReason: "exit",
-      });
-      await telemetry.shutdown();
+      await endTelemetry();
       await finished;
     };
 
@@ -1517,11 +1527,7 @@ export async function run(args: string[]): Promise<void> {
     } finally {
       activeExtensionSignal = undefined;
       // Every terminal mode emits session_end, including --json and one-shot.
-      telemetry.sessionEnd({
-        durationMs: Date.now() - telemetryStartedAt,
-        endReason: process.exitCode ? "error" : "exit",
-      });
-      await telemetry.shutdown();
+      await endTelemetry(process.exitCode ? "error" : "exit");
       await extensionLoader.notifySessionEnd();
       await mcpManager.close().catch(() => {});
       process.off("SIGINT", onSigint);
@@ -3663,9 +3669,7 @@ export async function run(args: string[]): Promise<void> {
       void closeInteractiveSession(
         extensionLoader,
         () =>
-          telemetry
-            .shutdown()
-            .catch(() => {})
+          endTelemetry()
             .then(() => lspApi?.shutdownLsp() ?? Promise.resolve())
             .finally(() =>
               mcpManager.close().finally(() => {
@@ -5580,9 +5584,7 @@ export async function run(args: string[]): Promise<void> {
     : undefined;
 
   process.on("SIGTERM", () => {
-    void telemetry
-      .shutdown()
-      .catch(() => {})
+    void endTelemetry("abort")
       .then(() => mcpManager.close())
       .finally(() => {
         tui.stop();
