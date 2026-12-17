@@ -71,6 +71,7 @@ export function createProvider(
       headers: pcfg.headers,
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
+      cache: pcfg.cache,
     });
   }
   return new FakeProvider([

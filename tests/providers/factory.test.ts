@@ -68,12 +68,18 @@ test("gemini adapter wiring", () => {
   const p = createProvider(
     config({
       providers: {
-        main: { type: "gemini", model: "gemini-pro", apiKey: "k" },
+        main: {
+          type: "gemini",
+          model: "gemini-pro",
+          apiKey: "k",
+          cache: { ttl: "1h" },
+        },
       },
     }),
   );
   assert.ok(p instanceof GeminiAdapter);
   assert.equal(p.model, "gemini-pro");
+  assert.equal(p.cacheTtlMs, 3_600_000);
 });
 
 test("unknown provider type degrades to a FakeProvider notice instead of crashing", () => {
