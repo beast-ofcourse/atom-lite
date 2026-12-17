@@ -75,7 +75,7 @@ import {
 import { purgeOrphanCheckpoints } from "../runtime/legacy-checkpoint-purge.js";
 import { Activity, SPINNER_FRAMES } from "./activity.js";
 import type { ApprovalDecision } from "./approval-prompt.js";
-import { formatTokens, knownVisionModel } from "../providers/context-window.js";
+import { formatTokens } from "../providers/context-window.js";
 import {
   DEFAULT_VARIANT_ID,
   resolveModelCapabilities,
@@ -2654,22 +2654,17 @@ export async function run(args: string[]): Promise<void> {
         typeof pcfg?.contextWindow === "number"
           ? pcfg.contextWindow
           : undefined,
+      profileSupportsVision:
+        typeof pcfg?.supportsVision === "boolean"
+          ? pcfg.supportsVision
+          : undefined,
       ...caps,
       liveMetadata,
     });
     currentModelCapabilities = resolved;
     runtime.setVariants(resolved.variants ?? []);
     runtime.setContextWindow(resolved.contextWindow);
-    const info = liveMetadata as { supportsVision?: boolean } | undefined;
-    if (typeof pcfg?.supportsVision === "boolean") {
-      runtime.setSupportsVision(pcfg.supportsVision);
-    } else {
-      const guessed =
-        typeof info?.supportsVision === "boolean"
-          ? info.supportsVision
-          : knownVisionModel(model);
-      if (typeof guessed === "boolean") runtime.setSupportsVision(guessed);
-    }
+    runtime.setSupportsVision(resolved.supportsVision);
     if (tuiReady) updateStatus();
   }
 

@@ -64,21 +64,21 @@ agent persona, or change your colours and editor behaviour.
 
 A profile is a named endpoint plus model and credentials.
 
-| Key                  | Type                                  | Default           | Description                                                                                                         |
-| -------------------- | ------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `type`               | string                                | required          | `openai-compatible`, `ollama`, or `gemini`.                                                                         |
-| `model`              | string                                | required          | Model id. `--model` overrides it for one run.                                                                       |
-| `baseUrl`            | URL string                            | adapter-specific  | `http://127.0.0.1:1234/v1` for OpenAI-compatible, `http://127.0.0.1:11434` for Ollama, provider default for Gemini. |
-| `apiKeyEnv`          | string \| null                        | none              | Environment variable that holds the key.                                                                            |
-| `apiKey`             | string \| null                        | none              | Inline key. Prefer `apiKeyEnv` or the credentials file.                                                             |
-| `headers`            | object of strings                     | none              | Extra HTTP headers.                                                                                                 |
-| `contextWindow`      | positive integer                      | catalog           | Explicit context window for the profile's model. See [Context window](#context) for precedence with live metadata.  |
-| `supportsVision`     | boolean                               | provider metadata | Whether the selected model accepts image input. Overrides provider detection.                                       |
-| `compactionStrategy` | `"auto"` \| `"summary"` \| `"native"` | context setting   | Provider-level compaction policy. A model entry overrides it.                                                       |
-| `models`             | object                                | none              | Map of model id to `{ "compactionStrategy": ... }` for per-model policy.                                            |
-| `keepAlive`          | string                                | adapter default   | Ollama only: how long the model stays loaded.                                                                       |
-| `think`              | boolean \| string                     | adapter default   | Ollama only: forwarded as the `think` option for reasoning models.                                                  |
-| `options`            | object                                | none              | Ollama only: request options merged into every call (for example sampling settings).                                |
+| Key                  | Type                                  | Default          | Description                                                                                                         |
+| -------------------- | ------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `type`               | string                                | required         | `openai-compatible`, `ollama`, or `gemini`.                                                                         |
+| `model`              | string                                | required         | Model id. `--model` overrides it for one run.                                                                       |
+| `baseUrl`            | URL string                            | adapter-specific | `http://127.0.0.1:1234/v1` for OpenAI-compatible, `http://127.0.0.1:11434` for Ollama, provider default for Gemini. |
+| `apiKeyEnv`          | string \| null                        | none             | Environment variable that holds the key.                                                                            |
+| `apiKey`             | string \| null                        | none             | Inline key. Prefer `apiKeyEnv` or the credentials file.                                                             |
+| `headers`            | object of strings                     | none             | Extra HTTP headers.                                                                                                 |
+| `contextWindow`      | positive integer                      | catalog          | Explicit context window for the profile's model. See [Context window](#context) for precedence with live metadata.  |
+| `supportsVision`     | boolean                               | model catalog    | Whether the selected model accepts image and PDF input. Overrides catalog and provider detection.                   |
+| `compactionStrategy` | `"auto"` \| `"summary"` \| `"native"` | context setting  | Provider-level compaction policy. A model entry overrides it.                                                       |
+| `models`             | object                                | none             | Map of model id to `{ "compactionStrategy": ... }` for per-model policy.                                            |
+| `keepAlive`          | string                                | adapter default  | Ollama only: how long the model stays loaded.                                                                       |
+| `think`              | boolean \| string                     | adapter default  | Ollama only: forwarded as the `think` option for reasoning models.                                                  |
+| `options`            | object                                | none             | Ollama only: request options merged into every call (for example sampling settings).                                |
 
 Credential lookup order for a profile: `apiKeyEnv` environment variable, then the
 stored credential, then inline `apiKey`.
@@ -94,6 +94,7 @@ Overrides catalog metadata for a model without replacing its profile. Keys are
 | `maxTokens`        | positive integer           | none    | Override the resolved output limit.                                                  |
 | `reasoning`        | boolean                    | none    | Override whether the model supports reasoning. `false` removes all variants.         |
 | `reasoningOptions` | array of reasoning options | none    | Declare the accepted variants: `toggle`, `effort` with `values`, or `budget_tokens`. |
+| `supportsVision`   | boolean                    | none    | Override whether the model accepts image and PDF input.                              |
 | `thinkingLevelMap` | object of string \| null   | none    | Legacy effort-to-provider-value map; used when no `reasoningOptions` are present.    |
 
 A `reasoningOptions` entry takes one of three shapes: `{ "type": "toggle" }`,

@@ -363,3 +363,65 @@ test("a bundled reasoning model resolves through a custom profile", () => {
   assert.equal(resolved.reasoning, true);
   assert.ok((resolved.variants?.length ?? 0) > 1);
 });
+
+test("vision resolves from catalog input modalities", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-vision",
+      modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+    }),
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-vision").supportsVision,
+    true,
+  );
+});
+
+test("text-only catalog modalities resolve vision off", () => {
+  setRemoteCatalog(catalogFixture({ id: "acme-text" }));
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-text").supportsVision,
+    false,
+  );
+});
+
+test("explicit vision config wins over catalog modalities", () => {
+  setRemoteCatalog(catalogFixture({ id: "acme-text" }));
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-text", {
+      override: { supportsVision: true },
+    }).supportsVision,
+    true,
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-text", {
+      profileSupportsVision: false,
+    }).supportsVision,
+    false,
+  );
+});
+
+test("live vision metadata wins over catalog modalities", () => {
+  setRemoteCatalog(catalogFixture({ id: "acme-text" }));
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-text", {
+      liveMetadata: { supports_vision: true },
+    }).supportsVision,
+    true,
+  );
+});
+
+test("bundled snapshot resolves vision for a known multimodal model", () => {
+  assert.equal(
+    resolveModelCapabilities("openai", "gpt-4o").supportsVision,
+    true,
+  );
+});
+
+test("a model unknown everywhere keeps vision unresolved", () => {
+  assert.equal(
+    resolveModelCapabilities("custom-profile", "totally-unknown-xyz")
+      .supportsVision,
+    undefined,
+  );
+});

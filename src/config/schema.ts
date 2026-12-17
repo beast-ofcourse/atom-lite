@@ -355,6 +355,7 @@ export const ConfigSchema = z
             maxTokens: z.number().int().positive().optional(),
             reasoning: z.boolean().optional(),
             reasoningOptions: z.array(ReasoningOptionSchema).optional(),
+            supportsVision: z.boolean().optional(),
             thinkingLevelMap: z
               .record(z.string(), z.union([z.string(), z.null()]))
               .optional(),

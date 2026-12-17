@@ -10,6 +10,8 @@ import type { ModelInfo, ModelVariant, ThinkingLevelMap } from "../types.js";
 import {
   contextWindowFromModelEntry,
   knownContextWindow,
+  knownVisionModel,
+  supportsVisionFromModelEntry,
 } from "./context-window.js";
 import seed from "./model-catalog.seed.json" with { type: "json" };
 
@@ -42,6 +44,7 @@ export interface CatalogEntry {
   reasoning: boolean;
   reasoningOptions?: ReasoningOption[];
   thinkingLevelMap?: ThinkingLevelMap;
+  supportsVision?: boolean;
 }
 
 const SEED: Record<string, CatalogEntry[]> = seed as Record<
@@ -125,7 +128,25 @@ function fromSdkModel(model: Model): CatalogEntry {
     maxTokens: positive(model.limit?.output),
     reasoning: model.reasoning === true,
     reasoningOptions: model.reasoning_options,
+    supportsVision: visionFromMetadata(model),
   };
+}
+
+/**
+ * Media input support from models.dev metadata. The read tool ingests images
+ * and PDFs, so either modality counts as vision; a published modality list is
+ * authoritative, and the attachment flag only fills in when it is absent.
+ */
+function visionFromMetadata(entry: {
+  attachment?: boolean;
+  modalities?: { input?: readonly string[] };
+}): boolean | undefined {
+  const input = entry.modalities?.input;
+  if (Array.isArray(input) && input.length > 0) {
+    return input.some((modality) => modality === "image" || modality === "pdf");
+  }
+  if (typeof entry.attachment === "boolean") return entry.attachment;
+  return undefined;
 }
 
 function fromSdkCatalog(
@@ -167,6 +188,10 @@ function fromAnyProvider(
     typeof canonical?.reasoning === "boolean" ? canonical.reasoning : undefined;
   const reasoning =
     canonicalReasoning ?? candidates.some((entry) => entry.reasoning === true);
+  const supportsVision = candidates.reduce<boolean | undefined>(
+    (found, entry) => found ?? visionFromMetadata(entry),
+    canonical ? visionFromMetadata(canonical) : undefined,
+  );
   return {
     id: model,
     contextWindow:
@@ -180,6 +205,7 @@ function fromAnyProvider(
       ? candidates.find((entry) => entry.reasoning_options?.length)
           ?.reasoning_options
       : undefined,
+    supportsVision,
   };
 }
 
@@ -284,6 +310,8 @@ export function deriveVariants(
 
 export interface ResolveOptions {
   profileContextWindow?: number;
+  /** Provider-level `supportsVision`; an explicit user setting. */
+  profileSupportsVision?: boolean;
   /** Preset-declared fallback used only when the model catalog has no entry. */
   presetDefaults?: {
     reasoning?: boolean;
@@ -332,6 +360,14 @@ export function resolveModelCapabilities(
     maxTokens,
     reasoning,
     thinkingLevelMap,
+    supportsVision:
+      typeof override?.supportsVision === "boolean"
+        ? override.supportsVision
+        : typeof options.profileSupportsVision === "boolean"
+          ? options.profileSupportsVision
+          : (supportsVisionFromModelEntry(options.liveMetadata) ??
+            catalog?.supportsVision ??
+            knownVisionModel(model)),
     variants: deriveVariants(
       reasoning,
       reasoningOptions,

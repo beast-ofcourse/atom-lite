@@ -76,6 +76,20 @@ test("read rejects images and PDFs when the model has no vision support", async 
   }
 });
 
+// Contract: an unresolved capability must not block media; the provider decides.
+test("read attaches media when vision support is unknown", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "read-media-unknown-"));
+  writeFileSync(join(dir, "pic.png"), PNG);
+  const result = await read(
+    dir,
+    { path: "pic.png" },
+    { supportsVision: undefined },
+  );
+  assert.equal(result.isError, undefined);
+  assert.equal(result.images?.length, 1);
+  assert.equal(result.images![0].mime, "image/png");
+});
+
 // Contract: the capability error wins over the ingest limit for a non-vision model.
 test("read reports missing vision before the media size limit", async () => {
   const dir = mkdtempSync(join(tmpdir(), "read-media-vision-first-"));

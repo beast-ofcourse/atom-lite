@@ -39,7 +39,7 @@ Another process owns the session. The refusal names the holder. Close that termi
 
 ## A media read is refused
 
-`MEDIA_TOO_LARGE` means the image or PDF exceeds the 20 MiB ingestion limit. Point the agent at a smaller copy or a text export. `vision not supported by current model` means the active model cannot accept attachments; switch to a vision-capable model. See [Tools](./tools.md#reading-large-files).
+`MEDIA_TOO_LARGE` means the image or PDF exceeds the 20 MiB ingestion limit. Point the agent at a smaller copy or a text export. `UNSUPPORTED_MEDIA` means the active model is explicitly marked as not accepting attachments; set `supportsVision` for the profile or switch to a vision-capable model. See [Tools](./tools.md#reading-large-files).
 
 ## A tool needs approval
 

@@ -1,4 +1,5 @@
 import type {
+  ContentPart,
   Message,
   ModelRequest,
   ModelVariant,
@@ -47,6 +48,39 @@ export type ModelTurnEvent =
       streamedText: string;
     };
 
+/**
+ * Providers overwhelmingly accept media only in user messages, not in tool
+ * messages. Tool images move to a user message after the contiguous tool
+ * results, leaving the session's tool message untouched.
+ */
+function hoistToolImages(messages: Message[]): Message[] {
+  const out: Message[] = [];
+  let pending: ContentPart[] = [];
+  const flush = (): void => {
+    if (pending.length === 0) return;
+    out.push({ role: "user", content: pending });
+    pending = [];
+  };
+  for (const message of messages) {
+    if (message.role === "tool") {
+      if (!message.images?.length) {
+        out.push(message);
+        continue;
+      }
+      const { images, ...textOnly } = message;
+      out.push(textOnly);
+      for (const image of images) {
+        pending.push({ type: "image", data: image.data, mime: image.mime });
+      }
+      continue;
+    }
+    flush();
+    out.push(message);
+  }
+  flush();
+  return out;
+}
+
 export async function* runModelTurn(
   request: ModelTurnRequest,
 ): AsyncGenerator<ModelTurnEvent> {
@@ -84,7 +118,7 @@ export async function* runModelTurn(
   }
   const modelRequest: ModelRequest = {
     model: request.model,
-    messages: request.messages,
+    messages: hoistToolImages(request.messages),
     tools: request.tools,
     signal: request.signal,
     options,

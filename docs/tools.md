@@ -30,7 +30,7 @@ The runtime [`maxToolOutputBytes`](./config.md) cap is authoritative and applies
 
 A directory path lists its entries instead of failing. Directories come first with a trailing `/`, then files in name order. Use the same `offset` and `limit` arguments to page the listing; the cursor follows the same form as text reads. Symlinks appear as entries but are not followed.
 
-Images and PDFs are detected from file bytes, not extensions, and attach to the tool result when the model supports vision. Media ingestion is capped at 20 MiB; a larger file returns `MEDIA_TOO_LARGE`. Text files keep the 10 MiB limit.
+Images and PDFs are detected from file bytes, not extensions, and reach the model in a user message that follows the tool result, since providers accept media only there. Vision support comes from the model catalog, provider metadata, or `supportsVision` config; when it is unknown the media still attaches, and an explicitly non-vision model returns `UNSUPPORTED_MEDIA`. Media ingestion is capped at 20 MiB; a larger file returns `MEDIA_TOO_LARGE`. Text files keep the 10 MiB limit.
 
 `read` also accepts absolute paths into the installed package's shipped `docs/` and `examples/` directories from any workspace, so the agent can read its own documentation. Other outside-workspace paths still need approval. See [Safety](./safety.md#workspace-boundary).
 

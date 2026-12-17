@@ -80,6 +80,7 @@ type OpenAIWireContent =
   | Array<
       | { type: "text"; text: string }
       | { type: "image_url"; image_url: { url: string } }
+      | { type: "file"; file: { filename: string; file_data: string } }
     >;
 
 type OpenAIWireMessage =
@@ -240,8 +241,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       supportsVision:
         this.supportsVisionOverride ??
         supportsVisionFromModelEntry(entry) ??
-        knownVisionModel(this.model) ??
-        false,
+        knownVisionModel(this.model),
     };
   }
 
@@ -752,13 +752,21 @@ function toOpenAIMessage(m: Message): OpenAIWireMessage | Message {
     const parts = m.content.map((p) =>
       p.type === "text"
         ? { type: "text" as const, text: p.text }
-        : {
-            type: "image_url" as const,
-            image_url: { url: `data:${p.mime};base64,${p.data}` },
-          },
+        : p.mime === "application/pdf"
+          ? {
+              type: "file" as const,
+              file: {
+                filename: "document.pdf",
+                file_data: `data:${p.mime};base64,${p.data}`,
+              },
+            }
+          : {
+              type: "image_url" as const,
+              image_url: { url: `data:${p.mime};base64,${p.data}` },
+            },
     );
-    const hasImage = parts.some((p) => p.type === "image_url");
-    if (!hasImage) {
+    const hasMedia = parts.some((p) => p.type !== "text");
+    if (!hasMedia) {
       return {
         role: "user",
         content: parts.map((p) => (p.type === "text" ? p.text : "")).join(""),

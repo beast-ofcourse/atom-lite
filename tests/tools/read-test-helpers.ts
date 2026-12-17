@@ -2,7 +2,7 @@ import { readTool } from "../../dist/tools/index.js";
 
 export interface ReadTestOptions {
   maxToolOutputBytes?: number;
-  supportsVision?: boolean;
+  supportsVision?: boolean | undefined;
   mode?: "plan" | "yolo";
   onReadPath?: (path: string) => void;
 }

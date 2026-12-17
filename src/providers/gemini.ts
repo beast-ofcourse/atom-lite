@@ -433,7 +433,7 @@ export class GeminiAdapter implements ProviderAdapter {
       supportsTools: true,
       supportsStreaming: true,
       supportsVision:
-        this.supportsVisionOverride ?? knownVisionModel(this.model) ?? false,
+        this.supportsVisionOverride ?? knownVisionModel(this.model),
     };
   }
 

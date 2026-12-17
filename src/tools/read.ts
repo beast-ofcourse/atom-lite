@@ -593,7 +593,9 @@ export const readTool: Tool = {
       const first = firstBuffer.subarray(0, bytesRead);
       const mime = detectMediaMime(first);
       if (mime) {
-        if (!ctx.supportsVision) {
+        // Unknown capability must not block media: most providers decide for
+        // themselves, and a false negative here makes every image unreadable.
+        if (ctx.supportsVision === false) {
           return {
             toolCallId: call.id,
             name: "read",
