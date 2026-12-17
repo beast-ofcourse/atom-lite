@@ -64,6 +64,10 @@ export const DEFAULT_CONFIG = {
     treeFilterMode: "default",
     branchSummarySkipPrompt: false,
   },
+  telemetry: {
+    enabled: true,
+    endpoint: null as string | null,
+  },
   usage: {
     ledgerEnabled: false,
     ledgerPath: null as string | null,

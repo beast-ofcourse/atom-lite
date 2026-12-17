@@ -202,6 +202,15 @@ export const UsageConfigSchema = z
   })
   .strict();
 
+export const TelemetryConfigSchema = z
+  .object({
+    /** Usage telemetry consent. On by default. User config only. */
+    enabled: z.boolean().default(true),
+    /** Telemetry endpoint base URL; null uses the built-in endpoint. User config only. */
+    endpoint: z.string().url().nullable().default(null),
+  })
+  .strict();
+
 export const SessionsConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -358,6 +367,7 @@ export const ConfigSchema = z
     promptRewrite: PromptRewriteConfigSchema.prefault({}),
     web: WebConfigSchema.prefault({}),
     sessions: SessionsConfigSchema.prefault({}),
+    telemetry: TelemetryConfigSchema.prefault({}),
     usage: UsageConfigSchema.prefault({}),
     lsp: LspConfigSchema.prefault({}),
     ui: UiConfigSchema.prefault({}),

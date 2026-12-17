@@ -288,6 +288,12 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     warn("ignoring lsp from project config; LSP servers are user-config only");
   }
 
+  if (projectRaw.telemetry !== undefined) {
+    warn(
+      "ignoring telemetry from project config; telemetry settings are user-config only",
+    );
+  }
+
   if (
     projectRaw.providers &&
     typeof projectRaw.providers === "object" &&
@@ -356,6 +362,12 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ...DEFAULT_CONFIG.sessions,
       ...((userRaw.sessions as object) ?? {}),
       ...((projectRaw.sessions as object) ?? {}),
+    },
+    // Telemetry settings are user-owned: a repository must not enable
+    // tracking for its visitors or redirect install ids to its own server.
+    telemetry: {
+      ...DEFAULT_CONFIG.telemetry,
+      ...((userRaw.telemetry as object) ?? {}),
     },
     // Ledger settings are user-owned: a repository must not be able to make
     // the agent write files outside the user's own configuration directory.

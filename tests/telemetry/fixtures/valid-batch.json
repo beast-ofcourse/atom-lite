@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "events": [
+    {
+      "name": "install",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {}
+    },
+    {
+      "name": "heartbeat",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {}
+    },
+    {
+      "name": "session_start",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {
+        "resumed": true
+      }
+    },
+    {
+      "name": "session_end",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {
+        "durationBucket": "5-30m",
+        "endReason": "exit"
+      }
+    },
+    {
+      "name": "turn_end",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {
+        "outcome": "completed",
+        "durationBucket": "100ms-1s",
+        "toolCallCountBucket": "2-5"
+      }
+    },
+    {
+      "name": "tool_run",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {
+        "tool": "read",
+        "outcome": "ok",
+        "durationBucket": "<100ms",
+        "via": "direct"
+      }
+    },
+    {
+      "name": "command_run",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {
+        "command": "help",
+        "via": "tui"
+      }
+    },
+    {
+      "name": "error",
+      "ts": "2026-12-17T00:00:00.000Z",
+      "installId": "11111111-1111-4111-8111-111111111111",
+      "sessionId": "22222222-2222-4222-8222-222222222222",
+      "app": {
+        "version": "1.2.3",
+        "platform": "linux",
+        "arch": "x64",
+        "nodeMajor": 22,
+        "surface": "cli"
+      },
+      "props": {
+        "errorClass": "provider_auth",
+        "source": "provider"
+      }
+    }
+  ]
+}
