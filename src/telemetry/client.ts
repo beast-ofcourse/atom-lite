@@ -202,7 +202,7 @@ class TelemetryClientImpl implements TelemetryEmitter {
   private readonly clearIntervalFn: (handle: unknown) => void;
   private intervalHandle: unknown = null;
   private pendingSinceFlush = 0;
-  private flushing = false;
+  private flushPromise: Promise<void> | null = null;
   private errorsThisTurn = new Map<string, number>();
   private errorsThisSession = 0;
 
@@ -326,19 +326,24 @@ class TelemetryClientImpl implements TelemetryEmitter {
     }
   }
 
-  async flush(_reason?: TelemetryFlushReason): Promise<void> {
-    if (!this.enabled || this.endpoint === null) return;
-    // Re-entrancy guard: interval, threshold and explicit flushes can overlap.
-    if (this.flushing) return;
-    this.flushing = true;
+  flush(_reason?: TelemetryFlushReason): Promise<void> {
+    if (!this.enabled || this.endpoint === null) return Promise.resolve();
+    // Re-entrancy guard: interval, threshold and explicit flushes can overlap,
+    // and a second concurrent read-send-drop of the same queue would
+    // double-send the same batch.
+    if (this.flushPromise) return this.flushPromise;
     this.pendingSinceFlush = 0;
-    try {
-      await this.flushOnce(TELEMETRY_MAX_FAILED_ATTEMPTS);
-    } catch {
-      // Every flush failure is swallowed by design.
-    } finally {
-      this.flushing = false;
-    }
+    const run = (async () => {
+      try {
+        await this.flushOnce(TELEMETRY_MAX_FAILED_ATTEMPTS);
+      } catch {
+        // Every flush failure is swallowed by design.
+      } finally {
+        this.flushPromise = null;
+      }
+    })();
+    this.flushPromise = run;
+    return run;
   }
 
   async shutdown(): Promise<void> {
@@ -351,6 +356,9 @@ class TelemetryClientImpl implements TelemetryEmitter {
       this.intervalHandle = null;
     }
     if (!this.enabled || this.endpoint === null) return;
+    // Settle any in-flight flush first: sending the same queue twice would
+    // double-count install/heartbeat/session_start in the dataset.
+    if (this.flushPromise) await this.flushPromise;
     try {
       // Single attempt: exit latency is bounded by one timeout, not a retry loop.
       await this.flushOnce(1);

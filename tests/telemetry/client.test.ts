@@ -318,3 +318,24 @@ test("emitter methods never throw with an unwritable queue dir and corrupt state
   // boolean verdict instead of throwing either way.
   assert.equal(typeof (await client.erase()), "boolean");
 });
+
+// Reason: shutdown bypassed the in-flight flush guard, so a shutdown racing
+// the startup flush read-sent the same queue twice and double-counted
+// install/heartbeat/session_start in the dataset (found by the infra contract
+// e2e). Every event must cross the transport exactly once.
+test("shutdown racing an in-flight flush sends each event once", async () => {
+  const sent: string[] = [];
+  const bank = makeBank({
+    transport: async (_url, body) => {
+      await new Promise((r) => setTimeout(r, 10));
+      sent.push(body);
+      return { status: 204 };
+    },
+  });
+  bank.client.sessionStart();
+  await bank.client.shutdown();
+  const names = sent
+    .flatMap((body) => JSON.parse(body).events as { name: string }[])
+    .map((e) => e.name);
+  assert.deepEqual(names.sort(), ["heartbeat", "install", "session_start"]);
+});
