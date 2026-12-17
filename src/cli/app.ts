@@ -6,6 +6,8 @@ import {
   subagentTelemetryEmitter,
 } from "../telemetry/client.js";
 import { TelemetryIdentityStore } from "../telemetry/identity.js";
+import { TelemetryQueue } from "../telemetry/queue.js";
+import { runTelemetryCommand } from "../telemetry/commands.js";
 import { resolveCompactionPolicy } from "../context/compaction-policy.js";
 import { DEFAULT_SYSTEM_PROMPT } from "../agent/system-prompt.js";
 import {
@@ -990,9 +992,11 @@ export async function run(args: string[]): Promise<void> {
   const telemetryStartedAt = Date.now();
   const telemetryConfig = resolveTelemetryConfig(config.telemetry);
   const telemetryIdentity = new TelemetryIdentityStore();
+  const telemetryQueue = new TelemetryQueue();
   const telemetry = createTelemetryClient({
     config: telemetryConfig,
     identity: telemetryIdentity,
+    queue: telemetryQueue,
     surface: servePort !== undefined ? "web" : interactive ? "cli" : "headless",
   });
   if (telemetryConfig.enabled) {
@@ -3483,6 +3487,14 @@ export async function run(args: string[]): Promise<void> {
     updateStatus,
     runDoctor,
     runMcp,
+    runTelemetry: (args: string) =>
+      runTelemetryCommand(args, {
+        config: telemetryConfig,
+        identity: telemetryIdentity,
+        emitter: telemetry,
+        queue: telemetryQueue,
+        write: (line) => appendLine(line),
+      }),
     runCompact,
     runExport,
     openModelPicker,

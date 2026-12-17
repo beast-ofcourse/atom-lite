@@ -61,6 +61,7 @@ export interface CommandContext {
   updateStatus(): void;
   runDoctor(): Promise<string>;
   runMcp(args: string): Promise<void> | void;
+  runTelemetry?(args: string): Promise<void> | void;
   runCompact(args: string): Promise<void> | void;
   runExport(args: string): Promise<void> | void;
   openModelPicker(): void;
@@ -543,9 +544,13 @@ export function createCommandRegistry(
       } else if (sub === "complete") {
         const force = rest === "--force" || rest.startsWith("--force ");
         const evidence = force ? rest.slice("--force".length).trim() : rest;
-        const result = runtime.completeGoal(evidence || undefined, ctx.session, {
-          force,
-        });
+        const result = runtime.completeGoal(
+          evidence || undefined,
+          ctx.session,
+          {
+            force,
+          },
+        );
         if (result?.ok) {
           ctx.appendLine(
             force
@@ -925,6 +930,17 @@ export function createCommandRegistry(
     argumentHint: "[reconnect [server]]",
     async run(ctx, args) {
       await ctx.runMcp(args);
+    },
+  });
+
+  registry.register({
+    name: "telemetry",
+    description: "inspect, preview or change usage telemetry",
+    category: "System",
+    argumentHint: "[status|on|off|preview|reset-id|delete-data confirm]",
+    async run(ctx, args) {
+      if (ctx.runTelemetry) await ctx.runTelemetry(args);
+      else ctx.appendLine("telemetry is not available on this surface");
     },
   });
 
