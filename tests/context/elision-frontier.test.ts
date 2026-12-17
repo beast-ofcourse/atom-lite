@@ -3,6 +3,7 @@
 // the tail on every step, and the frontier never moves backwards.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,4 +96,28 @@ test("the frontier never moves backwards", async () => {
   for (let i = 0; i < first.length; i++) {
     assert.equal(second[i].content, first[i].content);
   }
+});
+
+test("the prefix hash is identical inside a quantum and changes exactly on a crossing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "elision-frontier-"));
+  const cm = manager(dir);
+  const history = toolTriples(12);
+  // Hash a fixed slice well inside the managed region: it must be frozen while
+  // the frontier holds and rewritten when it advances.
+  const prefixHash = async () => {
+    const results = toolResults(await cm.build(dir, history));
+    return createHash("sha256")
+      .update(JSON.stringify(results.slice(0, 8)))
+      .digest("hex");
+  };
+
+  const start = await prefixHash();
+  history.push(...toolTriples(1, 12));
+  assert.equal(
+    await prefixHash(),
+    start,
+    "one result must not move the frontier",
+  );
+  history.push(...toolTriples(3, 13));
+  assert.notEqual(await prefixHash(), start, "a full quantum must move it");
 });

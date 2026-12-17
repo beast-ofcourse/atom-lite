@@ -427,6 +427,14 @@ export function sessionCompactionMemory(
   return { summary, coveredCount, checkpoint };
 }
 
+/** Provider cache affinity: a fork or child session shares its source's cache. */
+export function sessionAffinityId(session: {
+  id?: string;
+  parentSession?: string;
+}): string | undefined {
+  return session.parentSession ?? session.id;
+}
+
 /** Provider/model/variant selection last recorded on the active path. */
 export function sessionSelectionForSession(session: unknown): SessionSelection {
   const events = activeSessionEvents(session) ?? [];
@@ -480,7 +488,10 @@ export class AgentRuntime {
   private cumulativeCacheHitRate: number | undefined;
   private supportsVision: boolean | undefined;
   private backgroundTasks: BackgroundTaskManager;
-  private currentSession?: Pick<AgentSession, "appendMessage">;
+  private currentSession?: Pick<
+    AgentSession,
+    "appendMessage" | "id" | "parentSession"
+  >;
   private todoStore: TodoStore;
   private goalStore: GoalStore;
   private goalReviewer: GoalReviewerSpawner | undefined;
@@ -623,6 +634,10 @@ export class AgentRuntime {
         provider: this.provider,
         model: this.model,
         getMessages: () => this.lastBuiltMessages,
+        getSessionId: () =>
+          this.currentSession
+            ? sessionAffinityId(this.currentSession)
+            : undefined,
         getTools: () => this.providerTools().map((tool) => tool.definition),
         intervalMs:
           config && typeof config.interval === "number"
@@ -2181,6 +2196,9 @@ export class AgentRuntime {
           });
         }
         const providerTools = this.providerTools();
+        this.contextManager.setSummaryTools(
+          providerTools.map((tool) => tool.definition),
+        );
         let modelError: unknown;
         modelCalls += 1;
         const requestStartedAt = Date.now();
@@ -2205,7 +2223,7 @@ export class AgentRuntime {
             signal,
             requestId,
             usageLedger: this.usageLedger,
-            sessionId: session.id,
+            sessionId: sessionAffinityId(session),
             onSerialized: (elapsedMs) => {
               serializeMs += elapsedMs;
             },
@@ -2920,6 +2938,7 @@ export class AgentRuntime {
     const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
       (tool) => tool.definition,
     );
+    this.contextManager.setSummaryTools(toolDefs);
 
     let streamedText = "";
     let finalText = "";
@@ -2938,7 +2957,7 @@ export class AgentRuntime {
       signal,
       requestId,
       usageLedger: this.usageLedger,
-      sessionId: session.id,
+      sessionId: sessionAffinityId(session),
     })) {
       if (ev.type === "assistant_delta") {
         streamedText += ev.text;

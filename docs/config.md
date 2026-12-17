@@ -92,13 +92,13 @@ request. Atom-lite already orders the prompt so that run is as long as possible;
 unset field sends nothing, so a strict endpoint never sees a field it did not
 document.
 
-| Key             | Type                      | Default      | Description                                                                                                                                                                                     |
-| --------------- | ------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessionHeader` | non-empty string          | host default | HTTP header that carries the session id for cache routing.                                                                                                                                      |
-| `sessionKey`    | non-empty string          | host default | Request-body field that carries the session id.                                                                                                                                                 |
-| `markers`       | `"none"` \| `"anthropic"` | host default | Inline cache breakpoints. `anthropic` sends `cache_control` on the last tool, the system boundary, and the conversation tail (at most four).                                                    |
-| `ttl`           | duration string           | host default | Cache lifetime such as `5m`, `1h`, or `24h`. Sent on markers when they are placed, as a request-level field otherwise where the endpoint accepts it. The keep-alive interval `auto` follows it. |
-| `cachedContent` | non-empty string          | none         | Gemini only: a pre-created cached-content resource name sent with every request.                                                                                                                |
+| Key             | Type             | Default      | Description                                                                                                                                                                                     |
+| --------------- | ---------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionHeader` | non-empty string | host default | HTTP header that carries the session id for cache routing.                                                                                                                                      |
+| `sessionKey`    | non-empty string | host default | Request-body field that carries the session id.                                                                                                                                                 |
+| `markers`       | `"anthropic"`    | host default | Inline cache breakpoints. `anthropic` sends `cache_control` on the last tool, the system boundary, and the conversation tail (at most four).                                                    |
+| `ttl`           | duration string  | host default | Cache lifetime such as `5m`, `1h`, or `24h`. Sent on markers when they are placed, as a request-level field otherwise where the endpoint accepts it. The keep-alive interval `auto` follows it. |
+| `cachedContent` | non-empty string | none         | Gemini only: a pre-created cached-content resource name sent with every request.                                                                                                                |
 
 ```jsonc title="~/.config/atom-lite/config.json"
 {
@@ -116,6 +116,11 @@ document.
 The OpenAI-compatible adapter already sends `X-Session-Id` to OpenRouter and
 `prompt_cache_key` to OpenAI hosts without any configuration. Configure the
 other gateways with what they document.
+
+> **Note:** on an OpenAI host without inline markers, `24h` is sent as
+> `prompt_cache_retention` and any other lifetime as `prompt_cache_options.ttl`,
+> which current GPT models, Kimi, and DeepInfra read. Older models can reject
+> the field, so set a lifetime only for a model known to accept it.
 
 ## `modelOverrides`
 

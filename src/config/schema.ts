@@ -1,3 +1,4 @@
+import { CACHE_TTL_PATTERN } from "../providers/cache.js";
 import { basename } from "node:path";
 import { z } from "zod";
 
@@ -54,10 +55,10 @@ export const ProviderConfigSchema = z
       .object({
         sessionHeader: z.string().min(1).optional(),
         sessionKey: z.string().min(1).optional(),
-        markers: z.enum(["none", "anthropic"]).optional(),
+        markers: z.literal("anthropic").optional(),
         ttl: z
           .string()
-          .regex(/^\d+(?:ms|s|m|h|d)$/, "expected a duration like 5m or 1h")
+          .regex(CACHE_TTL_PATTERN, "expected a duration like 5m or 1h")
           .optional(),
         cachedContent: z.string().min(1).optional(),
       })

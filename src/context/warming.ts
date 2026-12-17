@@ -12,6 +12,8 @@ export interface WarmingOptions {
   };
   model: string;
   getMessages(): Message[] | null;
+  /** Session id of the latest request, so a ping routes to the same cache. */
+  getSessionId?(): string | undefined;
   /** Tool definitions of the last real request, so the warmed prefix matches. */
   getTools?(): unknown[] | undefined;
   intervalMs: number | "auto";
@@ -43,16 +45,18 @@ export class CacheWarmer {
     const configured = this.options.intervalMs;
     if (configured !== "auto") return configured;
     const ttl = this.options.provider.cacheTtlMs;
-    return ttl ? Math.round(ttl * CACHE_LIFETIME_FRACTION) : DEFAULT_INTERVAL_MS;
+    return ttl
+      ? Math.round(ttl * CACHE_LIFETIME_FRACTION)
+      : DEFAULT_INTERVAL_MS;
   }
 
   start(): void {
     if (this.active) return;
+    const interval = this.intervalMs();
+    // A cache that outlives the window needs no keep-alive.
+    if (interval >= this.options.durationMs) return;
     this.active = true;
-    this.intervalHandle = this.schedule(
-      () => void this.tick(),
-      this.intervalMs(),
-    );
+    this.intervalHandle = this.schedule(() => void this.tick(), interval);
     this.durationHandle = this.schedule(
       () => this.stop(),
       this.options.durationMs,
@@ -79,6 +83,7 @@ export class CacheWarmer {
         model: this.options.model,
         messages: hoistToolImages(messages),
         tools: this.options.getTools?.() ?? [],
+        sessionId: this.options.getSessionId?.(),
         options: { max_tokens: 1 },
       });
       const usage = response?.usage;

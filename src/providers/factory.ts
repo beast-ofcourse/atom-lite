@@ -1,4 +1,5 @@
 import type { Config } from "../config/schema.js";
+import type { ProviderCacheConfig } from "../types.js";
 import { resolveApiKey } from "../config/credentials.js";
 import { OpenAICompatibleAdapter } from "./openai-compatible.js";
 import { OllamaAdapter } from "./ollama.js";
@@ -17,7 +18,7 @@ interface ProviderConfig {
   keepAlive?: string | number | undefined;
   think?: boolean;
   options?: Record<string, unknown>;
-  cache?: import("../types.js").ProviderCacheConfig;
+  cache?: ProviderCacheConfig;
 }
 
 export function createProvider(

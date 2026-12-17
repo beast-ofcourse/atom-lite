@@ -15,6 +15,7 @@ function harness(
     intervalMs?: number | "auto";
     durationMs?: number;
     cacheTtlMs?: number;
+    sessionId?: string;
   } = {},
 ) {
   const timers: Timer[] = [];
@@ -40,6 +41,7 @@ function harness(
     provider: provider as any,
     model: "m",
     getMessages: () => [{ role: "system", content: "stable prefix" }],
+    getSessionId: options.sessionId ? () => options.sessionId : undefined,
     intervalMs: options.intervalMs ?? 1000,
     durationMs: options.durationMs ?? 10000,
     schedule: (fn, ms) => {
@@ -82,13 +84,17 @@ test("providers reporting no cache counters never count as a miss", async () => 
 });
 
 test('the "auto" interval is 90% of the provider cache lifetime', () => {
-  const h = harness([], { intervalMs: "auto", cacheTtlMs: 3_600_000 });
+  const h = harness([], {
+    intervalMs: "auto",
+    cacheTtlMs: 3_600_000,
+    durationMs: 4_000_000,
+  });
   h.warmer.start();
   assert.equal(h.timers[0].ms, 3_240_000);
 });
 
 test('the "auto" interval falls back to four minutes without a cache lifetime', () => {
-  const h = harness([], { intervalMs: "auto" });
+  const h = harness([], { intervalMs: "auto", durationMs: 4_000_000 });
   h.warmer.start();
   assert.equal(h.timers[0].ms, 240_000);
 });
@@ -97,6 +103,21 @@ test("an explicit interval is scheduled unchanged", () => {
   const h = harness([], { intervalMs: 5_000, cacheTtlMs: 3_600_000 });
   h.warmer.start();
   assert.equal(h.timers[0].ms, 5_000);
+});
+
+test("warming pings carry the session id for cache routing", async () => {
+  const h = harness([{ cacheRead: 10 }], { sessionId: "sess-42" });
+  h.warmer.start();
+  await h.warmer.tick();
+  assert.equal(h.requests[0].sessionId, "sess-42");
+});
+
+test("no ping is scheduled when the cache outlives the warming window", () => {
+  // 90% of one hour is 54 minutes, past the 30 minute default duration.
+  const h = harness([], { intervalMs: "auto", cacheTtlMs: 3_600_000 });
+  h.warmer.start();
+  assert.equal(h.timers.length, 0);
+  assert.equal(h.warmer.active, false);
 });
 
 test("warming stops after its duration", () => {

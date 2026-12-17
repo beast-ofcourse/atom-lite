@@ -239,6 +239,8 @@ export interface SessionEventLike {
 /** The session surface an agent turn mutates. Replaces ad-hoc `as any` shapes. */
 export interface AgentSession {
   id?: string;
+  /** Source session id when this session was forked or cloned from another. */
+  parentSession?: string;
   messages: Message[];
   events?: SessionEventLike[];
   appendMessage(m: Message): void;

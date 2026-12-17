@@ -182,6 +182,8 @@ export class ContextManager {
   private promptSuffix: string | null = null;
   /** Provider-bound messages of the current build, reused as the summary prefix. */
   private summaryPrefix: Message[] | null = null;
+  /** Tool definitions of the last real request, so the summary prefix matches. */
+  private summaryTools: unknown[] = [];
   private skillCache?: {
     workspace: string;
     signature: string;
@@ -192,7 +194,6 @@ export class ContextManager {
   private modelContextWindow: number | undefined;
   private compactedThisBuild = false;
   private toolTokenOverhead = 0;
-  private elisionFrontier = 0;
   private lastReportedUsage: number | undefined;
   private lastBuildTokens = 0;
   private forceCompact = false;
@@ -301,6 +302,11 @@ export class ContextManager {
   /** Extra trailing block appended after the base prompt and skill index (e.g. Code Mode catalog). */
   setPromptSuffix(suffix: string | null): void {
     this.promptSuffix = suffix;
+  }
+
+  /** Tool definitions of the last real request, replayed in the summary prefix. */
+  setSummaryTools(tools: unknown[]): void {
+    this.summaryTools = tools;
   }
 
   setSystemPrompt(prompt: string): void {
@@ -883,7 +889,7 @@ export class ContextManager {
                   content: [{ type: "text" as const, text: body }],
                 },
               ],
-        tools: [],
+        tools: prefix && prefix.length > 0 ? (this.summaryTools as any[]) : [],
         signal: this.summarizerSignal(signal),
       };
       const resp = await this.opts.provider.generate(summaryReq as any);
@@ -929,8 +935,10 @@ export class ContextManager {
         const body =
           attempt.step === 1
             ? serialized
-            : serialized.slice(0, Math.floor(serialized.length * attempt.step)) +
-              "...[truncated]";
+            : serialized.slice(
+                0,
+                Math.floor(serialized.length * attempt.step),
+              ) + "...[truncated]";
         try {
           return await deliver(prompt, body, attempt.reusePrefix);
         } catch (error) {

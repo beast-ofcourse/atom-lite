@@ -209,6 +209,8 @@ function toGeminiWire(m: Message): GeminiWire {
 export class GeminiAdapter implements ProviderAdapter {
   readonly id: string;
   readonly cacheTtlMs?: number;
+  /** Pre-created cached-content resource sent with every request, when configured. */
+  readonly cachedContent?: string;
   public model: string;
   private apiKey: string | null;
   private baseUrl: string;
@@ -230,6 +232,7 @@ export class GeminiAdapter implements ProviderAdapter {
     this.headers = config.headers ?? {};
     this.cache = config.cache ?? {};
     this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
+    this.cachedContent = this.cache.cachedContent;
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
   }
@@ -379,8 +382,7 @@ export class GeminiAdapter implements ProviderAdapter {
             attempt: attempt + 1,
             delayMs,
             status: res.status,
-            reason:
-              res.status === 429 ? "rate limited" : "provider overloaded",
+            reason: res.status === 429 ? "rate limited" : "provider overloaded",
           });
           await delay(delayMs, signal);
           continue;

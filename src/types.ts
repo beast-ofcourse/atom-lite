@@ -125,7 +125,7 @@ export interface ProviderCacheConfig {
   /** Request-body field that carries the session id. */
   sessionKey?: string;
   /** Inline cache marker style the endpoint accepts. */
-  markers?: "none" | "anthropic";
+  markers?: "anthropic";
   /** Prompt-cache lifetime, e.g. `5m`, `1h`, `24h`. */
   ttl?: string;
   /** Pre-created Gemini cached-content resource name. */

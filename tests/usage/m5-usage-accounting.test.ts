@@ -1,5 +1,7 @@
 // Regression for M5: with exclusive TokenUsage, cost, breakdown, turn timing,
 // context occupancy and token budgets must count cached prompt tokens once.
+// The cumulative-cache test also pins that the session aggregate is reported
+// next to (and is not replaced by) the last step's share.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";

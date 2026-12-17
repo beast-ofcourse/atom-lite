@@ -112,13 +112,16 @@ export interface OpenAICompatibleConfig {
   cache?: ProviderCacheConfig;
 }
 
-function isOpenAIHost(baseUrl: string): boolean {
+function hostOf(baseUrl: string): string | undefined {
   try {
-    const host = new URL(baseUrl).hostname.toLowerCase();
-    return host === "api.openai.com" || host.endsWith(".openai.com");
+    return new URL(baseUrl).hostname.toLowerCase();
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+function isOpenAIHost(host: string | undefined): boolean {
+  return host === "api.openai.com" || host?.endsWith(".openai.com") === true;
 }
 
 /**
@@ -130,7 +133,7 @@ function isOpenAIHost(baseUrl: string): boolean {
  * reject.
  */
 function cacheAffinity(
-  baseUrl: string,
+  host: string | undefined,
   sessionId: string | undefined,
   cache: ProviderCacheConfig,
 ): { header?: string; bodyKey?: string; value: string } | undefined {
@@ -138,15 +141,8 @@ function cacheAffinity(
   if (!value) return undefined;
   const configured =
     cache.sessionHeader !== undefined || cache.sessionKey !== undefined;
-  let host: string | undefined;
-  try {
-    host = new URL(baseUrl).hostname.toLowerCase();
-  } catch {
-    host = undefined;
-  }
   const isOpenRouter =
     host === "openrouter.ai" || host?.endsWith(".openrouter.ai") === true;
-  const isOpenAI = isOpenAIHost(baseUrl);
   const header = configured
     ? cache.sessionHeader
     : isOpenRouter
@@ -154,7 +150,7 @@ function cacheAffinity(
       : undefined;
   const bodyKey = configured
     ? cache.sessionKey
-    : isOpenAI
+    : isOpenAIHost(host)
       ? "prompt_cache_key"
       : undefined;
   if (!header && !bodyKey) return undefined;
@@ -164,13 +160,14 @@ function cacheAffinity(
 /**
  * Prompt-cache breakpoints in Anthropic's inline style, applied to an
  * OpenAI-compatible wire body. A provider caches the longest leading run that
- * matches an earlier request, so markers go on the last tool, the system
- * boundary, and the tail: the head stays cached even while the tail changes,
- * and the tail marker extends the cache after every step. The API allows four.
+ * matches an earlier request, so markers go on the last tool, the stable head
+ * (first and last leading system message), and the tail: the head stays cached
+ * even while the tail changes, and the tail marker extends the cache after
+ * every step. The API allows four.
  */
 const CACHE_MARKER_CAP = 4;
 
-function markerHint(ttl: string | undefined): { type: "ephemeral"; ttl?: string } {
+function markerHint(ttl: string | undefined): CacheControl {
   return ttl ? { type: "ephemeral", ttl } : { type: "ephemeral" };
 }
 
@@ -216,13 +213,21 @@ function applyCacheMarkers(
   const messages = body.messages as OpenAIWireMessage[] | undefined;
   if (!messages?.length) return;
   const marked = messages.slice();
-  const systemIndex = messages.findLastIndex((m) => m.role === "system");
-  const targets = new Set<number>([messages.length - 1]);
-  if (systemIndex >= 0) targets.add(systemIndex);
-  for (const index of [...targets].sort((a, b) => a - b)) {
+  // The leading run of system messages is the stable head (system prompt,
+  // instructions, skills). Later system messages are volatile state placed at
+  // the tail on purpose, so marking the last one would cache changing bytes.
+  let leadingEnd = 0;
+  while (leadingEnd < messages.length && messages[leadingEnd].role === "system")
+    leadingEnd++;
+  const targets: number[] = [messages.length - 1];
+  if (leadingEnd > 0) {
+    targets.unshift(0, leadingEnd - 1);
+  }
+  for (const index of new Set(targets)) {
     if (budget <= 0) break;
     const message = marked[index];
     if (message === undefined || !("content" in message)) continue;
+    if (message.content === null) continue;
     const content = markContent(message.content as OpenAIWireContent, hint);
     if (content === message.content) continue;
     marked[index] = { ...message, content } as OpenAIWireMessage;
@@ -248,6 +253,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private apiKey: string | null;
   private headers: Record<string, string>;
   private cache: ProviderCacheConfig;
+  private host: string | undefined;
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<ModelListEntry[]>;
@@ -265,6 +271,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.apiKey = config.apiKey ?? null;
     this.headers = config.headers ?? {};
     this.cache = config.cache ?? {};
+    this.host = hostOf(this.baseUrl);
     this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
@@ -276,7 +283,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       applyCacheMarkers(body, this.cache.ttl);
       return;
     }
-    if (this.cache.ttl && isOpenAIHost(this.baseUrl)) {
+    if (this.cache.ttl && isOpenAIHost(this.host)) {
       Object.assign(body, requestCacheLifetime(this.cache.ttl));
     }
   }
@@ -378,7 +385,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     requestId?: string,
     variantHeaders?: Record<string, string>,
     sessionId?: string,
-  ): Record<string, string> {    const h = mergeHeaders(
+  ): Record<string, string> {
+    const h = mergeHeaders(
       { "Content-Type": "application/json" },
       this.headers,
     );
@@ -389,7 +397,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
     const headers = mergeHeaders(h, variantHeaders);
     applyRequestId(headers, requestId);
-    const affinity = cacheAffinity(this.baseUrl, sessionId, this.cache);
+    const affinity = cacheAffinity(this.host, sessionId, this.cache);
     if (affinity?.header) setHeader(headers, affinity.header, affinity.value);
     return headers;
   }
@@ -472,8 +480,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             attempt: attempt + 1,
             delayMs,
             status: res.status,
-            reason:
-              res.status === 429 ? "rate limited" : "provider overloaded",
+            reason: res.status === 429 ? "rate limited" : "provider overloaded",
           });
           await delay(delayMs, init.signal as AbortSignal | undefined);
           continue;
@@ -504,7 +511,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.reasoning;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.baseUrl, request.sessionId, this.cache);
+    const affinity = cacheAffinity(this.host, request.sessionId, this.cache);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
     this.applyCacheControls(body);
     const wireBody = mergeVariantBody(body, overlay.body);
@@ -593,7 +600,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.streamIdleMs;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.baseUrl, request.sessionId, this.cache);
+    const affinity = cacheAffinity(this.host, request.sessionId, this.cache);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
     this.applyCacheControls(body);
     const wireBody = mergeVariantBody(body, overlay.body);
@@ -653,8 +660,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             attempt: attempt + 1,
             delayMs,
             status: res.status,
-            reason:
-              res.status === 429 ? "rate limited" : "provider overloaded",
+            reason: res.status === 429 ? "rate limited" : "provider overloaded",
           });
           await delay(delayMs, request.signal);
           continue;

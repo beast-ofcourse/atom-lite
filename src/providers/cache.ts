@@ -1,3 +1,6 @@
+/** The duration grammar shared by config validation and cache parsing. */
+export const CACHE_TTL_PATTERN = /^\d+(?:ms|s|m|h|d)$/;
+
 /** Parse a provider cache lifetime such as `5m`, `1h`, or `24h` into milliseconds. */
 export function parseCacheTtlMs(ttl: string | undefined): number | undefined {
   if (!ttl) return undefined;
