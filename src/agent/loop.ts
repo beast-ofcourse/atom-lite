@@ -477,6 +477,7 @@ export class AgentRuntime {
   private cumulativeCacheWrite = 0;
   private cumulativeCost = 0;
   private latestCacheHitRate: number | undefined;
+  private cumulativeCacheHitRate: number | undefined;
   private supportsVision: boolean | undefined;
   private backgroundTasks: BackgroundTaskManager;
   private currentSession?: Pick<AgentSession, "appendMessage">;
@@ -701,6 +702,7 @@ export class AgentRuntime {
       cacheWrite: this.cumulativeCacheWrite,
       cost: this.cumulativeCost,
       cacheHitRate: this.latestCacheHitRate,
+      cumulativeCacheHitRate: this.cumulativeCacheHitRate,
     };
   }
 
@@ -716,6 +718,7 @@ export class AgentRuntime {
     this.cumulativeCacheWrite = 0;
     this.cumulativeCost = 0;
     this.latestCacheHitRate = undefined;
+    this.cumulativeCacheHitRate = undefined;
     this.contextManager.setSessionMemory(null);
     this.contextManager.cancelBackgroundCompaction();
     this.contextManager.resetUsage();
@@ -2410,6 +2413,14 @@ export class AgentRuntime {
               promptTokens > 0
                 ? ((u.cacheRead ?? 0) / promptTokens) * 100
                 : this.latestCacheHitRate;
+            const cumulativePrompt =
+              this.cumulativeInput +
+              this.cumulativeCacheRead +
+              this.cumulativeCacheWrite;
+            this.cumulativeCacheHitRate =
+              cumulativePrompt > 0
+                ? (this.cumulativeCacheRead / cumulativePrompt) * 100
+                : this.cumulativeCacheHitRate;
           }
           const turnTokens = used > 0 ? used : 0;
           if (

@@ -50,6 +50,38 @@ test("usage breakdown counts each prompt token once", () => {
   assert.equal(entry.tokens, 1010);
 });
 
+test("cumulative cache share aggregates every call while the last-step value stays per call", async () => {
+  const provider = new FakeProvider([
+    {
+      text: "one",
+      usage: { input: 100, output: 10, cacheRead: 900, total: 1010 },
+    },
+    {
+      text: "two",
+      usage: { input: 100, output: 10, cacheRead: 0, total: 110 },
+    },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    model: "m",
+    workspace: mkdtempSync(join(tmpdir(), "m5-cumulative-")),
+    tools: [],
+  });
+  const session = new InMemorySession("s", process.cwd());
+
+  await runtime.runAgentTurn("q1", session, new AbortController().signal);
+  await runtime.runAgentTurn("q2", session, new AbortController().signal);
+
+  const cumulative = runtime.getCumulativeUsage();
+  // The footer's old number: only the second call, which hit nothing.
+  assert.equal(cumulative.cacheHitRate, 0);
+  // The comparable number: 900 cached of 1100 prompt tokens across the session.
+  assert.ok(
+    Math.abs((cumulative.cumulativeCacheHitRate ?? 0) - 81.818) < 0.01,
+    `got ${cumulative.cumulativeCacheHitRate}`,
+  );
+});
+
 test("turn usage reports the full prompt once and budgets cached tokens", async () => {
   const events: AgentEvent[] = [];
   const provider = new FakeProvider([

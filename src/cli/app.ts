@@ -2581,7 +2581,7 @@ export async function run(args: string[]): Promise<void> {
       cumulativeCacheRead: cum.cacheRead,
       cumulativeCacheWrite: cum.cacheWrite,
       cumulativeCost: cum.cost,
-      cacheHitRate: cum.cacheHitRate,
+      cacheHitRate: cum.cumulativeCacheHitRate,
     });
     tui.requestRender();
   }
