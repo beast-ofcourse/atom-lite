@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { VERSION } from "../version.js";
 import { AgentRuntime } from "../agent/loop.js";
+import { resolveModelCapabilities } from "../providers/model-catalog.js";
 import type { ApprovalContext } from "../runtime/approvals.js";
 import { InMemorySession } from "../sessions/store.js";
 import {
@@ -243,6 +244,8 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
             }
           : undefined,
         approvals: rt?.approvals ? approvalContextFor(rt.approvals) : undefined,
+        supportsVision: resolveModelCapabilities(options.provider.id, model)
+          .supportsVision,
         codeMode: options.codeModeMode
           ? { enabled: true, mode: options.codeModeMode }
           : undefined,
