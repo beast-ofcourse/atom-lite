@@ -7,7 +7,8 @@ import {
 import { existsSync, statSync } from "node:fs";
 import { resolve, relative, join, dirname } from "node:path";
 import { spawn } from "node:child_process";
-import { isWithinWorkspace } from "../security/paths.js";
+import { packageRoot } from "../config/paths.js";
+import { isWithinAnyRoot } from "../security/paths.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -163,7 +164,11 @@ async function grepJs(
       regex.lastIndex = 0;
       if (regex.test(lines[i])) matched.push(i);
     }
-    return { rel: relative(ctx.workspace, file) || file, lines, matched };
+    return {
+      rel: toRelative(file, ctx.workspace, ctx.workspace),
+      lines,
+      matched,
+    };
   };
 
   // Bounded batches: emission stays in walk order while reads overlap.
@@ -226,7 +231,9 @@ async function grepJs(
 
 function toRelative(p: string, root: string, workspace: string): string {
   const abs = resolve(root, p);
-  return relative(workspace, abs) || p;
+  const rel = relative(workspace, abs);
+  if (!rel) return p;
+  return rel.startsWith("..") ? abs : rel;
 }
 
 interface RipgrepResult {
@@ -346,7 +353,7 @@ export const grepTool: Tool = {
     const root = searchPath
       ? resolve(ctx.workspace, searchPath)
       : ctx.workspace;
-    if (searchPath && !isWithinWorkspace(ctx.workspace, searchPath)) {
+    if (searchPath && !isWithinAnyRoot([ctx.workspace, packageRoot()], root)) {
       return {
         toolCallId: call.id,
         name: "grep",

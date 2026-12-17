@@ -9,6 +9,7 @@ import { composePersonaSystemPrompt } from "../../dist/agents/persona.js";
 import {
   DEFAULT_SYSTEM_PROMPT,
   runtimeEnvironmentPrompt,
+  selfReferencePrompt,
   withRuntimeEnvironment,
 } from "../../dist/agent/system-prompt.js";
 
@@ -123,6 +124,26 @@ test("withRuntimeEnvironment appends the host contract", () => {
   const prompt = withRuntimeEnvironment(DEFAULT_SYSTEM_PROMPT);
   assert.ok(prompt.startsWith(DEFAULT_SYSTEM_PROMPT));
   assert.match(prompt, /Runtime environment:/);
+});
+
+test("self-reference prompt names version, workspace, docs, examples, and extension workflow", () => {
+  const prompt = selfReferencePrompt("/tmp/some-workspace");
+  assert.match(prompt, /Atom-lite version: \d+\.\d+\.\d+/);
+  assert.match(prompt, /Workspace: \/tmp\/some-workspace/);
+  assert.match(prompt, /User config directory:/);
+  assert.match(prompt, /Main documentation: .*README\.md/);
+  assert.match(prompt, /Additional docs: .*docs/);
+  assert.match(prompt, /Examples: .*examples/);
+  assert.match(prompt, /docs\/extensions\.md/);
+  assert.match(prompt, /atom-lite extension new/);
+  assert.match(prompt, /atom-lite extension test/);
+  assert.match(prompt, /\/reload/);
+  assert.match(
+    prompt,
+    /Do not resolve docs\/\.\.\. or examples\/\.\.\. against the workspace/,
+  );
+  const combined = withRuntimeEnvironment(DEFAULT_SYSTEM_PROMPT, "/tmp/ws2");
+  assert.match(combined, /Workspace: \/tmp\/ws2/);
 });
 
 test("default system prompt routes multi-step work through Code Mode", () => {

@@ -2,7 +2,8 @@ import { open, opendir, readFile, stat as statAsync } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { isWithinWorkspace } from "../security/paths.js";
+import { packageRoot } from "../config/paths.js";
+import { isWithinAnyRoot, isWithinWorkspace } from "../security/paths.js";
 import { recoverReadPath, rerootReadPath } from "./read-recovery.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
@@ -466,7 +467,10 @@ export const readTool: Tool = {
     const resolved = resolve(ctx.workspace, path);
     let full = resolved;
     let displayPath = path;
-    let within = isWithinWorkspace(ctx.workspace, path);
+    const withinWorkspace = isWithinWorkspace(ctx.workspace, resolved);
+    // The installed package ships its docs and examples; the agent may read
+    // them by absolute path even outside the workspace. Writes stay workspace-only.
+    let within = withinWorkspace || isWithinAnyRoot([packageRoot()], resolved);
     if (!within) {
       const rerooted = rerootReadPath(ctx.workspace, path);
       if (rerooted) {
@@ -508,7 +512,7 @@ export const readTool: Tool = {
     try {
       st = await statAsync(full);
     } catch {
-      if (within) {
+      if (withinWorkspace) {
         const recovered = await recoverReadPath(ctx.workspace, path, full);
         if (recovered && "path" in recovered) {
           full = recovered.path;

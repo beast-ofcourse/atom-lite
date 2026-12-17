@@ -42,7 +42,9 @@
     "dist",
     "web",
     "CHANGELOG.md",
-    "agents"
+    "agents",
+    "docs/*.md",
+    "examples"
   ],
   "publishConfig": {
     "access": "public"

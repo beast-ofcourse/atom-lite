@@ -8,16 +8,54 @@ export interface ScaffoldResult {
   fixture: string;
 }
 
+const TS_HELLO = [
+  "export default (pi) => {",
+  "  pi.registerTool({",
+  '    name: "hello",',
+  '    label: "Hello",',
+  '    description: "Return a greeting for a name.",',
+  "    parameters: {",
+  '      type: "object",',
+  '      properties: { name: { type: "string" } },',
+  '      required: ["name"],',
+  "    },",
+  "    async execute(_toolCallId, params) {",
+  '      return { content: [{ type: "text", text: `Hello, ${params.name}!` }] };',
+  "    },",
+  "  });",
+  "};",
+  "",
+].join("\n");
+
+const LUA_HELLO = [
+  "activate = function(pi)",
+  "  pi.registerTool({",
+  '    name = "hello",',
+  '    label = "Hello",',
+  '    description = "Return a greeting for a name.",',
+  "    parameters = {",
+  '      type = "object",',
+  '      properties = { name = { type = "string" } },',
+  '      required = { "name" },',
+  "    },",
+  "    execute = function(_id, params)",
+  '      return { content = { { type = "text", text = "Hello, " .. params.name .. "!" } } }',
+  "    end,",
+  "  })",
+  "end",
+  "",
+].join("\n");
+
 const TEMPLATES = {
   ts: {
     entry: "index.ts",
     fixture: "test.ts",
-    entrySource: "export default () => {};\n",
+    entrySource: TS_HELLO,
     fixtureSource: [
-      "export default () => {};",
+      TS_HELLO.trimEnd(),
       "",
       "export function test(ctx) {",
-      "  ctx.assert.equal(1, 1);",
+      "  ctx.assert.equal(ctx.tools.length, 1);",
       "}",
       "",
     ].join("\n"),
@@ -25,13 +63,12 @@ const TEMPLATES = {
   lua: {
     entry: "index.lua",
     fixture: "test.lua",
-    entrySource: ["activate = function(pi)", "end", ""].join("\n"),
+    entrySource: LUA_HELLO,
     fixtureSource: [
-      "activate = function(pi)",
-      "end",
+      LUA_HELLO.trimEnd(),
       "",
       "test = function(ctx)",
-      "  ctx.assert.equal(1, 1)",
+      "  ctx.assert.equal(ctx.tools.length, 1)",
       "end",
       "",
     ].join("\n"),

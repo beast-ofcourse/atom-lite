@@ -6,6 +6,8 @@ Atom-lite keeps a small set of explicit boundaries. The model chooses tools; the
 
 `read`, `write`, and `edit` resolve paths against the workspace and reject escapes. Shell commands are not constrained by this boundary, so `bash` runs as a global exclusive barrier by default.
 
+One read-only exception exists. `read`, `grep`, and `glob` may read the installed package's own `docs/` and `examples/` directories by absolute path, so the agent can consult its shipped documentation from any workspace. `write` and `edit` reject those paths, and no other outside-workspace path gains access from this exception.
+
 Outside-workspace file access and shell calls require approval in interactive mode. Non-interactive runs deny them rather than hanging.
 
 ## Modes

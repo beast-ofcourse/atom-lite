@@ -32,13 +32,15 @@ A directory path lists its entries instead of failing. Directories come first wi
 
 Images and PDFs are detected from file bytes, not extensions, and attach to the tool result when the model supports vision. Media ingestion is capped at 20 MiB; a larger file returns `MEDIA_TOO_LARGE`. Text files keep the 10 MiB limit.
 
+`read` also accepts absolute paths into the installed package's shipped `docs/` and `examples/` directories from any workspace, so the agent can read its own documentation. Other outside-workspace paths still need approval. See [Safety](./safety.md#workspace-boundary).
+
 A missing path is corrected when one sibling has the same stem with another extension, when a name differs only by Unicode look-alikes, or when an absolute path was written from the workspace's parent directory. Otherwise the error names up to three ranked sibling suggestions, and a missing folder names its nearest existing parent. Recovery never reads outside the workspace.
 
 `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` files beside a path you read become project instructions for the session. The walk stops at the workspace root; root-level instruction files are always injected, and duplicates are loaded once. `MEMORY.md` injects whole; the other instruction files are capped at `context.maxProjectInstructionBytes`.
 
 ## Searching
 
-`grep` searches file contents by regular expression and `glob` finds files by pattern. Both accept an optional `path` inside the workspace. `grep` returns matching lines by default (`content`), or matching files (`files_with_matches`) or per-file counts (`count`); `max_results` defaults to 100 for both tools, and output is also bounded by `runtime.maxToolOutputBytes`. In `count` mode per-file counts stay exact: the result cap limits how many files are listed, not the count reported for each one.
+`grep` searches file contents by regular expression and `glob` finds files by pattern. Both accept an optional `path` inside the workspace, or an absolute path into the installed package's shipped `docs/` or `examples/` directory for self-documentation reads. See [Safety](./safety.md#workspace-boundary). `grep` returns matching lines by default (`content`), or matching files (`files_with_matches`) or per-file counts (`count`); `max_results` defaults to 100 for both tools, and output is also bounded by `runtime.maxToolOutputBytes`. In `count` mode per-file counts stay exact: the result cap limits how many files are listed, not the count reported for each one.
 
 By default, searches prune `.git`, `node_modules`, `dist`, and `.next` without walking them. Name the directory in the pattern to search it anyway, for example a glob of `node_modules/**`. Patterns are anchored to the search root: a pattern that starts with a directory name matches relative to `path` (or the workspace), not to the shell's working directory.
 

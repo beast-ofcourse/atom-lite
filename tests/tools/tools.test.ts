@@ -9,6 +9,7 @@ import {
   editTool,
   bashTool,
 } from "../../dist/tools/index.js";
+import { packageDocsDir } from "../../dist/config/paths.js";
 
 function ctx(workspace: string) {
   return { workspace, signal: new AbortController().signal };
@@ -131,6 +132,30 @@ test("path escape rejected", async () => {
   );
   assert.equal(r.isError, true);
   assert.match(r.content, /PATH_OUTSIDE_WORKSPACE/);
+});
+
+test("read allows shipped package docs by absolute path, write stays workspace-only", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const docPath = join(packageDocsDir(), "extensions.md");
+  const r = await readTool.execute(
+    { id: "1", name: "read", arguments: { path: docPath, limit: 5 } },
+    ctx(dir),
+  );
+  assert.ok(!r.isError, r.content);
+  assert.match(r.content, /Extensions/);
+  const w = await writeTool.execute(
+    {
+      id: "2",
+      name: "write",
+      arguments: {
+        path: join(packageDocsDir(), "__should_not_exist__.md"),
+        content: "x",
+      },
+    },
+    ctx(dir),
+  );
+  assert.equal(w.isError, true);
+  assert.match(w.content, /PATH_OUTSIDE_WORKSPACE/);
 });
 
 test("symlink escape rejected", async () => {
@@ -356,12 +381,19 @@ test("edit failures are actionable", async () => {
     {
       id: "1",
       name: "edit",
-      arguments: { path: "f.ts", old_string: "const a =", new_string: "let a =" },
+      arguments: {
+        path: "f.ts",
+        old_string: "const a =",
+        new_string: "let a =",
+      },
     },
     ctx(dir),
   );
   assert.equal(ambiguous.isError, true);
-  assert.match(ambiguous.content, /EDIT_AMBIGUOUS_MATCH: 2 matches at lines 1, 2/);
+  assert.match(
+    ambiguous.content,
+    /EDIT_AMBIGUOUS_MATCH: 2 matches at lines 1, 2/,
+  );
 
   const miss = await editTool.execute(
     {

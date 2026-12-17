@@ -3,7 +3,15 @@
 // This prompt is the single source of the agent's operating manual. Keep it
 // structured and dense: every line must earn its place in the token budget.
 
+import { join } from "node:path";
+import {
+  packageDocsDir,
+  packageExamplesDir,
+  packageReadmePath,
+  userConfigDir,
+} from "../config/paths.js";
 import { defaultShell } from "../security/process.js";
+import { VERSION } from "../version.js";
 
 export const DEFAULT_SYSTEM_PROMPT = `You are Atom-lite, an AI coding agent (built by Beast-ofcourse / Bhavin Bogam). Accomplish the user's intent with minimal overhead and maximal correctness.
 
@@ -72,7 +80,30 @@ export function runtimeEnvironmentPrompt(
   ].join("\n");
 }
 
-/** Append the host shell contract so the model never assumes bash. */
-export function withRuntimeEnvironment(prompt: string): string {
-  return `${prompt.trimEnd()}\n\n${runtimeEnvironmentPrompt()}`;
+/**
+ * Point the model at the documentation and examples shipped with this
+ * package, so it can describe Atom-lite itself and build extensions.
+ * Like Pi's docs prompt section: paths are absolute package paths, never
+ * workspace-relative.
+ */
+export function selfReferencePrompt(workspace: string = process.cwd()): string {
+  const docsDir = packageDocsDir();
+  return [
+    "Atom-lite self-reference (read your own docs when asked about Atom-lite itself, its configuration, extensions, providers, tools, agents, sessions, or environment; read them before changing Atom-lite harness code):",
+    `- Atom-lite version: ${VERSION}. Workspace: ${workspace}. User config directory: ${userConfigDir()}.`,
+    `- Main documentation: ${packageReadmePath()}`,
+    `- Additional docs: ${docsDir} (index: ${join(docsDir, "README.md")})`,
+    `- Examples: ${packageExamplesDir()} (extensions)`,
+    "- When reading Atom-lite docs or examples, use these absolute paths. Do not resolve docs/... or examples/... against the workspace.",
+    "- When asked about: extensions and building your own (docs/extensions.md, examples/extensions/; scaffold with `atom-lite extension new <name>`, test with `atom-lite extension test <path>`, then install and run /reload), config and environment variables (docs/config.md), providers (docs/providers.md), commands (docs/commands.md), tools (docs/tools.md), Code Mode (docs/codemode.md), sessions (docs/sessions.md), agents and personas (docs/agents.md), safety and trust (docs/safety.md), web UI (docs/web.md), CLI (docs/cli.md)",
+    "- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.",
+  ].join("\n");
+}
+
+/** Append the host shell contract and self-reference so the model never assumes bash or guesses where Atom-lite documents itself. */
+export function withRuntimeEnvironment(
+  prompt: string,
+  workspace: string = process.cwd(),
+): string {
+  return `${prompt.trimEnd()}\n\n${runtimeEnvironmentPrompt()}\n\n${selfReferencePrompt(workspace)}`;
 }

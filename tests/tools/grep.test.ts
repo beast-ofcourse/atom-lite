@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { grepTool } from "../../dist/tools/index.js";
+import { packageDocsDir } from "../../dist/config/paths.js";
 import type { ToolContext } from "../../dist/tools/types.js";
 
 function ctx(workspace: string): ToolContext {
@@ -159,6 +160,16 @@ test("workspace violation and missing path are explicit errors", async () => {
   );
   assert.equal(missing.content, "PATH_NOT_FOUND");
   assert.equal(missing.isError, true);
+});
+
+test("shipped package docs are searchable by absolute path", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  const r = await grepTool.execute(
+    call({ pattern: "can create extensions", path: packageDocsDir() }),
+    ctx(ws),
+  );
+  assert.ok(!r.isError, r.content);
+  assert.match(r.content, /extensions\.md:\d+:/);
 });
 
 test("invalid regex reports INVALID_REGEX", async () => {

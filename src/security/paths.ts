@@ -27,6 +27,11 @@ export function isWithinWorkspace(workspace: string, target: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
+/** True when `target` resolves inside any of `roots`. Used for read-only roots outside the workspace. */
+export function isWithinAnyRoot(roots: string[], target: string): boolean {
+  return roots.some((root) => isWithinWorkspace(root, target));
+}
+
 function safeRealpath(p: string): string {
   try {
     return realpathSync(p);

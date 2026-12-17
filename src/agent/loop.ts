@@ -438,6 +438,8 @@ export class AgentRuntime {
   private maxTokensPerTurn: number | null;
   private totalTokensUsed: number;
   private contextManager: ContextManager;
+  /** System prompt without host environment or persona, used when recomposing. */
+  private rawSystemPrompt: string;
   /** System prompt without any persona body, used when recomposing. */
   private baseSystemPrompt: string;
   private persona: AgentPersona | undefined;
@@ -536,8 +538,11 @@ export class AgentRuntime {
         this.onEvent?.({ type: "context_compaction_started", ...detail });
       }
     });
+    this.rawSystemPrompt =
+      options.systemPrompt ?? this.contextManager.getSystemPrompt();
     this.baseSystemPrompt = withRuntimeEnvironment(
-      options.systemPrompt ?? this.contextManager.getSystemPrompt(),
+      this.rawSystemPrompt,
+      this.workspace,
     );
     this.contextManager.setSystemPrompt(this.baseSystemPrompt);
     this.persona = options.persona;
@@ -630,6 +635,13 @@ export class AgentRuntime {
   /** Point subsequent tools and approvals at a different workspace. */
   setWorkspace(workspace: string): void {
     this.workspace = workspace;
+    this.baseSystemPrompt = withRuntimeEnvironment(
+      this.rawSystemPrompt,
+      workspace,
+    );
+    this.contextManager.setSystemPrompt(
+      composePersonaSystemPrompt(this.baseSystemPrompt, this.persona),
+    );
   }
 
   /** Update the context window for the selected model (metadata may arrive late). */

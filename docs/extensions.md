@@ -1,3 +1,5 @@
+> Atom-lite can create extensions. Ask it to build one for your use case.
+
 # Extensions
 
 Atom-lite hosts Pi coding-agent extensions in-process. Load one for a single run, or install it in a user or project directory.
@@ -8,6 +10,39 @@ atom-lite -e ./my-extension
 ```
 
 Project-local extensions load only after the project is trusted. See [Safety](./safety.md).
+
+## Creating an extension
+
+Ask Atom-lite to build an extension and it follows this sequence:
+
+1. Read this page, the [shipped examples](#shipped-examples), and the [compatibility matrix](#compatibility-matrix). Check the matrix before you use a method. Guard a `unsupported` method with `pi.supports(name)`.
+2. Scaffold a starting point:
+
+   ```bash
+   atom-lite extension new my-extension --lang ts
+   ```
+
+   The scaffold is a working `hello` tool with a test fixture, not an empty file. Use `--lang lua` for the Lua form.
+
+3. Write the factory in the entrypoint. Register tools with `pi.registerTool`, commands with `pi.registerCommand`, and event handlers with `pi.on`. Declare capability scopes under `permissions` in the manifest's `atom` field. An omitted scope denies the call in a scoped extension. An extension with no `permissions` object keeps legacy behaviour with every scope allowed, so declare scopes for new extensions.
+4. Test the fixture. No provider, network, or user configuration is needed:
+
+   ```bash
+   atom-lite extension test ./my-extension/test.ts
+   ```
+
+5. Install the extension, or load it for one run:
+
+   ```bash
+   atom-lite install ./my-extension
+   atom-lite -e ./my-extension/index.ts
+   ```
+
+   Installs default to user scope. Add `-l` for a project install under `.atom-lite/extensions/`. Project installs need project trust.
+
+6. Run `/reload` in a running session to apply changes without a restart. Run `/extensions doctor --json` to confirm the extension loaded with the expected scopes and no errors.
+
+Extensions run in-process with the host's permissions. Load only sources you trust. See [Trust](#trust).
 
 ## Install
 
@@ -254,6 +289,13 @@ and inter-extension services. The `no-op` methods above are accepted for
 compatibility but have no effect in this release.
 
 ## Shipped examples
+
+`examples/extensions/hello.ts` is a minimal single-file extension. It registers one `hello` tool and one `/hello` command, and carries a test fixture. Copy it as a starting point, or load it for one run:
+
+```bash
+atom-lite -e ./examples/extensions/hello.ts
+atom-lite extension test ./examples/extensions/hello.ts
+```
 
 `examples/extensions/subagent/` is the Pi-compatible subagent extension. It
 registers one `subagent` tool and runs each task in a separate `atom-lite`

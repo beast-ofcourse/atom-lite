@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { globTool } from "../../dist/tools/index.js";
+import { packageDocsDir, packageExamplesDir } from "../../dist/config/paths.js";
 import type { ToolContext } from "../../dist/tools/types.js";
 
 function ctx(workspace: string): ToolContext {
@@ -131,4 +132,20 @@ test("path scope and guards", async () => {
     ctx(ws),
   );
   assert.equal(missing.content, "PATH_NOT_FOUND");
+});
+
+test("package docs and examples are globbable by absolute path", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "glob-"));
+  const docs = await globTool.execute(
+    call({ pattern: "*.md", path: packageDocsDir() }),
+    ctx(ws),
+  );
+  assert.ok(!docs.isError, docs.content);
+  assert.match(docs.content, /extensions\.md/);
+  const examples = await globTool.execute(
+    call({ pattern: "*.ts", path: join(packageExamplesDir(), "extensions") }),
+    ctx(ws),
+  );
+  assert.ok(!examples.isError, examples.content);
+  assert.match(examples.content, /hello\.ts/);
 });

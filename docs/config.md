@@ -408,6 +408,7 @@ declaration with the same id wins. Manage these entries with
 | Variable                | Effect                                                         |
 | ----------------------- | -------------------------------------------------------------- |
 | `ATOM_LITE_PROVIDER`    | Selects the default provider profile.                          |
+| `ATOM_LITE_PACKAGE_DIR` | Overrides the package directory holding shipped docs.        |
 | `ATOM_LITE_MODE`        | Sets `runtime.mode`.                                           |
 | `NO_COLOR`              | Forces the no-colour (`ansi`) theme when non-empty.            |
 | `COLORFGBG`             | Falls back to this value to detect a light or dark background. |
