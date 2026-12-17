@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.8 — 2026-12-17
+
+### Added
+
+- `cli`: `/update [--check]` checks npm for a newer release and installs it with the package manager that owns the running install (`npm`, `bun`, `pnpm`, or `yarn`); under `npx` it prints the `npx atom-lite@latest` command instead. A hint beside the startup banner announces a newer version, backed by a once-per-day cached check that `ui.updateCheck` or `ATOM_LITE_NO_UPDATE_CHECK` can disable.
+- `providers`: a `providers.<name>.cache` descriptor for prompt-cache controls - session affinity header/body key, inline `cache_control` markers, and cache lifetime - with host defaults kept for OpenRouter (`X-Session-Id`) and OpenAI (`prompt_cache_key`).
+- `providers`: Gemini adapters send a configured `cachedContent` resource and expose `cacheTtlMs`.
+- `cli`: the footer reports a cumulative cache-read share beside the last-step value.
+
+### Changed
+
+- `context`: the provider-bound elision frontier advances in quanta of four tool results, so the cached prefix stays byte-identical between batches instead of changing every step.
+- `context`: compaction summaries reuse the conversation prefix (messages and tools) rather than a fresh serialized transcript, keeping the provider cache warm; an overflow falls back to the shrunk body.
+- `context`: cache warming derives its interval from the provider's cache lifetime (90% of the TTL), carries the session id, and is skipped when the cache outlives the warming window.
+- `providers`: inline cache markers land on the last tool, the stable leading system run, and the conversation tail (at most four), with the configured lifetime lowered to what the provider supports.
+- `providers`: tool media is delivered as user messages and vision support is resolved from the model catalog, so `read` returns images and other media for multimodal models.
+- `sessions`: forks and child sessions share their source session's cache affinity.
+
+### Fixed
+
+- `eval`: eval runtimes receive the resolved vision capability.
+
 ## v1.0.7 — 2026-12-17
 
 ### Added
