@@ -180,6 +180,8 @@ export class ContextManager {
   private instructionCache?: { signature: string; text: string[] };
   private discoveredInstructionPaths: string[] = [];
   private promptSuffix: string | null = null;
+  /** Provider-bound messages of the current build, reused as the summary prefix. */
+  private summaryPrefix: Message[] | null = null;
   private skillCache?: {
     workspace: string;
     signature: string;
@@ -850,24 +852,37 @@ export class ContextManager {
       });
     }
     let usage: { input?: number; output?: number } | undefined;
-    const deliver = async (prompt: string, body: string): Promise<string> => {
+    // The prefix-shaped attempt reuses the provider's cache for the
+    // conversation; the serialized body below is the overflow fallback.
+    const deliver = async (
+      prompt: string,
+      body: string,
+      reusePrefix = false,
+    ): Promise<string> => {
+      const prefix = reusePrefix ? this.summaryPrefix : null;
+      const instruction: Message[] = [
+        ...(retention
+          ? [
+              {
+                role: "system" as const,
+                content: `Retain this state verbatim in the summary:\n${retention}`,
+              },
+            ]
+          : []),
+        { role: "system" as const, content: prompt },
+      ];
       const summaryReq = {
         model,
-        messages: [
-          ...(retention
-            ? [
+        messages:
+          prefix && prefix.length > 0
+            ? [...prefix, ...instruction]
+            : [
+                ...instruction,
                 {
-                  role: "system" as const,
-                  content: `Retain this state verbatim in the summary:\n${retention}`,
+                  role: "user" as const,
+                  content: [{ type: "text" as const, text: body }],
                 },
-              ]
-            : []),
-          { role: "system" as const, content: prompt },
-          {
-            role: "user" as const,
-            content: [{ type: "text" as const, text: body }],
-          },
-        ],
+              ],
         tools: [],
         signal: this.summarizerSignal(signal),
       };
@@ -901,17 +916,25 @@ export class ContextManager {
       );
     };
     const call = async (prompt: string): Promise<string> => {
-      for (const step of [1, ...SHRINK_STEPS]) {
+      // With a prefix to reuse, an overflow skips the full serialized retry:
+      // the request was already too large at that size, so shrink instead.
+      const reuse = this.summaryPrefix !== null;
+      const steps = reuse ? [...SHRINK_STEPS] : [1, ...SHRINK_STEPS];
+      const attempts = [
+        ...(reuse ? [{ step: 1, reusePrefix: true }] : []),
+        ...steps.map((step) => ({ step, reusePrefix: false })),
+      ];
+      for (const [index, attempt] of attempts.entries()) {
         this.throwIfAborted(signal);
         const body =
-          step === 1
+          attempt.step === 1
             ? serialized
-            : serialized.slice(0, Math.floor(serialized.length * step)) +
+            : serialized.slice(0, Math.floor(serialized.length * attempt.step)) +
               "...[truncated]";
         try {
-          return await deliver(prompt, body);
+          return await deliver(prompt, body, attempt.reusePrefix);
         } catch (error) {
-          if (!isOverflowError(error) || step === SHRINK_STEPS.at(-1))
+          if (!isOverflowError(error) || index === attempts.length - 1)
             throw error;
         }
       }
@@ -1141,6 +1164,7 @@ export class ContextManager {
     this.lastCompactionCheckpoint = null;
     this.lastCompactionFailure = null;
     this.pendingContinuation = null;
+    this.summaryPrefix = null;
     const activeStrategy = resolveCompactionPolicy(
       { global: this.opts.compactionStrategy ?? "auto" },
       this.opts.model,
@@ -1282,6 +1306,10 @@ export class ContextManager {
         memoryMessages.length +
         workingHistory.length
       : 0;
+    // The compaction request reuses exactly what a normal request would send,
+    // so the provider serves its prompt from cache. Copy: compaction paths
+    // splice `messages` in place below.
+    this.summaryPrefix = messages.slice();
     const total =
       messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
       this.toolTokenOverhead;

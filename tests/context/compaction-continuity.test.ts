@@ -129,8 +129,30 @@ test("compaction uses the active model by default and the configured model when 
   assert.equal(configured.requests[0].model, "cheap-model");
 });
 
-test("bulky tool output is bounded and duplicate reads are dropped", async () => {
-  const { manager, requests } = harness();
+test("the serialized fallback bounds bulky tool output and drops duplicate reads", async () => {
+  // The first attempt reuses the conversation prefix; after an overflow the
+  // fallback is the bounded serialized transcript, which is what this pins.
+  const requests: any[] = [];
+  let first = true;
+  const { manager } = harness({
+    provider: {
+      generate: async (request: any) => {
+        requests.push(request);
+        if (first) {
+          first = false;
+          throw new Error("context length exceeded");
+        }
+        return {
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: VALID_SUMMARY }],
+          },
+          toolCalls: [],
+          finishReason: "stop",
+        };
+      },
+    },
+  });
   const shared = "file contents ".repeat(400);
   const messages: any[] = [
     { role: "tool", name: "read", content: shared },
@@ -140,7 +162,7 @@ test("bulky tool output is bounded and duplicate reads are dropped", async () =>
   ];
   manager.setForceCompact(true);
   await manager.build("/tmp/ws", messages);
-  const serialized = JSON.stringify(requests[0].messages);
+  const serialized = JSON.stringify(requests[1].messages);
   assert.equal(serialized.split("duplicate file read omitted").length - 1, 1);
   assert.match(serialized, /\.\.\.\[truncated\]/);
   // One bounded read copy remains; the other is replaced by the marker.
