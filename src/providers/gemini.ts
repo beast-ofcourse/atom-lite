@@ -2,12 +2,14 @@ import type {
   ModelRequest,
   ModelResponse,
   ModelStreamEvent,
+  ProviderCacheConfig,
   ToolCall,
   ToolDefinition,
   TokenUsage,
   Message,
 } from "../types.js";
 import type { ProviderAdapter } from "./types.js";
+import { parseCacheTtlMs } from "./cache.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
 import {
@@ -72,6 +74,7 @@ export interface GeminiConfig {
   headers?: Record<string, string>;
   contextWindow?: number;
   supportsVision?: boolean;
+  cache?: ProviderCacheConfig;
 }
 
 type GeminiWire =
@@ -205,10 +208,12 @@ function toGeminiWire(m: Message): GeminiWire {
 
 export class GeminiAdapter implements ProviderAdapter {
   readonly id: string;
+  readonly cacheTtlMs?: number;
   public model: string;
   private apiKey: string | null;
   private baseUrl: string;
   private headers: Record<string, string>;
+  private cache: ProviderCacheConfig;
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<GeminiModelEntry[]>;
@@ -223,6 +228,8 @@ export class GeminiAdapter implements ProviderAdapter {
       config.baseUrl ?? "https://generativelanguage.googleapis.com"
     ).replace(/\/$/, "");
     this.headers = config.headers ?? {};
+    this.cache = config.cache ?? {};
+    this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
   }
@@ -302,6 +309,7 @@ export class GeminiAdapter implements ProviderAdapter {
   ): any {
     const body: any = { contents };
     if (systemInstruction) body.systemInstruction = systemInstruction;
+    if (this.cache.cachedContent) body.cachedContent = this.cache.cachedContent;
     const budget = thinkingBudget(overlay, request.variant !== undefined);
     const temperature = (request.options as any)?.temperature;
     if (budget !== undefined || typeof temperature === "number") {
