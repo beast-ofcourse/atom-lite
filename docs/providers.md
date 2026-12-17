@@ -204,6 +204,28 @@ response supplies real usage. Cumulative input, output, cache, and cost totals
 appear on the same line. The web context meter uses the same resolved window and
 the same `?` presentation. See [Web UI](./web.md).
 
+## Prompt caching
+
+Every request re-sends the conversation, so providers cache the longest leading
+run of a request that matches an earlier one. Atom-lite keeps that run stable:
+volatile state sits at the tail, the tool-result trim advances in batches, and
+compaction reuses the conversation prefix. See
+[Sessions](./sessions.md#provider-context).
+
+What each adapter sends on top of that:
+
+| Adapter             | Cache controls                                                                                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai-compatible` | Session affinity header and/or body key, inline markers, lifetime. OpenRouter gets `X-Session-Id`; OpenAI hosts get `prompt_cache_key`. Others only when configured. |
+| `gemini`            | Implicit caching of the stable prefix; a configured `cachedContent` resource is sent with every request.                                                             |
+| `ollama`            | Nothing: the local server manages its own cache.                                                                                                                     |
+
+Configure per provider with `cache` under the profile. See
+[Config](./config.md#prompt-cache) for every field. Two numbers are reported:
+`R`/`W` are cumulative cache read/write tokens and `CH%` is the cumulative
+cache-read share of prompt tokens. A single uncached step does not move `CH%`
+much, which is why it is a better health signal than one step's rate.
+
 ## Variants
 
 Reasoning models publish the exact variants they accept, and Atom-lite derives

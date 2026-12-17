@@ -94,7 +94,7 @@ The recent tail is sized in tokens, capped at 40% of the usable window, and star
 
 With `context.background: true`, Atom-lite writes a summary before the trigger and holds it in memory for the session. It swaps the held summary in when compaction is due and the recent tail is still bounded; otherwise it summarizes as usual. Held summaries are lost on restart, and a summary that is never used still costs tokens.
 
-`context.warming` enables opt-in prompt-cache keep-alive. It reuses the last model context on a timer, stops on a reported cache miss, and never treats a provider that reports no cache counters as a miss.
+`context.warming` enables opt-in prompt-cache keep-alive. It reuses the last model context on a timer, stops on a reported cache miss, and never treats a provider that reports no cache counters as a miss. With `interval: "auto"` the ping is timed at 90% of the provider's cache lifetime when one is configured, and every four minutes otherwise.
 
 A provider that advertises native compaction can store an encrypted checkpoint on its side. `context.compactionStrategy` selects `native`, `summary`, or `auto`; a provider profile and its per-model `models` map can override the global setting. The active model is used for native compaction, recent user messages stay inside the keep budget, and the provider's opaque payload is stored in the `context_compacted` event with its provider and model id. A provider rejection is an error, not a downgrade to summary. If the model changes, replay continues from the original conversation instead of the foreign payload.
 
@@ -108,15 +108,15 @@ Compaction settings live under `context` in [Config](./config.md#context): `comp
 
 Every model request re-sends the conversation, so what stays inside it decides the bill. The provider-bound message list is trimmed without touching the session transcript, and retention steps down by age:
 
-| Age (newest first) | What the model sees                                      |
-| ------------------ | -------------------------------------------------------- |
-| First 2 results    | The full result.                                         |
-| Next 6 results     | The first 1200 characters plus an omission notice.       |
-| Older results      | The first 300 characters plus an omission notice.         |
+| Age (newest first) | What the model sees                                |
+| ------------------ | -------------------------------------------------- |
+| First 2 results    | The full result.                                   |
+| Next 6 results     | The first 1200 characters plus an omission notice. |
+| Older results      | The first 300 characters plus an omission notice.  |
 
-Tool arguments follow the same age: a string argument above 200 characters in a call whose result was trimmed keeps its first 120 characters, so a written file body stops being re-sent while its path and every short argument stay. Image attachments on tool results follow it too: only the newest results keep them, and an older one is replaced by a one-line note. Trimming is monotonic, so a message that was trimmed once stays trimmed and the cached prefix only changes near the tail. The full output of every trimmed result remains in the session log.
+Tool arguments follow the same age: a string argument above 200 characters in a call whose result was trimmed keeps its first 120 characters, so a written file body stops being re-sent while its path and every short argument stay. Image attachments on tool results follow it too: only the newest results keep them, and an older one is replaced by a one-line note. The band boundary is quantized: the policy is applied as if the history ended at the last multiple of a small batch of tool results, and the newer tail is sent verbatim. Between batches the provider-bound prefix is byte-identical, so the provider's prompt cache survives; each batch crossing re-bills the suffix once instead of every step. A message that was trimmed once stays trimmed, and the full output of every trimmed result remains in the session log.
 
-Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal, ledger, and active-file list change every step and form a small trailing section instead. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
+Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal, ledger, and active-file list change every step and form a small trailing section instead. Compaction summaries are requested with the same prefix a normal request would send, so the summarizer reuses the cache too. The footer's `CH%` is the cache-read share over the whole session (`cacheRead` over `input + cacheRead + cacheWrite`); the per-turn line uses the same formula for that turn. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
 
 ## Retention
 
