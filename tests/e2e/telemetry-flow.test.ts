@@ -113,6 +113,7 @@ test("a headless run sends a valid batch with no prompt or workspace text", asyn
     assert.equal(result.status, 0, result.stderr);
 
     assert.ok(hits.length >= 1, "at least one batch reached the stub");
+    const names: string[] = [];
     for (const hit of hits) {
       assert.equal(hit.url, "/v1/events");
       assert.doesNotMatch(hit.body, new RegExp(PROMPT));
@@ -120,13 +121,19 @@ test("a headless run sends a valid batch with no prompt or workspace text", asyn
       assert.doesNotMatch(hit.body, /atom-e2e-telemetry/);
       const batch = JSON.parse(hit.body);
       assert.equal(batch.schema, 1);
-      const names = batch.events.map((e: { name: string }) => e.name);
-      assert.ok(names.includes("session_start"), `names: ${names}`);
-      for (const event of batch.events) {
+      for (const event of batch.events as {
+        name: string;
+        installId: string;
+        sessionId: string;
+      }[]) {
+        names.push(event.name);
         assert.match(event.installId, /^[0-9a-f-]{36}$/i);
         assert.match(event.sessionId, /^[0-9a-f-]{36}$/i);
       }
     }
+    // Flushes split the stream across batches (startup, shutdown); the
+    // session start must appear somewhere, not necessarily in every batch.
+    assert.ok(names.includes("session_start"), `names: ${names}`);
     // Enabled run persists identity (and the first-run notice flag).
     assert.equal(
       existsSync(join(dirs.configHome, "atom-lite", "telemetry-state.json")),
