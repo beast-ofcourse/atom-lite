@@ -45,6 +45,6 @@ Interactive provider setup stores API keys in `~/.config/atom-lite/credentials.j
 
 ## Local-first
 
-Atom-lite needs no cloud account, telemetry, or remote control plane. The optional browser surface binds `127.0.0.1`; explicit share mode binds on the LAN and prints a QR code. See [Web UI](./web.md).
+Atom-lite runs locally: no cloud account or remote control plane is needed to use it. It does send opt-out usage telemetry by default (versions, OS and feature counts only, never code, prompts, or paths); see [Telemetry](./telemetry.md) for every field and how to turn it off. The optional browser surface binds `127.0.0.1`; explicit share mode binds on the LAN and prints a QR code. See [Web UI](./web.md).
 
 Reporting a vulnerability: follow [SECURITY.md](../SECURITY.md).

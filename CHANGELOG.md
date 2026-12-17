@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## Unreleased
+
+### Added
+
+- `telemetry`: opt-out usage telemetry (on by default) covering app version, platform, architecture, Node major, surface, sessions, turn outcomes, tool/command counts, latency buckets, and error classes. Prompt text, model output, file paths, workspace names, shell commands, model/provider names, keys, and IP addresses are never collected. See [docs/telemetry.md](docs/telemetry.md).
+- `telemetry`: `/telemetry` command group (`status`, `on`, `off`, `preview`, `reset-id`, `delete-data confirm`) and `telemetry.enabled` / `telemetry.endpoint` user config, with `DO_NOT_TRACK` and `ATOM_LITE_TELEMETRY` environment overrides.
+- `telemetry`: a Cloudflare Worker + D1 intake service under `infra/telemetry/` with `POST /v1/events`, `POST /v1/delete`, a maintainer-only `GET /v1/stats`, and a pruning cron.
+
 ## v1.0.6 — 2026-12-16
 
 ### Added

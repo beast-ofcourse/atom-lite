@@ -16,6 +16,7 @@ Atom-lite is a local-first coding agent. These pages cover installation, daily u
 - [Sessions](./sessions.md) — resume, search, export, compaction.
 - [Goals](./goals.md) — goal statement, criteria, pause and resume, completion gate.
 - [Safety](./safety.md) — workspace boundaries, approvals, trust, secrets.
+- [Telemetry](./telemetry.md) — exactly what is sent, the opt-outs, identity, retention, and erasure.
 
 ## Customize
 

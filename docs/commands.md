@@ -42,38 +42,38 @@ Type `/help` in the prompt to list every command grouped by category. `ctrl+p` o
 
 Bare `/goal` prints the statement, criteria, status, and open-todo count.
 
-| Subcommand            | Example                                      |
-| --------------------- | -------------------------------------------- |
-| `set`                 | `/goal set Ship the login fix`               |
-| `criteria`            | `/goal criteria tests pass; docs updated`    |
-| `constraints`         | `/goal constraints no new dependencies`      |
-| `pause` / `resume`    | `/goal pause`                                |
-| `clear`               | `/goal clear`                                |
+| Subcommand                      | Example                                      |
+| ------------------------------- | -------------------------------------------- |
+| `set`                           | `/goal set Ship the login fix`               |
+| `criteria`                      | `/goal criteria tests pass; docs updated`    |
+| `constraints`                   | `/goal constraints no new dependencies`      |
+| `pause` / `resume`              | `/goal pause`                                |
+| `clear`                         | `/goal clear`                                |
 | `complete [--force] [evidence]` | `/goal complete tests pass and docs updated` |
-| `status`              | `/goal status`                               |
+| `status`                        | `/goal status`                               |
 
 Criteria may span multiple lines. `/goal set` starts a turn with the statement when no turn is running. Statement and criteria are user-owned; the model can only read them and request completion with evidence — an independent review approves model-requested completion. Your own `/goal complete` skips the review, and `--force` also skips the criteria gate. See [Goals](./goals.md).
 
 ## Session
 
-| Command                                                      | Behavior                                                         |
-| ------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `/rename [rename <title>]` (alias `/session`)                | Show session info or set the title.                              |
-| `/sessions [all]`                                            | Resume a session from this workspace, or from all workspaces.    |
-| `/tree [entry-id] [--summarize\|--no-summary]`               | Browse the session tree, or navigate directly to an entry.       |
-| `/fork`                                                      | Fork the session before a chosen user message.                   |
-| `/clone`                                                     | Clone the current branch into a new session.                     |
-| `/cd <directory>` (alias `/chdir`)                           | Change the working directory for tools and status.               |
-| `/search <query>`                                            | Print matching sessions with snippets.                           |
-| `/new` (alias `/clear`)                                      | Start a new session.                                             |
-| `/compact [focus]`                                           | Compact older context now.                                       |
-| `/diff [--stat] [path]`                                      | Show workspace changes against git `HEAD`.                       |
+| Command                                                      | Behavior                                                                                 |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `/rename [rename <title>]` (alias `/session`)                | Show session info or set the title.                                                      |
+| `/sessions [all]`                                            | Resume a session from this workspace, or from all workspaces.                            |
+| `/tree [entry-id] [--summarize\|--no-summary]`               | Browse the session tree, or navigate directly to an entry.                               |
+| `/fork`                                                      | Fork the session before a chosen user message.                                           |
+| `/clone`                                                     | Clone the current branch into a new session.                                             |
+| `/cd <directory>` (alias `/chdir`)                           | Change the working directory for tools and status.                                       |
+| `/search <query>`                                            | Print matching sessions with snippets.                                                   |
+| `/new` (alias `/clear`)                                      | Start a new session.                                                                     |
+| `/compact [focus]`                                           | Compact older context now.                                                               |
+| `/diff [--stat] [path]`                                      | Show workspace changes against git `HEAD`.                                               |
 | `/undo`                                                      | Revert the last turn's file changes and conversation pointer, on the active branch only. |
-| `/redo`                                                      | Restore what `/undo` removed.                                    |
-| `/btw <question>`                                            | Ask a side question from session context (no tools, no history). |
-| `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                           |
-| `/usage`                                                     | Show token and cost totals per model used in the session.        |
-| `/steer <message>`                                           | Inject a message into the active turn.                           |
+| `/redo`                                                      | Restore what `/undo` removed.                                                            |
+| `/btw <question>`                                            | Ask a side question from session context (no tools, no history).                         |
+| `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                                                   |
+| `/usage`                                                     | Show token and cost totals per model used in the session.                                |
+| `/steer <message>`                                           | Inject a message into the active turn.                                                   |
 
 `/steer` queues the message if a turn is running; otherwise it starts a new turn. Press `alt+x` to pull the newest undelivered queued message back into the input for editing; in the web UI, each queued message row also has a revert icon that pulls back that message.
 
@@ -109,20 +109,20 @@ Unless `sessions.branchSummarySkipPrompt` is `true`, navigation asks what to do 
 
 The selector shows this help row: `↑↓ move · ←/→ page · ctrl/alt+←/→ branch · ctrl+x copy · shift+l label · shift+t label time · filters ctrl+d/t/u/l/a · ctrl+o/ctrl+shift+o cycle · type to search · enter select · esc close`.
 
-| Key                                              | Action                                                                                                    |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `↑` / `↓`                                        | Move the selection.                                                                                       |
-| `←` / `→`, `PageUp` / `PageDown`                 | Page through the visible rows.                                                                            |
-| `ctrl+←` / `alt+←`                               | Fold the selected branch, or move to the start of the branch segment above.                               |
-| `ctrl+→` / `alt+→`                               | Unfold the selected branch, or move to the start of the branch segment below.                             |
-| `ctrl+x`                                         | Copy the selected entry's text. Reports `Copied selected message to clipboard`, `Selected entry has no text to copy`, or `Copy failed: <error>`. |
-| `shift+l`                                        | Edit the selected entry's label. `Enter` saves, `Escape` cancels, and an empty value removes the label.   |
-| `shift+t`                                        | Toggle label timestamps.                                                                                  |
-| `ctrl+d` / `ctrl+t` / `ctrl+u` / `ctrl+l` / `ctrl+a` | Set the default, no-tools, user-only, labeled-only, or all filter. Pressing the active filter key again returns to the default view. |
-| `ctrl+o` / `ctrl+shift+o`                        | Cycle to the next or previous filter mode. Changing the filter saves it to `sessions.treeFilterMode`.    |
-| Type                                             | Search by message text or label. Every word must match. `Backspace` edits the search.                      |
-| `Enter`                                          | Select the entry and navigate.                                                                            |
-| `Escape`                                         | Clear an active search first; press again to close the selector. `ctrl+c` also closes it.                 |
+| Key                                                  | Action                                                                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `↑` / `↓`                                            | Move the selection.                                                                                                                              |
+| `←` / `→`, `PageUp` / `PageDown`                     | Page through the visible rows.                                                                                                                   |
+| `ctrl+←` / `alt+←`                                   | Fold the selected branch, or move to the start of the branch segment above.                                                                      |
+| `ctrl+→` / `alt+→`                                   | Unfold the selected branch, or move to the start of the branch segment below.                                                                    |
+| `ctrl+x`                                             | Copy the selected entry's text. Reports `Copied selected message to clipboard`, `Selected entry has no text to copy`, or `Copy failed: <error>`. |
+| `shift+l`                                            | Edit the selected entry's label. `Enter` saves, `Escape` cancels, and an empty value removes the label.                                          |
+| `shift+t`                                            | Toggle label timestamps.                                                                                                                         |
+| `ctrl+d` / `ctrl+t` / `ctrl+u` / `ctrl+l` / `ctrl+a` | Set the default, no-tools, user-only, labeled-only, or all filter. Pressing the active filter key again returns to the default view.             |
+| `ctrl+o` / `ctrl+shift+o`                            | Cycle to the next or previous filter mode. Changing the filter saves it to `sessions.treeFilterMode`.                                            |
+| Type                                                 | Search by message text or label. Every word must match. `Backspace` edits the search.                                                            |
+| `Enter`                                              | Select the entry and navigate.                                                                                                                   |
+| `Escape`                                             | Clear an active search first; press again to close the selector. `ctrl+c` also closes it.                                                        |
 
 Filter modes:
 
@@ -168,9 +168,10 @@ The skill index in the system prompt refreshes on every context build: editing, 
 
 ## Safety
 
-| Command     | Behavior                                 |
-| ----------- | ---------------------------------------- |
-| `/approval` | Show the approval mode (legacy surface). |
+| Command      | Behavior                                                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/approval`  | Show the approval mode (legacy surface).                                                                                                                      |
+| `/telemetry` | Inspect, preview, or change usage telemetry. Accepts `status`, `on`, `off`, `preview`, `reset-id`, or `delete-data confirm`. See [Telemetry](./telemetry.md). |
 
 ## Arguments
 

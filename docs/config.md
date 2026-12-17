@@ -147,13 +147,13 @@ variant selection.
 
 ### `runtime.codeMode`
 
-| Key              | Type                      | Default    | Description                                                                                                                                                                                                   |
-| ---------------- | ------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`        | boolean                   | `true`     | Expose the `execute` tool.                                                                                                                                                                                    |
+| Key              | Type                                    | Default    | Description                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------- | --------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`        | boolean                                 | `true`     | Expose the `execute` tool.                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `mode`           | `"direct"` \| `"hybrid"` \| `"execute"` | `"direct"` | `direct` lists every tool; `hybrid` keeps `edit`, `write`, and `bash` direct (plus `execute` and session tools) and routes bulk read tools (`read`, `grep`, `glob`, `webfetch`, `websearch`, LSP, MCP/extension tools) through `execute` scripts, with a budgeted TypeScript catalog of the hidden tools in the system prompt; `execute` offers only `execute` plus `question`, `task`, `todo`, `goal`, and catalogs every other tool. |
-| `timeoutMs`      | positive integer          | `120000`   | Foreground wait budget per script; on expiry the script detaches as a job (never kills it). Per-call `timeout` overrides.                                                                                     |
-| `maxToolCalls`   | nonnegative integer       | `500`      | Maximum tool calls per run.                                                                                                                                                                                   |
-| `maxOutputBytes` | positive integer          | `100000`   | Maximum retained output bytes.                                                                                                                                                                                |
+| `timeoutMs`      | positive integer                        | `120000`   | Foreground wait budget per script; on expiry the script detaches as a job (never kills it). Per-call `timeout` overrides.                                                                                                                                                                                                                                                                                                              |
+| `maxToolCalls`   | nonnegative integer                     | `500`      | Maximum tool calls per run.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `maxOutputBytes` | positive integer                        | `100000`   | Maximum retained output bytes.                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## `promptRewrite`
 
@@ -171,7 +171,7 @@ The rewrite sends the current input draft to this provider profile and replaces 
 | `maxInputTokens`             | positive integer \| null                 | `null`       | Input budget. `null` derives it from the model window.                                                                                                                               |
 | `reserveOutputTokens`        | positive integer                         | `4096`       | Headroom kept for the response.                                                                                                                                                      |
 | `compactAtPercent`           | integer 1–100                            | `85`         | Context usage that triggers compaction.                                                                                                                                              |
-| `maxProjectInstructionBytes` | positive integer                         | `30000`      | Cap on injected `AGENTS.md`/`CLAUDE.md` instructions. `MEMORY.md` injects whole, without this cap.                                                                                    |
+| `maxProjectInstructionBytes` | positive integer                         | `30000`      | Cap on injected `AGENTS.md`/`CLAUDE.md` instructions. `MEMORY.md` injects whole, without this cap.                                                                                   |
 | `compactEveryNTurns`         | integer >= 0                             | `0`          | Compact every N turns. `0` disables periodic compaction.                                                                                                                             |
 | `compactionModel`            | non-empty string \| null                 | `null`       | Model for compaction summaries. `null` uses the active model.                                                                                                                        |
 | `compactionStrategy`         | `"auto"` \| `"summary"` \| `"native"`    | `"auto"`     | Compaction policy. `auto` uses provider-managed compaction only when the provider advertises it; otherwise it summarizes.                                                            |
@@ -242,6 +242,8 @@ A response larger than `web.fetch.maxBytes` returns `OUTPUT_TRUNCATED: response 
 
 ## `usage`
 
+Settings for the optional per-call usage ledger. See [Telemetry](./telemetry.md) for product telemetry, which is separate and never writes prompts or tool text.
+
 | Key             | Type                     | Default | Description                                                     |
 | --------------- | ------------------------ | ------- | --------------------------------------------------------------- |
 | `ledgerEnabled` | boolean                  | `false` | Append one JSONL usage record per model call. User config only. |
@@ -260,14 +262,23 @@ Each `prices` entry is keyed by model id and accepts these rates:
 Usage records contain counts and attribution, never prompt or tool text.
 Monetary fields appear only for models with configured prices.
 
+## `telemetry`
+
+Product usage telemetry. On by default; see [Telemetry](./telemetry.md) for the full field list and opt-outs. User config only: a project config `telemetry` key is ignored with a warning.
+
+| Key        | Type               | Default | Description                                                                                                        |
+| ---------- | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------ |
+| `enabled`  | boolean            | `true`  | Send usage events. `DO_NOT_TRACK=1` and `ATOM_LITE_TELEMETRY=0` override it.                                       |
+| `endpoint` | URL string \| null | `null`  | `null` uses the built-in endpoint. `ATOM_LITE_TELEMETRY_ENDPOINT` overrides it. HTTPS required except on loopback. |
+
 ## `sessions`
 
-| Key             | Type                     | Default | Description                                               |
-| --------------- | ------------------------ | ------- | --------------------------------------------------------- |
-| `enabled`       | boolean                  | `true`  | Persist sessions as JSONL.                                |
-| `retentionDays` | positive integer \| null | `null`  | Delete sessions older than this. `null` keeps everything. |
-| `treeFilterMode` | `"default" \| "no-tools" \| "user-only" \| "labeled-only" \| "all"` | `"default"` | Initial filter for the `/tree` selector. Changing the filter in the selector writes the new mode to your user config. See [Commands](./commands.md#session-tree). |
-| `branchSummarySkipPrompt` | boolean | `false` | Skip the branch-summary prompt when you navigate the session tree. `true` navigates with no summary; `false` asks on each navigation. |
+| Key                       | Type                                                                | Default     | Description                                                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                 | boolean                                                             | `true`      | Persist sessions as JSONL.                                                                                                                                        |
+| `retentionDays`           | positive integer \| null                                            | `null`      | Delete sessions older than this. `null` keeps everything.                                                                                                         |
+| `treeFilterMode`          | `"default" \| "no-tools" \| "user-only" \| "labeled-only" \| "all"` | `"default"` | Initial filter for the `/tree` selector. Changing the filter in the selector writes the new mode to your user config. See [Commands](./commands.md#session-tree). |
+| `branchSummarySkipPrompt` | boolean                                                             | `false`     | Skip the branch-summary prompt when you navigate the session tree. `true` navigates with no summary; `false` asks on each navigation.                             |
 
 A session is written on its first message. Creating a session and quitting
 without sending one leaves no JSONL file behind.
@@ -281,14 +292,14 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 
 `ui` is user-owned. Project config may include the section, but it is ignored.
 
-| Key            | Type    | Default  | Description                                                                              |
-| -------------- | ------- | -------- | ---------------------------------------------------------------------------------------- |
-| `theme`        | string  | `"auto"` | `auto`, `dark`, `light`, or `ansi` (no colour). Persisted by `/theme`.                   |
-| `mouse`        | boolean | `true`   | Capture mouse events for wheel scrolling and click-to-focus in interactive TTY sessions. |
-| `vimMode`      | boolean | `false`  | Reserved for the optional modal editor.                                                  |
-| `showThinking` | boolean | `true`   | Initial thinking display; `/thinking` toggles it for the session.                        |
-| `startupSummary` | string | `"compact"` | Startup listing of loaded context files, skills, prompts, extensions, and MCP servers: `compact` (one-line sections), `expanded` (scope-grouped paths), or `off` (hidden; extension issues still shown). `Ctrl+O` expands/collapses alongside tool output. |
-| `doubleEscapeAction` | `"tree" \| "fork" \| "none"` | `"tree"` | Action for two `Escape` presses in quick succession on an empty editor: `tree` opens `/tree`, `fork` opens the `/fork` picker, and `none` disables the gesture. See [Commands](./commands.md#session-tree). |
+| Key                  | Type                         | Default     | Description                                                                                                                                                                                                                                                |
+| -------------------- | ---------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`              | string                       | `"auto"`    | `auto`, `dark`, `light`, or `ansi` (no colour). Persisted by `/theme`.                                                                                                                                                                                     |
+| `mouse`              | boolean                      | `true`      | Capture mouse events for wheel scrolling and click-to-focus in interactive TTY sessions.                                                                                                                                                                   |
+| `vimMode`            | boolean                      | `false`     | Reserved for the optional modal editor.                                                                                                                                                                                                                    |
+| `showThinking`       | boolean                      | `true`      | Initial thinking display; `/thinking` toggles it for the session.                                                                                                                                                                                          |
+| `startupSummary`     | string                       | `"compact"` | Startup listing of loaded context files, skills, prompts, extensions, and MCP servers: `compact` (one-line sections), `expanded` (scope-grouped paths), or `off` (hidden; extension issues still shown). `Ctrl+O` expands/collapses alongside tool output. |
+| `doubleEscapeAction` | `"tree" \| "fork" \| "none"` | `"tree"`    | Action for two `Escape` presses in quick succession on an empty editor: `tree` opens `/tree`, `fork` opens the `/fork` picker, and `none` disables the gesture. See [Commands](./commands.md#session-tree).                                                |
 
 `auto` uses the terminal's colour-scheme report when available, then
 `COLORFGBG`, then falls back to `dark`. `--no-color` and a non-empty `NO_COLOR`
@@ -353,18 +364,18 @@ without Kitty keyboard-protocol support use the legacy defaults `ctrl+w` /
 User-owned only. Project config entries are ignored with a warning. Each entry
 declares a stdio MCP server.
 
-| Key                | Type     | Default     | Description                                                                                                                      |
-| ------------------ | -------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `command`          | string   | required    | Executable to launch.                                                                                                            |
-| `args`             | string[] | `[]`        | Arguments passed to the command.                                                                                                 |
-| `env`              | object   | `{}`        | Environment variables added to the minimal inherited set.                                                                        |
-| `cwd`              | string   | process cwd | Working directory for the server.                                                                                                |
-| `enabled`          | boolean  | `true`      | Whether the server may be connected.                                                                                             |
-| `disable`          | boolean  | unset       | Opt out. `true` disables the server and overrides `enabled`.                                                                     |
-| `disabled`         | boolean  | unset       | Legacy spelling of `disable`; accepted for compatibility.                                                                        |
-| `requiresApproval` | boolean  | `false`     | Route every tool call through approval.                                                                                          |
-| `startupTimeoutMs` | number   | `10000`     | Handshake timeout.                                                                                                               |
-| `callTimeoutMs`    | number   | `60000`     | Per-call timeout.                                                                                                                |
+| Key                | Type     | Default     | Description                                                                                                                                                                                                                                  |
+| ------------------ | -------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`          | string   | required    | Executable to launch.                                                                                                                                                                                                                        |
+| `args`             | string[] | `[]`        | Arguments passed to the command.                                                                                                                                                                                                             |
+| `env`              | object   | `{}`        | Environment variables added to the minimal inherited set.                                                                                                                                                                                    |
+| `cwd`              | string   | process cwd | Working directory for the server.                                                                                                                                                                                                            |
+| `enabled`          | boolean  | `true`      | Whether the server may be connected.                                                                                                                                                                                                         |
+| `disable`          | boolean  | unset       | Opt out. `true` disables the server and overrides `enabled`.                                                                                                                                                                                 |
+| `disabled`         | boolean  | unset       | Legacy spelling of `disable`; accepted for compatibility.                                                                                                                                                                                    |
+| `requiresApproval` | boolean  | `false`     | Route every tool call through approval.                                                                                                                                                                                                      |
+| `startupTimeoutMs` | number   | `10000`     | Handshake timeout.                                                                                                                                                                                                                           |
+| `callTimeoutMs`    | number   | `60000`     | Per-call timeout.                                                                                                                                                                                                                            |
 | `codemode`         | boolean  | `true`      | When true, the server's tools default into Code Mode (catalog) instead of the direct tool list. Set `false` to keep them direct in `direct` surface mode; the `hybrid` and `execute` Code Mode surfaces catalog them for scripts regardless. |
 
 `disable` and `disabled` are aliases. When present, either one overrides `enabled`; use one spelling only. `/mcp` writes `disable` and removes `disabled` from the entry when you toggle a server.
@@ -408,7 +419,7 @@ declaration with the same id wins. Manage these entries with
 | Variable                | Effect                                                         |
 | ----------------------- | -------------------------------------------------------------- |
 | `ATOM_LITE_PROVIDER`    | Selects the default provider profile.                          |
-| `ATOM_LITE_PACKAGE_DIR` | Overrides the package directory holding shipped docs.        |
+| `ATOM_LITE_PACKAGE_DIR` | Overrides the package directory holding shipped docs.          |
 | `ATOM_LITE_MODE`        | Sets `runtime.mode`.                                           |
 | `NO_COLOR`              | Forces the no-colour (`ansi`) theme when non-empty.            |
 | `COLORFGBG`             | Falls back to this value to detect a light or dark background. |
