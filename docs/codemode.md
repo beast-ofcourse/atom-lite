@@ -64,7 +64,7 @@ A job runs until the script ends, is cancelled, or the process stops. Cancelling
 
 ## Plan mode
 
-`execute` is admitted in plan mode, but every inner call is gated per tool: read-only tools run, while a mutating call is refused with the plan-mode explanation, which fails the script. A read-only script succeeds. Yolo mode is unchanged.
+`execute` is admitted in plan mode, but every inner call is gated per tool: read-only tools and `bash` run, while a mutating call other than `bash` is refused with the plan-mode explanation, which fails the script. A read-only script succeeds. Inner `bash` keeps the approval gate it has outside yolo mode. Yolo mode is unchanged.
 
 ## Security posture
 

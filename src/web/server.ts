@@ -1262,13 +1262,6 @@ export async function startWebServer(
     rows?: number,
   ): Promise<void> => {
     if (closing) return;
-    if (currentMode === "plan") {
-      sendTo(client, {
-        type: "error",
-        message: "terminals are unavailable in plan mode",
-      });
-      return;
-    }
     if (options.approvals.mode === "deny") {
       sendTo(client, {
         type: "error",

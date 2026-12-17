@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
-import { readTool, writeTool } from "../../dist/tools/index.js";
+import { bashTool, readTool, writeTool } from "../../dist/tools/index.js";
 
 function dirWithFiles(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "cm-plan-"));
@@ -62,6 +62,17 @@ test("plan mode: mutating inner call is refused, names tool, explains switch, fa
   assert.match(content, /"write"/, "names the blocked tool");
   assert.match(content, /yolo/, "explains how to switch modes");
   assert.equal(existsSync(join(dir, "b.txt")), false, "write never ran");
+});
+
+test("plan mode: inner bash call runs (shell admitted)", async () => {
+  const { execMsg } = await runScript(
+    "plan",
+    "const r = await tools.bash({ command: 'echo inner-bash' }); return r;",
+    [readTool, writeTool, bashTool],
+  );
+  assert.ok(execMsg, "execute tool message recorded");
+  assert.equal(execMsg!.isError, false);
+  assert.match(execMsg!.content, /inner-bash/);
 });
 
 test("plan mode + hybrid: script read succeeds, script write refused", async () => {

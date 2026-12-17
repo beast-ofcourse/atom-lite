@@ -594,8 +594,8 @@ Only the controller resizes, and the server owns the canonical dimensions.
 Closing a tab never frees a slot; the tab menu's **Close shell** action and
 server shutdown do. At most four shells run at once, output and replay rings are
 capped, and stale or oversized input frames are refused. Approval, persona,
-plan-mode, and read-only checks apply at shell creation; read-only viewers
-observe without input or resize.
+and read-only checks apply at shell creation in plan and yolo mode alike;
+read-only viewers observe without input or resize.
 
 `Ctrl/Cmd+Alt+T` opens a terminal, `Ctrl/Cmd+\` focuses it, double-clicking the
 tab title renames it, `Ctrl+Shift+C` copies a selection, and paste goes through

@@ -78,7 +78,7 @@ The result text is honest about what happened: the final value as JSON; on failu
 
 ### Plan mode
 
-In plan mode `execute` is admitted, but every inner tool call is still gated by the same per-tool rules as direct calls: read-only tools (reads, searches, and `todo`) run, while a mutating call (`write`, `edit`, `bash`, or any tool not marked read-only) is refused with the plan-mode explanation naming the blocked tool and how to switch modes, which fails the script. A read-only script succeeds. Yolo mode is unchanged. Plan-mode behavior applies per inner call, not to `execute` as a whole.
+In plan mode `execute` is admitted, but every inner tool call is still gated by the same per-tool rules as direct calls: read-only tools (reads, searches, and `todo`) and `bash` run, while a mutating call (`write`, `edit`, or any tool not marked read-only) is refused with the plan-mode explanation naming the blocked tool and how to switch modes, which fails the script. A read-only script succeeds. `bash` keeps the approval gate it has outside yolo mode. Yolo mode is unchanged. Plan-mode behavior applies per inner call, not to `execute` as a whole.
 
 ### Surface mode
 
@@ -131,7 +131,7 @@ Use `task` to inspect or control tracked work:
 
 ## Plan mode
 
-`plan` allows built-in read-only tools and any tool that declares `readOnlyHint`, including MCP and extension tools. `write`, `edit`, and `bash` are blocked. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. Toggle with Tab or set `runtime.mode`.
+`plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. Toggle with Tab or set `runtime.mode`.
 
 ## Hash guards
 

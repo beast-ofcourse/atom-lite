@@ -83,6 +83,34 @@ test("bash background:true without a manager fails explicitly", async () => {
   assert.equal(r.isError, true);
 });
 
+// Regression: shell is admitted in plan mode, but the background path must
+// not skip the approval gate the foreground path enforces.
+test("plan mode background bash requires approval and starts no job", async () => {
+  const mgr = new BackgroundTaskManager();
+  const approvals = {
+    mode: "ask" as const,
+    nonInteractive: true,
+    isTrusted: () => false,
+    trustSession: () => {},
+  };
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: { command: "echo hi", background: true },
+    },
+    { ...ctx(mgr), mode: "plan", approvals } as ToolContext,
+  );
+  assert.equal(r.content, "COMMAND_APPROVAL_REQUIRED");
+  assert.equal(r.isError, true);
+
+  const list = await taskTool.execute(
+    { id: "2", name: "task", arguments: { action: "list" } },
+    ctx(mgr),
+  );
+  assert.equal(list.content, "[]", "no job started");
+});
+
 test("task start launches registered subagent and image producers", async () => {
   const mgr = new BackgroundTaskManager();
   mgr.registerProducer("subagent", async (params) => `answer:${String(params.prompt)}`);

@@ -169,7 +169,7 @@ test("parallel bash barrier still excludes file operations", async () => {
   releaseFile();
 });
 
-test("plan mode blocks write/edit/bash with a tool-disabled result", async () => {
+test("plan mode blocks write/edit with a tool-disabled result and admits bash", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   writeFileSync(join(dir, "x.txt"), "hello");
   const calls = [
@@ -201,7 +201,7 @@ test("plan mode blocks write/edit/bash with a tool-disabled result", async () =>
   assert.match(byId.w.content, /Plan mode is active.*"write".*Press Tab/s);
   assert.equal(byId.e.isError, true);
   assert.match(byId.e.content, /Plan mode is active.*"edit".*Press Tab/s);
-  assert.equal(byId.b.isError, true);
-  assert.match(byId.b.content, /Plan mode is active.*"bash".*Press Tab/s);
+  assert.notEqual(byId.b.isError, true, "bash admitted in plan mode");
+  assert.match(byId.b.content, /hi/);
   assert.notEqual(byId.r.isError, true);
 });

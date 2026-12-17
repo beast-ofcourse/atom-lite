@@ -120,7 +120,7 @@ While a question prompt is open, number keys and arrows select an option, `Space
 
 ## Modes
 
-- `plan` allows built-in read-only tools and any tool that declares `readOnlyHint`, including MCP and extension tools. A call to a mutating tool returns an error that names the tool and tells the agent to press Tab to switch to `yolo`.
+- `plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `bash` still goes through the approval prompt outside yolo mode. A call to a blocked mutating tool (`write`, `edit`) returns an error that names the tool and tells the agent to press Tab to switch to `yolo`.
 - `yolo` allows every tool. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier.
 
 The status line shows the active mode, persona, and open-todo count. The footer shows the workspace path and the context meter with cumulative token and cost totals. For a model with variants it also shows the active variant next to the model name; for a non-reasoning model it shows none. A model with no catalog entry shows `?` for the window rather than a number. When a goal or todos exist, the goal panel opens beside the transcript.

@@ -58,6 +58,26 @@ function readOutputTail(path: string, maxBytes: number): string {
   }
 }
 
+/** One approval decision for a shell run. Non-interactive runs and a
+ * missing handler deny; `checkApproval` owns ask/trusted/deny semantics. */
+async function shellApprovalAllowed(
+  ctx: ToolContext,
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (!ctx.approvals?.handler || ctx.approvals.nonInteractive) return false;
+  const { checkApproval } = await import("../runtime/approvals.js");
+  const decision = await checkApproval(ctx.approvals, {
+    command,
+    cwd,
+    timeoutMs,
+    sandboxed: false,
+    tool: "bash",
+  });
+  return decision.allowed;
+}
+
 export const bashTool: Tool = {
   definition: {
     name: "bash",
@@ -117,6 +137,21 @@ export const bashTool: Tool = {
           isError: true,
         };
       }
+      // Background runs take the same approval gate as foreground ones.
+      // Without this, plan mode (shell admitted, approvals present) could
+      // launch unapproved shell work simply by setting background:true.
+      if (
+        ctx.mode !== "yolo" &&
+        ctx.approvals &&
+        !(await shellApprovalAllowed(ctx, command, workdir, 0))
+      ) {
+        return {
+          toolCallId: call.id,
+          name: "bash",
+          content: "COMMAND_APPROVAL_REQUIRED",
+          isError: true,
+        };
+      }
       try {
         const task = ctx.backgroundTasks.start(command, workdir, process.env);
         return {
@@ -146,27 +181,15 @@ export const bashTool: Tool = {
     const needsApproval =
       cwdOutside || (ctx.mode !== "yolo" && !!ctx.approvals);
     if (needsApproval) {
-      if (ctx.approvals?.nonInteractive || !ctx.approvals?.handler) {
-        // Non-interactive runs cannot approve. Outside-workspace cwd is a
-        // hard path violation; mode gating is a policy refusal.
-        return {
-          toolCallId: call.id,
-          name: "bash",
-          content: cwdOutside
-            ? "PATH_OUTSIDE_WORKSPACE"
-            : "COMMAND_APPROVAL_REQUIRED",
-          isError: true,
-        };
-      }
-      const { checkApproval } = await import("../runtime/approvals.js");
-      const decision = await checkApproval(ctx.approvals, {
+      // Non-interactive runs cannot approve. Outside-workspace cwd is a
+      // hard path violation; mode gating is a policy refusal.
+      const allowed = await shellApprovalAllowed(
+        ctx,
         command,
-        cwd: workdir,
-        timeoutMs: timeout,
-        sandboxed: false,
-        tool: "bash",
-      });
-      if (!decision.allowed) {
+        workdir,
+        timeout,
+      );
+      if (!allowed) {
         return {
           toolCallId: call.id,
           name: "bash",

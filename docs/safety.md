@@ -12,10 +12,10 @@ Outside-workspace file access and shell calls require approval in interactive mo
 
 ## Modes
 
-| Mode   | Allowed                                                                                            |
-| ------ | -------------------------------------------------------------------------------------------------- |
-| `plan` | Built-in read-only tools and any tool declaring `readOnlyHint`, including MCP and extension tools. |
-| `yolo` | Every tool. Default.                                                                               |
+| Mode   | Allowed                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan` | Built-in read-only tools, `bash`, and any tool declaring `readOnlyHint`, including MCP and extension tools. `write` and `edit` stay blocked; `bash` keeps the approval gate below. |
+| `yolo` | Every tool. Default.                                                                                                                                                               |
 
 Toggle with Tab or set `runtime.mode`. Project config cannot change this field. See [Tools](./tools.md#plan-mode).
 

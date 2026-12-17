@@ -60,7 +60,7 @@ test("executes every call and maps results by index", async () => {
   assert.match(results[1].content, /write ok/);
 });
 
-test("plan mode blocks the mutating built-ins", async () => {
+test("plan mode blocks write/edit but admits bash", async () => {
   const toolMap = new Map<string, Tool>([
     ["write", fakeTool("write")],
     ["edit", fakeTool("edit")],
@@ -77,10 +77,11 @@ test("plan mode blocks the mutating built-ins", async () => {
     runCtx(toolMap, { mode: "plan" }),
     new AbortController().signal,
   );
-  for (const r of results.slice(0, 3)) {
+  for (const r of results.slice(0, 2)) {
     assert.equal(r.content, planModeBlockMessage(r.name));
     assert.equal(r.isError, true);
   }
+  assert.match(results[2].content, /bash ok/);
   assert.match(results[3].content, /read ok/);
 });
 

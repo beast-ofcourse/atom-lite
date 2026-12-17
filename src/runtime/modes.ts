@@ -1,14 +1,20 @@
-/** Tools disabled in plan mode. The todo ledger only changes session state,
- * not the workspace, so it stays available in plan mode. */
-export const PLAN_BLOCKED_TOOLS = new Set(["write", "edit", "bash"]);
+/** Tools hard-blocked in plan mode. `bash` is admitted deliberately: the
+ * model needs a shell to inspect and verify, and every shell run still
+ * passes the approval gate in the bash tool when approvals are present and
+ * the mode is not yolo. */
+export const PLAN_BLOCKED_TOOLS = new Set(["write", "edit"]);
 
-/** Plan mode: the read-only built-ins that stay available. */
-export const PLAN_READONLY_TOOLS = new Set([
+/** Plan mode: built-ins admitted beyond read-only tools. `bash` is in, so
+ * plan mode no longer guarantees no workspace mutation; the approval
+ * prompt is the guardrail.
+ * The todo ledger only changes session state, so it stays available too. */
+export const PLAN_ALLOWED_TOOLS = new Set([
   "read",
   "grep",
   "glob",
   "webfetch",
   "websearch",
+  "bash",
   "task",
   "todo",
   "question",
@@ -38,14 +44,15 @@ export function isPlanToolAllowed(
   readOnlyHint: boolean | undefined,
 ): boolean {
   if (readOnlyHint === true) return true;
-  return PLAN_READONLY_TOOLS.has(toolName);
+  return PLAN_ALLOWED_TOOLS.has(toolName);
 }
 
 /**
  * Action-aware plan gate. `task` is read-only for status/output/wait/list,
- * but `start` launches mutating producers (subagent/image/codemode) and
- * `cancel` mutates job state, so name-level admission alone would smuggle
- * writes and shell execution into plan mode.
+ * but `start` launches producer jobs (subagent/image/codemode — image runs
+ * a shell command) and `cancel` mutates job state, so name-level admission
+ * alone would smuggle producer execution into plan mode. Direct `bash` is
+ * admitted on purpose; producer launches are not.
  */
 export function isPlanToolAllowedForCall(
   toolName: string,
@@ -63,5 +70,5 @@ export function isPlanToolAllowedForCall(
 
 /** Tool result shown to the model when a mutating tool is blocked in plan mode. */
 export function planModeBlockMessage(toolName: string): string {
-  return `Plan mode is active. The "${toolName}" tool is disabled because it can change the workspace. Only read-only tools are available in plan mode. Press Tab to switch to yolo mode, then retry.`;
+  return `Plan mode is active. The "${toolName}" tool is disabled in plan mode. Press Tab to switch to yolo mode, then retry.`;
 }

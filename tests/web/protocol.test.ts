@@ -4645,8 +4645,9 @@ test("terminal resize validates bounds and closed sessions", async () => {
 });
 
 // Reason: spec (ticket 03) — browser shell access follows the agent's shell
-// approval boundary: controller tab only, plan mode, persona, then dialog.
-test("a terminal open requires a controller, mode, persona, and approval", async () => {
+// approval boundary: controller tab only, persona, then dialog. Shell is
+// admitted in plan mode, so a plan-mode open reaches the same dialog.
+test("a terminal open requires a controller, persona, and approval in any mode", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "web-pty-guard-ws-"));
   const built = buildRuntime([], { workspace });
   const server = await start(built);
@@ -4683,9 +4684,16 @@ test("a terminal open requires a controller, mode, persona, and approval", async
   try {
     await planClient.open();
     planClient.send({ type: "terminal_open", id: "p1" });
+    const planRequest = await planClient.waitFor("approval_request");
+    assert.equal(planRequest.request.tool, "bash");
+    planClient.send({
+      type: "approval",
+      id: planRequest.id,
+      decision: "deny",
+    });
     assert.match(
       (await planClient.waitForMatching((m) => m.type === "error")).message,
-      /plan mode/,
+      /denied/,
     );
   } finally {
     planClient.close();

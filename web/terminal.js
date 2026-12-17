@@ -80,8 +80,6 @@ function refusalText(message) {
       return "The terminal could not be opened.";
     case "read-only":
       return "Terminal is unavailable in read-only mode.";
-    case "plan":
-      return "Terminal is unavailable in plan mode.";
     case "permission":
       return "Terminal access was denied by permissions.";
     case "approval":
