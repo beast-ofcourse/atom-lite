@@ -6,13 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
-## Unreleased
+## v1.0.7 — 2026-12-17
 
 ### Added
 
 - `telemetry`: opt-out usage telemetry (on by default) covering app version, platform, architecture, Node major, surface, sessions, turn outcomes, tool/command counts, latency buckets, and error classes. Prompt text, model output, file paths, workspace names, shell commands, model/provider names, keys, and IP addresses are never collected. See [docs/telemetry.md](docs/telemetry.md).
 - `telemetry`: `/telemetry` command group (`status`, `on`, `off`, `preview`, `reset-id`, `delete-data confirm`) and `telemetry.enabled` / `telemetry.endpoint` user config, with `DO_NOT_TRACK` and `ATOM_LITE_TELEMETRY` environment overrides.
 - `telemetry`: a Cloudflare Worker + D1 intake service under `infra/telemetry/` with `POST /v1/events`, `POST /v1/delete`, a maintainer-only `GET /v1/stats`, and a pruning cron.
+
+### Changed
+
+- `runtime`: plan mode admits `bash` (direct, background, and Code Mode inner calls) while `write` and `edit` stay blocked; shell keeps the approval gate outside yolo.
+- `runtime`: background shell runs go through the same approval gate as foreground runs; non-interactive runs deny with `COMMAND_APPROVAL_REQUIRED`.
+
+### Fixed
+
+- `runtime`: background jobs enforce the four-job cap for produced jobs before the producer runs, reject duplicate ids, keep running records in the task store, survive throwing stores and observers, clamp huge wait budgets, prune finished records on every start path, escalate cancel to SIGKILL and reach surviving process-group members by token, report lost jobs as errors, strip recovery descriptors from `task list`, and suppress cancelled-job steering notices.
+- `tools`: `task start` no longer advertises `codemode` (Code Mode jobs are created by `execute` with `background:true`).
 
 ## v1.0.6 — 2026-12-16
 
