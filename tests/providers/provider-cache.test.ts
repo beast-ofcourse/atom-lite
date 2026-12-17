@@ -14,6 +14,7 @@ interface Seen {
 
 async function capture(
   make: () => OpenAICompatibleAdapter,
+  request: Partial<Parameters<OpenAICompatibleAdapter["generate"]>[0]> = {},
 ): Promise<Seen> {
   const seen: Seen = { url: "", headers: {}, body: undefined };
   const original = globalThis.fetch;
@@ -37,12 +38,23 @@ async function capture(
       model: "m",
       sessionId: "sess-123",
       messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+      ...request,
     });
   } finally {
     globalThis.fetch = original;
   }
   return seen;
 }
+
+const markerParts = (body: any): any[] =>
+  [
+    ...(body.tools ?? []).map((tool: any) => tool.cache_control),
+    ...(body.messages ?? []).flatMap((message: any) =>
+      typeof message.content === "string"
+        ? []
+        : (message.content ?? []).map((part: any) => part.cache_control),
+    ),
+  ].filter(Boolean);
 
 test("unknown hosts receive no session affinity by default", async () => {
   const seen = await capture(
@@ -107,3 +119,156 @@ test("a configured lifetime is exposed for the warmer", () => {
   });
   assert.equal(none.cacheTtlMs, undefined);
 });
+
+const withTools = {
+  tools: [
+    {
+      name: "read",
+      description: "read a file",
+      parameters: { type: "object", properties: {} },
+    },
+    {
+      name: "grep",
+      description: "search",
+      parameters: { type: "object", properties: {} },
+    },
+  ],
+};
+
+test("no markers are sent unless the provider declares them", async () => {
+  const seen = await capture(
+    () =>
+      new OpenAICompatibleAdapter({
+        id: "custom",
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "m",
+      }),
+    withTools,
+  );
+  assert.deepEqual(markerParts(seen.body), []);
+});
+
+test("anthropic markers land on the last tool, the system boundary, and the tail", async () => {
+  const seen = await capture(
+    () =>
+      new OpenAICompatibleAdapter({
+        id: "claude",
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "m",
+        cache: { markers: "anthropic" },
+      }),
+    {
+      ...withTools,
+      messages: [
+        { role: "system", content: "STABLE SYSTEM" },
+        { role: "user", content: [{ type: "text", text: "q1" }] },
+        { role: "assistant", content: [{ type: "text", text: "a1" }] },
+        { role: "user", content: [{ type: "text", text: "q2" }] },
+      ],
+    },
+  );
+
+  assert.deepEqual(seen.body.tools[1].cache_control, { type: "ephemeral" });
+  assert.equal(seen.body.tools[0].cache_control, undefined);
+  // String system content is lifted to a part so the marker can attach.
+  assert.deepEqual(seen.body.messages[0].content, [
+    { type: "text", text: "STABLE SYSTEM", cache_control: { type: "ephemeral" } },
+  ]);
+  const tail = seen.body.messages.at(-1);
+  assert.deepEqual(tail.content[0].cache_control, { type: "ephemeral" });
+  assert.equal(seen.body.messages[1].content[0].cache_control, undefined);
+});
+
+test("markers carry the configured lifetime and stay within four breakpoints", async () => {
+  const seen = await capture(
+    () =>
+      new OpenAICompatibleAdapter({
+        id: "claude",
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "m",
+        cache: { markers: "anthropic", ttl: "1h" },
+      }),
+    {
+      ...withTools,
+      messages: [
+        { role: "system", content: "S1" },
+        { role: "system", content: "S2" },
+        { role: "user", content: [{ type: "text", text: "q1" }] },
+        { role: "assistant", content: [{ type: "text", text: "a1" }] },
+        { role: "user", content: [{ type: "text", text: "q2" }] },
+      ],
+    },
+  );
+  const markers = markerParts(seen.body).filter(Boolean);
+  assert.ok(markers.length > 0 && markers.length <= 4, `got ${markers.length}`);
+  for (const marker of markers) {
+    assert.equal(marker.type, "ephemeral");
+    assert.equal(marker.ttl, "1h");
+  }
+});
+
+test("markers are placed on streaming requests too", async () => {
+  const seen: Seen = { url: "", headers: {}, body: undefined };
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: any, init: any) => {
+    seen.body = JSON.parse(String(init?.body ?? "{}"));
+    return new Response(
+      [
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" } }] })}`,
+        "",
+        "data: [DONE]",
+        "",
+      ].join("\n"),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  }) as typeof fetch;
+  try {
+    const adapter = new OpenAICompatibleAdapter({
+      id: "claude",
+      baseUrl: "http://127.0.0.1:1234/v1",
+      model: "m",
+      cache: { markers: "anthropic" },
+    });
+    for await (const _ of adapter.stream({
+      model: "m",
+      messages: [
+        { role: "system", content: "S" },
+        { role: "user", content: [{ type: "text", text: "q" }] },
+      ],
+    })) {
+      // drain
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+  const markers = markerParts(seen.body);
+  assert.equal(markers.length, 2);
+  for (const marker of markers) assert.equal(marker.type, "ephemeral");
+});
+
+test("OpenAI hosts get the request-level lifetime when no markers are placed", async () => {
+  const openaiSeen = await capture(
+    () =>
+      new OpenAICompatibleAdapter({
+        id: "oa",
+        baseUrl: "https://api.openai.com/v1",
+        model: "m",
+        cache: { ttl: "24h" },
+      }),
+  );
+  assert.equal(openaiSeen.body.prompt_cache_retention, "24h");
+  assert.equal(openaiSeen.body.prompt_cache_options, undefined);
+
+  const customSeen = await capture(
+    () =>
+      new OpenAICompatibleAdapter({
+        id: "custom",
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "m",
+        cache: { ttl: "1h" },
+      }),
+  );
+  assert.equal(customSeen.body.prompt_cache_retention, undefined);
+  assert.equal(customSeen.body.prompt_cache_options, undefined);
+});
+

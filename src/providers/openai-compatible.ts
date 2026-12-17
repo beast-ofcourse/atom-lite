@@ -77,10 +77,12 @@ interface ModelListEntry {
   [key: string]: unknown;
 }
 
+type CacheControl = { type: "ephemeral"; ttl?: string };
+
 type OpenAIWireContent =
   | string
   | Array<
-      | { type: "text"; text: string }
+      | { type: "text"; text: string; cache_control?: CacheControl }
       | { type: "image_url"; image_url: { url: string } }
       | { type: "file"; file: { filename: string; file_data: string } }
     >;
@@ -110,6 +112,15 @@ export interface OpenAICompatibleConfig {
   cache?: ProviderCacheConfig;
 }
 
+function isOpenAIHost(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === "api.openai.com" || host.endsWith(".openai.com");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Prompt-cache affinity for hosts that document it. OpenRouter uses a stable
  * session id as its sticky-routing key, so cache reads start from the first
@@ -135,7 +146,7 @@ function cacheAffinity(
   }
   const isOpenRouter =
     host === "openrouter.ai" || host?.endsWith(".openrouter.ai") === true;
-  const isOpenAI = host === "api.openai.com" || host?.endsWith(".openai.com") === true;
+  const isOpenAI = isOpenAIHost(baseUrl);
   const header = configured
     ? cache.sessionHeader
     : isOpenRouter
@@ -148,6 +159,85 @@ function cacheAffinity(
       : undefined;
   if (!header && !bodyKey) return undefined;
   return { header, bodyKey, value };
+}
+
+/**
+ * Prompt-cache breakpoints in Anthropic's inline style, applied to an
+ * OpenAI-compatible wire body. A provider caches the longest leading run that
+ * matches an earlier request, so markers go on the last tool, the system
+ * boundary, and the tail: the head stays cached even while the tail changes,
+ * and the tail marker extends the cache after every step. The API allows four.
+ */
+const CACHE_MARKER_CAP = 4;
+
+function markerHint(ttl: string | undefined): { type: "ephemeral"; ttl?: string } {
+  return ttl ? { type: "ephemeral", ttl } : { type: "ephemeral" };
+}
+
+function markContent(
+  content: OpenAIWireContent,
+  hint: CacheControl,
+): OpenAIWireContent {
+  if (typeof content === "string") {
+    return [{ type: "text", text: content, cache_control: hint }];
+  }
+  let index = -1;
+  for (let i = content.length - 1; i >= 0; i--) {
+    if (content[i].type === "text") {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return content;
+  return content.map((part, i) =>
+    i === index && part.type === "text"
+      ? { ...part, cache_control: hint }
+      : part,
+  );
+}
+
+function applyCacheMarkers(
+  body: Record<string, unknown>,
+  ttl: string | undefined,
+): void {
+  const hint = markerHint(ttl);
+  let budget = CACHE_MARKER_CAP;
+  // toWireTools hands back its cached array; never write markers into it.
+  const tools =
+    body.tools === undefined
+      ? undefined
+      : [...(body.tools as Array<Record<string, unknown>>)];
+  if (tools?.length && budget > 0) {
+    const last = tools.length - 1;
+    tools[last] = { ...tools[last], cache_control: hint };
+    budget -= 1;
+    body.tools = tools;
+  }
+  const messages = body.messages as OpenAIWireMessage[] | undefined;
+  if (!messages?.length) return;
+  const marked = messages.slice();
+  const systemIndex = messages.findLastIndex((m) => m.role === "system");
+  const targets = new Set<number>([messages.length - 1]);
+  if (systemIndex >= 0) targets.add(systemIndex);
+  for (const index of [...targets].sort((a, b) => a - b)) {
+    if (budget <= 0) break;
+    const message = marked[index];
+    if (message === undefined || !("content" in message)) continue;
+    const content = markContent(message.content as OpenAIWireContent, hint);
+    if (content === message.content) continue;
+    marked[index] = { ...message, content } as OpenAIWireMessage;
+    budget -= 1;
+  }
+  body.messages = marked;
+}
+
+/** OpenAI's request-level lifetime, only where the endpoint documents it. */
+function requestCacheLifetime(
+  ttl: string | undefined,
+): Record<string, unknown> {
+  if (ttl === undefined) return {};
+  if (ttl === "24h") return { prompt_cache_retention: ttl };
+  return { prompt_cache_options: { ttl } };
 }
 
 export class OpenAICompatibleAdapter implements ProviderAdapter {
@@ -178,6 +268,17 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
+  }
+
+  /** Inline markers when the provider declares them, else the request-level lifetime. */
+  private applyCacheControls(body: Record<string, unknown>): void {
+    if (this.cache.markers === "anthropic") {
+      applyCacheMarkers(body, this.cache.ttl);
+      return;
+    }
+    if (this.cache.ttl && isOpenAIHost(this.baseUrl)) {
+      Object.assign(body, requestCacheLifetime(this.cache.ttl));
+    }
   }
 
   private fetchModelList(): Promise<ModelListEntry[]> {
@@ -277,8 +378,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     requestId?: string,
     variantHeaders?: Record<string, string>,
     sessionId?: string,
-  ): Record<string, string> {
-    const h = mergeHeaders(
+  ): Record<string, string> {    const h = mergeHeaders(
       { "Content-Type": "application/json" },
       this.headers,
     );
@@ -406,6 +506,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     Object.assign(body, opts);
     const affinity = cacheAffinity(this.baseUrl, request.sessionId, this.cache);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
+    this.applyCacheControls(body);
     const wireBody = mergeVariantBody(body, overlay.body);
 
     const requestId = resolveRequestId(request.requestId);
@@ -494,6 +595,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     Object.assign(body, opts);
     const affinity = cacheAffinity(this.baseUrl, request.sessionId, this.cache);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
+    this.applyCacheControls(body);
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
     const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
