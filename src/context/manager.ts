@@ -133,7 +133,12 @@ const PROVIDER_RESULT_HEAD_CHARS = 1200;
 const PROVIDER_OLD_RESULT_HEAD_CHARS = 300;
 const PROVIDER_ARG_STRING_CHARS = 200;
 const PROVIDER_ARG_HEAD_CHARS = 120;
-
+// The trim frontier advances only after this many new tool results, so the
+// cached prefix is not truncated near the tail on every step. Every change to
+// the frontier re-bills the suffix once; the cost is bounded by the recent
+// window, not the whole history, so a small quantum keeps the verbatim tail
+// short while still freezing three of every four steps.
+const PROVIDER_ELISION_QUANTUM = 4;
 function omittedMarker(omitted: number): string {
   return `\n[... ${omitted} chars omitted from provider context; full output remains in session history]`;
 }
@@ -185,6 +190,7 @@ export class ContextManager {
   private modelContextWindow: number | undefined;
   private compactedThisBuild = false;
   private toolTokenOverhead = 0;
+  private elisionFrontier = 0;
   private lastReportedUsage: number | undefined;
   private lastBuildTokens = 0;
   private forceCompact = false;
@@ -1059,10 +1065,13 @@ export class ContextManager {
   }
 
   /**
-   * Replace tool results older than the recent window with a truncated head
-   * for the provider-bound message list only. Session messages are never
-   * mutated, and retention is monotonic: once a result drops a band it stays
-   * there, so the provider-cache prefix only changes near the tail.
+   * Replace tool results beyond the recent window with a truncated head for
+   * the provider-bound message list only. Session messages are never mutated.
+   * The band boundary is quantized: the policy is applied as if the history
+   * ended at the last multiple of the elision quantum, and everything after it
+   * is sent verbatim. Between quanta the provider-bound prefix is therefore
+   * byte-identical, so the provider's prompt cache survives; each crossing
+   * re-bills the prefix once instead of every step.
    */
   private elideOlderToolResults(history: Message[]): Message[] {
     let toolCount = 0;
@@ -1070,13 +1079,19 @@ export class ContextManager {
       if (message.role === "tool") toolCount++;
     }
     if (toolCount <= PROVIDER_TOOL_RESULT_WINDOW) return history;
+    const anchor = Math.max(
+      PROVIDER_TOOL_RESULT_WINDOW,
+      Math.floor(toolCount / PROVIDER_ELISION_QUANTUM) *
+        PROVIDER_ELISION_QUANTUM,
+    );
     const elidedCalls = new Set<string>();
     let seen = 0;
     const trimmed = history.map((message) => {
       if (message.role !== "tool") return message;
       seen++;
-      // 1 = newest result; position in the retained bands.
-      const age = toolCount - seen + 1;
+      if (seen > anchor) return message;
+      // 1 = newest result at the anchor; position in the retained bands.
+      const age = anchor - seen + 1;
       if (age <= PROVIDER_FULL_RESULTS) return message;
       elidedCalls.add(message.toolCallId);
       const head =
