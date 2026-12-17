@@ -52,12 +52,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerCommand",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":1730}],
+    consumers: [{"file":"src/cli/app.ts","line":1736}],
   },
   {
     method: "unregisterCommand",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":1730}],
+    consumers: [{"file":"src/cli/app.ts","line":1736}],
   },
   {
     method: "on",
