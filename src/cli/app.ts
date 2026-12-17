@@ -1,4 +1,11 @@
 import { loadConfig } from "../config/load.js";
+import { resolveTelemetryConfig } from "../telemetry/config.js";
+import {
+  createTelemetryClient,
+  printTelemetryNoticeOnce,
+  subagentTelemetryEmitter,
+} from "../telemetry/client.js";
+import { TelemetryIdentityStore } from "../telemetry/identity.js";
 import { resolveCompactionPolicy } from "../context/compaction-policy.js";
 import { DEFAULT_SYSTEM_PROMPT } from "../agent/system-prompt.js";
 import {
@@ -978,8 +985,28 @@ export async function run(args: string[]): Promise<void> {
   const backgroundTasks = new BackgroundTaskManager();
   const undoManager = new UndoManager();
 
+  // Surface determines only the reported label; consent resolution is
+  // identical everywhere. Session start happens before any turn can run.
+  const telemetryStartedAt = Date.now();
+  const telemetryConfig = resolveTelemetryConfig(config.telemetry);
+  const telemetryIdentity = new TelemetryIdentityStore();
+  const telemetry = createTelemetryClient({
+    config: telemetryConfig,
+    identity: telemetryIdentity,
+    surface: servePort !== undefined ? "web" : interactive ? "cli" : "headless",
+  });
+  if (telemetryConfig.enabled) {
+    printTelemetryNoticeOnce(telemetryIdentity, (text) =>
+      process.stderr.write(text),
+    );
+  }
+  telemetry.sessionStart({ resumed: sessionOverride !== undefined });
+
   // Built per call so reviewer runs follow later model/provider switches.
-  const goalReviewer = (packet: Parameters<ReturnType<typeof createGoalReviewerSpawner>>[0], signal: AbortSignal) =>
+  const goalReviewer = (
+    packet: Parameters<ReturnType<typeof createGoalReviewerSpawner>>[0],
+    signal: AbortSignal,
+  ) =>
     createGoalReviewerSpawner({
       provider,
       model: modelOverride ?? provider.model,
@@ -1000,6 +1027,7 @@ export async function run(args: string[]): Promise<void> {
     model: modelOverride ?? provider.model,
     workspace: session.workspace,
     backgroundTasks,
+    telemetry,
     tools: currentTools(false),
     approvals,
     questions,
@@ -1047,6 +1075,7 @@ export async function run(args: string[]): Promise<void> {
         provider,
         model: modelOverride ?? provider.model,
         workspace: session.workspace,
+        telemetry: subagentTelemetryEmitter(telemetry),
         tools: currentTools(false),
         codeMode: config.runtime.codeMode,
         mode: "yolo",
@@ -1405,6 +1434,11 @@ export async function run(args: string[]): Promise<void> {
     })();
     shutdownHook = async () => {
       shutdown();
+      telemetry.sessionEnd({
+        durationMs: Date.now() - telemetryStartedAt,
+        endReason: "exit",
+      });
+      await telemetry.shutdown();
       await finished;
     };
 
@@ -1479,6 +1513,11 @@ export async function run(args: string[]): Promise<void> {
     } finally {
       activeExtensionSignal = undefined;
       // Every terminal mode emits session_end, including --json and one-shot.
+      telemetry.sessionEnd({
+        durationMs: Date.now() - telemetryStartedAt,
+        endReason: process.exitCode ? "error" : "exit",
+      });
+      await telemetry.shutdown();
       await extensionLoader.notifySessionEnd();
       await mcpManager.close().catch(() => {});
       process.off("SIGINT", onSigint);
@@ -3612,11 +3651,15 @@ export async function run(args: string[]): Promise<void> {
       void closeInteractiveSession(
         extensionLoader,
         () =>
-          (lspApi?.shutdownLsp() ?? Promise.resolve()).finally(() =>
-            mcpManager.close().finally(() => {
-              tui.stop();
-            }),
-          ),
+          telemetry
+            .shutdown()
+            .catch(() => {})
+            .then(() => lspApi?.shutdownLsp() ?? Promise.resolve())
+            .finally(() =>
+              mcpManager.close().finally(() => {
+                tui.stop();
+              }),
+            ),
         (code) => process.exit(code),
       );
     },
@@ -4261,6 +4304,7 @@ export async function run(args: string[]): Promise<void> {
           keywords: command.aliases,
           action: async () => {
             await commandRegistry.dispatch(`/${name}`, commandContext);
+            telemetry.commandRun({ command: name, via: "palette" });
           },
         });
       }
@@ -5405,6 +5449,7 @@ export async function run(args: string[]): Promise<void> {
         return;
       }
       if (result.exit) return;
+      telemetry.commandRun({ command: result.name ?? "other", via: "tui" });
       if (!result.handled) {
         appendLine(
           `unknown command: ${trimmed.split(/\s+/)[0]} (type /help for a list of commands)`,
@@ -5421,6 +5466,7 @@ export async function run(args: string[]): Promise<void> {
           `/${bare} ${trimmed.slice(bare.length)}`,
           commandContext,
         );
+        telemetry.commandRun({ command: bare, via: "tui" });
       } catch (error) {
         reportCommandFailure(error);
       }
@@ -5522,10 +5568,14 @@ export async function run(args: string[]): Promise<void> {
     : undefined;
 
   process.on("SIGTERM", () => {
-    void mcpManager.close().finally(() => {
-      tui.stop();
-      process.exit(0);
-    });
+    void telemetry
+      .shutdown()
+      .catch(() => {})
+      .then(() => mcpManager.close())
+      .finally(() => {
+        tui.stop();
+        process.exit(0);
+      });
   });
 
   tui.start();

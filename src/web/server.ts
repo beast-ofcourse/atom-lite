@@ -3441,6 +3441,13 @@ export async function startWebServer(
   });
 
   const port = await listenWithFallback(httpServer, host, options.port ?? 0);
+  // Presence heartbeat for long-running servers: the client checks the UTC
+  // day itself, so an hourly tick is enough and stays out of turn handling.
+  const heartbeatTimer = setInterval(
+    () => options.runtime.maybeTelemetryHeartbeat?.(),
+    60 * 60 * 1000,
+  );
+  heartbeatTimer.unref?.();
   const url = `http://${localHost}:${port}/?token=${token}`;
   const wsUrl = `ws://${localHost}:${port}/?token=${token}`;
 
@@ -3457,6 +3464,7 @@ export async function startWebServer(
       if (closePromise) return closePromise;
       closePromise = (async () => {
         closing = true;
+        clearInterval(heartbeatTimer);
         if (pendingTerminalOpens.size > 0) {
           await Promise.allSettled([...pendingTerminalOpens]);
         }

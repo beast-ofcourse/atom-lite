@@ -221,6 +221,8 @@ export interface AgentRuntimeOptions {
   goalReviewer?: import("../runtime/goal-review.js").GoalReviewerSpawner;
   /** Optional steering queue drained into the turn between iterations. */
   steeringQueue?: string[];
+  /** Optional product-telemetry emitter. Inert when absent. */
+  telemetry?: import("../telemetry/client.js").TelemetryEmitter;
   /** Optional dispatcher for typed extension events. */
   extensionDispatch?: (
     event: AtomEvent,

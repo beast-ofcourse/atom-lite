@@ -69,6 +69,8 @@ import {
   type SessionSelection,
 } from "../sessions/history.js";
 import { TurnRecorder } from "./turn-recorder.js";
+import type { TelemetryEmitter } from "../telemetry/client.js";
+import { classifyError } from "../telemetry/events.js";
 import type { AgentPersona } from "../agents/registry.js";
 import { composePersonaSystemPrompt } from "../agents/persona.js";
 import type { AtomEvent } from "../extensions/types.js";
@@ -119,7 +121,8 @@ function truncateToolOutput(content: string, limit: number): string {
     let headEnd = headBytes;
     while (headEnd > 0 && (buf[headEnd] & 0xc0) === 0x80) headEnd--;
     let tailStart = buf.length - tailBytes;
-    while (tailStart < buf.length && (buf[tailStart] & 0xc0) === 0x80) tailStart++;
+    while (tailStart < buf.length && (buf[tailStart] & 0xc0) === 0x80)
+      tailStart++;
     const head = buf.subarray(0, headEnd).toString("utf8");
     const tail = buf.subarray(tailStart).toString("utf8");
     const notice = `\n[OUTPUT_TRUNCATED: ${content.length - head.length - tail.length} chars omitted from the middle]\n`;
@@ -148,7 +151,8 @@ function formatGoalReviewFindings(verdict: ValidatedGoalVerdict): string {
   for (const criterion of verdict.criteria) {
     if (!criterion.met) lines.push(`Unmet criterion: ${criterion.criterion}`);
   }
-  if (lines.length === 0) lines.push(verdict.summary || "No findings supplied.");
+  if (lines.length === 0)
+    lines.push(verdict.summary || "No findings supplied.");
   return lines.join("\n");
 }
 
@@ -458,6 +462,8 @@ export class AgentRuntime {
   private usageLedger: AgentRuntimeOptions["usageLedger"];
   private lockManager: LockManager;
   private steeringQueue: string[] | undefined;
+  private telemetry: TelemetryEmitter | undefined;
+  private turnToolRuns = 0;
 
   private contextWindow: number | undefined;
   private contextUsed: number | undefined;
@@ -596,6 +602,7 @@ export class AgentRuntime {
     this.usageLedger = options.usageLedger;
     this.lockManager = options.lockManager ?? new LockManager();
     this.steeringQueue = options.steeringQueue;
+    this.telemetry = options.telemetry;
     this.contextWindow = options.contextWindow;
     this.supportsVision = options.supportsVision;
     this.todoStore = options.todoStore ?? new TodoStore();
@@ -1040,6 +1047,7 @@ export class AgentRuntime {
       await emitInnerEnd({ content: blockReason, isError: true }, true);
       throw new Error(blockReason);
     }
+    const innerStartedAt = Date.now();
     const results = await executeToolBatch(
       [call],
       new Map([[name, tool]]),
@@ -1050,6 +1058,12 @@ export class AgentRuntime {
       this.bashConcurrency,
     );
     const result = results[0];
+    this.reportToolRun(
+      result.name,
+      result.isError,
+      Date.now() - innerStartedAt,
+      "codemode",
+    );
     const resultPayload = {
       type: "tool_result",
       toolCallId: result.toolCallId,
@@ -1575,10 +1589,7 @@ export class AgentRuntime {
         action: "deliver",
         text:
           finalText +
-          goalReviewExhaustedText(
-            round,
-            validated.summary || validated.reason,
-          ),
+          goalReviewExhaustedText(round, validated.summary || validated.reason),
       };
     }
     session.appendMessage({
@@ -1799,6 +1810,86 @@ export class AgentRuntime {
   }
 
   async runAgentTurn(
+    input: string,
+    session: AgentSession,
+    signal: AbortSignal,
+    options?: {
+      requestId?: string;
+      queuedMs?: number;
+      preflightMs?: number;
+    },
+  ): Promise<string> {
+    const startedAt = Date.now();
+    this.turnToolRuns = 0;
+    let outcome: "completed" | "aborted" | "error" = "completed";
+    let errorClass: import("../telemetry/events.js").ErrorClass | undefined;
+    try {
+      return await this.runAgentTurnInner(input, session, signal, options);
+    } catch (err) {
+      outcome = signal.aborted ? "aborted" : "error";
+      if (outcome === "error") errorClass = classifyError(err);
+      throw err;
+    } finally {
+      if (outcome === "completed" && signal.aborted) outcome = "aborted";
+      this.telemetry?.turnEnd({
+        outcome,
+        durationMs: Date.now() - startedAt,
+        errorClass,
+        toolCallCount: this.turnToolRuns,
+      });
+      if (errorClass) this.telemetry?.error({ errorClass, source: "turn" });
+      this.telemetry?.maybeHeartbeat();
+    }
+  }
+
+  /** Daily-presence check for long-running hosts (the web server). */
+  maybeTelemetryHeartbeat(): void {
+    this.telemetry?.maybeHeartbeat();
+  }
+
+  private reportToolRun(
+    tool: string,
+    isError: boolean | undefined,
+    durationMs: number | undefined,
+    via: "direct" | "codemode",
+  ): void {
+    if (!this.telemetry) return;
+    this.turnToolRuns++;
+    this.telemetry.toolRun({
+      tool,
+      outcome: isError ? "error" : "ok",
+      durationMs,
+      via,
+    });
+  }
+
+  /** Wraps the tool map to time each call; uninstrumented when telemetry is off. */
+  private timedToolMap(
+    base: Map<string, AgentRuntimeOptions["tools"][number]>,
+  ): {
+    map: Map<string, AgentRuntimeOptions["tools"][number]>;
+    durations: Map<string, number>;
+  } {
+    const durations = new Map<string, number>();
+    if (!this.telemetry) return { map: base, durations };
+    const map = new Map<string, AgentRuntimeOptions["tools"][number]>();
+    for (const [name, tool] of base) {
+      map.set(name, {
+        ...tool,
+        execute: async (call, toolCtx) => {
+          const startedAt = Date.now();
+          try {
+            return await tool.execute(call, toolCtx);
+          } finally {
+            durations.set(call.id, Date.now() - startedAt);
+          }
+        },
+      });
+    }
+    return { map, durations };
+  }
+
+  private async runAgentTurnInner(
     input: string,
     session: AgentSession,
     signal: AbortSignal,
@@ -2573,7 +2664,10 @@ export class AgentRuntime {
           }
         }
         for (const call of execCalls) {
-          if (call.name === "bash" && typeof call.arguments?.command === "string") {
+          if (
+            call.name === "bash" &&
+            typeof call.arguments?.command === "string"
+          ) {
             this.turnBashCommands.push(call.arguments.command);
           }
           const pathArg = call.arguments?.path;
@@ -2594,9 +2688,10 @@ export class AgentRuntime {
           firstToolStartMs = Date.now() - turnStartedAt;
         }
         const batchStartedAt = Date.now();
+        const timed = this.timedToolMap(wrappedToolMap);
         const execResults = await executeToolBatch(
           execCalls,
-          wrappedToolMap,
+          timed.map,
           ctx,
           this.limits.maxParallelToolCalls,
           signal,
@@ -2604,6 +2699,14 @@ export class AgentRuntime {
           this.bashConcurrency,
         );
         toolBatchMs += Date.now() - batchStartedAt;
+        for (const r of execResults) {
+          this.reportToolRun(
+            r.name,
+            r.isError,
+            timed.durations.get(r.toolCallId),
+            "direct",
+          );
+        }
 
         const resultMap = new Map<string, any>();
         for (const r of blockedResults.values()) resultMap.set(r.toolCallId, r);

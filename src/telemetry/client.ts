@@ -141,6 +141,54 @@ export const noopTelemetryEmitter: TelemetryEmitter = {
   },
 };
 
+export const TELEMETRY_NOTICE =
+  "atom-lite: usage telemetry is on — versions, OS and feature counts only, never code, prompts, or paths. Turn off: /telemetry off or DO_NOT_TRACK=1.\n";
+
+/** Prints the first-run notice once per install; the flag is set at print time. */
+export function printTelemetryNoticeOnce(
+  identity: TelemetryIdentityStore,
+  write: (text: string) => void,
+): void {
+  try {
+    if (identity.loadState().noticeSeen) return;
+    write(TELEMETRY_NOTICE);
+    identity.markNoticeSeen();
+  } catch {
+    // A notice failure must never break startup.
+  }
+}
+
+/**
+ * Child-agent view of the parent emitter: tool runs count with via=subagent,
+ * while turn/session/command/error events and flushing stay with the parent so
+ * subagents never inflate user-visible counts or double-flush the queue.
+ */
+export function subagentTelemetryEmitter(
+  base: TelemetryEmitter,
+): TelemetryEmitter {
+  return {
+    sessionStart(): void {},
+    sessionEnd(): void {},
+    turnEnd(): void {},
+    commandRun(): void {},
+    error(): void {},
+    maybeHeartbeat(): void {},
+    toolRun(info): void {
+      base.toolRun({
+        tool: info?.tool ?? "other",
+        outcome: info?.outcome ?? "error",
+        durationMs: info?.durationMs,
+        via: "subagent",
+      });
+    },
+    async flush(): Promise<void> {},
+    async shutdown(): Promise<void> {},
+    async erase(): Promise<boolean> {
+      return false;
+    },
+  };
+}
+
 class TelemetryClientImpl implements TelemetryEmitter {
   private readonly enabled: boolean;
   private readonly endpoint: string | null;
