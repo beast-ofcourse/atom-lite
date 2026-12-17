@@ -200,10 +200,20 @@ export function supportsVisionFromModelEntry(
     if (typeof c === "object" && c) {
       const m = c as ModalityEntry;
       if (m.vision === true || m.image === true) return true;
+      // models.dev shape: { input: ["text", "image", ...], output: [...] }.
+      if (Array.isArray(m.input)) {
+        const lower = m.input.map((x) => String(x).toLowerCase());
+        if (lower.some((x) => x.includes("image") || x.includes("pdf")))
+          return true;
+        if (lower.length > 0) return false;
+      }
     }
   }
   if (typeof e.supports_vision === "boolean") return e.supports_vision;
   if (typeof e.vision === "boolean") return e.vision;
+  // The adapters' own ModelInfo shape, passed back in as live metadata.
+  if (typeof e.supportsVision === "boolean") return e.supportsVision;
+  if (typeof e.attachment === "boolean") return e.attachment;
   return undefined;
 }
 

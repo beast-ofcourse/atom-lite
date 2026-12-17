@@ -103,3 +103,40 @@ test("a warming tick sends the same tools and a minimal completion", async () =>
   assert.deepEqual(requests[0].tools, tools);
   assert.equal(requests[0].options.max_tokens, 1);
 });
+
+// The warmer replays the last real request, so it must hoist tool images the
+// same way the model turn does or it warms a different (and invalid) prefix.
+test("a warming tick hoists tool images out of tool messages", async () => {
+  const requests: any[] = [];
+  const warmer = new CacheWarmer({
+    provider: {
+      generate: async (request: any) => {
+        requests.push(request);
+        return { usage: { cacheRead: 10 } };
+      },
+    } as any,
+    model: "m",
+    getMessages: () => [
+      {
+        role: "tool",
+        toolCallId: "call_1",
+        name: "read",
+        content: "file",
+        images: [{ data: "AAA", mime: "image/png" }],
+      },
+    ],
+    intervalMs: 1000,
+    durationMs: 10000,
+    schedule: () => 1,
+    cancel: () => {},
+  });
+  warmer.start();
+  await warmer.tick();
+  assert.deepEqual(requests[0].messages, [
+    { role: "tool", toolCallId: "call_1", name: "read", content: "file" },
+    {
+      role: "user",
+      content: [{ type: "image", data: "AAA", mime: "image/png" }],
+    },
+  ]);
+});

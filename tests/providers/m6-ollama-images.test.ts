@@ -238,3 +238,13 @@ test("getModelInfo keeps an explicit vision override over server capabilities", 
     },
   );
 });
+
+test("getModelInfo leaves vision unknown when the server reports no capabilities", async () => {
+  await withShowServer({ model_info: {} }, async (baseUrl) => {
+    const info = await createAdapter({
+      baseUrl,
+      model: "llama-3.1",
+    }).getModelInfo();
+    assert.equal(info?.supportsVision, undefined);
+  });
+});

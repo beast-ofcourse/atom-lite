@@ -1033,6 +1033,7 @@ export async function run(args: string[]): Promise<void> {
       persona: agentReg.get("reviewer"),
       backgroundTasks,
       web: config.web,
+      supportsVision: currentModelCapabilities?.supportsVision,
       limits: {
         maxParallelToolCalls: config.runtime.maxParallelToolCalls,
         maxToolOutputBytes: config.runtime.maxToolOutputBytes,
@@ -1097,6 +1098,7 @@ export async function run(args: string[]): Promise<void> {
         tools: currentTools(false),
         codeMode: config.runtime.codeMode,
         mode: "yolo",
+        supportsVision: currentModelCapabilities?.supportsVision,
         limits: {
           maxParallelToolCalls: config.runtime.maxParallelToolCalls,
           maxToolOutputBytes: config.runtime.maxToolOutputBytes,
@@ -1484,6 +1486,9 @@ export async function run(args: string[]): Promise<void> {
 
   if (oneShot || !interactive) {
     // non-interactive / one-shot path
+    // Resolve the model's capabilities so media reads and compaction see the
+    // same window and vision support the interactive path has.
+    await refreshContextWindow();
     const controller = new AbortController();
     const onSigint = () => controller.abort();
     process.on("SIGINT", onSigint);
@@ -2654,10 +2659,6 @@ export async function run(args: string[]): Promise<void> {
         typeof pcfg?.contextWindow === "number"
           ? pcfg.contextWindow
           : undefined,
-      profileSupportsVision:
-        typeof pcfg?.supportsVision === "boolean"
-          ? pcfg.supportsVision
-          : undefined,
       ...caps,
       liveMetadata,
     });
@@ -2802,9 +2803,14 @@ export async function run(args: string[]): Promise<void> {
 
   /** Preset capability defaults plus the user's `modelOverrides` for one model. */
   function capabilityOptions(profile: string, model: string) {
+    const pcfg = profileConfig(profile);
     return {
       presetDefaults: presetModelDefaults(profile, model),
       override: config.modelOverrides?.[`${profile}/${model}`],
+      profileSupportsVision:
+        typeof pcfg?.supportsVision === "boolean"
+          ? pcfg.supportsVision
+          : undefined,
     };
   }
 

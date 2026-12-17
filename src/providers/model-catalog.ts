@@ -128,25 +128,8 @@ function fromSdkModel(model: Model): CatalogEntry {
     maxTokens: positive(model.limit?.output),
     reasoning: model.reasoning === true,
     reasoningOptions: model.reasoning_options,
-    supportsVision: visionFromMetadata(model),
+    supportsVision: supportsVisionFromModelEntry(model),
   };
-}
-
-/**
- * Media input support from models.dev metadata. The read tool ingests images
- * and PDFs, so either modality counts as vision; a published modality list is
- * authoritative, and the attachment flag only fills in when it is absent.
- */
-function visionFromMetadata(entry: {
-  attachment?: boolean;
-  modalities?: { input?: readonly string[] };
-}): boolean | undefined {
-  const input = entry.modalities?.input;
-  if (Array.isArray(input) && input.length > 0) {
-    return input.some((modality) => modality === "image" || modality === "pdf");
-  }
-  if (typeof entry.attachment === "boolean") return entry.attachment;
-  return undefined;
 }
 
 function fromSdkCatalog(
@@ -188,10 +171,17 @@ function fromAnyProvider(
     typeof canonical?.reasoning === "boolean" ? canonical.reasoning : undefined;
   const reasoning =
     canonicalReasoning ?? candidates.some((entry) => entry.reasoning === true);
-  const supportsVision = candidates.reduce<boolean | undefined>(
-    (found, entry) => found ?? visionFromMetadata(entry),
-    canonical ? visionFromMetadata(canonical) : undefined,
-  );
+  // Resellers disagree on media support. A canonical answer wins; otherwise
+  // any provider claiming it wins over one denying it, so a single false
+  // negative never blocks a capable model.
+  const candidateVision = candidates.map(supportsVisionFromModelEntry);
+  const supportsVision =
+    (canonical ? supportsVisionFromModelEntry(canonical) : undefined) ??
+    (candidateVision.includes(true)
+      ? true
+      : candidateVision.includes(false)
+        ? false
+        : undefined);
   return {
     id: model,
     contextWindow:

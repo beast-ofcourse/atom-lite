@@ -411,6 +411,61 @@ test("live vision metadata wins over catalog modalities", () => {
   );
 });
 
+// Regression: adapters report ModelInfo with a camelCase supportsVision, and
+// that value must not be discarded by the resolver.
+test("live ModelInfo metadata resolves vision in both directions", () => {
+  setRemoteCatalog(catalogFixture({ id: "acme-live" }));
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-live", {
+      liveMetadata: { supportsVision: false },
+    }).supportsVision,
+    false,
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-live", {
+      liveMetadata: { supportsVision: true },
+    }).supportsVision,
+    true,
+  );
+});
+
+test("an attachment-only catalog entry resolves vision", () => {
+  setRemoteCatalog(
+    catalogFixture({
+      id: "acme-attach",
+      attachment: true,
+      modalities: undefined,
+    }),
+  );
+  assert.equal(
+    resolveModelCapabilities("acme", "acme-attach").supportsVision,
+    true,
+  );
+});
+
+test("any provider claiming vision wins over another denying it", () => {
+  setRemoteCatalog({
+    ...catalogFixture(
+      {
+        id: "shared-vision",
+        modalities: { input: ["text"], output: ["text"] },
+      },
+      "alpha",
+    ),
+    ...catalogFixture(
+      {
+        id: "shared-vision",
+        modalities: { input: ["text", "image"], output: ["text"] },
+      },
+      "beta",
+    ),
+  });
+  assert.equal(
+    resolveModelCapabilities("my-proxy", "shared-vision").supportsVision,
+    true,
+  );
+});
+
 test("bundled snapshot resolves vision for a known multimodal model", () => {
   assert.equal(
     resolveModelCapabilities("openai", "gpt-4o").supportsVision,

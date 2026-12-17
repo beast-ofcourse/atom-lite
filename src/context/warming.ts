@@ -1,4 +1,5 @@
 import type { Message } from "../types.js";
+import { hoistToolImages } from "./tool-media.js";
 
 export interface WarmingOptions {
   provider: {
@@ -63,7 +64,7 @@ export class CacheWarmer {
       // smallest possible completion: only the cache entry matters.
       const response = await this.options.provider.generate({
         model: this.options.model,
-        messages,
+        messages: hoistToolImages(messages),
         tools: this.options.getTools?.() ?? [],
         options: { max_tokens: 1 },
       });

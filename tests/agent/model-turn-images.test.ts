@@ -103,6 +103,31 @@ test("a history without tool images is passed through unchanged", async () => {
   assert.deepEqual(request.messages, messages);
 });
 
+// Gemini rejects consecutive user turns, so pending images join an adjacent
+// user message rather than preceding it.
+test("tool images merge into an adjacent user message", async () => {
+  const request = await collect([
+    {
+      role: "tool",
+      toolCallId: "call_1",
+      name: "read",
+      content: "file read",
+      images: [{ data: PNG, mime: "image/png" }],
+    },
+    { role: "user", content: [{ type: "text", text: "steer" }] },
+  ]);
+  assert.deepEqual(request.messages, [
+    { role: "tool", toolCallId: "call_1", name: "read", content: "file read" },
+    {
+      role: "user",
+      content: [
+        { type: "image", data: PNG, mime: "image/png" },
+        { type: "text", text: "steer" },
+      ],
+    },
+  ]);
+});
+
 test("OpenAI-compatible request carries tool images in a user message", async () => {
   let body: any;
   await withServer(

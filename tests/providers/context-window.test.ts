@@ -191,6 +191,26 @@ test("supportsVisionFromModelEntry reads capability metadata", () => {
   assert.equal(supportsVisionFromModelEntry(null), undefined);
 });
 
+// Regression: adapters hand their own ModelInfo back as live metadata, and
+// models.dev entries carry an { input, output } modality object.
+test("supportsVisionFromModelEntry reads ModelInfo and models.dev shapes", () => {
+  assert.equal(supportsVisionFromModelEntry({ supportsVision: true }), true);
+  assert.equal(supportsVisionFromModelEntry({ supportsVision: false }), false);
+  assert.equal(
+    supportsVisionFromModelEntry({ modalities: { input: ["text", "image"] } }),
+    true,
+  );
+  assert.equal(
+    supportsVisionFromModelEntry({ modalities: { input: ["text", "pdf"] } }),
+    true,
+  );
+  assert.equal(
+    supportsVisionFromModelEntry({ modalities: { input: ["text"] } }),
+    false,
+  );
+  assert.equal(supportsVisionFromModelEntry({ attachment: true }), true);
+});
+
 test("OpenAI-compatible adapter reports vision from metadata", async () => {
   await withServer(
     (_req, res) => {

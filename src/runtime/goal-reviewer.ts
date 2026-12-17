@@ -140,6 +140,7 @@ export interface GoalReviewerSpawnerDeps {
   tools: Tool[];
   persona?: AgentPersona;
   backgroundTasks: BackgroundTaskManager;
+  supportsVision?: boolean;
   limits?: Partial<AgentLimits>;
   web?: WebConfig;
 }
@@ -183,6 +184,7 @@ export function createGoalReviewerSpawner(
               { hasHandler: (event: string) => event === "tool_call" },
             ),
             codeMode: { enabled: false },
+            supportsVision: deps.supportsVision,
             limits: deps.limits,
             web: deps.web,
           });

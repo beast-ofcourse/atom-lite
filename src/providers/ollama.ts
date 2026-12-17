@@ -709,8 +709,7 @@ export class OllamaAdapter implements ProviderAdapter {
       supportsVision:
         this.supportsVisionOverride ??
         this.supportsVisionFlag ??
-        knownVisionModel(this.model) ??
-        false,
+        knownVisionModel(this.model),
     };
   }
 
