@@ -1,6 +1,7 @@
 {
   "suite": "regression",
   "referenceSolution": "solution",
+  "requirePristineFailure": true,
   "graders": [
     {
       "name": "tests pass",
@@ -16,6 +17,12 @@
       "name": "helper exported",
       "type": "fileContains",
       "path": "src/pricing.js",
+      "contains": "priceWithTax"
+    },
+    {
+      "name": "cart uses helper",
+      "type": "fileContains",
+      "path": "src/cart.js",
       "contains": "priceWithTax"
     },
     {

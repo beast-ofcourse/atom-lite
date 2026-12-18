@@ -65,6 +65,35 @@ test("trial timeout aborts a hung trial and later tasks still run", async () => 
   }
 });
 
+test("a timed-out trial fails even when its graders would pass", async () => {
+  const tasksDir = mkdtempSync(join(tmpdir(), "evaltasks-"));
+  try {
+    const dir = join(tasksDir, "grader-timeout");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "prompt.txt"), "do the thing\n");
+    writeFileSync(join(dir, "present.txt"), "here\n");
+    writeFileSync(
+      join(dir, "manifest.json"),
+      JSON.stringify({
+        graders: [
+          { name: "file present", type: "fileExists", path: "present.txt" },
+        ],
+      }),
+    );
+    const report = await runEval({
+      provider: hangOnceProvider(),
+      tasksDir,
+      trialTimeoutMs: 100,
+    });
+    assert.equal(report.summary.failed, 1);
+    const trial = report.tasks[0];
+    assert.equal(trial.pass, false);
+    assert.match(trial.error ?? "", /timeout/i);
+  } finally {
+    rmSync(tasksDir, { recursive: true, force: true });
+  }
+});
+
 test("jobs option keeps deterministic task and trial order", async () => {
   const tasksDir = mkdtempSync(join(tmpdir(), "evaltasks-"));
   try {

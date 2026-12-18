@@ -109,31 +109,31 @@ record("read partial overhead vs readFileSync", partialRead - rawRead, "ms", 5);
 // Large-file paging: bounded memory, early exit, tail and negative offsets.
 const largePath = join(dir, "large.txt");
 writeFileSync(largePath, big.repeat(32));
-const readLarge = (args) =>
+const readToolCall = (args) =>
   readTool.execute({ id: "r", name: "read", arguments: args }, ctx);
 record(
   "read 32 MiB first page (tool)",
-  await bench(() => readLarge({ path: "large.txt" })),
+  await bench(() => readToolCall({ path: "large.txt" })),
   "ms",
   null,
 );
 record(
   "read 32 MiB middle page (tool)",
   await bench(() =>
-    readLarge({ path: "large.txt", offset: 200_000, limit: 50 }),
+    readToolCall({ path: "large.txt", offset: 200_000, limit: 50 }),
   ),
   "ms",
   null,
 );
 record(
   "read 32 MiB past-end tail (tool)",
-  await bench(() => readLarge({ path: "large.txt", offset: 99_999_999 })),
+  await bench(() => readToolCall({ path: "large.txt", offset: 99_999_999 })),
   "ms",
   null,
 );
 record(
   "read 32 MiB negative offset (tool)",
-  await bench(() => readLarge({ path: "large.txt", offset: -50 })),
+  await bench(() => readToolCall({ path: "large.txt", offset: -50 })),
   "ms",
   null,
 );
@@ -143,7 +143,7 @@ mkdirSync(manyDir);
 for (let i = 0; i < 1000; i++) writeFileSync(join(manyDir, `f${i}.txt`), "");
 record(
   "read directory 1000 entries (tool)",
-  await bench(() => readLarge({ path: "many" })),
+  await bench(() => readToolCall({ path: "many" })),
   "ms",
   null,
 );

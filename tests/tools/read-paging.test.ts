@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -195,4 +194,16 @@ test("read header carries size and range without a digest", async () => {
   assert.match(page.content, /^File: hash\.txt \(17 bytes\) \(lines 2-2\)/);
   assert.match(page.content, /2: beta/);
   assert.doesNotMatch(page.content, /sha256/);
+});
+
+// Contract: a negative offset at the tool seam reads from the end of a file.
+test("read reads from the end with a negative offset", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "read-negative-"));
+  writeFileSync(join(dir, "f.txt"), "a\nb\nc\nd\ne\n");
+  const tail = await read(dir, { path: "f.txt", offset: -2 });
+  assert.match(tail.content, /4: d\n5: e/);
+  assert.doesNotMatch(tail.content, /3: c/);
+  const one = await read(dir, { path: "f.txt", offset: -2, limit: 1 });
+  assert.match(one.content, /4: d/);
+  assert.match(one.content, /Continue reading with offset: 5/);
 });

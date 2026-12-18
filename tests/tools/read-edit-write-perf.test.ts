@@ -7,8 +7,8 @@ import { invokeRead as read } from "./read-test-helpers.ts";
 import { editTool, writeTool } from "../../dist/tools/index.js";
 import { renderAddedLines, renderDiff } from "../../dist/tools/diff.js";
 
-// Contract: a same-size, same-mtime byte change is visible when the changed line is read again, and edit/write need no hash.
-test("read sees a same-size same-mtime change and edit/write need no hash", async () => {
+// Contract: a same-size, same-mtime byte change is visible when the changed line is read again.
+test("read sees a same-size same-mtime change", async () => {
   const dir = mkdtempSync(join(tmpdir(), "read-mutate-"));
   const path = join(dir, "f.txt");
   writeFileSync(path, "alpha\nbeta\ngamma\n", "utf8");
@@ -25,14 +25,22 @@ test("read sees a same-size same-mtime change and edit/write need no hash", asyn
   const after = await read(dir, { path: "f.txt", offset: 2, limit: 1 });
   assert.match(after.content, /2: betX/);
   assert.ok(!after.content.includes("beta"));
+});
+
+// Contract: edit and write need no prior read and no hash argument.
+test("edit and write replace files without a hash", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "edit-write-no-hash-"));
+  const path = join(dir, "f.txt");
+  writeFileSync(path, "alpha\nbeta\ngamma\n", "utf8");
+  const ctx = { workspace: dir, signal: new AbortController().signal } as any;
 
   const edit = await editTool.execute(
     {
       id: "1",
       name: "edit",
-      arguments: { path: "f.txt", old_string: "betX", new_string: "BETA" },
+      arguments: { path: "f.txt", old_string: "beta", new_string: "BETA" },
     },
-    { workspace: dir, signal: new AbortController().signal } as any,
+    ctx,
   );
   assert.ok(!edit.isError, edit.content);
   assert.match(edit.content, /^Edited f\.txt\.$/);
@@ -43,7 +51,7 @@ test("read sees a same-size same-mtime change and edit/write need no hash", asyn
       name: "write",
       arguments: { path: "f.txt", content: "gone\n" },
     },
-    { workspace: dir, signal: new AbortController().signal } as any,
+    ctx,
   );
   assert.ok(!write.isError, write.content);
   assert.match(write.content, /^Wrote 5 bytes to f\.txt\.$/);

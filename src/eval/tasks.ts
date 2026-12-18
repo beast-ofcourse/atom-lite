@@ -88,6 +88,8 @@ export interface TaskManifest {
   runtime?: EvalRuntimeDeclaration;
   /** Start the trial workspace as a git repository with an initial commit. */
   initGit?: boolean;
+  /** Fail eval:validate when the pristine workspace already passes every grader. */
+  requirePristineFailure?: boolean;
   /** Follow-up user turns sent after prompt.txt in the same session. */
   conversation?: string[];
 }
@@ -271,6 +273,7 @@ export function loadManifest(taskDir: string): TaskManifest {
     graders?: unknown;
     referenceSolution?: unknown;
     initGit?: unknown;
+    requirePristineFailure?: unknown;
     conversation?: unknown;
     tags?: unknown;
     runtime?: unknown;
@@ -350,12 +353,21 @@ export function loadManifest(taskDir: string): TaskManifest {
   if (manifest.initGit !== undefined && typeof manifest.initGit !== "boolean") {
     fail("initGit must be a boolean");
   }
+  if (
+    manifest.requirePristineFailure !== undefined &&
+    typeof manifest.requirePristineFailure !== "boolean"
+  ) {
+    fail("requirePristineFailure must be a boolean");
+  }
   return {
     suite,
     graders,
     ...optional,
     ...(runtime ? { runtime } : {}),
     ...(manifest.initGit ? { initGit: true } : {}),
+    ...(manifest.requirePristineFailure
+      ? { requirePristineFailure: true }
+      : {}),
     ...(conversation ? { conversation } : {}),
   };
 }

@@ -76,7 +76,7 @@ function pageWindow(
   offset: number | undefined,
   limit: number | undefined,
 ): PageWindow {
-  const requested = offset ?? 1;
+  const requested = offset || 1;
   const maxLines = Math.min(limit ?? MAX_READ_LINES, MAX_READ_LINES);
   return { requested, maxLines, end: requested - 1 + maxLines };
 }
@@ -210,7 +210,7 @@ export const readTool: Tool = {
   definition: {
     name: "read",
     description:
-      "Read a file, directory listing, image, or PDF. Use offset and limit to page large files or directories; a truncated result names the next offset. Text lines are prefixed with their 1-based line number as <line>: <content>; the prefix is for reference and is not part of the file content.",
+      "Read a file, directory listing, image, or PDF. Use offset and limit to page large files or directories; a truncated result names the next offset. A negative offset reads from the end of a file. Text lines are prefixed with their 1-based line number as <line>: <content>; the prefix is for reference and is not part of the file content.",
     parameters: {
       type: "object",
       properties: {
@@ -419,13 +419,14 @@ export const readTool: Tool = {
           content: `Binary file detected (${st.size} bytes).`,
         };
       }
-      const requested = offset === undefined || offset === 0 ? 1 : offset;
+      const requested = offset ?? 1;
       const headerFor = (count: number): string => {
         let header = `File: ${displayPath} (${st.size} bytes)`;
         if (page.pastEnd) {
-          header += ` (offset ${requested} is past the end; the file has ${
-            page.totalLines
-          } ${page.totalLines === 1 ? "line" : "lines"})`;
+          const totalLines = page.totalLines ?? 0;
+          header += ` (offset ${requested} is past the end; the file has ${totalLines} ${
+            totalLines === 1 ? "line" : "lines"
+          })`;
         } else if (st.size === 0) {
           header += " (0 lines)";
         } else if (count > 0) {

@@ -70,6 +70,18 @@ async function validateOne(taskDir: string, manifest: TaskManifest) {
       }
     }
     if (manifest.initGit) initGitWorkspace(tmp);
+    if (manifest.requirePristineFailure && validatable.length > 0) {
+      const pristine = await runGraders(validatable, {
+        workspace: tmp,
+        toolNames: [],
+        toolCallCount: 0,
+        turns: 0,
+        finalText: "",
+      });
+      if (pristine.every((r) => r.pass)) {
+        throw new Error("fixture already passes its graders (vacuous task)");
+      }
+    }
     cpSync(solutionDir, tmp, { recursive: true, force: true });
     if (manifest.initGit) gitCommitAll(tmp, "reference solution");
     if (validatable.length > 0) {

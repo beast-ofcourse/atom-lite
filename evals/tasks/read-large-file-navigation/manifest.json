@@ -1,6 +1,7 @@
 {
   "suite": "regression",
   "referenceSolution": "solution",
+  "requirePristineFailure": true,
   "graders": [
     {
       "name": "answer written",

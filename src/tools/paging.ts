@@ -4,8 +4,9 @@ const MAX_SCAN_CHUNK = 4 * 1024 * 1024;
 export const MAX_READ_LINES = 2000;
 export const MAX_READ_BYTES = 50 * 1024;
 export const TAIL_LINES = 100;
-export const MAX_LINE_CHARS = 2000;
-export const LINE_TRUNCATED = `... (line truncated to ${MAX_LINE_CHARS} chars)`;
+const MAX_LINE_CHARS = 2000;
+const LINE_TRUNCATED = `... (line truncated to ${MAX_LINE_CHARS} chars)`;
+// Enough UTF-8 bytes for a clamped line: 4 per code point, plus a BOM and a partial trailing one.
 const LINE_BYTES = 4 * (MAX_LINE_CHARS + 1);
 
 export interface ByteSource {
@@ -28,11 +29,15 @@ export interface TextPage {
   entries: LineEntry[];
   firstLine: number;
   next?: number;
-  totalLines: number;
+  /** Exact only when the scan reached EOF, which is always true for a past-end tail. */
+  totalLines?: number;
   pastEnd: boolean;
 }
 
 export type PageResult = TextPage | { kind: "binary" };
+
+const lineCost = (text: string, lineNumber: number): number =>
+  Buffer.byteLength(text) + String(lineNumber).length + 3;
 
 /** Keep a readable prefix of a very long line, counting code points not UTF-16 units. */
 export function clampLine(line: string): string {
@@ -65,7 +70,7 @@ function wholeFile(bytes: Uint8Array, budget: number): PageResult | null {
   for (let index = 0; index < count; index++) {
     const lineNumber = index + 1;
     const text = decodeLine(raw[index], index === 0);
-    used += Buffer.byteLength(text) + String(lineNumber).length + 3;
+    used += lineCost(text, lineNumber);
     if (used > budget) return null;
     entries.push({ lineNumber, text: clampLine(text) });
   }
@@ -127,7 +132,8 @@ async function streamPage(
   let used = 0;
   let from = requested;
   let tail = false;
-  let consumed = 0;
+  let pageEnd = 0;
+  let binary = false;
   let next: number | undefined;
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -169,7 +175,8 @@ async function streamPage(
         stream: newline === -1,
       });
       counted += Buffer.byteLength(text);
-      if (position === start && text.charCodeAt(0) === 0xfeff) counted -= 3;
+      if (start === 0 && position === start && text.charCodeAt(0) === 0xfeff)
+        counted -= 3;
       if (counted > cap) return null;
       if (newline !== -1) return counted - (text.endsWith("\r") ? 1 : 0);
       position += chunk.length;
@@ -214,11 +221,13 @@ async function streamPage(
       let text = decoder.decode(bytes);
       if (line === 1 && start === 0 && text.charCodeAt(0) === 0xfeff)
         text = text.slice(1);
+      // Check the decoded line before clamping so a NUL past the clamp still counts.
+      if (text.includes("\0")) binary = true;
       const complete =
         (lf >= 0 || point.byte + chunk.length >= source.size) &&
         length === available;
       if (complete && text.endsWith("\r")) text = text.slice(0, -1);
-      let cost = Buffer.byteLength(text) + String(line).length + 3;
+      let cost = lineCost(text, line);
       if (!complete) {
         const cap = budget - used - (String(line).length + 3);
         const measured = cap > 0 ? await fits(start, cap) : null;
@@ -230,7 +239,7 @@ async function streamPage(
       }
       entries.push({ lineNumber: line, text: clampLine(text) });
       used += cost;
-      consumed = end + Number(lf >= 0);
+      pageEnd = end + Number(lf >= 0);
       local = lf + 1;
       start = end + 1;
     }
@@ -263,7 +272,7 @@ async function streamPage(
     if (
       next === undefined &&
       (entries.length >= limit || used >= budget) &&
-      consumed < byte
+      pageEnd < byte
     )
       next = requested + entries.length;
     if (next !== undefined || byte >= source.size) break;
@@ -312,14 +321,14 @@ async function streamPage(
     }
   }
 
-  if (entries.some((entry) => entry.text.includes("\0")))
+  if (binary || entries.some((entry) => entry.text.includes("\0")))
     return { kind: "binary" };
   return {
     kind: "text",
     entries,
     firstLine: Math.max(1, from),
     ...(next === undefined ? {} : { next }),
-    totalLines: total,
+    ...(next === undefined ? { totalLines: total } : {}),
     pastEnd: tail && total > 0,
   };
 }

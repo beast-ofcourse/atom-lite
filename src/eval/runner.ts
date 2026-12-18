@@ -333,7 +333,7 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         finalText: lastAssistantText(session ? session.messages : []),
       });
       score = graders.filter((g) => g.pass).length / graders.length;
-      pass = score === 1;
+      pass = score === 1 && !error;
       checkOutput = graders.map(formatGraderLine).join("\n");
     } else if (!error) {
       const r = await runCheck(checkPath, tmp);

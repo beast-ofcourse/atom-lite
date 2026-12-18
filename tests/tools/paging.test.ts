@@ -90,9 +90,9 @@ test("readPage pages a 1 GiB virtual file at the start and mid-file", async () =
   assert.equal(head.entries.length, 3);
 
   requests.length = 0;
-  const mid = await readPage(source, { offset: 16_000_000, limit: 3 }, 30000);
+  const mid = await readPage(source, { offset: 8_000_000, limit: 3 }, 30000);
   assert.equal(mid.kind, "text");
-  assert.equal(mid.entries[0].lineNumber, 16_000_000);
+  assert.equal(mid.entries[0].lineNumber, 8_000_000);
   assert.ok(
     requests.every((n) => n <= MAX_REQUEST),
     `${Math.max(...requests)}`,
@@ -160,6 +160,19 @@ test("readPage decodes correctly across tiny chunk boundaries", async () => {
   assert.equal(lines[3], "last");
 });
 
+// Independent model of the documented line semantics: final separator ends the last
+// line, a leading BOM and one trailing CR per line are not content.
+function referenceLines(content: string): string[] {
+  const lines = content.split("\n");
+  const count = lines.at(-1) === "" ? lines.length - 1 : lines.length;
+  return lines.slice(0, count).map((line, index) => {
+    let text = line;
+    if (index === 0 && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    if (text.endsWith("\r")) text = text.slice(0, -1);
+    return text;
+  });
+}
+
 // Contract: walking with the cursor visits every line exactly once, for every fixture shape.
 test("readPage page walk covers the file exactly once", async () => {
   const corpus: Record<string, string> = {
@@ -175,13 +188,9 @@ test("readPage page walk covers the file exactly once", async () => {
     many: Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join("\n"),
   };
   for (const [name, content] of Object.entries(corpus)) {
-    const full = await readPage(bufferSource(content), {}, 50 * 1024);
-    assert.equal(full.kind, "text", name);
-    const expected = full.entries.map(
-      (entry) => `${entry.lineNumber}: ${entry.text}`,
-    );
+    const expected = referenceLines(content);
 
-    const seen: string[] = [];
+    const seen: Array<{ lineNumber: number; text: string }> = [];
     let cursor: number | undefined = 1;
     let previous = 0;
     while (cursor !== undefined) {
@@ -191,15 +200,35 @@ test("readPage page walk covers the file exactly once", async () => {
         50 * 1024,
       );
       assert.equal(page.kind, "text", name);
-      for (const entry of page.entries)
-        seen.push(`${entry.lineNumber}: ${entry.text}`);
+      seen.push(...page.entries);
+      const pageBytes = page.entries.reduce(
+        (sum, entry) =>
+          sum + Buffer.byteLength(`${entry.lineNumber}: ${entry.text}`) + 1,
+        0,
+      );
+      assert.ok(pageBytes <= 50 * 1024, `${name}: page ${pageBytes} bytes`);
+      assert.ok(page.entries.length <= 2, `${name}: page too long`);
       if (page.next !== undefined) {
         assert.ok(page.next > previous, `${name}: cursor did not advance`);
         previous = page.next;
       }
       cursor = page.next;
     }
-    assert.deepEqual(seen, expected, name);
+    assert.deepEqual(
+      seen.map((entry) => entry.lineNumber),
+      expected.map((_, index) => index + 1),
+      name,
+    );
+    seen.forEach((entry, index) => {
+      const wanted = expected[index];
+      const points = Array.from(wanted);
+      const clamped =
+        points.length > 2000
+          ? points.slice(0, 2000).join("") +
+            "... (line truncated to 2000 chars)"
+          : wanted;
+      assert.equal(entry.text, clamped, `${name}:${index + 1}`);
+    });
   }
 });
 
@@ -212,6 +241,27 @@ test("readPage detects NUL only within the page", async () => {
   assert.deepEqual(dirty, { kind: "binary" });
   const tail = await readPage(source, { offset: 99 }, 30000);
   assert.deepEqual(tail, { kind: "binary" });
+});
+
+// Contract: a NUL past the 2000-character clamp still marks the page binary.
+test("readPage detects NUL beyond the line clamp", async () => {
+  const source = bufferSource("x".repeat(3000) + "\0y\n");
+  const page = await readPage(source, { limit: 1 }, 30000);
+  assert.deepEqual(page, { kind: "binary" });
+});
+
+// Contract: a multi-byte character straddling the 256 KiB chunk boundary decodes intact.
+test("readPage keeps a character split across the first chunk boundary", async () => {
+  const prefix = "a\n".repeat(131071) + "a";
+  assert.equal(prefix.length, 256 * 1024 - 1);
+  const content = prefix + "é\nb\n";
+  const page = await readPage(
+    bufferSource(content),
+    { offset: 131072, limit: 1 },
+    30000,
+  );
+  assert.equal(page.kind, "text");
+  assert.equal(page.entries[0].text, "aé");
 });
 
 // Contract: the clamp counts code points, so emoji are not cut short.
@@ -227,13 +277,18 @@ test("clampLine counts code points", () => {
   );
 });
 
-// Contract: a negative offset is a file-only feature.
+// Contract: a negative offset is a file-only feature; offset 0 means the first entry.
 test("read rejects a negative offset for a directory", async () => {
   const dir = mkdtempSync(join(tmpdir(), "read-dir-negative-"));
   writeFileSync(join(dir, "a.txt"), "a");
+  writeFileSync(join(dir, "b.txt"), "b");
   const result = await invokeRead(dir, { path: ".", offset: -1 });
   assert.equal(result.isError, true);
   assert.match(result.content, /negative offset only works for files/);
+
+  const zero = await invokeRead(dir, { path: ".", offset: 0 });
+  assert.match(zero.content, /^Directory: \./);
+  assert.match(zero.content, /a\.txt/);
 });
 
 // Contract: the default page is still 2000 lines.
