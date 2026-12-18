@@ -1583,7 +1583,7 @@ export async function run(args: string[]): Promise<void> {
     { ConfigWarning },
     { Footer },
     { GoalPanel },
-    { ToolBox },
+    { ToolBox, isCompactTool },
     { UserBox },
     { ApprovalPrompt },
     { QuestionPromptView },
@@ -5075,7 +5075,12 @@ export async function run(args: string[]): Promise<void> {
       activity.setPhase("working", e.name);
       const box = new ToolBox({ id: e.id, name: e.name, args: e.args, theme });
       box.setExpanded(expandTools);
-      transcript.add(new Spacer(1));
+      const previous = transcript.container.children.at(-1);
+      const tight =
+        isCompactTool(e.name) &&
+        previous instanceof ToolBox &&
+        isCompactTool(previous.name);
+      if (!tight) transcript.add(new Spacer(1));
       transcript.add(box);
       toolBoxes.push(box);
       toolBoxesById.set(box.id, box);

@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { ToolBox, formatToolArgs } from "../../dist/cli/tool-box.js";
+import {
+  visibleWidth,
+  stripTerminalSequences,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
+import {
+  ToolBox,
+  formatCompactToolLine,
+  formatToolArgs,
+  isCompactTool,
+} from "../../dist/cli/tool-box.js";
 import { ansiTheme, lightTheme } from "../../dist/cli/theme.js";
 
 const CYAN = "\x1b[36m";
@@ -58,7 +67,7 @@ test("running box sits on the shared neutral panel background", () => {
 });
 
 test("successful and failed results colour by foreground, not by wash", () => {
-  const ok = new ToolBox({ id: "1", name: "read", args: { path: "a.ts" } });
+  const ok = new ToolBox({ id: "1", name: "write", args: { path: "a.ts" } });
   ok.setResult("line one\nline two");
   const okRows = ok.render(60);
   assert.ok(okRows.join("\n").includes(GREEN));
@@ -219,4 +228,137 @@ test("formatToolArgs picks the useful argument for common tools", () => {
     "url: https://example.com",
   );
   assert.equal(formatToolArgs("write", {}), "");
+});
+
+test("isCompactTool covers the read-only one-line tools only", () => {
+  for (const name of ["read", "grep", "glob", "websearch", "webfetch"]) {
+    assert.equal(isCompactTool(name), true, name);
+  }
+  for (const name of ["bash", "edit", "write", "question", "task"]) {
+    assert.equal(isCompactTool(name), false, name);
+  }
+});
+
+test("compact read line carries the path and requested range", () => {
+  const detail = (args: Record<string, unknown>) =>
+    formatCompactToolLine("read", args)?.detail;
+  assert.equal(detail({ path: "src/mcp/tools.ts" }), "src/mcp/tools.ts");
+  assert.equal(
+    detail({ path: "src/agent/loop.ts", offset: 960, limit: 200 }),
+    "src/agent/loop.ts:960-1159",
+  );
+  assert.equal(detail({ path: "a.ts", offset: 10 }), "a.ts:10");
+  assert.equal(detail({ path: "a.ts", limit: 20 }), "a.ts:1-20");
+  assert.equal(detail({ path: "a.ts", offset: 0, limit: 20 }), "a.ts:1-20");
+});
+
+test("compact grep line quotes the pattern, names the path and counts matches", () => {
+  assert.deepEqual(
+    formatCompactToolLine("grep", {
+      pattern: "images|ImagePart",
+      path: "src/agent/loop.ts",
+    }),
+    {
+      symbol: "✱",
+      label: "Grep",
+      detail: '"images|ImagePart" in src/agent/loop.ts',
+    },
+  );
+
+  const result = (lines: string[], isError = false) => ({ lines, isError });
+  const counted = (lines: string[], args: Record<string, unknown> = {}) =>
+    formatCompactToolLine("grep", { pattern: "needle", ...args }, result(lines))
+      ?.detail;
+
+  assert.equal(
+    counted(["a.ts:1: needle", "a.ts-2- context", "a.ts:3: needle"]),
+    '"needle" (2 matches)',
+  );
+  assert.equal(counted(["a.ts:1: needle"]), '"needle" (1 match)');
+  assert.equal(counted(["(no matches)"]), '"needle" (0 matches)');
+  assert.equal(
+    counted(["a.ts", "b.ts"], { output_mode: "files_with_matches" }),
+    '"needle" (2 matches)',
+  );
+  assert.equal(
+    counted(["a.ts: 3", "b.ts: 4"], { output_mode: "count" }),
+    '"needle" (7 matches)',
+  );
+  assert.equal(
+    formatCompactToolLine(
+      "grep",
+      { pattern: "needle" },
+      result(["PATH_NOT_FOUND"], true),
+    )?.detail,
+    '"needle"',
+    "a failed search shows no count",
+  );
+});
+
+test("compact glob and web lines summarise their arguments", () => {
+  assert.deepEqual(
+    formatCompactToolLine("glob", {
+      pattern: "node_modules/@earendil-works/pi-tui/**/*.js",
+    }),
+    {
+      symbol: "✱",
+      label: "Glob",
+      detail: '"node_modules/@earendil-works/pi-tui/**/*.js"',
+    },
+  );
+  const globDetail = (lines: string[], args: Record<string, unknown> = {}) =>
+    formatCompactToolLine(
+      "glob",
+      { pattern: "**/*.ts", ...args },
+      { lines, isError: false },
+    )?.detail;
+  assert.equal(
+    globDetail(["src/a.ts", "src/b.ts"], { path: "src" }),
+    '"**/*.ts" in src (2 files)',
+  );
+  assert.equal(globDetail(["src/a.ts"]), '"**/*.ts" (1 file)');
+  assert.equal(globDetail(["(no matches)"]), '"**/*.ts" (0 files)');
+
+  assert.deepEqual(formatCompactToolLine("websearch", { query: "pi tui" }), {
+    symbol: "✱",
+    label: "WebSearch",
+    detail: '"pi tui"',
+  });
+  assert.deepEqual(
+    formatCompactToolLine("webfetch", {
+      url: "https://developers.openai.com/api/docs/guides/tools-computer-use",
+    }),
+    {
+      symbol: "%",
+      label: "WebFetch",
+      detail:
+        "https://developers.openai.com/api/docs/guides/tools-computer-use",
+    },
+  );
+  assert.equal(formatCompactToolLine("bash", { command: "ls" }), undefined);
+});
+
+test("compact tool boxes render one line and keep expansion", () => {
+  const box = new ToolBox({ id: "1", name: "read", args: { path: "a.ts" } });
+  const plain = (rows: string[]) => rows.map(stripTerminalSequences);
+  assert.deepEqual(plain(box.render(80)), ["→ Read a.ts"]);
+
+  box.setResult("line one\nline two");
+  assert.deepEqual(plain(box.render(80)), ["→ Read a.ts"]);
+
+  box.setExpanded(true);
+  assert.deepEqual(plain(box.render(80)), [
+    "→ Read a.ts",
+    "line one",
+    "line two",
+  ]);
+});
+
+test("compact tool errors stay one red line without a count", () => {
+  const box = new ToolBox({ id: "1", name: "grep", args: { pattern: "x" } });
+  box.setResult("boom", { isError: true });
+  const rows = box.render(80);
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].includes(RED), "error reads in red foreground");
+  assert.equal(stripTerminalSequences(rows[0]), '✱ Grep "x"');
 });

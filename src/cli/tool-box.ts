@@ -25,8 +25,145 @@ export interface ToolResultOptions {
 const LIVE_TAIL_LINES = 8;
 const EXPANDED_LINE_LIMIT = 600;
 
+interface CompactToolSpec {
+  label: string;
+  symbol: string;
+}
+
+const COMPACT_TOOLS: Record<string, CompactToolSpec> = {
+  read: { label: "Read", symbol: "→" },
+  grep: { label: "Grep", symbol: "✱" },
+  glob: { label: "Glob", symbol: "✱" },
+  websearch: { label: "WebSearch", symbol: "✱" },
+  webfetch: { label: "WebFetch", symbol: "%" },
+};
+
+/** Tools that render as a single transcript line instead of a panel. */
+export function isCompactTool(name: string): boolean {
+  return Object.hasOwn(COMPACT_TOOLS, name);
+}
+
 function singleLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
+}
+
+function stringArg(
+  args: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = args[key];
+  return typeof value === "string" && value.trim()
+    ? singleLine(value)
+    : undefined;
+}
+
+function numberArg(
+  args: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const value = args[key];
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function readTarget(args: Record<string, unknown>): string {
+  const path = stringArg(args, "path") ?? "";
+  const offset = numberArg(args, "offset");
+  const limit = numberArg(args, "limit");
+  if (offset !== undefined && offset < 0) return `${path}:${offset}`;
+  const start = offset === undefined || offset === 0 ? undefined : offset;
+  if (start !== undefined && limit !== undefined)
+    return `${path}:${start}-${start + limit - 1}`;
+  if (start !== undefined) return `${path}:${start}`;
+  if (limit !== undefined) return `${path}:1-${limit}`;
+  return path;
+}
+
+function grepMatchCount(
+  args: Record<string, unknown>,
+  lines: readonly string[],
+): number {
+  if (lines.length === 0 || (lines.length === 1 && lines[0] === "(no matches)"))
+    return 0;
+  const mode = args.output_mode;
+  if (mode === "files_with_matches")
+    return lines.filter((line) => line.length > 0).length;
+  if (mode === "count") {
+    return lines.reduce((sum, line) => {
+      const count = Number(line.slice(line.lastIndexOf(":") + 1).trim());
+      return Number.isFinite(count) ? sum + count : sum;
+    }, 0);
+  }
+  return lines.filter((line) => /^.+?:\d+:/.test(line)).length;
+}
+
+function globFileCount(lines: readonly string[]): number {
+  return lines.filter((line) => line.length > 0 && line !== "(no matches)")
+    .length;
+}
+
+export interface CompactToolLine {
+  symbol: string;
+  label: string;
+  detail: string;
+}
+
+export interface CompactToolResult {
+  lines: readonly string[];
+  isError: boolean;
+}
+
+/**
+ * Head line for a compact tool call: symbol, display label and the arguments
+ * that identify the call. Counts are appended only once a successful result
+ * is known, so a running call never shows a stale or made-up number.
+ */
+export function formatCompactToolLine(
+  name: string,
+  args: Record<string, unknown> | undefined,
+  result?: CompactToolResult,
+): CompactToolLine | undefined {
+  const spec = COMPACT_TOOLS[name];
+  if (!spec) return undefined;
+  const a = args ?? {};
+  let detail = "";
+  switch (name) {
+    case "read":
+      detail = readTarget(a);
+      break;
+    case "grep": {
+      const pattern = stringArg(a, "pattern");
+      const path = stringArg(a, "path");
+      detail = pattern === undefined ? "" : JSON.stringify(pattern);
+      if (path) detail += ` in ${path}`;
+      if (result && !result.isError) {
+        const count = grepMatchCount(a, result.lines);
+        detail += ` (${count} ${count === 1 ? "match" : "matches"})`;
+      }
+      break;
+    }
+    case "glob": {
+      const pattern = stringArg(a, "pattern");
+      const path = stringArg(a, "path");
+      detail = pattern === undefined ? "" : JSON.stringify(pattern);
+      if (path) detail += ` in ${path}`;
+      if (result && !result.isError) {
+        const count = globFileCount(result.lines);
+        detail += ` (${count} ${count === 1 ? "file" : "files"})`;
+      }
+      break;
+    }
+    case "websearch": {
+      const query = stringArg(a, "query");
+      detail = query === undefined ? "" : JSON.stringify(query);
+      break;
+    }
+    case "webfetch":
+      detail = stringArg(a, "url") ?? "";
+      break;
+  }
+  return { symbol: spec.symbol, label: spec.label, detail };
 }
 
 /** A short, human-friendly summary of a tool call's arguments. */
@@ -202,6 +339,15 @@ export class ToolBox implements Component {
 
   private renderUncached(width: number): string[] {
     const w = Math.max(8, Math.floor(width));
+    const compact = formatCompactToolLine(
+      this.name,
+      this.args,
+      this.status === "running"
+        ? undefined
+        : { lines: this.outputLines, isError: this.status === "error" },
+    );
+    if (compact) return this.renderCompact(compact, w);
+
     const tokens = this.theme.tokens;
     const bg = panelBackground(this.theme);
     const fill = (line: string): string => fillBackground(line, w, bg);
@@ -242,6 +388,21 @@ export class ToolBox implements Component {
     return lines;
   }
 
+  private renderCompact(line: CompactToolLine, width: number): string[] {
+    const tokens = this.theme.tokens;
+    const statusStyle =
+      this.status === "error"
+        ? tokens.error
+        : this.status === "running"
+          ? tokens.accent
+          : tokens.success;
+    const head = statusStyle(`${line.symbol} ${line.label}`);
+    const detail = line.detail ? ` ${tokens.dim(line.detail)}` : "";
+    const lines = wrapTextWithAnsi(`${head}${detail}`, width);
+    if (this.expanded) lines.push(...this.renderedOutput());
+    return lines;
+  }
+
   private title(): string {
     const tag = this.args?.background ? " · background" : "";
     if (this.status === "running") {
@@ -260,7 +421,9 @@ export class ToolBox implements Component {
       const visible = tail(live, LIVE_TAIL_LINES);
       if (live.length > visible.length) {
         return [
-          this.theme.tokens.dim(`… ${live.length - visible.length} earlier lines`),
+          this.theme.tokens.dim(
+            `… ${live.length - visible.length} earlier lines`,
+          ),
           ...visible,
         ];
       }
@@ -269,7 +432,9 @@ export class ToolBox implements Component {
 
     if (!this.expanded) {
       return [
-        this.theme.tokens.dim(`(${this.outputLines.length} lines · ctrl+o or click to expand)`),
+        this.theme.tokens.dim(
+          `(${this.outputLines.length} lines · ctrl+o or click to expand)`,
+        ),
       ];
     }
     if (this.outputLines.length > EXPANDED_LINE_LIMIT) {
