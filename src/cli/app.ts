@@ -38,7 +38,7 @@ import {
   statSync,
 } from "node:fs";
 import { execSync, spawn } from "node:child_process";
-import { defaultShell, terminateProcessTree } from "../security/process.js";
+import { shellInvocation, terminateProcessTree } from "../security/process.js";
 import {
   BackgroundTaskManager,
   createTaskStore,
@@ -1130,11 +1130,12 @@ export async function run(args: string[]): Promise<void> {
     const command = String(params.command ?? "");
     if (!command) throw new Error("image job needs params.command");
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(
-        defaultShell(),
-        [process.platform === "win32" ? "/c" : "-c", command],
-        { cwd: process.cwd(), env: process.env },
-      );
+      const { shell, args, options } = shellInvocation(command);
+      const child = spawn(shell, args, {
+        cwd: process.cwd(),
+        env: process.env,
+        ...options,
+      });
       registerCancel(() => child.kill("SIGTERM"));
       let stderr = "";
       child.stderr?.on("data", (c: Buffer) => {
@@ -2472,8 +2473,7 @@ export async function run(args: string[]): Promise<void> {
 
   /** Run a shell command directly (shell mode / `!` prefix). */
   async function runShellCommand(command: string): Promise<void> {
-    const shell = defaultShell();
-    const flag = process.platform === "win32" ? "/c" : "-c";
+    const { shell, args, options } = shellInvocation(command);
     const start = Date.now();
     thinkingText?.end();
     thinkingText = null;
@@ -2517,10 +2517,11 @@ export async function run(args: string[]): Promise<void> {
       }
     };
     try {
-      const child = spawn(shell, [flag, command], {
+      const child = spawn(shell, args, {
         cwd: process.cwd(),
         env: process.env,
         detached: process.platform !== "win32",
+        ...options,
       });
       child.stdout?.on("data", (c: Buffer) => append("out", c));
       child.stderr?.on("data", (c: Buffer) => append("err", c));

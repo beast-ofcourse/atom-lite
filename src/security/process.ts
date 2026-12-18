@@ -9,6 +9,34 @@ export function defaultShell(): string {
 }
 
 /**
+ * How to run one command string in the platform shell.
+ *
+ * Windows: cmd.exe strips the outer quote pair only under `/s`, so the command
+ * is wrapped in quotes and handed over verbatim. Without verbatim args libuv
+ * re-quotes with MSVC rules, which cmd.exe does not understand, and nested
+ * quotes (quoted exe paths, `powershell -Command "..."`) arrive mangled.
+ */
+export function shellInvocation(command: string): {
+  shell: string;
+  args: string[];
+  options: { windowsVerbatimArguments: boolean };
+} {
+  const shell = defaultShell();
+  if (process.platform === "win32") {
+    return {
+      shell,
+      args: ["/d", "/s", "/c", `"${command}"`],
+      options: { windowsVerbatimArguments: true },
+    };
+  }
+  return {
+    shell,
+    args: ["-c", command],
+    options: { windowsVerbatimArguments: false },
+  };
+}
+
+/**
  * Terminate a spawned child and, where possible, its whole process tree.
  * POSIX: kill the process group (requires the child to have been spawned with
  * `detached: true`). Windows: use `taskkill /T`.

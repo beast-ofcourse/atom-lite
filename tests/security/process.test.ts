@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
   defaultShell,
+  shellInvocation,
   terminateProcessTree,
 } from "../../dist/security/process.js";
 
@@ -13,6 +14,19 @@ test("defaultShell prefers the user's SHELL on POSIX", () => {
   const shell = defaultShell();
   assert.ok(shell.length > 0);
   assert.equal(shell, process.env.SHELL || "/bin/sh");
+});
+
+test("shellInvocation passes the command through unmodified", () => {
+  const command = 'git log -1 --format="%H %s"';
+  const invocation = shellInvocation(command);
+  assert.equal(invocation.shell, defaultShell());
+  if (process.platform === "win32") {
+    assert.deepEqual(invocation.args, ["/d", "/s", "/c", `"${command}"`]);
+    assert.equal(invocation.options.windowsVerbatimArguments, true);
+  } else {
+    assert.deepEqual(invocation.args, ["-c", command]);
+    assert.equal(invocation.options.windowsVerbatimArguments, false);
+  }
 });
 
 test("terminateProcessTree stops a detached child and its descendants", async () => {

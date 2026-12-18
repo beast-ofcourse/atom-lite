@@ -11,7 +11,11 @@ import {
 import { StringDecoder } from "node:string_decoder";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
-import { defaultShell, terminateProcessTree } from "../security/process.js";
+import {
+  defaultShell,
+  shellInvocation,
+  terminateProcessTree,
+} from "../security/process.js";
 import { writeOutputFile } from "../runtime/background-tasks.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
@@ -200,18 +204,18 @@ export const bashTool: Tool = {
         };
       }
     }
-    const shell = defaultShell();
-    const flag = process.platform === "win32" ? "/c" : "-c";
+    const { shell, args, options } = shellInvocation(command);
     const start = Date.now();
     return new Promise<ToolResult>((resolvePromise) => {
       let settled = false;
-      const child = spawn(shell, [flag, command], {
+      const child = spawn(shell, args, {
         cwd: workdir,
         env: process.env,
         detached: process.platform !== "win32",
         // stdin: "ignore" gives commands that read stdin an immediate EOF
         // instead of blocking forever on a pipe that never closes.
         stdio: ["ignore", "pipe", "pipe"],
+        ...options,
       });
       const cap = ctx.maxToolOutputBytes ?? 30000;
       const decoder = {
@@ -473,18 +477,10 @@ export const bashTool: Tool = {
               "warning: shell-based file editing detected; prefer the edit/write tools for diffable changes",
             );
           }
-          const tailBudget = Math.min(
-            OUTPUT_TAIL_BYTES,
-            Math.floor(cap / 3),
-          );
-          const tail = outputPath
-            ? readOutputTail(outputPath, tailBudget)
-            : "";
+          const tailBudget = Math.min(OUTPUT_TAIL_BYTES, Math.floor(cap / 3));
+          const tail = outputPath ? readOutputTail(outputPath, tailBudget) : "";
           const metadataReserve = 512;
-          const headBudget = Math.max(
-            0,
-            cap - tail.length - metadataReserve,
-          );
+          const headBudget = Math.max(0, cap - tail.length - metadataReserve);
           const stdoutHead =
             tail && stdout.length > headBudget
               ? stdout.slice(0, headBudget)
