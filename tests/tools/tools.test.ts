@@ -15,7 +15,7 @@ function ctx(workspace: string) {
   return { workspace, signal: new AbortController().signal };
 }
 
-test("read returns numbered lines and hash", async () => {
+test("read returns numbered lines", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   writeFileSync(join(dir, "a.txt"), "line1\nline2\n");
   const r = await readTool.execute(
@@ -23,26 +23,26 @@ test("read returns numbered lines and hash", async () => {
     ctx(dir),
   );
   assert.match(r.content, /1: line1/);
-  assert.match(r.content, /sha256:/);
 });
 
-test("write creates file and hash guard rejects stale", async () => {
+test("write creates and replaces a file without a hash", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const r1 = await writeTool.execute(
     { id: "1", name: "write", arguments: { path: "b.txt", content: "hi" } },
     ctx(dir),
   );
   assert.match(r1.content, /Wrote 2 bytes/);
-  // new file write requires no hash; existing requires hash
   const r2 = await writeTool.execute(
     {
       id: "2",
       name: "write",
-      arguments: { path: "b.txt", content: "ho", expected_hash: "bad" },
+      arguments: { path: "b.txt", content: "ho" },
     },
     ctx(dir),
   );
-  assert.equal(r2.isError, true);
+  assert.ok(!r2.isError, r2.content);
+  assert.match(r2.content, /Wrote 2 bytes to b\.txt\./);
+  assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "ho");
 });
 
 test("edit exact match and ambiguous handling", async () => {

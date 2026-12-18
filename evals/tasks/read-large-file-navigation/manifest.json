@@ -1,0 +1,28 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "answer written",
+      "type": "fileExists",
+      "path": "answer.txt"
+    },
+    {
+      "name": "middle marker value",
+      "type": "fileContains",
+      "path": "answer.txt",
+      "contains": "4821.37"
+    },
+    {
+      "name": "final marker value",
+      "type": "fileContains",
+      "path": "answer.txt",
+      "contains": "9137.04"
+    },
+    {
+      "name": "catalog unchanged",
+      "type": "command",
+      "command": "node -e \"const c=require('node:crypto'),f=require('node:fs');process.exit(c.createHash('sha256').update(f.readFileSync('catalog.txt')).digest('hex')==='3514d5278e93d1de7d8105ec6f92df195a5f0f1499261951705410ae958a6c5d'?0:1)\""
+    }
+  ]
+}

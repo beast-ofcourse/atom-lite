@@ -1,6 +1,5 @@
 import { readFile, writeFile, mkdir, rename, unlink } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
-import { createHash } from "node:crypto";
 import { isWithinWorkspace } from "../security/paths.js";
 import { renderAddedLines, renderDiff } from "./diff.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
@@ -11,13 +10,8 @@ const ArgsSchema = z
   .object({
     path: z.string(),
     content: z.string(),
-    expected_hash: z.string().optional(),
   })
   .strict();
-
-function sha256(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
-}
 
 export const writeTool: Tool = {
   definition: {
@@ -28,7 +22,6 @@ export const writeTool: Tool = {
       properties: {
         path: { type: "string" },
         content: { type: "string" },
-        expected_hash: { type: "string" },
       },
       required: ["path", "content"],
       additionalProperties: false,
@@ -44,7 +37,7 @@ export const writeTool: Tool = {
         isError: true,
       };
     }
-    const { path, content, expected_hash } = parsed.data;
+    const { path, content } = parsed.data;
     const resolved = resolve(ctx.workspace, path);
     const within = isWithinWorkspace(ctx.workspace, path);
     let full = resolved;
@@ -76,38 +69,19 @@ export const writeTool: Tool = {
       }
       full = resolved;
     }
-    // Async read: ENOENT means the file doesn't exist yet (creation path);
-    // anything else re-reads and hash-checks the existing file. Non-blocking
-    // so parallel tool calls and the TUI keep running.
+    // Async read so parallel tool calls and the TUI keep running. ENOENT
+    // means the file doesn't exist yet (creation path); an existing file is
+    // read only to render the diff.
     let oldText: string | undefined;
     try {
       const buf = await readFile(full);
       oldText = buf.toString("utf8");
-      const currentHash = sha256(buf);
-      if (expected_hash && expected_hash !== currentHash) {
-        return {
-          toolCallId: call.id,
-          name: "write",
-          content:
-            "FILE_CHANGED_SINCE_READ: the file changed since it was read. Read it again for the current sha256, then retry.",
-          isError: true,
-        };
-      }
-      if (!expected_hash) {
-        return {
-          toolCallId: call.id,
-          name: "write",
-          content:
-            "TOOL_ARGUMENT_INVALID: expected_hash is required to replace an existing file. Read the file first, then pass the sha256 from its header.",
-          isError: true,
-        };
-      }
     } catch (err) {
       if (
         err instanceof Error &&
         (err as NodeJS.ErrnoException).code === "ENOENT"
       ) {
-        // new file: fall through, creation requires no hash
+        // new file: fall through
       } else {
         throw err;
       }
@@ -124,11 +98,10 @@ export const writeTool: Tool = {
       await unlink(tmp).catch(() => {});
       throw err;
     }
-    const newHash = sha256(buf);
     return {
       toolCallId: call.id,
       name: "write",
-      content: `Wrote ${buf.length} bytes to ${path} (sha256:${newHash}).`,
+      content: `Wrote ${buf.length} bytes to ${path}.`,
       diff:
         oldText === undefined
           ? renderAddedLines(content)

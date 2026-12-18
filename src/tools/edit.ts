@@ -1,6 +1,5 @@
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
-import { createHash } from "node:crypto";
 import { isWithinWorkspace } from "../security/paths.js";
 import { renderDiff, renderRegionDiff } from "./diff.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
@@ -13,13 +12,8 @@ const ArgsSchema = z
     old_string: z.string(),
     new_string: z.string(),
     replaceAll: z.boolean().optional(),
-    expected_hash: z.string().optional(),
   })
   .strict();
-
-function sha256(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
-}
 
 /** 1-based line number of a byte offset, for diagnostics the model can act on. */
 function lineAt(text: string, index: number): number {
@@ -63,7 +57,6 @@ export const editTool: Tool = {
         old_string: { type: "string" },
         new_string: { type: "string" },
         replaceAll: { type: "boolean" },
-        expected_hash: { type: "string" },
       },
       required: ["path", "old_string", "new_string"],
       additionalProperties: false,
@@ -79,8 +72,7 @@ export const editTool: Tool = {
         isError: true,
       };
     }
-    const { path, old_string, new_string, replaceAll, expected_hash } =
-      parsed.data;
+    const { path, old_string, new_string, replaceAll } = parsed.data;
     if (old_string === "") {
       return {
         toolCallId: call.id,
@@ -130,16 +122,6 @@ export const editTool: Tool = {
         isError: true,
       };
     }
-    const currentHash = sha256(buf);
-    if (expected_hash && expected_hash !== currentHash) {
-      return {
-        toolCallId: call.id,
-        name: "edit",
-        content:
-          "FILE_CHANGED_SINCE_READ: the file changed since it was read. Read it again for the current sha256, then retry.",
-        isError: true,
-      };
-    }
     const text = buf.toString("utf8");
     // Single pass: locate the unique match and count occurrences together
     // instead of scanning the whole text twice.
@@ -184,13 +166,10 @@ export const editTool: Tool = {
       await unlink(tmp).catch(() => {});
       throw err;
     }
-    const newHash = sha256(newBuf);
     return {
       toolCallId: call.id,
       name: "edit",
-      content: `Edited ${path} (sha256:${newHash})${
-        replaceAll ? `, ${count} occurrences` : ""
-      }.`,
+      content: `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.`,
       diff:
         count > 1
           ? renderDiff(text, newText)

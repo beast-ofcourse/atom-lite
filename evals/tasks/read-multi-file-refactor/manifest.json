@@ -1,0 +1,40 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "graders": [
+    {
+      "name": "tests pass",
+      "type": "command",
+      "command": "npm test"
+    },
+    {
+      "name": "pricing module created",
+      "type": "fileExists",
+      "path": "src/pricing.js"
+    },
+    {
+      "name": "helper exported",
+      "type": "fileContains",
+      "path": "src/pricing.js",
+      "contains": "priceWithTax"
+    },
+    {
+      "name": "cart deduplicated",
+      "type": "fileNotContains",
+      "path": "src/cart.js",
+      "contains": "taxPct / 100"
+    },
+    {
+      "name": "invoice deduplicated",
+      "type": "fileNotContains",
+      "path": "src/invoice.js",
+      "contains": "taxPct / 100"
+    },
+    {
+      "name": "receipt deduplicated",
+      "type": "fileNotContains",
+      "path": "src/receipt.js",
+      "contains": "taxPct / 100"
+    }
+  ]
+}

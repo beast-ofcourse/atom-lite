@@ -71,7 +71,7 @@ test("read applies the runtime output cap before the internal budget and keeps t
   const first = await read(
     dir,
     { path: "cap.txt" },
-    { maxToolOutputBytes: 200 },
+    { maxToolOutputBytes: 120 },
   );
   const match = first.content.match(/Continue reading with offset: (\d+)/);
   assert.ok(match, first.content);
@@ -82,7 +82,7 @@ test("read applies the runtime output cap before the internal budget and keeps t
   const second = await read(
     dir,
     { path: "cap.txt", offset: cursor },
-    { maxToolOutputBytes: 200 },
+    { maxToolOutputBytes: 120 },
   );
   assert.match(second.content, new RegExp(`${cursor}: abcdefghij`));
 });
@@ -187,12 +187,12 @@ test("read names the returned line range and marks line prefixes as reference", 
   assert.match(readTool.definition.description, /prefix is for reference/);
 });
 
-// Contract: the hash covers the whole file even when the model sees a single page.
-test("read hashes the whole file even when only one page is returned", async () => {
+// Contract: the header names the file, size, and range without a whole-file digest.
+test("read header carries size and range without a digest", async () => {
   const dir = mkdtempSync(join(tmpdir(), "read-hash-"));
-  const full = "alpha\nbeta\ngamma\n";
-  writeFileSync(join(dir, "hash.txt"), full);
-  const expected = createHash("sha256").update(full).digest("hex");
+  writeFileSync(join(dir, "hash.txt"), "alpha\nbeta\ngamma\n");
   const page = await read(dir, { path: "hash.txt", offset: 2, limit: 1 });
-  assert.ok(page.content.includes(`sha256:${expected}`), page.content);
+  assert.match(page.content, /^File: hash\.txt \(17 bytes\) \(lines 2-2\)/);
+  assert.match(page.content, /2: beta/);
+  assert.doesNotMatch(page.content, /sha256/);
 });

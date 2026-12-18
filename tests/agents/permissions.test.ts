@@ -101,8 +101,7 @@ test("default system prompt keeps general answers tool-free and images workspace
   assert.match(DEFAULT_SYSTEM_PROMPT, /\.atom-lite\/media\//);
   assert.match(DEFAULT_SYSTEM_PROMPT, /workspace-relative path/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /Never use the system temp directory/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /returns the file's sha256/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /never recompute it with the bash tool/);
+  assert.doesNotMatch(DEFAULT_SYSTEM_PROMPT, /sha256|expected_hash/);
 });
 
 test("runtime environment names the real shell per platform", () => {

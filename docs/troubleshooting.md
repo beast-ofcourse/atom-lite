@@ -33,10 +33,6 @@ Live model lists are fetched in the background. `/model` includes providers whos
 
 Another process owns the session. The refusal names the holder. Close that terminal or tab, or resume a different session with `/sessions`. A lock left by a killed process is reclaimed automatically.
 
-## A file edit is refused
-
-`FILE_CHANGED_SINCE_READ` means the file changed after the agent read it. Ask the agent to re-read the file, then retry. Do not disable hash guards.
-
 ## A media read is refused
 
 `MEDIA_TOO_LARGE` means the image or PDF exceeds the 20 MiB ingestion limit. Point the agent at a smaller copy or a text export. `UNSUPPORTED_MEDIA` means the active model is explicitly marked as not accepting attachments; set `supportsVision` for the profile or switch to a vision-capable model. See [Tools](./tools.md#reading-large-files).

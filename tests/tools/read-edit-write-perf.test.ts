@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,61 +7,47 @@ import { invokeRead as read } from "./read-test-helpers.ts";
 import { editTool, writeTool } from "../../dist/tools/index.js";
 import { renderAddedLines, renderDiff } from "../../dist/tools/diff.js";
 
-const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
-
-// Contract: a one-byte change anywhere (same size, same mtime) invalidates any previously decoded page.
-test("read detects a single-byte change after a cached page", async () => {
+// Contract: a same-size, same-mtime byte change is visible when the changed line is read again, and edit/write need no hash.
+test("read sees a same-size same-mtime change and edit/write need no hash", async () => {
   const dir = mkdtempSync(join(tmpdir(), "read-mutate-"));
   const path = join(dir, "f.txt");
   writeFileSync(path, "alpha\nbeta\ngamma\n", "utf8");
   const before = await read(dir, { path: "f.txt", offset: 2, limit: 1 });
   assert.match(before.content, /2: beta/);
-  const hashBefore = before.content.match(/sha256:([0-9a-f]+)/)![1];
 
   const st = readFileSync(path);
   const at = new Date(1700000000000);
-  // Change a byte outside the returned page, keeping size and timestamps identical.
-  writeFileSync(path, "alpha\nbeta\ngammX\n", "utf8");
+  // Change a byte on the returned line, keeping size and timestamps identical.
+  writeFileSync(path, "alpha\nbetX\ngamma\n", "utf8");
   utimesSync(path, at, at);
   assert.equal(readFileSync(path).length, st.length);
 
   const after = await read(dir, { path: "f.txt", offset: 2, limit: 1 });
-  assert.match(after.content, /2: beta/);
-  assert.ok(
-    after.content.includes(`sha256:${sha("alpha\nbeta\ngammX\n")}`),
-    after.content,
-  );
-  assert.ok(!after.content.includes(hashBefore));
+  assert.match(after.content, /2: betX/);
+  assert.ok(!after.content.includes("beta"));
 
-  const staleEdit = await editTool.execute(
+  const edit = await editTool.execute(
     {
       id: "1",
       name: "edit",
-      arguments: {
-        path: "f.txt",
-        old_string: "beta",
-        new_string: "BETA",
-        expected_hash: hashBefore,
-      },
+      arguments: { path: "f.txt", old_string: "betX", new_string: "BETA" },
     },
     { workspace: dir, signal: new AbortController().signal } as any,
   );
-  assert.match(staleEdit.content, /^FILE_CHANGED_SINCE_READ/);
+  assert.ok(!edit.isError, edit.content);
+  assert.match(edit.content, /^Edited f\.txt\.$/);
 
-  const staleWrite = await writeTool.execute(
+  const write = await writeTool.execute(
     {
       id: "1",
       name: "write",
-      arguments: {
-        path: "f.txt",
-        content: "gone\n",
-        expected_hash: hashBefore,
-      },
+      arguments: { path: "f.txt", content: "gone\n" },
     },
     { workspace: dir, signal: new AbortController().signal } as any,
   );
-  assert.match(staleWrite.content, /^FILE_CHANGED_SINCE_READ/);
-  assert.equal(readFileSync(path, "utf8"), "alpha\nbeta\ngammX\n");
+  assert.ok(!write.isError, write.content);
+  assert.match(write.content, /^Wrote 5 bytes to f\.txt\.$/);
+  assert.equal(readFileSync(path, "utf8"), "gone\n");
 });
 
 // Contract: an unchanged reread returns byte-identical output (cache-hit path must match a fresh decode).

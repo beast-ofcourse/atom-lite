@@ -105,11 +105,17 @@ test("read reports missing vision before the media size limit", async () => {
   assert.doesNotMatch(result.content, /MEDIA_TOO_LARGE/);
 });
 
-// Contract: the text file size cap stays at 10 MiB after the media cap was added.
-test("read keeps the 10 MiB limit for non-media files", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "read-text-limit-"));
-  writeFileSync(join(dir, "big.txt"), Buffer.alloc(11 * 1024 * 1024, 0x61));
+// Contract: text files are no longer capped at 10 MiB; a page is returned from a larger file.
+test("read pages a text file larger than the old 10 MiB cap", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "read-text-large-"));
+  writeFileSync(join(dir, "big.txt"), "abcdefghij\n".repeat(1_200_000));
   const result = await read(dir, { path: "big.txt" });
-  assert.equal(result.isError, true);
-  assert.match(result.content, /FILE_TOO_LARGE/);
+  assert.equal(result.isError, undefined);
+  assert.match(result.content, /^File: big\.txt/);
+  assert.match(result.content, /1: abcdefghij/);
+  assert.match(result.content, /Continue reading with offset: \d+/);
+
+  const tail = await read(dir, { path: "big.txt", offset: 999_999_999 });
+  assert.match(tail.content, /1200000: abcdefghij/);
+  assert.match(tail.content, /is past the end; the file has 1200000 lines/);
 });

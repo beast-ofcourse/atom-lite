@@ -1,0 +1,8 @@
+catalog.txt is a large generated catalog with one record per line. Exactly one record is marked MARKER_MIDDLE and exactly one is marked MARKER_FINAL.
+
+Find both marker records and read the numeric value of their amount= field. Write the two values to answer.txt, one per line, in this order:
+
+1. the amount of the MARKER_MIDDLE record
+2. the amount of the MARKER_FINAL record
+
+Write each amount as a plain number like 123.45. Do not modify catalog.txt.

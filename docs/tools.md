@@ -5,8 +5,8 @@ Atom-lite ships built-in tools. The model chooses which to call; the runtime val
 | Tool        | Behavior                                                         |
 | ----------- | ---------------------------------------------------------------- |
 | `read`      | Inspect files, directories, images, and PDFs, with ranges.       |
-| `write`     | Create or replace a file, guarded by `expected_hash`.            |
-| `edit`      | Precise find-and-replace edit, guarded by `expected_hash`.       |
+| `write`     | Create or replace a file.                                        |
+| `edit`      | Precise find-and-replace edit.                                   |
 | `bash`      | Run a shell command. Tests, Git, builds, and formatters go here. |
 | `grep`      | Search file contents with ripgrep, with a JavaScript fallback.   |
 | `glob`      | Find files matching a glob pattern.                              |
@@ -20,17 +20,19 @@ Two tools are offered only when they can act: `goal` appears once the session ha
 
 ## Reading large files
 
-`read` returns a bounded page: at most 2000 lines or 50 KiB of content, whichever comes first. The header names the path, size, hash, and returned line range. Each text line is prefixed with its 1-based number for reference; the prefix is not file content. Lines longer than 2000 characters are clamped with a visible marker. When more content remains, the result ends with `[Output truncated. Continue reading with offset: N]`. Pass that offset to the next call to resume at the exact line.
+`read` returns a bounded page: at most 2000 lines or 50 KiB of content, whichever comes first. The header names the path, size, and returned line range. Each text line is prefixed with its 1-based number for reference; the prefix is not file content. Lines longer than 2000 characters are clamped with a visible marker. When more content remains, the result ends with `[Output truncated. Continue reading with offset: N]`. Pass that offset to the next call to resume at the exact line.
 
 ```jsonc title="tool call"
 { "path": "src/large.ts", "offset": 2001, "limit": 2000 }
 ```
 
+A negative `offset` reads from the end of a file: `offset: -100` starts 100 lines before the end. Directories accept only positive offsets.
+
 The runtime [`maxToolOutputBytes`](./config.md) cap is authoritative and applies on top of these bounds. With its default of `30000`, the smaller cap wins. If the cap clips first, the cursor still names the first line you did not see. An offset past the end returns the file's last lines and states the actual line count.
 
 A directory path lists its entries instead of failing. Directories come first with a trailing `/`, then files in name order. Use the same `offset` and `limit` arguments to page the listing; the cursor follows the same form as text reads. Symlinks appear as entries but are not followed.
 
-Images and PDFs are detected from file bytes, not extensions, and reach the model in a user message that follows the tool result, since providers accept media only there. Vision support comes from the model catalog, provider metadata, or `supportsVision` config; when it is unknown the media still attaches, and an explicitly non-vision model returns `UNSUPPORTED_MEDIA`. Media ingestion is capped at 20 MiB; a larger file returns `MEDIA_TOO_LARGE`. Text files keep the 10 MiB limit.
+Images and PDFs are detected from file bytes, not extensions, and reach the model in a user message that follows the tool result, since providers accept media only there. Vision support comes from the model catalog, provider metadata, or `supportsVision` config; when it is unknown the media still attaches, and an explicitly non-vision model returns `UNSUPPORTED_MEDIA`. Media ingestion is capped at 20 MiB; a larger file returns `MEDIA_TOO_LARGE`. Text files have no size limit: reads stream in bounded chunks and hold only the current chunk plus the page.
 
 `read` also accepts absolute paths into the installed package's shipped `docs/` and `examples/` directories from any workspace, so the agent can read its own documentation. Other outside-workspace paths still need approval. See [Safety](./safety.md#workspace-boundary).
 
@@ -133,9 +135,9 @@ Use `task` to inspect or control tracked work:
 
 `plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. Toggle with Tab or set `runtime.mode`.
 
-## Hash guards
+## Write and edit output
 
-`write` and `edit` accept an optional `expected_hash`. If the file changed since the agent read it, the call returns `FILE_CHANGED_SINCE_READ` instead of overwriting the new content.
+`write` replaces a file's whole contents, creating it if needed, and `edit` makes a precise find-and-replace. Neither needs a prior read or a hash argument, so `write` can replace an existing file directly.
 
 `write` and `edit` results carry a display diff capped at 200 lines: a change region longer than that shows the first 100 removed and first 100 added lines with a truncation count, and a file over 200,000 characters shows `(diff too large to display)` instead of a diff.
 

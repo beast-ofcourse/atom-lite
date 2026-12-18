@@ -1,24 +1,24 @@
 import { open, opendir, readFile, stat as statAsync } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
-import { createHash } from "node:crypto";
 import { packageRoot } from "../config/paths.js";
 import { isWithinAnyRoot, isWithinWorkspace } from "../security/paths.js";
 import { recoverReadPath, rerootReadPath } from "./read-recovery.js";
+import {
+  MAX_READ_BYTES,
+  MAX_READ_LINES,
+  TAIL_LINES,
+  readPage,
+} from "./paging.js";
+import type { ByteSource } from "./paging.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
-const CHUNK_BYTES = 256 * 1024;
-const MAX_READ_LINES = 2000;
-const MAX_READ_BYTES = 50 * 1024;
-const TAIL_LINES = 100;
-const MAX_LINE_CHARS = 2000;
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const SNIFF_BYTES = 64;
 const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const MEDIA_LIMIT_LABEL = `${MAX_MEDIA_BYTES / (1024 * 1024)} MiB`;
 const DEFAULT_OUTPUT_CAP = 30000;
-const LINE_TRUNCATED = `... (line truncated to ${MAX_LINE_CHARS} chars)`;
 
 /** Detect media from bytes alone, so an extension cannot turn text into an attachment. */
 function detectMediaMime(buf: Uint8Array): string | null {
@@ -53,24 +53,10 @@ function detectMediaMime(buf: Uint8Array): string | null {
 const ArgsSchema = z
   .object({
     path: z.string(),
-    offset: z.number().int().positive().optional(),
+    offset: z.number().int().optional(),
     limit: z.number().int().positive().optional(),
   })
   .strict();
-
-interface LineEntry {
-  lineNumber: number;
-  text: string;
-}
-
-interface PageInput {
-  displayPath: string;
-  size: number;
-  offset: number | undefined;
-  limit: number | undefined;
-  outputCap: number;
-  cachePath: string;
-}
 
 const continuationHint = (line: number): string =>
   `[Output truncated. Continue reading with offset: ${line}]`;
@@ -132,223 +118,6 @@ function renderPaged(
   return cursor === undefined
     ? `${header}\n${body}`
     : `${header}\n${body}\n${continuationHint(cursor)}`;
-}
-
-/** Keep a readable prefix of a very long line, counting code points not UTF-16 units. */
-function clampLine(line: string): string {
-  if (line.length <= MAX_LINE_CHARS) return line;
-  const chars = Array.from(line);
-  return chars.length <= MAX_LINE_CHARS
-    ? line
-    : chars.slice(0, MAX_LINE_CHARS).join("") + LINE_TRUNCATED;
-}
-
-interface DecodedCacheEntry {
-  totalLines: number;
-  texts: Map<number, string>;
-  chars: number;
-}
-
-const CACHE_MAX_ENTRIES = 16;
-const CACHE_MAX_ENTRY_CHARS = 262144;
-const CACHE_MAX_TEXT_CHARS = 65536;
-const TAIL_RING_SIZE = 256;
-const decodedLineCache = new Map<string, DecodedCacheEntry>();
-
-function decodeLine(
-  buf: Buffer,
-  start: number,
-  end: number,
-  lineNumber: number,
-): string {
-  let text = buf.toString("utf8", start, end);
-  if (lineNumber === 1 && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (text.endsWith("\r")) text = text.slice(0, -1);
-  return text;
-}
-
-interface CollectedPage {
-  entries: LineEntry[];
-  firstUnseen: number | undefined;
-  pastEnd: boolean;
-  firstItem: number;
-}
-
-function collectPage(
-  totalLines: number,
-  requested: number,
-  maxLines: number,
-  budget: number,
-  limit: number | undefined,
-  getText: (lineNumber: number) => string | undefined,
-): CollectedPage | null {
-  if (requested > totalLines && totalLines > 0) {
-    const firstItem = Math.max(
-      1,
-      totalLines - Math.min(limit ?? TAIL_LINES, TAIL_LINES) + 1,
-    );
-    const entries: LineEntry[] = [];
-    for (let n = firstItem; n <= totalLines; n++) {
-      const text = getText(n);
-      if (text === undefined) return null;
-      entries.push({ lineNumber: n, text });
-    }
-    return { entries, firstUnseen: undefined, pastEnd: true, firstItem };
-  }
-  const entries: LineEntry[] = [];
-  let byteCount = 0;
-  let firstUnseen: number | undefined;
-  for (let n = requested; n <= totalLines && entries.length < maxLines; n++) {
-    const text = getText(n);
-    if (text === undefined) return null;
-    const cost = Buffer.byteLength(text) + String(n).length + 3;
-    if (byteCount + cost > budget) {
-      firstUnseen = n;
-      break;
-    }
-    entries.push({ lineNumber: n, text });
-    byteCount += cost;
-  }
-  return { entries, firstUnseen, pastEnd: false, firstItem: requested };
-}
-
-interface LineScan {
-  totalLines: number;
-  requestedStart: number;
-  starts: Int32Array;
-}
-
-function scanLines(buf: Buffer, requested: number): LineScan {
-  const starts = new Int32Array(TAIL_RING_SIZE);
-  let requestedStart = requested === 1 ? 0 : -1;
-  let newlineCount = 0;
-  for (let pos = 0; ;) {
-    const idx = buf.indexOf(10, pos);
-    if (idx === -1) break;
-    newlineCount++;
-    if (newlineCount + 1 === requested) requestedStart = idx + 1;
-    starts[(newlineCount + 1) % TAIL_RING_SIZE] = idx + 1;
-    pos = idx + 1;
-  }
-  const totalLines =
-    buf.length === 0 ? 0 : newlineCount + (buf[buf.length - 1] === 10 ? 0 : 1);
-  return { totalLines, requestedStart, starts };
-}
-
-function pageText(buf: Buffer, input: PageInput): string {
-  const { displayPath, size, offset, limit, outputCap, cachePath } = input;
-  const { requested, maxLines } = pageWindow(offset, limit);
-  const budget = pageBudget(outputCap);
-  const digest = createHash("sha256").update(buf).digest("hex");
-  const cacheKey = `${cachePath}\0${digest}`;
-
-  let totalLines = 0;
-  let collected: CollectedPage | null = null;
-  const cached = decodedLineCache.get(cacheKey);
-  if (cached) {
-    collected = collectPage(
-      cached.totalLines,
-      requested,
-      maxLines,
-      budget,
-      limit,
-      (n) => cached.texts.get(n),
-    );
-    if (collected) {
-      totalLines = cached.totalLines;
-      decodedLineCache.delete(cacheKey);
-      decodedLineCache.set(cacheKey, cached);
-    }
-  }
-  if (!collected) {
-    const scan = scanLines(buf, requested);
-    totalLines = scan.totalLines;
-    const pastEnd = requested > totalLines && totalLines > 0;
-    let start = scan.requestedStart;
-    if (pastEnd) {
-      const firstItem = Math.max(
-        1,
-        totalLines - Math.min(limit ?? TAIL_LINES, TAIL_LINES) + 1,
-      );
-      start = firstItem === 1 ? 0 : scan.starts[firstItem % TAIL_RING_SIZE];
-    }
-    const decoded = new Map<number, string>();
-    let pos = start;
-    const cursor = (lineNumber: number): string => {
-      const nl = buf.indexOf(10, pos);
-      const end = nl === -1 ? buf.length : nl;
-      const text = decodeLine(buf, pos, end, lineNumber);
-      decoded.set(lineNumber, text);
-      pos = nl === -1 ? buf.length : nl + 1;
-      return text;
-    };
-    collected = collectPage(
-      totalLines,
-      requested,
-      maxLines,
-      budget,
-      limit,
-      cursor,
-    );
-    if (collected === null)
-      throw new Error("fresh page collection missed a decoded line");
-    const entry: DecodedCacheEntry = cached ?? {
-      totalLines,
-      texts: new Map(),
-      chars: 0,
-    };
-    for (const [n, text] of decoded) {
-      if (
-        text.length > CACHE_MAX_TEXT_CHARS ||
-        entry.texts.has(n) ||
-        entry.chars + text.length > CACHE_MAX_ENTRY_CHARS
-      )
-        continue;
-      entry.texts.set(n, text);
-      entry.chars += text.length;
-    }
-    decodedLineCache.delete(cacheKey);
-    decodedLineCache.set(cacheKey, entry);
-    while (decodedLineCache.size > CACHE_MAX_ENTRIES) {
-      const oldest = decodedLineCache.keys().next().value;
-      if (oldest === undefined) break;
-      decodedLineCache.delete(oldest);
-    }
-  }
-
-  const { entries: selected, firstUnseen, pastEnd, firstItem } = collected;
-  let next = firstUnseen;
-  if (
-    !pastEnd &&
-    next === undefined &&
-    requested + selected.length <= totalLines
-  )
-    next = requested + selected.length;
-
-  const headerFor = (count: number): string => {
-    let header = `File: ${displayPath} (${size} bytes, sha256:${digest})`;
-    if (pastEnd) {
-      header += ` (offset ${requested} is past the end; the file has ${totalLines} ${
-        totalLines === 1 ? "line" : "lines"
-      })`;
-    } else if (totalLines === 0) {
-      header += " (0 lines)";
-    } else if (count > 0) {
-      header += ` (lines ${firstItem}-${firstItem + count - 1})`;
-    }
-    return header;
-  };
-
-  if (selected.some((entry) => entry.text.includes("\0")))
-    return `Binary file detected (${size} bytes).`;
-  return renderPaged(
-    headerFor,
-    selected.map((entry) => `${entry.lineNumber}: ${clampLine(entry.text)}`),
-    firstItem,
-    next,
-    budget,
-    { empty: "(empty)", clipped: "(no lines fit the output cap)" },
-  );
 }
 
 interface DirectoryInput {
@@ -446,7 +215,7 @@ export const readTool: Tool = {
       type: "object",
       properties: {
         path: { type: "string" },
-        offset: { type: "integer", minimum: 1 },
+        offset: { type: "integer" },
         limit: { type: "integer", minimum: 1 },
       },
       required: ["path"],
@@ -554,6 +323,14 @@ export const readTool: Tool = {
       }
     };
     if (st.isDirectory()) {
+      if (offset !== undefined && offset < 0) {
+        return {
+          toolCallId: call.id,
+          name: "read",
+          content: `TOOL_ARGUMENT_INVALID: a negative offset only works for files; ${displayPath} is a directory`,
+          isError: true,
+        };
+      }
       const page = await pageDirectory({
         displayPath,
         directoryPath: full,
@@ -581,17 +358,9 @@ export const readTool: Tool = {
       };
     }
     try {
-      const firstBuffer = Buffer.allocUnsafe(
-        Math.min(CHUNK_BYTES, st.size || 1),
-      );
-      const { bytesRead } = await handle.read(
-        firstBuffer,
-        0,
-        firstBuffer.length,
-        0,
-      );
-      const first = firstBuffer.subarray(0, bytesRead);
-      const mime = detectMediaMime(first);
+      const sniff = Buffer.allocUnsafe(Math.min(SNIFF_BYTES, st.size || 1));
+      const { bytesRead } = await handle.read(sniff, 0, sniff.length, 0);
+      const mime = detectMediaMime(sniff.subarray(0, bytesRead));
       if (mime) {
         // Unknown capability must not block media: most providers decide for
         // themselves, and a false negative here makes every image unreadable.
@@ -621,25 +390,57 @@ export const readTool: Tool = {
           images: [{ data: buf.toString("base64"), mime }],
         };
       }
-      if (st.size > MAX_FILE_BYTES) {
+      const cap = ctx.maxToolOutputBytes ?? DEFAULT_OUTPUT_CAP;
+      const budget = pageBudget(cap);
+      const source: ByteSource = {
+        size: st.size,
+        read: async (position, length) => {
+          const buffer = Buffer.allocUnsafe(length);
+          let filled = 0;
+          while (filled < length) {
+            const { bytesRead: count } = await handle.read(
+              buffer,
+              filled,
+              length - filled,
+              position + filled,
+            );
+            if (count === 0) break;
+            filled += count;
+          }
+          return buffer.subarray(0, filled);
+        },
+      };
+      const page = await readPage(source, { offset, limit }, budget);
+      noteRead();
+      if (page.kind === "binary") {
         return {
           toolCallId: call.id,
           name: "read",
-          content: `FILE_TOO_LARGE: ${displayPath} is ${st.size} bytes; the read limit is ${MAX_FILE_BYTES}. Inspect a slice with bash (sed -n, head, tail) instead.`,
-          isError: true,
+          content: `Binary file detected (${st.size} bytes).`,
         };
       }
-      const cap = ctx.maxToolOutputBytes ?? DEFAULT_OUTPUT_CAP;
-      const buf = await handle.readFile();
-      const content = pageText(buf, {
-        displayPath,
-        size: st.size,
-        offset,
-        limit,
-        outputCap: cap,
-        cachePath: full,
-      });
-      noteRead();
+      const requested = offset === undefined || offset === 0 ? 1 : offset;
+      const headerFor = (count: number): string => {
+        let header = `File: ${displayPath} (${st.size} bytes)`;
+        if (page.pastEnd) {
+          header += ` (offset ${requested} is past the end; the file has ${
+            page.totalLines
+          } ${page.totalLines === 1 ? "line" : "lines"})`;
+        } else if (st.size === 0) {
+          header += " (0 lines)";
+        } else if (count > 0) {
+          header += ` (lines ${page.firstLine}-${page.firstLine + count - 1})`;
+        }
+        return header;
+      };
+      const content = renderPaged(
+        headerFor,
+        page.entries.map((entry) => `${entry.lineNumber}: ${entry.text}`),
+        page.firstLine,
+        page.next,
+        budget,
+        { empty: "(empty)", clipped: "(no lines fit the output cap)" },
+      );
       return { toolCallId: call.id, name: "read", content };
     } finally {
       await handle.close();

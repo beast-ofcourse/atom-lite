@@ -1,0 +1,7 @@
+{
+  "name": "read-multi-file-refactor",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

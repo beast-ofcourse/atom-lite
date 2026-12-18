@@ -470,7 +470,7 @@ export const bashTool: Tool = {
             )
           ) {
             parts.push(
-              "warning: shell-based file editing detected; prefer the edit/write tools for hash-guarded, diffable changes",
+              "warning: shell-based file editing detected; prefer the edit/write tools for diffable changes",
             );
           }
           const tailBudget = Math.min(
