@@ -37,6 +37,15 @@ test("rows reflect configured bindings, defaults, and disabled actions", () => {
   assert.equal(disabled?.disabled, true);
 });
 
+// Contract: Home/End transcript jumps are built-in rows, not configurable.
+test("home and end transcript jumps are listed", () => {
+  const row = findRow(
+    buildShortcutRows({}),
+    "Jump to transcript start / end (empty prompt)",
+  );
+  assert.equal(row?.key, "home / end");
+});
+
 // Contract: cycle-variant rows appear only when the user bound them.
 test("cycle variant rows appear only when configured", () => {
   assert.equal(

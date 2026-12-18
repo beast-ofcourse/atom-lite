@@ -4773,6 +4773,17 @@ export async function run(args: string[]): Promise<void> {
     };
 
     if (!uiModalOpen) {
+      // Home/End keep their editor meaning while the prompt has text.
+      if (input.getText().length === 0) {
+        if (matchesKey(data, Key.home)) {
+          output.scrollToStart();
+          return { consume: true };
+        }
+        if (matchesKey(data, Key.end)) {
+          output.scrollToEnd();
+          return { consume: true };
+        }
+      }
       if (matchesBinding("jumpBottom")) {
         output.scrollToEnd();
         return { consume: true };

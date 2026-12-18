@@ -66,6 +66,10 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
     { key: "tab", action: "Toggle plan / yolo mode" },
     { key: "ctrl+p", action: "Command palette" },
     { key: "ctrl+o", action: "Toggle tool output expansion" },
+    {
+      key: "home / end",
+      action: "Jump to transcript start / end (empty prompt)",
+    },
     boundRow(keybindings, "jumpBottom", "Jump to transcript bottom"),
     boundRow(keybindings, "scrollUp", "Scroll transcript up"),
     boundRow(keybindings, "scrollDown", "Scroll transcript down"),
