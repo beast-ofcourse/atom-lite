@@ -1688,6 +1688,7 @@ export class AgentRuntime {
       }
     }
     this.restoreContextMemory(session);
+    this.restoreUsageTotals(session);
     if (activeSessionEvents(session)) {
       const stored = latestEvent(session, "instruction_baseline");
       this.contextManager.setInstructionState(
@@ -1700,6 +1701,66 @@ export class AgentRuntime {
     }
     this.emitGoalState();
     this.emitLedgerState();
+  }
+
+  /** Rebuild footer totals from persisted usage events after a session switch. */
+  private restoreUsageTotals(session: unknown): void {
+    const events = activeSessionEvents(session);
+    if (!events) return;
+    let input = 0;
+    let output = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let cost = 0;
+    let lastUsageIndex = -1;
+    let lastCompactionIndex = -1;
+    let lastUsed: number | undefined;
+    let lastStepCacheHitRate: number | undefined;
+    for (let index = 0; index < events.length; index++) {
+      const event = events[index];
+      if (event?.type === "context_compacted") {
+        lastCompactionIndex = index;
+        continue;
+      }
+      if (event?.type !== "usage") continue;
+      lastUsageIndex = index;
+      const usage = event as {
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+        cost?: number;
+      };
+      const stepInput = usage.input ?? 0;
+      const stepOutput = usage.output ?? 0;
+      const stepCacheRead = usage.cacheRead ?? 0;
+      const stepCacheWrite = usage.cacheWrite ?? 0;
+      input += stepInput;
+      output += stepOutput;
+      cacheRead += stepCacheRead;
+      cacheWrite += stepCacheWrite;
+      cost += usage.cost ?? 0;
+      const stepPrompt = stepInput + stepCacheRead + stepCacheWrite;
+      if (stepPrompt + stepOutput > 0) lastUsed = stepPrompt + stepOutput;
+      if (stepPrompt > 0)
+        lastStepCacheHitRate = (stepCacheRead / stepPrompt) * 100;
+    }
+    this.cumulativeInput = input;
+    this.cumulativeOutput = output;
+    this.cumulativeCacheRead = cacheRead;
+    this.cumulativeCacheWrite = cacheWrite;
+    this.cumulativeCost = cost;
+    this.latestCacheHitRate = lastStepCacheHitRate;
+    this.totalTokensUsed = input + output + cacheRead + cacheWrite;
+    const prompt = input + cacheRead + cacheWrite;
+    this.cumulativeCacheHitRate =
+      prompt > 0 ? (cacheRead / prompt) * 100 : undefined;
+    // Occupancy from before a compaction is stale; wait for the next call.
+    if (lastUsed !== undefined && lastUsageIndex > lastCompactionIndex) {
+      this.contextUsed = lastUsed;
+      this.contextManager.noteUsage(lastUsed);
+    }
+    this.emitContextUsage();
   }
 
   /** Clear both stores for `/new`. */

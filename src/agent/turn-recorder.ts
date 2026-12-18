@@ -3,7 +3,10 @@ import type { AtomEvent } from "../extensions/types.js";
 import { computeUsageCost } from "../usage/ledger.js";
 
 export interface TurnRecorderOptions {
-  session: { appendMessage(message: Message): void };
+  session: {
+    appendMessage(message: Message): void;
+    appendEvent?(event: unknown): void;
+  };
   onEvent?: (event: unknown) => void;
   extensionDispatch?: (
     event: AtomEvent,
@@ -98,7 +101,7 @@ export class TurnRecorder {
       const cost = pricing
         ? computeUsageCost(pricing as any, response.usage as any)?.costUsd
         : undefined;
-      this.onEvent?.({
+      const usageEvent = {
         type: "usage",
         input: response.usage.input,
         output: response.usage.output,
@@ -108,7 +111,10 @@ export class TurnRecorder {
         model: this.model,
         elapsedMs: response.elapsedMs,
         thinkingMs: response.thinkingMs,
-      });
+      };
+      // Persisted so a resumed session can rebuild the footer totals.
+      this.session.appendEvent?.(usageEvent);
+      this.onEvent?.(usageEvent);
     }
     // Even without usage, surface reasoning time if available.
     if (!response.usage && response.thinkingMs !== undefined) {

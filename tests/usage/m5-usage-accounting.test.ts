@@ -84,6 +84,37 @@ test("cumulative cache share aggregates every call while the last-step value sta
   );
 });
 
+test("resumed sessions rebuild footer totals from persisted usage", async () => {
+  const provider = new FakeProvider([
+    {
+      text: "one",
+      usage: { input: 200, output: 10, cacheRead: 800, total: 1010 },
+    },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    model: "m5-model",
+    workspace: mkdtempSync(join(tmpdir(), "m5-restore-")),
+    tools: [],
+    usageLedger: {
+      record: () => undefined,
+      prices: { "m5-model": { input: 10, output: 20, cacheRead: 1 } },
+    },
+  });
+  const session = new InMemorySession("s", process.cwd());
+
+  await runtime.runAgentTurn("q1", session, new AbortController().signal);
+  const liveUsage = runtime.getCumulativeUsage();
+  const liveContext = runtime.getContextUsage().used;
+
+  runtime.resetContextUsage();
+  assert.equal(runtime.getCumulativeUsage().input, 0);
+  runtime.restoreSessionState(session);
+
+  assert.deepEqual(runtime.getCumulativeUsage(), liveUsage);
+  assert.equal(runtime.getContextUsage().used, liveContext);
+});
+
 test("turn usage reports the full prompt once and budgets cached tokens", async () => {
   const events: AgentEvent[] = [];
   const provider = new FakeProvider([

@@ -54,6 +54,7 @@ import {
   type RecallEntry,
 } from "./queued-messages.js";
 import { borderKind, isShellDraft, shellTriggerCommand } from "./shell-mode.js";
+import { renderMermaidBlocks } from "./mermaid.js";
 import { altDAction } from "./editor-delete.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
@@ -3763,7 +3764,13 @@ export async function run(args: string[]): Promise<void> {
         }
         const text = textOf(message.content).trim();
         if (text) {
-          transcript.add(new Markdown(text, 0, 0, markdownThemeFor(theme)));
+          let rendered = text;
+          try {
+            rendered = renderMermaidBlocks(text);
+          } catch {
+            // Keep the raw text if mermaid rendering fails.
+          }
+          transcript.add(new Markdown(rendered, 0, 0, markdownThemeFor(theme)));
         }
         for (const call of message.toolCalls ?? []) {
           const box = new ToolBox({
