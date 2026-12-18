@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.9 — 2026-12-18
+
+### Added
+
+- `cli`: `Home` and `End` jump the transcript to the start or end while the prompt is empty; with text in the prompt they keep their editor cursor meaning.
+- `tools`: `read` accepts a negative `offset` to read from the end of a file, and directory listings page with the same cursor.
+
+### Changed
+
+- `tools`: `read` streams large files in bounded chunks with no text size limit, holding only the current chunk plus the returned page.
+- `cli`: read-only tool calls (`read`, `grep`, `glob`, `websearch`, `webfetch`) render as one-line transcript entries with a result count instead of panels.
+- `tools`: `write` and `edit` no longer take `expected_hash`; `write` replaces a file directly and the `FILE_CHANGED_SINCE_READ` guard is gone.
+- `eval`: a task can set `requirePristineFailure` so `eval:validate` proves the untouched workspace fails at least one grader, and a trial that errored no longer counts as passed. Two read-navigation tasks join the corpus.
+- `bench`: large-file paging, tail and negative-offset reads, and a 1000-entry directory read.
+
+### Fixed
+
+- `cli`: a resumed session renders mermaid diagrams as art instead of raw fences, and rebuilds footer token, cost and cache totals plus context occupancy from persisted usage.
+- `tools`: on Windows, `bash` hands the command to `cmd.exe` verbatim (`/d /s /c`), so quoted paths and nested quotes such as `powershell -Command "..."` work instead of being mangled.
+
 ## v1.0.8 — 2026-12-17
 
 ### Added
