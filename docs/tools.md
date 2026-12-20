@@ -58,7 +58,7 @@ The result is capped by the smaller of `web.fetch.maxOutputChars` and `runtime.m
 
 `websearch` takes a required `query` and optional `num_results`. It parses results, removes tracking parameters, collapses duplicate destinations, and ranks by query-term matches with domain diversity. The text result keeps a numbered title, URL, and snippet layout; structured content carries title, URL, content, and published fields. An empty result set returns `No results found.`
 
-`web.search.maxResults` supplies the count when `num_results` is absent and caps an explicit value at 20. Search selects Tavily, Brave, Exa, or Serper from environment keys, or DuckDuckGo when no key is configured. A failing provider is cooled down and skipped on later calls; set `web.search.fallback` to `false` to disable failover and DuckDuckGo fallback. The same `freshness` modes as `webfetch` apply. Provider keys and cache settings are in [`web`](./config.md).
+`web.search.maxResults` supplies the count when `num_results` is absent and caps an explicit value at 20. Search selects Tavily, Brave, Exa, or Serper from environment keys. With no key configured it uses DuckDuckGo's HTML endpoint, and when DuckDuckGo fails it tries Bing's HTML results. A failing provider is cooled down and skipped on later calls; set `web.search.fallback` to `false` to disable failover and the HTML fallbacks. The same `freshness` modes as `webfetch` apply. Provider keys and cache settings are in [`web`](./config.md).
 
 ## Code Mode
 

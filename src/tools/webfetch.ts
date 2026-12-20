@@ -1,5 +1,4 @@
 import {
-  existsSync,
   mkdirSync,
   readdirSync,
   statSync,
@@ -222,32 +221,18 @@ async function readBounded(
 function isHtmlResponse(contentType: string, text?: string): boolean {
   return (
     contentType.includes("text/html") ||
-    (text !== undefined && text.trim().startsWith("<"))
+    (text !== undefined && text.trimStart().startsWith("<"))
   );
 }
 
-function extractMainHtml(html: string, mode: ExtractMode): string | undefined {
-  if (mode === "full") return undefined;
-  const doc = parseDocument(html);
-  const nodes = DomUtils.getElementsByTagName(
-    (name) => name === "main" || name === "article",
-    doc.children,
-    true,
-  );
-  const node = nodes[0];
-  if (!node) return undefined;
-  if (
-    mode === "auto" &&
-    DomUtils.textContent(node).trim().length < MAIN_TEXT_MIN
-  )
-    return undefined;
-  return DomUtils.getInnerHTML(node);
-}
-
-function extractMetadata(html: string): {
+interface HtmlAnalysis {
   title?: string;
   description?: string;
-} {
+  mainHtml?: string;
+}
+
+/** One parse serves both page metadata and main-content extraction. */
+function analyzeHtml(html: string, extract: ExtractMode): HtmlAnalysis {
   const doc = parseDocument(html);
   const titleNode = DomUtils.getElementsByTagName(
     "title",
@@ -255,17 +240,36 @@ function extractMetadata(html: string): {
     true,
   )[0];
   const title = titleNode ? DomUtils.textContent(titleNode).trim() : "";
-  const metas = DomUtils.getElementsByTagName("meta", doc.children, true);
-  const descriptionNode = metas.find(
+  const descriptionNode = DomUtils.getElementsByTagName(
+    "meta",
+    doc.children,
+    true,
+  ).find(
     (node) =>
       DomUtils.getAttributeValue(node, "name")?.toLowerCase() === "description",
   );
   const description = descriptionNode
     ? DomUtils.getAttributeValue(descriptionNode, "content")?.trim()
     : undefined;
+  let mainHtml: string | undefined;
+  if (extract !== "full") {
+    const main = DomUtils.getElementsByTagName(
+      (name) => name === "main" || name === "article",
+      doc.children,
+      true,
+    )[0];
+    if (
+      main &&
+      (extract === "main" ||
+        DomUtils.textContent(main).trim().length >= MAIN_TEXT_MIN)
+    ) {
+      mainHtml = DomUtils.getInnerHTML(main);
+    }
+  }
   return {
     title: title || undefined,
     description: description || undefined,
+    mainHtml,
   };
 }
 
@@ -273,11 +277,10 @@ function convertBody(
   text: string,
   format: Format,
   contentType: string,
-  extract: ExtractMode,
+  mainHtml: string | undefined,
 ): string {
-  const isHtml = isHtmlResponse(contentType, text);
-  if (format === "html" || !isHtml) return text;
-  const selected = extractMainHtml(text, extract) ?? text;
+  if (format === "html" || !isHtmlResponse(contentType, text)) return text;
+  const selected = mainHtml ?? text;
   if (format === "markdown") {
     try {
       return markdownConverter().turndown(selected);
@@ -291,40 +294,30 @@ function convertBody(
 /** Remove expired artifacts and keep the directory bounded. */
 function pruneArtifacts(dir: string): void {
   try {
-    if (!existsSync(dir)) return;
     const now = Date.now();
     const entries = readdirSync(dir)
       .map((name) => {
+        const path = join(dir, name);
         try {
-          return {
-            path: join(dir, name),
-            mtime: statSync(join(dir, name)).mtimeMs,
-          };
+          return { path, mtime: statSync(path).mtimeMs };
         } catch {
           return undefined;
         }
       })
       .filter((entry): entry is { path: string; mtime: number } => !!entry)
       .sort((a, b) => a.mtime - b.mtime);
-    for (const entry of entries) {
-      if (now - entry.mtime > ARTIFACT_TTL_MS) {
-        try {
-          unlinkSync(entry.path);
-        } catch {
-          // Best effort cleanup.
-        }
-      }
-    }
+    const expired = entries.filter(
+      (entry) => now - entry.mtime > ARTIFACT_TTL_MS,
+    );
     const survivors = entries.filter(
       (entry) => now - entry.mtime <= ARTIFACT_TTL_MS,
     );
-    while (survivors.length >= ARTIFACT_MAX_ENTRIES) {
-      const oldest = survivors.shift();
-      if (!oldest) break;
+    const excess = Math.max(0, survivors.length - (ARTIFACT_MAX_ENTRIES - 1));
+    for (const entry of [...expired, ...survivors.slice(0, excess)]) {
       try {
-        unlinkSync(oldest.path);
+        unlinkSync(entry.path);
       } catch {
-        break;
+        // Best effort cleanup.
       }
     }
   } catch {
@@ -546,16 +539,21 @@ export const webfetchTool: Tool = {
         if (body.tooLarge) {
           return { ok: false, error: "OUTPUT_TRUNCATED: response too large" };
         }
-        const metadata = isHtmlResponse(contentType, body.text)
-          ? extractMetadata(body.text)
+        const analysis = isHtmlResponse(contentType, body.text)
+          ? analyzeHtml(body.text, extract)
           : {};
-        const output = convertBody(body.text, format, contentType, extract);
+        const output = convertBody(
+          body.text,
+          format,
+          contentType,
+          analysis.mainHtml,
+        );
         const cacheControl = res.headers.get("cache-control") ?? "";
         const base = {
           ok: true as const,
           contentType,
-          title: metadata.title,
-          description: metadata.description,
+          title: analysis.title,
+          description: analysis.description,
           noStore: /(?:^|,)\s*no-store\s*(?:,|$)/i.test(cacheControl),
           etag: res.headers.get("etag") ?? undefined,
           lastModified: res.headers.get("last-modified") ?? undefined,
@@ -632,7 +630,15 @@ export const webfetchTool: Tool = {
         isError: true,
       };
     }
-    if (outcome.notModified && cached) {
+    if (outcome.notModified) {
+      if (!cached) {
+        return {
+          toolCallId: call.id,
+          name: "webfetch",
+          content: "PROVIDER_INVALID_RESPONSE: 304 without a cached body",
+          isError: true,
+        };
+      }
       refreshMetadata(outcome);
       return cachedResult();
     }

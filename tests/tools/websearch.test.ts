@@ -44,6 +44,7 @@ globalThis.fetch = ((input: unknown, init?: RequestInit) => {
         : (input as Request).url;
   const routes: [string, string][] = [
     ["https://html.duckduckgo.com/html", "/ddg"],
+    ["https://www.bing.com/search", "/bing"],
     ["https://api.tavily.com/search", "/tavily"],
     ["https://api.search.brave.com/res/v1/web/search", "/brave"],
     ["https://api.exa.ai/search", "/exa"],
@@ -419,5 +420,30 @@ test("a rate-limited provider enters cooldown and is skipped", async () => {
     assert.match(second.content, /DDG fallback/);
     assert.equal(providerHits.get("/brave") ?? 0, afterFirst);
     assert.equal(afterFirst, braveBefore + 1);
+  });
+});
+
+// Reason: DuckDuckGo failure falls through to Bing HTML results.
+test("falls back to Bing when DuckDuckGo fails", async () => {
+  await withEnv({}, async () => {
+    setProviderResponse("/ddg/", 500, "failure");
+    setProviderResponse(
+      "/bing",
+      200,
+      `<html><body><li class="b_algo"><h2><a href="https://example.com/bing">Bing result</a></h2><p>bing snippet</p></li></body></html>`,
+    );
+    try {
+      const r = await websearchTool.execute(
+        call({ query: "bing-fallback-unique", freshness: "strict" }),
+        ctx(),
+      );
+      assert.match(r.content, /Bing result/);
+      const structured = (r as any).structuredContent as any[];
+      assert.equal(structured[0].url, "https://example.com/bing");
+      assert.equal(structured[0].content, "bing snippet");
+    } finally {
+      providerResponses.delete("/ddg/");
+      providerResponses.delete("/bing");
+    }
   });
 });

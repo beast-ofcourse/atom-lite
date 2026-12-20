@@ -4,10 +4,6 @@ import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
-type ProviderId = "tavily" | "brave" | "exa" | "serper" | "ddg";
-type ProviderSelection = ProviderId | "auto";
-type Freshness = "fast" | "fresh" | "strict";
-
 const ArgsSchema = z
   .object({
     query: z.string(),
@@ -16,30 +12,39 @@ const ArgsSchema = z
   })
   .strict();
 
-const CACHE_MAX_ENTRIES = 64;
-const DEFAULT_COOLDOWN_MS = 60_000;
-const PROVIDER_ORDER: Exclude<ProviderId, "ddg">[] = [
+type Freshness = "fast" | "fresh" | "strict";
+type KeyedProvider = "tavily" | "brave" | "exa" | "serper";
+type HtmlProvider = "ddg" | "bing";
+type ProviderId = KeyedProvider | HtmlProvider;
+type ProviderSelection = ProviderId | "auto";
+
+const KEYED_PROVIDERS: readonly KeyedProvider[] = [
   "tavily",
   "brave",
   "exa",
   "serper",
 ];
-const PROVIDER_KEYS: Record<Exclude<ProviderId, "ddg">, string> = {
+const PROVIDER_KEYS: Record<KeyedProvider, string> = {
   tavily: "TAVILY_API_KEY",
   brave: "BRAVE_API_KEY",
   exa: "EXA_API_KEY",
   serper: "SERPER_API_KEY",
 };
 
+const CACHE_MAX_ENTRIES = 64;
+const DEFAULT_COOLDOWN_MS = 60_000;
+const DEFAULT_LIMIT = 8;
+const MAX_LIMIT = 20;
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 30_000;
+const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+
 interface SearchResult {
   title: string;
   url: string;
   content: string;
   published?: string;
-}
-
-interface RankedResult extends SearchResult {
-  score: number;
 }
 
 interface SearchCacheEntry {
@@ -57,7 +62,7 @@ interface ProviderOutcome {
 
 const searchCache = createBoundedCache<SearchCacheEntry>(CACHE_MAX_ENTRIES);
 const refreshing = new Set<string>();
-const cooldowns = new Map<Exclude<ProviderId, "ddg">, number>();
+const cooldowns = new Map<KeyedProvider, number>();
 
 function cacheKey(
   query: string,
@@ -93,7 +98,7 @@ function canonicalUrl(
   return parsed.href;
 }
 
-function resultUrl(href: string | undefined): string | undefined {
+function ddgTarget(href: string | undefined): string | undefined {
   if (!href) return undefined;
   let direct: URL;
   try {
@@ -101,11 +106,10 @@ function resultUrl(href: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
-  const wrapped = direct.searchParams.get("uddg");
-  return canonicalUrl(wrapped ?? href);
+  return canonicalUrl(direct.searchParams.get("uddg") ?? href);
 }
 
-function parseResults(html: string): SearchResult[] {
+function parseDdg(html: string): SearchResult[] {
   const doc = parseDocument(html);
   const links = DomUtils.getElementsByClassName(
     "result__a",
@@ -117,18 +121,93 @@ function parseResults(html: string): SearchResult[] {
     doc.children,
     true,
   );
-  const unique = new Map<string, SearchResult>();
+  const results: SearchResult[] = [];
   links.forEach((link, index) => {
-    const url = resultUrl(DomUtils.getAttributeValue(link, "href"));
-    if (!url || unique.has(url)) return;
-    const title = DomUtils.textContent(link).trim();
-    const content = snippets[index]
-      ? DomUtils.textContent(snippets[index]).trim()
-      : "";
-    unique.set(url, { title, url, content });
+    const url = ddgTarget(DomUtils.getAttributeValue(link, "href"));
+    if (!url) return;
+    const snippet = snippets[index];
+    results.push({
+      title: DomUtils.textContent(link).trim(),
+      url,
+      content: snippet ? DomUtils.textContent(snippet).trim() : "",
+    });
   });
-  return [...unique.values()];
+  return results;
 }
+
+/** Bing wraps result links in /ck/a?u=a1<base64url>; unwrap when possible. */
+function bingTarget(href: string | undefined): string | undefined {
+  if (!href) return undefined;
+  let direct: URL;
+  try {
+    direct = new URL(href, "https://www.bing.com");
+  } catch {
+    return undefined;
+  }
+  const wrapped = direct.searchParams.get("u");
+  if (wrapped?.startsWith("a1")) {
+    try {
+      return canonicalUrl(
+        Buffer.from(wrapped.slice(2), "base64url").toString("utf8"),
+      );
+    } catch {
+      // Fall through to the raw href.
+    }
+  }
+  return canonicalUrl(direct.href);
+}
+
+function parseBing(html: string): SearchResult[] {
+  const doc = parseDocument(html);
+  const results: SearchResult[] = [];
+  for (const item of DomUtils.getElementsByClassName(
+    "b_algo",
+    doc.children,
+    true,
+  )) {
+    const heading = DomUtils.getElementsByTagName("h2", item.children, true)[0];
+    const link = heading
+      ? DomUtils.getElementsByTagName("a", heading.children, true)[0]
+      : undefined;
+    const url = bingTarget(
+      link ? DomUtils.getAttributeValue(link, "href") : undefined,
+    );
+    if (!url) continue;
+    const paragraph = DomUtils.getElementsByTagName(
+      "p",
+      item.children,
+      true,
+    )[0];
+    results.push({
+      title: link ? DomUtils.textContent(link).trim() : "",
+      url,
+      content: paragraph ? DomUtils.textContent(paragraph).trim() : "",
+    });
+  }
+  return results;
+}
+
+const HTML_HEADERS: Record<string, string> = {
+  "User-Agent": BROWSER_USER_AGENT,
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.9",
+};
+
+const HTML_PROVIDERS: Record<
+  HtmlProvider,
+  { url: (query: string) => string; parse: (html: string) => SearchResult[] }
+> = {
+  ddg: {
+    url: (query) =>
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
+    parse: parseDdg,
+  },
+  bing: {
+    url: (query) =>
+      `https://www.bing.com/search?q=${encodeURIComponent(query)}`,
+    parse: parseBing,
+  },
+};
 
 function dedupeResults(results: SearchResult[]): SearchResult[] {
   const unique = new Map<string, SearchResult>();
@@ -154,24 +233,23 @@ function rankResults(results: SearchResult[], query: string): SearchResult[] {
     const content = result.content.toLowerCase();
     const titleHits = terms.filter((term) => title.includes(term)).length;
     const contentHits = terms.filter((term) => content.includes(term)).length;
-    return { ...result, score: titleHits * 2 + contentHits };
+    return { result, url: result.url, score: titleHits * 2 + contentHits };
   });
-  const byScore = [...scored].sort(compareScore);
+  scored.sort(compareScore);
   const domains = new Map<string, number>();
-  const diverse: RankedResult[] = byScore.map((result) => {
-    let domain = "";
+  const diverse = scored.map((entry) => {
+    let domain: string;
     try {
-      domain = new URL(result.url).hostname;
+      domain = new URL(entry.url).hostname;
     } catch {
-      domain = result.url;
+      domain = entry.url;
     }
     const seen = domains.get(domain) ?? 0;
     domains.set(domain, seen + 1);
-    return { ...result, score: result.score - 0.75 * seen };
+    return { ...entry, score: entry.score - 0.75 * seen };
   });
-  return diverse
-    .sort(compareScore)
-    .map(({ score: _score, ...result }) => result);
+  diverse.sort(compareScore);
+  return diverse.map((entry) => entry.result);
 }
 
 function toStructuredContent(result: SearchResult): Record<string, string> {
@@ -191,8 +269,9 @@ async function readBoundedText(
   const reader = res.body?.getReader();
   if (!reader) {
     const buf = await res.arrayBuffer();
-    if (buf.byteLength > maxBytes) return { text: "", tooLarge: true };
-    return { text: new TextDecoder().decode(buf), tooLarge: false };
+    return buf.byteLength > maxBytes
+      ? { text: "", tooLarge: true }
+      : { text: new TextDecoder().decode(buf), tooLarge: false };
   }
   const decoder = new TextDecoder();
   const pieces: string[] = [];
@@ -248,22 +327,17 @@ function asResults(
   return out;
 }
 
-async function executeProvider(
-  id: Exclude<ProviderId, "ddg">,
+function providerRequest(
+  id: KeyedProvider,
   query: string,
   limit: number,
-  apiKey: string | undefined,
-  signal: AbortSignal,
-  maxBytes: number,
-): Promise<ProviderOutcome> {
-  if (!apiKey) return { ok: false, rateLimited: false };
-  let url: string;
-  let init: RequestInit;
-  try {
-    switch (id) {
-      case "tavily":
-        url = "https://api.tavily.com/search";
-        init = {
+  apiKey: string,
+): { url: string; init: RequestInit } {
+  switch (id) {
+    case "tavily":
+      return {
+        url: "https://api.tavily.com/search",
+        init: {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -275,39 +349,83 @@ async function executeProvider(
             chunks_per_source: 3,
             max_results: limit,
           }),
-        };
-        break;
-      case "brave": {
-        const params = new URLSearchParams({ q: query, count: String(limit) });
-        url = `https://api.search.brave.com/res/v1/web/search?${params}`;
-        init = { headers: { "X-Subscription-Token": apiKey } };
-        break;
-      }
-      case "exa":
-        url = "https://api.exa.ai/search";
-        init = {
+        },
+      };
+    case "brave": {
+      const params = new URLSearchParams({ q: query, count: String(limit) });
+      return {
+        url: `https://api.search.brave.com/res/v1/web/search?${params}`,
+        init: { headers: { "X-Subscription-Token": apiKey } },
+      };
+    }
+    case "exa":
+      return {
+        url: "https://api.exa.ai/search",
+        init: {
           method: "POST",
           headers: { "x-api-key": apiKey, "Content-Type": "application/json" },
           body: JSON.stringify({ query, numResults: limit }),
-        };
-        break;
-      case "serper":
-        url = "https://google.serper.dev/search";
-        init = {
+        },
+      };
+    case "serper":
+      return {
+        url: "https://google.serper.dev/search",
+        init: {
           method: "POST",
           headers: { "X-API-KEY": apiKey, "Content-Type": "application/json" },
           body: JSON.stringify({ q: query, num: limit }),
-        };
-        break;
-    }
-  } catch {
-    return { ok: false, rateLimited: false };
+        },
+      };
   }
+}
+
+function providerResults(
+  id: KeyedProvider,
+  payload: Record<string, unknown>,
+): SearchResult[] {
+  switch (id) {
+    case "tavily":
+      return asResults(payload.results, {
+        title: "title",
+        url: "url",
+        content: "content",
+      });
+    case "brave":
+      return asResults(
+        (payload.web as Record<string, unknown> | undefined)?.results,
+        { title: "title", url: "url", content: "description" },
+      );
+    case "exa":
+      return asResults(payload.results, {
+        title: "title",
+        url: "url",
+        content: "text",
+      });
+    case "serper":
+      return asResults(payload.organic, {
+        title: "title",
+        url: "link",
+        content: "snippet",
+        published: "date",
+      });
+  }
+}
+
+async function executeProvider(
+  id: KeyedProvider,
+  query: string,
+  limit: number,
+  apiKey: string | undefined,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<ProviderOutcome> {
+  if (!apiKey) return { ok: false };
+  const { url, init } = providerRequest(id, query, limit, apiKey);
   let res: Response;
   try {
     res = await fetch(url, { ...init, signal });
   } catch {
-    return { ok: false, rateLimited: false };
+    return { ok: false };
   }
   const retryAfter = res.headers.get("retry-after");
   if (res.status === 429) {
@@ -316,93 +434,61 @@ async function executeProvider(
   }
   if (!res.ok) {
     await res.body?.cancel();
-    return { ok: false, rateLimited: false };
+    return { ok: false };
   }
   const body = await readBoundedText(res, maxBytes);
-  if (body.tooLarge) return { ok: false, rateLimited: false };
+  if (body.tooLarge) return { ok: false };
   let payload: Record<string, unknown>;
   try {
     payload = JSON.parse(body.text) as Record<string, unknown>;
   } catch {
-    return { ok: false, rateLimited: false };
+    return { ok: false };
   }
-  switch (id) {
-    case "tavily":
-      return {
-        ok: true,
-        results: dedupeResults(
-          asResults(payload.results, {
-            title: "title",
-            url: "url",
-            content: "content",
-          }),
-        ),
-      };
-    case "brave":
-      return {
-        ok: true,
-        results: dedupeResults(
-          asResults(
-            (payload.web as Record<string, unknown> | undefined)?.results,
-            { title: "title", url: "url", content: "description" },
-          ),
-        ),
-      };
-    case "exa":
-      return {
-        ok: true,
-        results: dedupeResults(
-          asResults(payload.results, {
-            title: "title",
-            url: "url",
-            content: "text",
-          }),
-        ),
-      };
-    case "serper":
-      return {
-        ok: true,
-        results: dedupeResults(
-          asResults(payload.organic, {
-            title: "title",
-            url: "link",
-            content: "snippet",
-            published: "date",
-          }),
-        ),
-      };
-  }
+  return { ok: true, results: providerResults(id, payload) };
 }
 
-async function executeDdg(
+async function executeHtmlProvider(
+  id: HtmlProvider,
   query: string,
   maxBytes: number,
   signal: AbortSignal,
 ): Promise<ProviderOutcome> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+  const provider = HTML_PROVIDERS[id];
   let res: Response;
   try {
-    res = await fetch(url, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-        Accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
-      signal,
-    });
+    res = await fetch(provider.url(query), { headers: HTML_HEADERS, signal });
   } catch {
-    return { ok: false, rateLimited: false };
+    return { ok: false };
   }
   if (!res.ok) {
     await res.body?.cancel();
-    return { ok: false, rateLimited: false };
+    return { ok: false };
   }
   const body = await readBoundedText(res, maxBytes);
   return body.tooLarge
-    ? { ok: false, rateLimited: false }
-    : { ok: true, results: parseResults(body.text) };
+    ? { ok: false }
+    : { ok: true, results: provider.parse(body.text) };
+}
+
+/** Configured provider first, then fallbacks ending with the keyless HTML scrapers. */
+function candidateProviders(ctx: ToolContext): ProviderId[] {
+  const configured = (ctx.web?.search.provider ?? "auto") as ProviderSelection;
+  const fallback = ctx.web?.search.fallback ?? true;
+  const keyed = KEYED_PROVIDERS.filter((id) => process.env[PROVIDER_KEYS[id]]);
+  const candidates: ProviderId[] =
+    configured === "auto" ? [...keyed] : [configured];
+  if (configured === "auto" && candidates.length === 0) candidates.push("ddg");
+  if (fallback) {
+    for (const id of keyed) if (!candidates.includes(id)) candidates.push(id);
+    for (const id of ["ddg", "bing"] as const) {
+      if (!candidates.includes(id)) candidates.push(id);
+    }
+  }
+  // Without fallback, auto means exactly one attempt.
+  if (configured === "auto" && !fallback && candidates.length > 1) {
+    candidates.length = 1;
+  }
+  return candidates;
 }
 
 async function searchWithProviders(
@@ -411,42 +497,26 @@ async function searchWithProviders(
   ctx: ToolContext,
   signal: AbortSignal,
 ): Promise<{ results: SearchResult[]; error?: string }> {
-  const configured = (ctx.web?.search.provider ?? "auto") as ProviderSelection;
-  const fallback = ctx.web?.search.fallback ?? true;
-  const keyFor = (id: Exclude<ProviderId, "ddg">) =>
-    process.env[PROVIDER_KEYS[id]];
-  const candidates: ProviderId[] = [];
-  if (configured === "auto") {
-    const eligible = PROVIDER_ORDER.filter((id) => keyFor(id));
-    if (fallback) candidates.push(...eligible, "ddg");
-    else if (eligible.length === 0) candidates.push("ddg");
-    else candidates.push(eligible[0]);
-  } else if (configured === "ddg") {
-    candidates.push("ddg");
-  } else {
-    candidates.push(configured as ProviderId);
-  }
-  if (fallback) {
-    for (const id of PROVIDER_ORDER) {
-      if (id !== configured && keyFor(id) && !candidates.includes(id))
-        candidates.push(id);
-    }
-    if (!candidates.includes("ddg")) candidates.push("ddg");
-  }
-
-  const maxBytes = ctx.web?.fetch.maxBytes ?? 5_242_880;
+  const maxBytes = ctx.web?.fetch.maxBytes ?? MAX_RESPONSE_BYTES;
   let sawRateLimit = false;
-  for (const id of candidates) {
-    if (id !== "ddg") {
+  for (const id of candidateProviders(ctx)) {
+    if (id !== "ddg" && id !== "bing") {
       const until = cooldowns.get(id);
       if (until !== undefined && until > Date.now()) continue;
     }
     const outcome =
-      id === "ddg"
-        ? await executeDdg(query, maxBytes, signal)
-        : await executeProvider(id, query, limit, keyFor(id), signal, maxBytes);
-    if (outcome.ok && outcome.results) return { results: outcome.results };
-    if (!outcome.ok && id !== "ddg") {
+      id === "ddg" || id === "bing"
+        ? await executeHtmlProvider(id, query, maxBytes, signal)
+        : await executeProvider(
+            id,
+            query,
+            limit,
+            process.env[PROVIDER_KEYS[id]],
+            signal,
+            maxBytes,
+          );
+    if (outcome.ok) return { results: outcome.results ?? [] };
+    if (id !== "ddg" && id !== "bing") {
       if (outcome.rateLimited) sawRateLimit = true;
       cooldowns.set(
         id,
@@ -493,23 +563,26 @@ export const websearchTool: Tool = {
     }
     const { query } = parsed.data;
     const freshness: Freshness = parsed.data.freshness ?? "fast";
-    const configured = Math.min(ctx.web?.search.maxResults ?? 8, 20);
-    const limit = Math.min(
-      parsed.data.num_results ?? configured,
-      configured,
-      20,
+    const configured = Math.min(
+      ctx.web?.search.maxResults ?? DEFAULT_LIMIT,
+      MAX_LIMIT,
     );
-    const key = cacheKey(
-      query,
-      (ctx.web?.search.provider ?? "auto") as ProviderSelection,
-      limit,
-    );
+    const limit = Math.min(parsed.data.num_results ?? configured, configured);
+    const selection = (ctx.web?.search.provider ?? "auto") as ProviderSelection;
+    const key = cacheKey(query, selection, limit);
     const ttlMs = (ctx.web?.search.cacheTtlSeconds ?? 120) * 1000;
     const cached = freshness === "strict" ? undefined : searchCache.get(key);
 
+    const cachedResult = (entry: SearchCacheEntry): ToolResult => ({
+      toolCallId: call.id,
+      name: "websearch",
+      content: entry.content,
+      structuredContent: entry.structured,
+    });
+
     const performSearch = async (): Promise<ToolResult> => {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30_000);
+      const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
       try {
         const search = await searchWithProviders(
           query,
@@ -555,12 +628,6 @@ export const websearchTool: Tool = {
       }
     };
 
-    const cachedResult = (entry: SearchCacheEntry): ToolResult => ({
-      toolCallId: call.id,
-      name: "websearch",
-      content: entry.content,
-      structuredContent: entry.structured,
-    });
     const storeResult = (target: string, result: ToolResult): void => {
       if (result.isError) return;
       searchCache.put(target, {
@@ -581,8 +648,7 @@ export const websearchTool: Tool = {
           refreshing.add(key);
           void (async () => {
             try {
-              const result = await performSearch();
-              storeResult(key, result);
+              storeResult(key, await performSearch());
             } catch {
               // Background refresh failures never disturb stale results.
             } finally {
