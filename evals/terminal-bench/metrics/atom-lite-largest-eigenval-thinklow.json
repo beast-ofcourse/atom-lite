@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-largest-eigenval-thinklow",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T19:58:22.912787",
+  "n_completed": 1,
+  "n_errored": 0,
+  "trials": [
+    {
+      "trial": "largest-eigenval__xkkoDpg",
+      "task": "terminal-bench/largest-eigenval",
+      "reward": 1.0,
+      "exception": null,
+      "duration_s": 775.0,
+      "input_tokens": 37866,
+      "cache_tokens": 129152,
+      "output_tokens": 30106,
+      "cost_usd": null
+    }
+  ]
+}

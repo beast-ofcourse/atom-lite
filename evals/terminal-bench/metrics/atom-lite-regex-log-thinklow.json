@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-regex-log-thinklow",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T19:43:55.125195",
+  "n_completed": 1,
+  "n_errored": 0,
+  "trials": [
+    {
+      "trial": "regex-log__Zipikg4",
+      "task": "terminal-bench/regex-log",
+      "reward": 1.0,
+      "exception": null,
+      "duration_s": 341.7,
+      "input_tokens": 7806,
+      "cache_tokens": 28800,
+      "output_tokens": 9094,
+      "cost_usd": null
+    }
+  ]
+}

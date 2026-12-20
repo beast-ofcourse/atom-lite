@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-raman-fitting-thinklow",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T20:12:33.103980",
+  "n_completed": 1,
+  "n_errored": 0,
+  "trials": [
+    {
+      "trial": "raman-fitting__BEB44w8",
+      "task": "terminal-bench/raman-fitting",
+      "reward": 1.0,
+      "exception": null,
+      "duration_s": 520.1,
+      "input_tokens": 16787,
+      "cache_tokens": 63744,
+      "output_tokens": 12016,
+      "cost_usd": null
+    }
+  ]
+}

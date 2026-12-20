@@ -252,13 +252,18 @@ export function deriveVariants(
   options: ReasoningOption[] | undefined,
   outputLimit?: number,
   thinkingLevelMap?: ThinkingLevelMap,
+  defaultEffort?: string,
 ): ModelVariant[] {
   if (!reasoning) return [];
   const declarations = options?.length
     ? options
     : fromThinkingLevelMap(thinkingLevelMap ?? DEFAULT_THINKING_LEVEL_MAP);
   if (declarations.length === 0) return [];
-  const variants: ModelVariant[] = [{ id: DEFAULT_VARIANT_ID }];
+  const variants: ModelVariant[] = [
+    defaultEffort
+      ? { id: DEFAULT_VARIANT_ID, settings: { reasoningEffort: defaultEffort } }
+      : { id: DEFAULT_VARIANT_ID },
+  ];
   const seen = new Set(variants.map((variant) => variant.id));
   const add = (id: string, settings?: Record<string, unknown>): void => {
     if (seen.has(id)) return;
@@ -307,6 +312,7 @@ export interface ResolveOptions {
     reasoning?: boolean;
     reasoningOptions?: ReasoningOption[];
     thinkingLevelMap?: ThinkingLevelMap;
+    defaultEffort?: string;
   };
   override?: Partial<CatalogEntry>;
   liveMetadata?: unknown;
@@ -363,6 +369,7 @@ export function resolveModelCapabilities(
       reasoningOptions,
       maxTokens,
       thinkingLevelMap,
+      preset?.defaultEffort,
     ),
   };
 }

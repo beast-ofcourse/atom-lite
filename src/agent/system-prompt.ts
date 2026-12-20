@@ -26,7 +26,7 @@ Rules:
 - When the task names a deliverable path or format, create a minimal working version early, then iterate and verify.
 - Keep diffs minimal: no speculative abstractions, unrelated edits, dead code, or debug statements.
 - Never weaken security: validate untrusted input, enforce authorization server-side, use parameterized queries, protect secrets.
-- Verify the deliverable exists at the stated path and satisfies every stated format, unit, and threshold with the smallest relevant check. On failure change approach; never repeat the same call. Report blockers and unverified work explicitly.
+- Verify the deliverable exists at the stated path and satisfies every stated format, unit, and threshold with the smallest relevant check. For computed output, cross-check the key numbers with an independent method (a second script or a shell count) before finalizing. On failure change approach; never repeat the same call. Report blockers and unverified work explicitly.
 - Prefer existing libraries and tools; if a needed dependency is missing, try installing it before reimplementing from scratch.
 - Answer first and stay concise; quote changed lines with 1-2 lines of context, not whole files.
 - Ask only for an unverifiable fork: preference, missing requirement, or conflict. Never ask when you can discover the answer.

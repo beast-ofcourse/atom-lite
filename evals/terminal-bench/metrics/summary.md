@@ -10,6 +10,30 @@
 
 Passed 0/1.
 
+# atom-lite-adaptive-rejection-sampler-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:02:10.382166
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/adaptive-rejection-sampler | 1.0 | None | 1002.5 | 28727 | 99456 | 31506 |
+
+Passed 1/1.
+
+# atom-lite-fix-git-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:09:56.521385
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/fix-git | 1.0 | None | 204.8 | 7874 | 33408 | 1666 |
+
+Passed 1/1.
+
 # atom-lite-fix-git
 
 - agent: `atom_lite_agent:AtomLiteAgent`
@@ -46,6 +70,18 @@ Passed 1/1.
 
 Passed 1/1.
 
+# atom-lite-largest-eigenval-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T19:58:22.912787
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/largest-eigenval | 1.0 | None | 775.0 | 37866 | 129152 | 30106 |
+
+Passed 1/1.
+
 # atom-lite-largest-eigenval
 
 - agent: `atom_lite_agent:AtomLiteAgent`
@@ -57,6 +93,18 @@ Passed 1/1.
 | terminal-bench/largest-eigenval | 0.0 | AgentTimeoutError | 1022.0 | 32270 | 139776 | 60228 |
 
 Passed 0/1.
+
+# atom-lite-llm-inference-batching-scheduler-pinread
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:03:29.248818
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/llm-inference-batching-scheduler | 1.0 | None | 1704.1 | 59849 | 301952 | 95005 |
+
+Passed 1/1.
 
 # atom-lite-llm-inference-batching-scheduler-t2
 
@@ -70,6 +118,18 @@ Passed 0/1.
 
 Passed 0/1.
 
+# atom-lite-llm-inference-batching-scheduler-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:06:13.371596
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/llm-inference-batching-scheduler | 1.0 | None | 1010.9 | 69587 | 297216 | 42863 |
+
+Passed 1/1.
+
 # atom-lite-llm-inference-batching-scheduler
 
 - agent: `atom_lite_agent:AtomLiteAgent`
@@ -79,6 +139,30 @@ Passed 0/1.
 | Task | Reward | Exception | Duration (s) | Input | Cache | Output |
 | --- | --- | --- | --- | --- | --- | --- |
 | terminal-bench/llm-inference-batching-scheduler | 0.0 | AgentTimeoutError | 2093.1 | 71986 | 297472 | 145544 |
+
+Passed 0/1.
+
+# atom-lite-log-summary-date-ranges-crosscheck
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:26:00.709967
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/log-summary-date-ranges | 1.0 | None | 110.6 | 6161 | 20992 | 1035 |
+
+Passed 1/1.
+
+# atom-lite-log-summary-date-ranges-defaultlow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:19:54.485482
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/log-summary-date-ranges | 0.0 | None | 116.4 | 16818 | 19712 | 1019 |
 
 Passed 0/1.
 
@@ -106,6 +190,18 @@ Passed 1/1.
 
 Passed 1/1.
 
+# atom-lite-nginx-request-logging-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:08:22.598656
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/nginx-request-logging | 1.0 | None | 269.6 | 6111 | 22144 | 1225 |
+
+Passed 1/1.
+
 # atom-lite-nginx-request-logging
 
 - agent: `atom_lite_agent:AtomLiteAgent`
@@ -115,6 +211,18 @@ Passed 1/1.
 | Task | Reward | Exception | Duration (s) | Input | Cache | Output |
 | --- | --- | --- | --- | --- | --- | --- |
 | terminal-bench/nginx-request-logging | 1.0 | None | 245.1 | 13651 | 54144 | 3199 |
+
+Passed 1/1.
+
+# atom-lite-openssl-selfsigned-cert-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:12:52.600555
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/openssl-selfsigned-cert | 1.0 | None | 159.8 | 7004 | 31360 | 2150 |
 
 Passed 1/1.
 
@@ -165,6 +273,18 @@ Passed 0/1.
 | terminal-bench/raman-fitting | 0.0 | None | 696.0 | 29272 | 115712 | 41860 |
 
 Passed 0/1.
+
+# atom-lite-raman-fitting-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:12:33.103980
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/raman-fitting | 1.0 | None | 520.1 | 16787 | 63744 | 12016 |
+
+Passed 1/1.
 
 # atom-lite-raman-fitting
 
@@ -261,6 +381,18 @@ Passed 1/1.
 | terminal-bench/regex-log | None | NonZeroAgentExitCodeError | 14.7 | None | None | None |
 
 Passed 0/1.
+
+# atom-lite-sqlite-db-truncate-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T20:12:53.637423
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/sqlite-db-truncate | 1.0 | None | 172.1 | 13853 | 32384 | 6649 |
+
+Passed 1/1.
 
 # atom-lite-sqlite-db-truncate
 

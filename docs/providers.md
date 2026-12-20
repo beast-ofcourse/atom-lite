@@ -230,7 +230,8 @@ much, which is why it is a better health signal than one step's rate.
 
 Reasoning models publish the exact variants they accept, and Atom-lite derives
 the control from that declaration. The implicit `default` variant uses the
-provider's own setting. Effort models expose their published effort ids;
+provider's own setting, or the preset's declared default effort when it has
+one. Effort models expose their published effort ids;
 toggle models expose `none` and `thinking`; token-budget models expose `high`
 and `max`, capped below the output limit. A reasoning model that publishes no
 option list falls back to the `low`, `medium`, and `high` effort ids. A
@@ -245,6 +246,6 @@ applies from the next turn and becomes that model's default. See
 
 Built-in presets declare reasoning defaults for models the catalog does not
 know, so every hosted preset offers variants: SubQ Savant exposes `low`,
-`high`, and `max` effort, and other hosted presets fall back to effort
-variants. The models.dev catalog still wins for models it lists, and
-`modelOverrides` wins over both.
+`high`, and `max` effort with `low` as the default, and other hosted presets
+fall back to effort variants. The models.dev catalog still wins for models it
+lists, and `modelOverrides` wins over both.

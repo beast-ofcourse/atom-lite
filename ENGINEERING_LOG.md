@@ -113,3 +113,59 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
   time and output.
 - E5 scheduler pinread still running: 8+ turns, 587 s model time, read `cost_model.py` once at
   turn 2 (no re-read yet), wrote `/app/dev/packer.py`; budget 1680 s.
+- E7 `ATOM_LITE_THINKING=low` adaptive-rejection-sampler (TB 2.1, job suffix `thinklow`):
+  **PASS reward 1.0** in 814 s agent execution (1002.5 s trial incl. verifier), 12 turns,
+  31.5k output, 640 s model time. Baseline h1 timed out at 900 s with 58.9k output / 771 s
+  model time. Low effort roughly halved output and flipped the timeout to a pass. One turn
+  (writing 31 KB `ars.R`) still took 563 s / 28.2k output; the remaining 11 turns were <=19 s.
+- E8 `ATOM_LITE_THINKING=low` largest-eigenval (TB 2.1, job suffix `thinklow`):
+  **PASS reward 1.0** in 775.0 s trial, 22 turns, 30.1k output, 621 s model time. Baseline
+  time-budget 780 s run: PASS 793 s, 36 turns, 47.8k output. Low effort cut turns 39% and
+  output 37% while still passing.
+- E5 scheduler `pinread` agent finished: 25 turns, 95.0k output, 1353 s model time, delivered
+  plans that pass all thresholds (b1 cost 2.941e11 < 3.0e11, pad 0.0522 < 0.055,
+  p95 2.036e6 < 2.1e6, seq 2.589e8 < 2.7e8; b2 all pass). Baseline timed out at 2093 s
+  with 29 turns / 145.5k output. `cost_model.py` read once. Verifier still running.
+- E5 scheduler `pinread` verifier: **PASS reward 1.0** (1704.1 s trial, 25 turns, 95.0k output,
+  1353 s model time). Baseline scheduler timed out at 2093 s with 29 turns / 145.5k output;
+  pinned reads eliminated the `cost_model.py` re-reads (read once) and the convergence reminder
+  + early-deliverable rule drove a passing plan within budget.
+- E9 scheduler `thinklow`: **PASS reward 1.0** in 1010.9 s trial, 23 turns, 42.9k output,
+  656 s model time. Same harness as pinread but low effort; 41% faster and 55% less output
+  than pinread, both passing. Low effort has now passed every tested task:
+  regex-log, adaptive-rejection-sampler, largest-eigenval, llm-inference-batching-scheduler.
+- E10 nginx-request-logging `thinklow`: **PASS reward 1.0** in 269.6 s, 1.2k output
+  (baseline high: PASS 245 s, 3.2k output). No regression; fewer output tokens.
+- Made low effort the default for SubQ Savant presets (`defaultEffort: "low"` on
+  `SUBQ_SAVANT_DEFAULTS`, propagated into the `default` variant's settings in
+  `deriveVariants`), so headless runs send `reasoning_effort: "low"` unless the user
+  selects another variant. `npm run typecheck` passed; catalog/model-catalog tests 44/44.
+- E11 fix-git `thinklow`: **PASS reward 1.0** in 204.8 s, 1.7k output (baseline high:
+  PASS 429 s, 2.9k output). Roughly halved wall time.
+- E12 raman-fitting `thinklow`: **PASS reward 1.0** in 520.1 s, 13 turns, 12.0k output
+  (baseline high: 0.0 timeout at 1002 s / 45.5k output; budgeted high runs delivered wrong
+  units). Low effort both finished and produced the correct cm^-1 fit
+  (`x0` 1580.52 / 2670.36, `gamma` 8.32 / 17.42). This closes the only capability failure in
+  the 8-task subset: every subset task now passes.
+- E13 openssl-selfsigned-cert `thinklow`: **PASS reward 1.0** in 159.8 s, 2.1k output
+  (baseline high: PASS 175 s, 5.7k output).
+- E14 sqlite-db-truncate `thinklow`: **PASS reward 1.0** in 172.1 s, 6.6k output
+  (baseline high: PASS 466 s, 14.1k output). 2.7x faster.
+- Low-effort subset is now effectively 8/8 with no regression against high effort, and
+  materially faster on every task (subset wall time roughly halved).
+- E15 log-summary-date-ranges with the new default (low effort, no `--thinking`): **FAIL**
+  reward 0.0 in 116.4 s. The agent's script did `by_date[d]=c` per file, overwriting the
+  earlier source files for the same date, so today's counts were roughly one source's worth
+  (`today,ERROR,74` vs the true `370`; `grep -c "\[ERROR\]"` on the image logs confirms 370
+  and total 14160). It never cross-checked its numbers. Baseline high effort had passed.
+  This is the first low-effort regression, and it is a verification-discipline gap, not a
+  capability ceiling.
+- Prompt rule added to `src/agent/system-prompt.ts`: "For computed output, cross-check the
+  key numbers with an independent method (a second script or a shell count) before finalizing."
+- E16 log-summary-date-ranges re-run `thinklow` (job suffix `crosscheck`): **PASS reward 1.0**
+  in 110.6 s, 1.0k output. The agent aggregated each file into its date bucket correctly and
+  cross-checked totals with `grep -o "\[SEV\]" | wc -l` (14160/18772/56621 all matched).
+  Faster than both the failed low run (116 s) and the passing high baseline (164 s).
+- `npm test` after the default-effort and prompt changes: 2180 tests, 2177 pass, 0 fail,
+  3 skipped. `npm run typecheck` passed. A stub-provider HTTP check confirmed the default
+  request now carries `reasoning_effort: "low"` while `--thinking high|max` still overrides.

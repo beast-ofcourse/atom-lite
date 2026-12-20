@@ -12,6 +12,7 @@ export interface PresetModelDefaults {
   reasoning?: boolean;
   reasoningOptions?: ReasoningOption[];
   thinkingLevelMap?: ThinkingLevelMap;
+  defaultEffort?: string;
 }
 
 export interface ProviderPreset {
@@ -63,6 +64,7 @@ const GEMINI_FALLBACKS = [
 const SUBQ_SAVANT_DEFAULTS: PresetModelDefaults = {
   reasoning: true,
   reasoningOptions: [{ type: "effort", values: ["low", "high", "max"] }],
+  defaultEffort: "low",
 };
 
 /**

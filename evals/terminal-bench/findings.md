@@ -264,3 +264,19 @@ baseline is the recorded run of the same task with the same model.
   self-correcting.
 - Provider errors: none in any trial log; all failures are agent timeouts or
   verifier outcomes.
+
+## Finding 10 - Reasoning effort dominates wall time; low effort needs verification discipline
+
+Across the 8-task subset, `ATOM_LITE_THINKING=low` cut wall time roughly in half
+and passed every task, including the two that failed at high effort:
+raman-fitting (timeout at 1002 s / 45.5k output -> PASS at 520 s / 12.0k) and
+adaptive-rejection-sampler (timeout at 900 s / 58.9k -> PASS at 814 s / 31.5k).
+largest-eigenval, scheduler, regex-log, nginx, fix-git, sqlite and openssl all
+passed with less time and fewer output tokens.
+
+The one regression was log-summary-date-ranges: at low effort the agent
+overwrote per-date buckets while aggregating files and never cross-checked its
+counts (`today,ERROR,74` vs the true 370). Adding a prompt rule to cross-check
+computed numbers with an independent method flipped the re-run to PASS at
+110.6 s. Low effort is therefore a net win, but it trades some self-checking
+for speed, which is exactly what the verification rule has to cover.

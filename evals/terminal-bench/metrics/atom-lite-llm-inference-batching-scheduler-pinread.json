@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-llm-inference-batching-scheduler-pinread",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T20:03:29.248818",
+  "n_completed": 1,
+  "n_errored": 0,
+  "trials": [
+    {
+      "trial": "llm-inference-batching-scheduler__5UtdYcq",
+      "task": "terminal-bench/llm-inference-batching-scheduler",
+      "reward": 1.0,
+      "exception": null,
+      "duration_s": 1704.1,
+      "input_tokens": 59849,
+      "cache_tokens": 301952,
+      "output_tokens": 95005,
+      "cost_usd": null
+    }
+  ]
+}
