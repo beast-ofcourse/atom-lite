@@ -49,7 +49,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install Harbor
         run: |
           uv venv .tb-venv
@@ -107,7 +107,7 @@ jobs:
         with:
           node-version: 22.x
           cache: npm
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install dependencies
         run: npm ci
       - name: Restore task sources
@@ -198,7 +198,9 @@ jobs:
       - name: Report
         run: |
           set -uo pipefail
-          python3 evals/terminal-bench/aggregate.py tb-jobs/metrics | tee report.md
+          if ! python3 evals/terminal-bench/aggregate.py tb-jobs/metrics | tee report.md; then
+            echo "no metrics were recorded by this run" | tee -a report.md
+          fi
           {
             echo '## Leftover tasks (time cap)'
             cat tb-jobs/leftover-*.txt 2>/dev/null || echo none
