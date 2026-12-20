@@ -25,6 +25,9 @@ JOBS="${TB_JOBS:-$REPO/.scratch/terminal-bench-eval/jobs}"
 RUNTIME_DIR="${TB_RUNTIME_DIR:-$REPO/.scratch/terminal-bench-eval}"
 MODEL="${ATOM_LITE_MODEL:-subq-savant-1.4}"
 PROVIDER="${ATOM_LITE_PROVIDER:-subq}"
+TB_ENV="${TB_ENV:-podman}"
+TB_CONCURRENCY="${TB_CONCURRENCY:-1}"
+TB_MAX_RETRIES="${TB_MAX_RETRIES:-0}"
 
 export PATH="$VENV/bin:$PATH"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
@@ -72,8 +75,8 @@ harbor_run() {
     job_name="$job_name-$TB_JOB_SUFFIX"
   fi
   harbor run -m "$PROVIDER/$MODEL" --skip-model-parsing-and-provider-mapping \
-    -e podman -n 1 -o "$JOBS" --allow-agent-host api.subq.ai -y \
-    --job-name "$job_name" "${extra[@]}" "$@"
+    -e "$TB_ENV" -n "$TB_CONCURRENCY" -o "$JOBS" --allow-agent-host api.subq.ai -y \
+    -r "$TB_MAX_RETRIES" --job-name "$job_name" "${extra[@]}" "$@"
   python3 "$REPO/evals/terminal-bench/metrics.py" "$JOBS/$job_name" || true
 }
 

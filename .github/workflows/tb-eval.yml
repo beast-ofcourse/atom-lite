@@ -1,0 +1,214 @@
+name: TB eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Task set to run
+        type: choice
+        options: [subset, all]
+        default: subset
+      repeats:
+        description: Runs per task
+        type: number
+        default: 1
+      shards:
+        description: Parallel shards
+        type: number
+        default: 8
+      thinking:
+        description: Reasoning effort
+        type: choice
+        options: [low, high, max]
+        default: low
+      timeout_multiplier:
+        description: Agent timeout multiplier
+        type: number
+        default: 1
+      time_cap_minutes:
+        description: Stop starting new tasks after this many minutes per shard
+        type: number
+        default: 300
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tb-eval
+  cancel-in-progress: false
+
+env:
+  HARBOR_VERSION: "0.30.0"
+  TB_DATASET: terminal-bench/terminal-bench-2-1
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Install Harbor
+        run: |
+          uv venv .tb-venv
+          uv pip install --python .tb-venv/bin/python "harbor==$HARBOR_VERSION"
+      - name: Cache task sources
+        uses: actions/cache@v6
+        with:
+          path: tb-tasks
+          key: tb-tasks-${{ env.TB_DATASET }}-v1
+      - name: Download task sources
+        run: |
+          if [ ! -d "tb-tasks/terminal-bench-2-1" ]; then
+            .tb-venv/bin/harbor datasets download "$TB_DATASET" --export -o tb-tasks
+          fi
+      - name: Plan shards
+        id: plan
+        env:
+          MODE: ${{ inputs.mode }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          set -euo pipefail
+          root=tb-tasks/terminal-bench-2-1
+          if [ "$MODE" = subset ]; then
+            cp evals/terminal-bench/subset.txt tasks.txt
+          else
+            # Skip tasks whose images do not fit a 14 GB runner disk (over 2 GB compressed).
+            find "$root" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort \
+              | grep -v -x -e mteb-leaderboard -e mteb-retrieve -e hf-model-inference \
+                  -e pytorch-model-recovery > tasks.txt || true
+          fi
+          python3 evals/terminal-bench/plan_shards.py "$root" tasks.txt "$SHARDS" > shards.txt
+          echo "matrix=$(jq -R -s 'split("\n") | map(select(length > 0)) | {shard: .}' shards.txt)" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      max-parallel: 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      ATOM_LITE_API_KEY: ${{ secrets.ATOM_LITE_API_KEY }}
+      TB_TASKS: ${{ github.workspace }}/tb-tasks/terminal-bench-2-1
+      TB_JOBS: ${{ github.workspace }}/tb-jobs
+      TB_RUNTIME_DIR: ${{ github.workspace }}/tb-runtime
+      TB_VENV: ${{ github.workspace }}/.tb-venv
+      TB_ENV: docker
+      TB_CONCURRENCY: "1"
+      TB_MAX_RETRIES: "2"
+      ATOM_LITE_THINKING: ${{ inputs.thinking }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+      - uses: astral-sh/setup-uv@v10
+      - name: Install dependencies
+        run: npm ci
+      - name: Restore task sources
+        uses: actions/cache@v6
+        with:
+          path: tb-tasks
+          key: tb-tasks-${{ env.TB_DATASET }}-v1
+      - name: Restore runtime tarball
+        uses: actions/cache@v6
+        with:
+          path: tb-runtime
+          key: tb-runtime-${{ hashFiles('src/**', 'package.json', 'package-lock.json') }}
+      - name: Install Harbor
+        run: |
+          uv venv .tb-venv
+          uv pip install --python .tb-venv/bin/python "harbor==$HARBOR_VERSION"
+      - name: Download task sources if uncached
+        run: |
+          if [ ! -d "$TB_TASKS" ]; then
+            .tb-venv/bin/harbor datasets download "$TB_DATASET" --export -o tb-tasks
+          fi
+      - name: Require API key
+        run: |
+          if [ -z "${ATOM_LITE_API_KEY:-}" ]; then
+            echo "::error::ATOM_LITE_API_KEY secret is not set" >&2
+            exit 1
+          fi
+      - name: Run shard
+        env:
+          SHARD: ${{ matrix.shard }}
+          REPEATS: ${{ inputs.repeats }}
+          TIMEOUT_MULTIPLIER_INPUT: ${{ inputs.timeout_multiplier }}
+          TIME_CAP_MINUTES: ${{ inputs.time_cap_minutes }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$TB_JOBS" "$TB_RUNTIME_DIR"
+          # A restored cache has old mtimes; keep it from being rebuilt as stale.
+          [ -f "$TB_RUNTIME_DIR/atom-lite-runtime.tgz" ] && touch "$TB_RUNTIME_DIR/atom-lite-runtime.tgz"
+          if [ "$TIMEOUT_MULTIPLIER_INPUT" != "1" ]; then
+            export TIMEOUT_MULTIPLIER="$TIMEOUT_MULTIPLIER_INPUT"
+          fi
+          deadline=$(( SECONDS + TIME_CAP_MINUTES * 60 ))
+          leftover="$TB_JOBS/leftover-${{ strategy.job-index }}.txt"
+          failed="$TB_JOBS/failed-${{ strategy.job-index }}.txt"
+          mkdir -p "$TB_JOBS/metrics"
+          touch "$TB_JOBS/.marker"
+          : > "$leftover"
+          : > "$failed"
+          for repeat in $(seq 1 "$REPEATS"); do
+            for task in $SHARD; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "r$repeat $task" >> "$leftover"
+                continue
+              fi
+              echo "=== r$repeat $task"
+              if ! TB_JOB_SUFFIX="r$repeat" ./evals/terminal-bench/run.sh agent "$task"; then
+                echo "r$repeat $task" >> "$failed"
+              fi
+              # Copy only metrics written by this run, not the committed history.
+              find evals/terminal-bench/metrics -newer "$TB_JOBS/.marker" -type f \
+                -exec cp -t "$TB_JOBS/metrics/" {} +
+              docker system prune -af --volumes >/dev/null 2>&1 || true
+            done
+          done
+          df -h /
+      - name: Upload recordings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jobs-${{ strategy.job-index }}
+          path: tb-jobs/
+          if-no-files-found: warn
+          retention-days: 14
+
+  aggregate:
+    needs: [run]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download recordings
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jobs-*
+          merge-multiple: true
+          path: tb-jobs
+      - name: Report
+        run: |
+          set -uo pipefail
+          python3 evals/terminal-bench/aggregate.py tb-jobs/metrics | tee report.md
+          {
+            echo '## Leftover tasks (time cap)'
+            cat tb-jobs/leftover-*.txt 2>/dev/null || echo none
+            echo '## Failed tasks'
+            cat tb-jobs/failed-*.txt 2>/dev/null || echo none
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
+        uses: actions/upload-artifact@v7
+        with:
+          name: report
+          path: report.md
+          retention-days: 30

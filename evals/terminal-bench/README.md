@@ -20,6 +20,21 @@ Runs Atom-lite against [Terminal-Bench 2.1](https://github.com/laude-institute/t
 
 Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<job-name>/` and a summary in `metrics/<job-name>.{json,md}` here (`metrics/summary.md` aggregates every job). Set `TIMEOUT_MULTIPLIER=2` to give the agent twice the task's timeout; job names get a `-t2` suffix. `TB_JOB_SUFFIX=<name>` suffixes an experiment job. By default `run.sh agent` passes `--time-budget` set to the task's agent timeout minus 120 s; `ATOM_LITE_TIME_BUDGET=<seconds>` overrides it and `ATOM_LITE_TIME_BUDGET=off` disables it. `ATOM_LITE_THINKING=low|high|max` forwards `--thinking` to the agent. `python3 analyze.py <job-dir>` summarizes any recording (turns, tool mix, duplicates, non-zero exits, re-reads, writes); `metrics.py <job-dir>` refreshes metrics.
 
+## CI runs
+
+`.github/workflows/tb-eval.yml` runs the same harness on GitHub-hosted runners, so a long run does not depend on this laptop. Start it from Actions, "TB eval", "Run workflow". Inputs:
+
+| Input | Meaning | Default |
+| --- | --- | --- |
+| `mode` | `subset` (tasks in subset.txt) or `all` (every task except the four with 2 GB+ images) | `subset` |
+| `repeats` | Runs per task | `1` |
+| `shards` | Parallel jobs, each a balanced group of tasks | `8` |
+| `thinking` | Reasoning effort | `low` |
+| `timeout_multiplier` | Agent timeout multiplier | `1` |
+| `time_cap_minutes` | Stop starting new tasks in a shard after this long | `300` |
+
+The run needs the repository secret `ATOM_LITE_API_KEY` (the `subq` key). Each shard runs its tasks one at a time and prunes container images after each task, so disk stays small. Tasks that did not start before the time cap go to `leftover-<shard>.txt`, and tasks whose run failed go to `failed-<shard>.txt`. The final `aggregate` job merges every shard's metrics and writes the report to the workflow summary and the `report` artifact. Metrics for a run are also kept in its `jobs-<shard>` artifact.
+
 ## Adapter
 
 `atom_lite_agent.py` is a Harbor `BaseInstalledAgent`. It installs Node and Atom-lite inside the task container, writes an Atom-lite config for the `subq` provider, runs the CLI headless in JSON mode, and records token usage from the JSONL event stream.
