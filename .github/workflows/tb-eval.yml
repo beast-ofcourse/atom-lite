@@ -81,7 +81,7 @@ jobs:
                   -e pytorch-model-recovery > tasks.txt || true
           fi
           python3 evals/terminal-bench/plan_shards.py "$root" tasks.txt "$SHARDS" > shards.txt
-          echo "matrix=$(jq -R -s 'split("\n") | map(select(length > 0)) | {shard: .}' shards.txt)" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -R -s -c 'split("\n") | map(select(length > 0)) | {shard: .}' shards.txt)" >> "$GITHUB_OUTPUT"
 
   run:
     needs: plan
