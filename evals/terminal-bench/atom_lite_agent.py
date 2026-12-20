@@ -142,11 +142,13 @@ class AtomLiteAgent(BaseInstalledAgent):
         logs = EnvironmentPaths().agent_dir
         budget = os.environ.get("ATOM_LITE_TIME_BUDGET")
         budget_arg = f"--time-budget {shlex.quote(budget)} " if budget else ""
+        thinking = os.environ.get("ATOM_LITE_THINKING")
+        thinking_arg = f"--thinking {shlex.quote(thinking)} " if thinking else ""
         command = (
             f"mkdir -p {shlex.quote(str(logs))} && "
             f"atom-lite {shlex.quote(instruction)} "
             f"--provider {shlex.quote(provider)} --model {shlex.quote(model)} "
-            f"{budget_arg}"
+            f"{budget_arg}{thinking_arg}"
             "--mode json --no-session "
             f"2>&1 | tee {shlex.quote(str(logs / 'atom-lite.jsonl'))}"
         )

@@ -135,6 +135,11 @@ const PROVIDER_RESULT_HEAD_CHARS = 1200;
 const PROVIDER_OLD_RESULT_HEAD_CHARS = 300;
 const PROVIDER_ARG_STRING_CHARS = 200;
 const PROVIDER_ARG_HEAD_CHARS = 120;
+// The newest read of each file stays verbatim so the model does not re-read
+// files whose content was elided. Bounded so many large reads cannot crowd
+// out the rest of the context.
+const PROVIDER_PINNED_READS = 8;
+const PROVIDER_PINNED_READ_CHARS = 120_000;
 // The trim frontier advances only after this many new tool results, so the
 // cached prefix is not truncated near the tail on every step. Every change to
 // the frontier re-bills the suffix once; the cost is bounded by the recent
@@ -1101,6 +1106,77 @@ export class ContextManager {
   }
 
   /**
+   * Tool results that should stay verbatim despite being outside the recent
+   * window: the newest read of each path, unless a later write/edit to that
+   * path made the read stale. Only results inside the quantized frontier are
+   * considered so the cached prefix stays stable between frontier crossings.
+   */
+  private pinnedReadResults(
+    history: Message[],
+    anchor: number,
+  ): Set<string> {
+    const callMeta = new Map<
+      string,
+      { name: string; path?: string; readKey?: string }
+    >();
+    for (const message of history) {
+      if (message.role !== "assistant" || !message.toolCalls?.length) continue;
+      for (const call of message.toolCalls) {
+        const path = call.arguments?.path;
+        const offset = call.arguments?.offset;
+        callMeta.set(call.id, {
+          name: call.name,
+          ...(typeof path === "string" && path
+            ? {
+                path,
+                readKey: `${path}\u0000${typeof offset === "number" ? offset : 1}`,
+              }
+            : {}),
+        });
+      }
+    }
+    const latestReads = new Map<
+      string,
+      { id: string; path: string; seen: number; chars: number }
+    >();
+    const lastMutations = new Map<string, number>();
+    let seen = 0;
+    for (const message of history) {
+      if (message.role !== "tool") continue;
+      seen++;
+      if (seen > anchor) break;
+      const meta = callMeta.get(message.toolCallId);
+      if (!meta?.path) continue;
+      if (meta.name === "read") {
+        if (message.images?.length) continue;
+        const key = meta.readKey ?? meta.path;
+        latestReads.set(key, {
+          id: message.toolCallId,
+          path: meta.path,
+          seen,
+          chars: (message.content ?? "").length,
+        });
+      } else if (meta.name === "write" || meta.name === "edit") {
+        lastMutations.set(meta.path, seen);
+      }
+    }
+    const pinned = new Set<string>();
+    let pinnedChars = 0;
+    const candidates = [...latestReads.values()].sort(
+      (a, b) => b.seen - a.seen,
+    );
+    for (const candidate of candidates) {
+      if (anchor - candidate.seen + 1 <= PROVIDER_FULL_RESULTS) continue;
+      if ((lastMutations.get(candidate.path) ?? 0) > candidate.seen) continue;
+      if (pinned.size >= PROVIDER_PINNED_READS) break;
+      if (pinnedChars + candidate.chars > PROVIDER_PINNED_READ_CHARS) continue;
+      pinned.add(candidate.id);
+      pinnedChars += candidate.chars;
+    }
+    return pinned;
+  }
+
+  /**
    * Replace tool results beyond the recent window with a truncated head for
    * the provider-bound message list only. Session messages are never mutated.
    * The band boundary is quantized: the policy is applied as if the history
@@ -1120,6 +1196,7 @@ export class ContextManager {
       Math.floor(toolCount / PROVIDER_ELISION_QUANTUM) *
         PROVIDER_ELISION_QUANTUM,
     );
+    const pinnedReads = this.pinnedReadResults(history, anchor);
     const elidedCalls = new Set<string>();
     let seen = 0;
     const trimmed = history.map((message) => {
@@ -1129,6 +1206,7 @@ export class ContextManager {
       // 1 = newest result at the anchor; position in the retained bands.
       const age = anchor - seen + 1;
       if (age <= PROVIDER_FULL_RESULTS) return message;
+      if (pinnedReads.has(message.toolCallId)) return message;
       elidedCalls.add(message.toolCallId);
       const head =
         age <= PROVIDER_TOOL_RESULT_WINDOW

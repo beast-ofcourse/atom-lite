@@ -33,13 +33,13 @@ function toolTriples(count: number, start = 0): Message[] {
       role: "assistant",
       content: undefined,
       toolCalls: [
-        { id: `tc-${i}`, name: "read", arguments: { path: `f${i}.txt` } },
+        { id: `tc-${i}`, name: "bash", arguments: { command: `echo ${i}` } },
       ],
     });
     messages.push({
       role: "tool",
       toolCallId: `tc-${i}`,
-      name: "read",
+      name: "bash",
       content: `RESULT-${i}-${"x".repeat(2000)}`,
     });
   }
@@ -128,7 +128,7 @@ test("elided calls keep short arguments and drop bulk", async () => {
   const recent = built
     .flatMap((m) => (m.role === "assistant" ? (m.toolCalls ?? []) : []))
     .find((c) => c.id === "tc-8");
-  assert.deepEqual(recent?.arguments, { path: "f8.txt" });
+  assert.deepEqual(recent?.arguments, { command: "echo 8" });
 });
 
 test("elision is monotonic as new tool results arrive", async () => {
@@ -196,6 +196,137 @@ test("elided builds stay within a small fraction of the full history", async () 
     builtTokens < historyTokens * 0.25,
     `built=${builtTokens} history=${historyTokens}`,
   );
+});
+
+test("the newest read of a path stays verbatim while older reads elide", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "elision-read-"));
+  const cm = manager(dir);
+  const history: Message[] = [
+    { role: "user", content: [{ type: "text", text: "start" }] },
+    {
+      role: "assistant",
+      toolCalls: [{ id: "read-old", name: "read", arguments: { path: "a.txt" } }],
+    },
+    {
+      role: "tool",
+      toolCallId: "read-old",
+      name: "read",
+      content: `OLD-${"a".repeat(2000)}`,
+    },
+    ...toolTriples(9),
+    {
+      role: "assistant",
+      toolCalls: [{ id: "read-new", name: "read", arguments: { path: "a.txt" } }],
+    },
+    {
+      role: "tool",
+      toolCallId: "read-new",
+      name: "read",
+      content: `NEW-${"b".repeat(2000)}`,
+    },
+    ...toolTriples(9, 9),
+  ];
+
+  const built = await cm.build(dir, history);
+  const results = toolResults(built);
+  const oldRead = results.find((r) => r.toolCallId === "read-old");
+  const newRead = results.find((r) => r.toolCallId === "read-new");
+  assert.ok(oldRead && newRead);
+  assert.ok(oldRead.content.includes(OMIT_MARK), "older duplicate read elides");
+  assert.equal(
+    newRead.content,
+    `NEW-${"b".repeat(2000)}`,
+    "newest read of a path stays verbatim",
+  );
+  assert.ok(results[1].content.includes(OMIT_MARK), "non-read results still elide");
+});
+
+test("a read is not pinned after a later edit to the same path", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "elision-stale-"));
+  const cm = manager(dir);
+  const history: Message[] = [
+    { role: "user", content: [{ type: "text", text: "start" }] },
+    {
+      role: "assistant",
+      toolCalls: [{ id: "read-a", name: "read", arguments: { path: "a.txt" } }],
+    },
+    {
+      role: "tool",
+      toolCallId: "read-a",
+      name: "read",
+      content: `STALE-${"s".repeat(2000)}`,
+    },
+    {
+      role: "assistant",
+      toolCalls: [
+        { id: "edit-a", name: "edit", arguments: { path: "a.txt", oldText: "x", newText: "y" } },
+      ],
+    },
+    { role: "tool", toolCallId: "edit-a", name: "edit", content: "ok" },
+    ...toolTriples(10),
+  ];
+
+  const built = await cm.build(dir, history);
+  const stale = toolResults(built).find((r) => r.toolCallId === "read-a");
+  assert.ok(stale);
+  assert.ok(stale.content.includes(OMIT_MARK));
+});
+
+test("different pages of the same file stay pinned together", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "elision-pages-"));
+  const cm = manager(dir);
+  const history: Message[] = [
+    { role: "user", content: [{ type: "text", text: "start" }] },
+    {
+      role: "assistant",
+      toolCalls: [
+        { id: "page-1", name: "read", arguments: { path: "a.txt", offset: 1 } },
+      ],
+    },
+    { role: "tool", toolCallId: "page-1", name: "read", content: `PAGE1-${"p".repeat(2000)}` },
+    ...toolTriples(9),
+    {
+      role: "assistant",
+      toolCalls: [
+        { id: "page-2", name: "read", arguments: { path: "a.txt", offset: 201 } },
+      ],
+    },
+    { role: "tool", toolCallId: "page-2", name: "read", content: `PAGE2-${"q".repeat(2000)}` },
+    ...toolTriples(9, 9),
+  ];
+
+  const built = await cm.build(dir, history);
+  const results = toolResults(built);
+  assert.equal(results.find((r) => r.toolCallId === "page-1")?.content, `PAGE1-${"p".repeat(2000)}`);
+  assert.equal(results.find((r) => r.toolCallId === "page-2")?.content, `PAGE2-${"q".repeat(2000)}`);
+});
+
+test("pinned reads are bounded by count", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "elision-pin-bound-"));
+  const cm = manager(dir);
+  const history: Message[] = [
+    { role: "user", content: [{ type: "text", text: "start" }] },
+  ];
+  for (let i = 0; i < 12; i++) {
+    history.push({
+      role: "assistant",
+      toolCalls: [{ id: `r-${i}`, name: "read", arguments: { path: `f${i}.txt` } }],
+    });
+    history.push({
+      role: "tool",
+      toolCallId: `r-${i}`,
+      name: "read",
+      content: `FILE-${i}-${"c".repeat(2000)}`,
+    });
+  }
+  history.push(...toolTriples(4, 20));
+
+  const built = await cm.build(dir, history);
+  const reads = toolResults(built).filter((r) => r.name === "read");
+  const pinned = reads.filter((r) => !r.content.includes(OMIT_MARK));
+  const elided = reads.filter((r) => r.content.includes(OMIT_MARK));
+  assert.equal(pinned.length, 8);
+  assert.equal(elided.length, 4);
 });
 
 test("older image attachments drop out of the provider context", async () => {

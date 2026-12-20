@@ -1,3 +1,15 @@
+# atom-lite-adaptive-rejection-sampler-h1
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T19:43:07.855328
+- completed: 1  errored: 1
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/adaptive-rejection-sampler | 0.0 | AgentTimeoutError | 1140.7 | 15278 | 52992 | 58927 |
+
+Passed 0/1.
+
 # atom-lite-fix-git
 
 - agent: `atom_lite_agent:AtomLiteAgent`
@@ -46,6 +58,18 @@ Passed 1/1.
 
 Passed 0/1.
 
+# atom-lite-llm-inference-batching-scheduler-t2
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T19:32:23.064990
+- completed: 1  errored: 1
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/llm-inference-batching-scheduler | 0.0 | AgentTimeoutError | 3726.4 | 117966 | 767872 | 253120 |
+
+Passed 0/1.
+
 # atom-lite-llm-inference-batching-scheduler
 
 - agent: `atom_lite_agent:AtomLiteAgent`
@@ -67,6 +91,18 @@ Passed 0/1.
 | Task | Reward | Exception | Duration (s) | Input | Cache | Output |
 | --- | --- | --- | --- | --- | --- | --- |
 | terminal-bench/log-summary-date-ranges | 1.0 | None | 163.6 | 11899 | 46208 | 1961 |
+
+Passed 1/1.
+
+# atom-lite-merge-diff-arc-agi-task-h1
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T19:41:47.955641
+- completed: 1  errored: 1
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/merge-diff-arc-agi-task | 1.0 | AgentTimeoutError | 1060.8 | 24881 | 61824 | 46121 |
 
 Passed 1/1.
 
@@ -199,6 +235,18 @@ Passed 1/1.
 | Task | Reward | Exception | Duration (s) | Input | Cache | Output |
 | --- | --- | --- | --- | --- | --- | --- |
 | terminal-bench/regex-log | 1.0 | None | 490.7 | 18963 | 17792 | 11350 |
+
+Passed 1/1.
+
+# atom-lite-regex-log-thinklow
+
+- agent: `atom_lite_agent:AtomLiteAgent`
+- finished: 2026-12-20T19:43:55.125195
+- completed: 1  errored: 0
+
+| Task | Reward | Exception | Duration (s) | Input | Cache | Output |
+| --- | --- | --- | --- | --- | --- | --- |
+| terminal-bench/regex-log | 1.0 | None | 341.7 | 7806 | 28800 | 9094 |
 
 Passed 1/1.
 

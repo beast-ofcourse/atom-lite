@@ -14,7 +14,13 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 VENV="${TB_VENV:-$REPO/.scratch/terminal-bench-eval/venv}"
-TB_TASKS="${TB_TASKS:-/tmp/tb2-research}"
+TB_TASKS="${TB_TASKS:-$(
+  if [[ -d /tmp/tb21-research/terminal-bench-2-1 ]]; then
+    printf '%s' /tmp/tb21-research/terminal-bench-2-1
+  else
+    printf '%s' /tmp/tb2-research
+  fi
+)}"
 JOBS="${TB_JOBS:-$REPO/.scratch/terminal-bench-eval/jobs}"
 RUNTIME_DIR="${TB_RUNTIME_DIR:-$REPO/.scratch/terminal-bench-eval}"
 MODEL="${ATOM_LITE_MODEL:-subq-savant-1.4}"

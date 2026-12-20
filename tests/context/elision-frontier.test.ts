@@ -36,13 +36,13 @@ function toolTriples(count: number, start = 0): Message[] {
       role: "assistant",
       content: undefined,
       toolCalls: [
-        { id: `tc-${i}`, name: "read", arguments: { path: `f${i}.txt` } },
+        { id: `tc-${i}`, name: "bash", arguments: { command: `echo ${i}` } },
       ],
     });
     messages.push({
       role: "tool",
       toolCallId: `tc-${i}`,
-      name: "read",
+      name: "bash",
       content: `RESULT-${i}-${"x".repeat(2000)}`,
     });
   }

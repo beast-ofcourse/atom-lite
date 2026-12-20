@@ -1,12 +1,12 @@
-# Terminal-Bench 2.0 evaluation
+# Terminal-Bench 2.1 evaluation
 
-Runs Atom-lite against [Terminal-Bench 2.0](https://github.com/laude-institute/terminal-bench) tasks through [Harbor](https://github.com/laude-institute/harbor), the benchmark's official runner. Tasks, tests, and verifiers come from the benchmark unchanged; this directory only adds the Atom-lite agent adapter and run scripts.
+Runs Atom-lite against [Terminal-Bench 2.1](https://github.com/laude-institute/terminal-bench) tasks through [Harbor](https://github.com/laude-institute/harbor), the benchmark's official runner. Tasks, tests, and verifiers come from the benchmark unchanged; this directory only adds the Atom-lite agent adapter and run scripts.
 
 ## Prerequisites
 
 - Rootless Podman (no Docker needed). Set `unqualified-search-registries = ["docker.io"]` in `~/.config/containers/registries.conf` and `short_name_mode = "permissive"` in `~/.config/containers/containers.conf`, otherwise task image names fail with a short-name resolution error.
 - A Python venv with Harbor: `uv venv venv && uv pip install harbor podman-compose`.
-- The Terminal-Bench 2.0 task sources, for example a checkout at `/tmp/tb2-research` (set `TB_TASKS` to relocate).
+- The Terminal-Bench 2.1 task sources: `harbor datasets download terminal-bench/terminal-bench-2-1 --export -o /tmp/tb21-research` (89 tasks under `/tmp/tb21-research/terminal-bench-2-1`; set `TB_TASKS` to relocate).
 - An API key in `~/.config/atom-lite/credentials.json` under `apiKeys.subq`, or `ATOM_LITE_API_KEY` in the environment.
 
 ## Usage
@@ -18,7 +18,7 @@ Runs Atom-lite against [Terminal-Bench 2.0](https://github.com/laude-institute/t
 ./run.sh all                 # every task under TB_TASKS
 ```
 
-Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<job-name>/` and a summary in `metrics/<job-name>.{json,md}` here (`metrics/summary.md` aggregates every job). Set `TIMEOUT_MULTIPLIER=2` to give the agent twice the task's timeout; job names get a `-t2` suffix. `TB_JOB_SUFFIX=<name>` suffixes an experiment job. By default `run.sh agent` passes `--time-budget` set to the task's agent timeout minus 120 s; `ATOM_LITE_TIME_BUDGET=<seconds>` overrides it and `ATOM_LITE_TIME_BUDGET=off` disables it. `python3 analyze.py <job-dir>` summarizes any recording (turns, tool mix, duplicates, non-zero exits, re-reads, writes); `metrics.py <job-dir>` refreshes metrics.
+Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<job-name>/` and a summary in `metrics/<job-name>.{json,md}` here (`metrics/summary.md` aggregates every job). Set `TIMEOUT_MULTIPLIER=2` to give the agent twice the task's timeout; job names get a `-t2` suffix. `TB_JOB_SUFFIX=<name>` suffixes an experiment job. By default `run.sh agent` passes `--time-budget` set to the task's agent timeout minus 120 s; `ATOM_LITE_TIME_BUDGET=<seconds>` overrides it and `ATOM_LITE_TIME_BUDGET=off` disables it. `ATOM_LITE_THINKING=low|high|max` forwards `--thinking` to the agent. `python3 analyze.py <job-dir>` summarizes any recording (turns, tool mix, duplicates, non-zero exits, re-reads, writes); `metrics.py <job-dir>` refreshes metrics.
 
 ## Adapter
 

@@ -1856,6 +1856,9 @@ export class AgentRuntime {
     if (remaining <= Math.max(30, this.timeBudgetSec * 0.2)) {
       return `${head} The budget is nearly spent: stop exploring and deliver the result now.`;
     }
+    if (remaining <= this.timeBudgetSec * 0.5) {
+      return `${head} Start converging: if you have not produced a working deliverable yet, create one now and iterate.`;
+    }
     return `${head} Deliver a working result before the budget runs out.`;
   }
 
