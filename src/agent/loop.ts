@@ -452,6 +452,8 @@ export class AgentRuntime {
   private mode: "plan" | "yolo";
   private maxTokensPerSession: number | null;
   private maxTokensPerTurn: number | null;
+  private timeBudgetSec: number | null;
+  private deadline: number | null = null;
   private totalTokensUsed: number;
   private contextManager: ContextManager;
   /** System prompt without host environment or persona, used when recomposing. */
@@ -529,6 +531,7 @@ export class AgentRuntime {
     this.mode = options.mode ?? "yolo";
     this.maxTokensPerSession = options.maxTokensPerSession ?? null;
     this.maxTokensPerTurn = options.maxTokensPerTurn ?? null;
+    this.timeBudgetSec = options.timeBudgetSec ?? null;
     this.totalTokensUsed = 0;
     this.onEvent = options.onEvent;
     this.tools = options.tools;
@@ -724,6 +727,7 @@ export class AgentRuntime {
   /** Reset per-session context usage (e.g. when starting a new session). */
   resetContextUsage(): void {
     this.warmer?.stop();
+    this.deadline = null;
     this.lastBuiltMessages = null;
     this.contextUsed = undefined;
     this.totalTokensUsed = 0;
@@ -1828,8 +1832,31 @@ export class AgentRuntime {
       goal: this.goalStore.renderForPrompt(),
       ledger: this.todoStore.renderForPrompt({ completionCheck }),
       files,
+      time: this.renderTimeBudget(),
       continuation: this.continuationInput(),
     });
+  }
+
+  private armTimeBudget(): void {
+    if (this.deadline !== null || this.timeBudgetSec === null) return;
+    this.deadline = Date.now() + this.timeBudgetSec * 1000;
+  }
+
+  /**
+   * Remaining-time reminder injected at the tail of each request. Sits after
+   * history so the cached prefix survives while the number stays current.
+   */
+  private renderTimeBudget(): string | null {
+    if (this.deadline === null || this.timeBudgetSec === null) return null;
+    const remaining = Math.max(
+      0,
+      Math.round((this.deadline - Date.now()) / 1000),
+    );
+    const head = `Time budget: ${remaining}s of ${this.timeBudgetSec}s remaining.`;
+    if (remaining <= Math.max(30, this.timeBudgetSec * 0.2)) {
+      return `${head} The budget is nearly spent: stop exploring and deliver the result now.`;
+    }
+    return `${head} Deliver a working result before the budget runs out.`;
   }
 
   /** Mirror the one-shot continuation into the transcript and session log. */
@@ -1904,6 +1931,7 @@ export class AgentRuntime {
   ): Promise<string> {
     const startedAt = Date.now();
     this.turnToolRuns = 0;
+    this.armTimeBudget();
     let outcome: "completed" | "aborted" | "error" = "completed";
     let errorClass: ErrorClass | undefined;
     try {

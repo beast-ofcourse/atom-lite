@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-regex-log-2",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T15:28:03.555328",
+  "n_completed": 1,
+  "n_errored": 1,
+  "trials": [
+    {
+      "trial": "regex-log__s7nccZM",
+      "task": "terminal-bench/regex-log",
+      "reward": null,
+      "exception": "NonZeroAgentExitCodeError",
+      "duration_s": 222.3,
+      "input_tokens": null,
+      "cache_tokens": null,
+      "output_tokens": null,
+      "cost_usd": null
+    }
+  ]
+}

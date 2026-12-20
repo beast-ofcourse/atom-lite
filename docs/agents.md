@@ -130,7 +130,7 @@ Tool arguments are matched against the meaningful value: `bash` uses
 ## Prompt composition
 
 The persona body **replaces** the default role instructions. The base prompt's
-task-discipline and tool-policy sections remain, then project instructions
+rules and tool-policy sections remain, then project instructions
 (`AGENTS.md`/`CLAUDE.md`/`MEMORY.md` files) and the skill index are appended as
 usual by the context manager.
 

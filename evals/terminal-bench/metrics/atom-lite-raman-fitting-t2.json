@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-raman-fitting-t2",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T18:02:11.064555",
+  "n_completed": 1,
+  "n_errored": 1,
+  "trials": [
+    {
+      "trial": "raman-fitting__KMKF44k",
+      "task": "terminal-bench/raman-fitting",
+      "reward": 0.0,
+      "exception": "AgentTimeoutError",
+      "duration_s": 1943.7,
+      "input_tokens": 71875,
+      "cache_tokens": 237056,
+      "output_tokens": 101048,
+      "cost_usd": null
+    }
+  ]
+}

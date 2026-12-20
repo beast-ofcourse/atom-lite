@@ -273,6 +273,7 @@ export async function run(args: string[]): Promise<void> {
   let searchSessionsQuery: string | undefined;
   let serveMode = false;
   let servePort: number | undefined;
+  let timeBudgetSec: number | undefined;
   let shareMode = false;
   let showQr = true;
   let noBrowser = false;
@@ -336,9 +337,12 @@ export async function run(args: string[]): Promise<void> {
       showQr = false;
     } else if (a === "--no-browser") {
       noBrowser = true;
+    } else if (a === "--time-budget") {
+      const value = Number(args[++i]);
+      if (Number.isFinite(value) && value > 0) timeBudgetSec = Math.floor(value);
     } else if (a === "--help") {
       process.stdout.write(
-        "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]\n" +
+        "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--time-budget SECONDS] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]\n" +
           "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +
           "atom-lite remove|uninstall <id|source>  remove an installed extension\n" +
           "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]\n" +
@@ -1069,6 +1073,7 @@ export async function run(args: string[]): Promise<void> {
     web: config.web,
     maxTokensPerSession: config.runtime.maxTokensPerSession,
     maxTokensPerTurn: config.runtime.maxTokensPerTurn,
+    timeBudgetSec: timeBudgetSec ?? null,
     codeMode: config.runtime.codeMode,
     usageLedger,
     contextManager,
@@ -1076,13 +1081,13 @@ export async function run(args: string[]): Promise<void> {
     background: config.context.background,
     extensionDispatch,
     onEvent: (event: unknown) => {
-      if (
-        jsonEventStream &&
-        typeof event === "object" &&
-        event !== null &&
-        (event as { type?: unknown }).type === "usage"
-      ) {
-        writeStreamRecord(event);
+      if (jsonEventStream && typeof event === "object" && event !== null) {
+        const type = (event as { type?: unknown }).type;
+        // Tool records make headless runs auditable: with --no-session they are
+        // the only copy of what each call did.
+        if (type === "usage" || type === "tool_call" || type === "tool_result") {
+          writeStreamRecord(event);
+        }
       }
     },
     bashConcurrency: config.runtime.bashConcurrency,

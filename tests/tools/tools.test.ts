@@ -124,6 +124,19 @@ test("bash warns about Windows shell-based file editing", async () => {
   assert.match(r.content, /shell-based file editing detected/);
 });
 
+test("bash does not flag python heredoc scripts as file editing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: { command: "python3 - <<'PY'\nprint('hello')\nPY" },
+    },
+    ctx(dir),
+  );
+  assert.doesNotMatch(r.content, /shell-based file editing detected/);
+});
+
 test("path escape rejected", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const r = await readTool.execute(

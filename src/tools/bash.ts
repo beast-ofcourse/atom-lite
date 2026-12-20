@@ -469,7 +469,7 @@ export const bashTool: Tool = {
           parts.push(`duration_ms: ${duration}`);
           parts.push(`cwd: ${workdir}`);
           if (
-            /(^|\s)(sed\s+-i|perl\s+-[a-z]*i|python[0-9.]*\s+-\s*<<|cat\s*>\s*\S+\.(ts|js|tsx|jsx|py|go|rs|md)|set-content|add-content|out-file|clear-content)/i.test(
+            /(^|\s)(sed\s+-i|perl\s+-[a-z]*i|cat\s*>\s*\S+\.(ts|js|tsx|jsx|py|go|rs|md)|set-content|add-content|out-file|clear-content)/i.test(
               command,
             )
           ) {

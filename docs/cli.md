@@ -32,6 +32,7 @@ atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disabl
 | `--thinking LEVEL`                | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `--tools NAMES`                   | Comma-separated allowlist of model-visible tool names.                |
 | `--append-system-prompt FILE`     | Append a file to the base system prompt. Repeatable.                  |
+| `--time-budget SECONDS`           | Wall-clock budget; the agent is reminded of the time left each turn. |
 | `--theme NAME`                    | `auto`, `dark`, `light`, or `ansi` for this run.                      |
 | `--no-color`                      | Force the no-colour theme.                                            |
 | `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable.     |
@@ -144,7 +145,8 @@ Without a TTY, approval requests are denied rather than hanging. See [Safety](./
 
 `--mode json` writes one JSON object per line. Each completed message emits
 `{"type":"message_end","message":...}`, each usage event emits
-`{"type":"usage",...}`, and the turn ends with
+`{"type":"usage",...}`, each executed call emits `{"type":"tool_call",...}` and
+`{"type":"tool_result",...}`, and the turn ends with
 `{"type":"result","result":...,"sessionId":...}`. Errors go to stderr as
 `{"error":"..."}`. Combine it with `--no-session` for isolated child turns that
 write no session log, and with `--tools` and `--append-system-prompt` to bound

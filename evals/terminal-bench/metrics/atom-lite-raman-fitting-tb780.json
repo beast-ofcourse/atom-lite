@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-raman-fitting-tb780",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T19:07:52.211592",
+  "n_completed": 1,
+  "n_errored": 0,
+  "trials": [
+    {
+      "trial": "raman-fitting__RHkhwtZ",
+      "task": "terminal-bench/raman-fitting",
+      "reward": 0.0,
+      "exception": null,
+      "duration_s": 576.0,
+      "input_tokens": 26917,
+      "cache_tokens": 89984,
+      "output_tokens": 22251,
+      "cost_usd": null
+    }
+  ]
+}

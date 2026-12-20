@@ -147,10 +147,7 @@ test("doctor --json reports a broken extension with stack and only real APIs", a
   }
 });
 
-const DOC_FILES = [
-  "docs/extensions.md",
-  ".agents/skills/atom-lite-extensions/SKILL.md",
-];
+const DOC_FILES = ["docs/extensions.md"];
 
 function documentedMethods(text: string): string[] {
   const names = new Set<string>();

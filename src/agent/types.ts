@@ -188,6 +188,11 @@ export interface AgentRuntimeOptions {
   maxTokensPerSession?: number | null;
   /** Optional per-turn token soft warning threshold. */
   maxTokensPerTurn?: number | null;
+  /**
+   * Wall-clock budget for the session in seconds. When set, the agent is told
+   * how much time remains each turn so it can prioritize delivering.
+   */
+  timeBudgetSec?: number | null;
   contextManager?: ContextManager;
   onEvent?: (event: AgentEvent) => void;
   effort?: string;

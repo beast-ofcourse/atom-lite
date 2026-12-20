@@ -23,6 +23,7 @@ const execFileAsync = promisify(execFile);
 let server: Server;
 let port = 0;
 let requests = 0;
+const requestBodies: string[] = [];
 
 const SSE_TOOL_CALL = [
   {
@@ -62,6 +63,7 @@ server = createServer(async (req, res) => {
   for await (const c of req) chunks.push(c as Buffer);
   if (req.method === "POST" && (req.url ?? "").endsWith("/chat/completions")) {
     requests++;
+    requestBodies.push(Buffer.concat(chunks).toString("utf8"));
     const payload = requests === 1 ? SSE_TOOL_CALL : SSE_FINAL;
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of payload) {
@@ -149,6 +151,49 @@ test("one-shot task drives a read tool call end to end", async () => {
   assert.ok(parsed.sessionId, "result includes the session id");
   assert.match(parsed.result, /E2E-TOKEN-OK/);
   assert.ok(requests >= 2, "provider was called for the tool round-trip");
+});
+
+test("--mode json streams tool call and tool result records", async () => {
+  requests = 0;
+  const { stdout } = await runCli([
+    "--mode",
+    "json",
+    "--no-session",
+    "read note.txt and tell me what it says",
+  ]);
+  const records: Array<{ type: string; [key: string]: unknown }> = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim().startsWith("{")) continue;
+    try {
+      records.push(JSON.parse(line));
+    } catch {
+      // Not a stream record (e.g. a stray log line).
+    }
+  }
+  const types = records.map((r) => r.type);
+  assert.ok(types.includes("tool_call"), `missing tool_call in ${types}`);
+  assert.ok(types.includes("tool_result"), `missing tool_result in ${types}`);
+  const result = records.find((r) => r.type === "tool_result");
+  assert.equal(result?.name, "read");
+  assert.match(String(result?.content), /E2E-TOKEN-OK/);
+  assert.equal(types.at(-1), "result", "stream ends with the result record");
+});
+
+test("--time-budget reaches the provider request", async () => {
+  requests = 0;
+  requestBodies.length = 0;
+  await runCli([
+    "--mode",
+    "json",
+    "--no-session",
+    "--time-budget",
+    "900",
+    "read note.txt and tell me what it says",
+  ]);
+  assert.ok(
+    requestBodies.some((body) => body.includes("Time budget:")),
+    "the remaining-time reminder is part of the request",
+  );
 });
 
 test("the session log records the executed tool and the user task", async () => {

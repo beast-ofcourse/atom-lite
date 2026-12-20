@@ -87,7 +87,7 @@ test("persona body replaces default role instructions and keeps policy", () => {
 test("default system prompt keeps general answers tool-free and images workspace-relative", () => {
   assert.match(
     DEFAULT_SYSTEM_PROMPT,
-    /answer directly from your own knowledge/,
+    /general-knowledge questions directly from your own knowledge/,
   );
   assert.match(
     DEFAULT_SYSTEM_PROMPT,
@@ -145,14 +145,11 @@ test("self-reference prompt names version, workspace, docs, examples, and extens
   assert.match(combined, /Workspace: \/tmp\/ws2/);
 });
 
-test("default system prompt routes multi-step work through Code Mode", () => {
-  assert.match(DEFAULT_SYSTEM_PROMPT, /one script replaces several/);
-  assert.match(
-    DEFAULT_SYSTEM_PROMPT,
-    /Keep single calls direct when the tool is offered directly/,
-  );
+test("default system prompt documents Code Mode mechanics", () => {
+  assert.match(DEFAULT_SYSTEM_PROMPT, /tools\.<name>/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /Promise\.allSettled/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /background:true.*do not poll/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /background:true/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /never poll/);
 });
 
 test("custom prompts without policy sections append the persona body", () => {

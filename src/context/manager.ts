@@ -92,6 +92,8 @@ export interface ContextStaticState {
   ledger?: string | null;
   /** Active file paths from recent tool calls, kept across compaction. */
   files?: string | null;
+  /** Rendered time-budget reminder for the current turn. */
+  time?: string | null;
   /** Structured source for the one-shot post-compaction instruction. */
   continuation?: {
     statement: string;
@@ -562,6 +564,9 @@ export class ContextManager {
         role: "system",
         content: `Active files:\n${this.staticContext.files}`,
       });
+    }
+    if (this.staticContext?.time) {
+      messages.push({ role: "system", content: this.staticContext.time });
     }
     return messages;
   }

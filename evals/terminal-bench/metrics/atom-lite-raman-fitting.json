@@ -1,0 +1,20 @@
+{
+  "job": "atom-lite-raman-fitting",
+  "agent": "atom_lite_agent:AtomLiteAgent",
+  "finished_at": "2026-12-20T17:10:33.166419",
+  "n_completed": 1,
+  "n_errored": 1,
+  "trials": [
+    {
+      "trial": "raman-fitting__jaVPoQ7",
+      "task": "terminal-bench/raman-fitting",
+      "reward": 0.0,
+      "exception": "AgentTimeoutError",
+      "duration_s": 1002.5,
+      "input_tokens": 36603,
+      "cache_tokens": 85248,
+      "output_tokens": 45548,
+      "cost_usd": null
+    }
+  ]
+}
