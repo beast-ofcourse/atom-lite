@@ -145,7 +145,7 @@ Filters apply before folding. When a filter or search hides the selected entry, 
 
 ### Double-Escape
 
-Press `Escape` twice in quick succession, within 500 ms, on an empty editor to open the session tree. Set `ui.doubleEscapeAction` to `fork` to open the fork picker instead, or to `none` to disable the gesture. The gesture does nothing when the editor has text, a modal is open, shell mode is active, or a turn is running. Single `Escape` keeps its current meaning: it cancels the active turn or exits shell mode. See [Config](./config.md#ui) and [CLI](./cli.md#terminal-interface).
+Press `Escape` twice in quick succession, within 500 ms, on an empty editor to open the session tree. Set `ui.doubleEscapeAction` to `fork` to open the fork picker instead, or to `none` to disable the gesture. The gesture does nothing when the editor has text, a modal is open, shell mode is active, or a turn is running. While a turn runs, the same double press cancels it (a single press only shows a hint); a single `Escape` exits shell mode. See [Config](./config.md#ui) and [CLI](./cli.md#terminal-interface).
 
 ## Extensions and skills
 

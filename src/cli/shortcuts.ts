@@ -62,7 +62,10 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
   ];
 
   const turnAndView: ShortcutRow[] = [
-    { key: "escape", action: "Cancel active turn, or exit shell mode" },
+    {
+      key: "escape",
+      action: "Exit shell mode; press twice to cancel the active turn",
+    },
     { key: "tab", action: "Toggle plan / yolo mode" },
     { key: "ctrl+p", action: "Command palette" },
     { key: "ctrl+o", action: "Toggle tool output expansion" },

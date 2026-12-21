@@ -2161,6 +2161,7 @@ export async function run(args: string[]): Promise<void> {
     turnTimingRef.current = undefined;
     const controller = new AbortController();
     activeTurnController = controller;
+    doubleEscapeTracker.reset();
     activeExtensionSignal = controller.signal;
     const messageCountBefore = session.messages.length;
     const preflightStartedAt = Date.now();
@@ -2216,6 +2217,7 @@ export async function run(args: string[]): Promise<void> {
         }
       }
       if (activeTurnController === controller) activeTurnController = null;
+      doubleEscapeTracker.reset();
       if (activeExtensionSignal === controller.signal)
         activeExtensionSignal = undefined;
       activity.stop();
@@ -4986,11 +4988,14 @@ export async function run(args: string[]): Promise<void> {
       return { consume: true };
     }
     if (altD) altDArmedAt = null;
-    // Escape cancels the active turn, or exits shell mode.
+    // Escape exits shell mode; cancelling the active turn takes two presses.
     if (matchesKey(data, Key.escape) && !uiModalOpen) {
       if (activeTurnController) {
-        doubleEscapeTracker.reset();
-        activeTurnController.abort();
+        if (doubleEscapeTracker.press(Date.now())) {
+          activeTurnController.abort();
+        } else {
+          tui.flash("press escape again to abort", 1500);
+        }
         return { consume: true };
       }
       if (shellMode) {
