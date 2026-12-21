@@ -586,3 +586,79 @@ test("a blocked redirect hop aborts with the persona error", async () => {
   }
   assert.equal(hits, before + 2, "only the start routes were requested");
 });
+
+// Reason: reported 3/10 failures - a dropped connection mid-body must be a
+// tool error, not an exception that escapes execute().
+test("a connection dropped mid-body is reported as an error", async () => {
+  const srv = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain", "content-length": "100000" });
+    res.write("partial");
+    setTimeout(() => res.socket?.destroy(), 20);
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const addr = srv.address();
+  const srvBase = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  try {
+    const r = await webfetchTool.execute(
+      call({ url: `${srvBase}/drop`, format: "text", freshness: "strict" }),
+      webCtx(),
+    );
+    assert.equal(r.isError, true);
+    assert.match(r.content, /PROVIDER_CONNECTION_FAILED/);
+  } finally {
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});
+
+// Reason: reported 3/10 failures - transient upstream errors (429/5xx) are
+// retried with backoff instead of failing the call on the first response.
+test("transient 503 responses are retried and then succeed", async () => {
+  let attempts = 0;
+  const srv = createServer((req, res) => {
+    attempts++;
+    if (attempts < 3) {
+      res.writeHead(503, { "content-type": "text/plain" });
+      res.end("busy");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("served");
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const addr = srv.address();
+  const srvBase = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  try {
+    const r = await webfetchTool.execute(
+      call({ url: `${srvBase}/flaky`, format: "text", freshness: "strict" }),
+      webCtx(),
+    );
+    assert.equal(r.isError, undefined);
+    assert.equal(r.content, "served");
+    assert.equal(attempts, 3);
+  } finally {
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});
+
+test("a persistent 503 gives up after the retry budget", async () => {
+  let attempts = 0;
+  const srv = createServer((req, res) => {
+    attempts++;
+    res.writeHead(503, { "content-type": "text/plain" });
+    res.end("busy");
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const addr = srv.address();
+  const srvBase = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  try {
+    const r = await webfetchTool.execute(
+      call({ url: `${srvBase}/down`, format: "text", freshness: "strict" }),
+      webCtx(),
+    );
+    assert.equal(r.isError, true);
+    assert.match(r.content, /PROVIDER_INVALID_RESPONSE: 503/);
+    assert.equal(attempts, 3);
+  } finally {
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});

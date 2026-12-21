@@ -15,20 +15,35 @@ NODE_VERSION = "v22.19.0"
 
 _ENSURE_NODE = f"""
 set -e
-if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1; then
-    apt-get update -qq && apt-get install -y -qq curl ca-certificates
-  elif command -v apk >/dev/null 2>&1; then
-    apk add --no-cache curl ca-certificates
-  elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y curl ca-certificates
-  fi
-fi
 node_ok() {{
   command -v node >/dev/null 2>&1 &&
     node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=19)?0:1)' 2>/dev/null
 }}
+have_downloader() {{
+  command -v curl >/dev/null 2>&1 ||
+    command -v wget >/dev/null 2>&1 ||
+    {{ command -v busybox >/dev/null 2>&1 && busybox --list 2>/dev/null | grep -qx wget; }}
+}}
+download() {{
+  if command -v curl >/dev/null 2>&1; then curl -fsSL "$1"
+  elif command -v wget >/dev/null 2>&1; then wget -qO- "$1"
+  elif command -v busybox >/dev/null 2>&1; then busybox wget -qO- "$1"
+  else return 1
+  fi
+}}
 if ! node_ok; then
+  # The image may ship no downloader at all. Try its package manager once,
+  # but never trust it: stale mirrors (404s) must not abort the setup with a
+  # confusing error before the real fallback is tried.
+  if ! have_downloader; then
+    if command -v apt-get >/dev/null 2>&1; then
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates || true
+    elif command -v apk >/dev/null 2>&1; then
+      apk add --no-cache curl ca-certificates || true
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf install -y curl ca-certificates || true
+    fi
+  fi
   case "$(uname -m)" in
     x86_64|amd64) NODE_ARCH=x64 ;;
     aarch64|arm64) NODE_ARCH=arm64 ;;
@@ -36,12 +51,17 @@ if ! node_ok; then
   esac
   mkdir -p /usr/local/lib/nodejs
   URL="https://nodejs.org/dist/{NODE_VERSION}/node-{NODE_VERSION}-linux-$NODE_ARCH.tar.gz"
-  if command -v curl >/dev/null 2>&1; then curl -fsSL "$URL" | tar -xz -C /usr/local/lib/nodejs
-  else wget -qO- "$URL" | tar -xz -C /usr/local/lib/nodejs
+  NODE_TARBALL=/tmp/atom-lite-node.tar.gz
+  if ! download "$URL" > "$NODE_TARBALL"; then
+    echo "atom-lite: cannot download Node.js $URL (no working curl, wget, or busybox wget)" >&2
+    exit 1
   fi
+  tar -xzf "$NODE_TARBALL" -C /usr/local/lib/nodejs
+  rm -f "$NODE_TARBALL"
   for bin in node npm npx; do
     ln -sf "/usr/local/lib/nodejs/node-{NODE_VERSION}-linux-$NODE_ARCH/bin/$bin" "/usr/local/bin/$bin"
   done
+  node_ok || {{ echo "atom-lite: Node.js install failed" >&2; exit 1; }}
 fi
 """
 

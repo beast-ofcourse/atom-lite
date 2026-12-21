@@ -33,6 +33,9 @@ const ArgsSchema = z
 const MAX_BYTES = 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT = 30;
 const MAX_TIMEOUT = 120;
+const MAX_FETCH_ATTEMPTS = 3;
+const RETRY_BASE_DELAY_MS = 500;
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 const CACHE_MAX_ENTRIES = 64;
 const ARTIFACT_MAX_ENTRIES = 32;
 const ARTIFACT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -360,6 +363,133 @@ interface FetchOutcome {
   error?: string;
 }
 
+type HopResult =
+  | { ok: true; response: Response }
+  | { ok: false; error: string };
+
+function retryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+  return Math.min(seconds * 1000, 5000);
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const done = () => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", done);
+    resolve();
+  };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener("abort", done, { once: true });
+  return promise;
+}
+
+/**
+ * Fetch a URL, following redirects manually so every hop can be re-checked
+ * against the persona policy. Connection errors and transient HTTP statuses
+ * are retried with exponential backoff, bounded by the request signal.
+ */
+async function fetchFollowingRedirects(
+  target: string,
+  headers: Record<string, string>,
+  format: Format,
+  ctx: ToolContext,
+  signal: AbortSignal,
+): Promise<HopResult> {
+  let lastError = "PROVIDER_CONNECTION_FAILED: request failed";
+  for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt++) {
+    let current = target;
+    let hops = 0;
+    let wait: number | undefined;
+    for (;;) {
+      let response: Response;
+      try {
+        response = await fetch(current, {
+          headers: { ...headers },
+          signal,
+          redirect: "manual",
+        });
+        if (response.status === 403) {
+          await response.body?.cancel();
+          try {
+            response = await fetch(current, {
+              headers: requestHeaders(format, "atom-lite/0.1 (compatible)"),
+              signal,
+              redirect: "manual",
+            });
+          } catch {
+            // keep the original 403 response
+          }
+        }
+      } catch (err) {
+        if (signal.aborted) {
+          return {
+            ok: false,
+            error: "PROVIDER_CONNECTION_FAILED: request timed out",
+          };
+        }
+        lastError = `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`;
+        wait = RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+        break;
+      }
+      const location = response.headers.get("location");
+      if (location && [301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        if (hops >= 5) {
+          return {
+            ok: false,
+            error: "PROVIDER_INVALID_RESPONSE: too many redirects",
+          };
+        }
+        let nextHref: string;
+        try {
+          nextHref = new URL(location, current).href;
+        } catch {
+          return {
+            ok: false,
+            error: "TOOL_ARGUMENT_INVALID: invalid redirect target",
+          };
+        }
+        const next = validateFetchUrl(nextHref);
+        if (!next) {
+          return {
+            ok: false,
+            error:
+              "TOOL_ARGUMENT_INVALID: redirect target must be http(s) without credentials",
+          };
+        }
+        const denied = permissionErrorFor(ctx, next);
+        if (denied) return { ok: false, error: denied };
+        current = next;
+        hops++;
+        continue;
+      }
+      if (RETRYABLE_STATUS.has(response.status)) {
+        lastError = `PROVIDER_INVALID_RESPONSE: ${response.status}`;
+        wait =
+          retryAfterMs(response.headers.get("retry-after")) ??
+          RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+        await response.body?.cancel();
+        break;
+      }
+      return { ok: true, response };
+    }
+    if (attempt < MAX_FETCH_ATTEMPTS) {
+      await sleep(wait ?? RETRY_BASE_DELAY_MS, signal);
+      if (signal.aborted) {
+        return {
+          ok: false,
+          error: "PROVIDER_CONNECTION_FAILED: request timed out",
+        };
+      }
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
 export const webfetchTool: Tool = {
   definition: {
     name: "webfetch",
@@ -441,70 +571,15 @@ export const webfetchTool: Tool = {
       if (conditional?.lastModified)
         headers["If-Modified-Since"] = conditional.lastModified;
       try {
-        let res: Response;
-        let current = target;
-        let hops = 0;
-        for (;;) {
-          let response: Response;
-          try {
-            response = await fetch(current, {
-              headers: { ...headers },
-              signal: controller.signal,
-              redirect: "manual",
-            });
-            if (response.status === 403) {
-              await response.body?.cancel();
-              try {
-                response = await fetch(current, {
-                  headers: requestHeaders(format, "atom-lite/0.1 (compatible)"),
-                  signal: controller.signal,
-                  redirect: "manual",
-                });
-              } catch {
-                // keep the original 403 response
-              }
-            }
-          } catch (err) {
-            return {
-              ok: false,
-              error: `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-            };
-          }
-          const location = response.headers.get("location");
-          if (location && [301, 302, 303, 307, 308].includes(response.status)) {
-            await response.body?.cancel();
-            if (hops >= 5) {
-              return {
-                ok: false,
-                error: "PROVIDER_INVALID_RESPONSE: too many redirects",
-              };
-            }
-            let nextHref: string;
-            try {
-              nextHref = new URL(location, current).href;
-            } catch {
-              return {
-                ok: false,
-                error: "TOOL_ARGUMENT_INVALID: invalid redirect target",
-              };
-            }
-            const next = validateFetchUrl(nextHref);
-            if (!next) {
-              return {
-                ok: false,
-                error:
-                  "TOOL_ARGUMENT_INVALID: redirect target must be http(s) without credentials",
-              };
-            }
-            const denied = permissionErrorFor(ctx, next);
-            if (denied) return { ok: false, error: denied };
-            current = next;
-            hops++;
-            continue;
-          }
-          res = response;
-          break;
-        }
+        const fetched = await fetchFollowingRedirects(
+          target,
+          headers,
+          format,
+          ctx,
+          controller.signal,
+        );
+        if (!fetched.ok) return fetched;
+        const res = fetched.response;
         if (res.status === 304) {
           return {
             ok: true,
@@ -535,7 +610,17 @@ export const webfetchTool: Tool = {
         const earlyExitLimit = canEarlyExit
           ? 2 * cap
           : Number.POSITIVE_INFINITY;
-        const body = await readBounded(res, maxBytes, earlyExitLimit);
+        let body: { text: string; tooLarge: boolean };
+        try {
+          body = await readBounded(res, maxBytes, earlyExitLimit);
+        } catch (err) {
+          return {
+            ok: false,
+            error: controller.signal.aborted
+              ? "PROVIDER_CONNECTION_FAILED: request timed out"
+              : `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
         if (body.tooLarge) {
           return { ok: false, error: "OUTPUT_TRUNCATED: response too large" };
         }
