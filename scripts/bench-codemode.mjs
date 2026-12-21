@@ -151,9 +151,9 @@ const TASKS = [
 ];
 
 const config = loadConfig();
-const provider = createProvider(config, "kilo", "meta/muse-ember-1.1:free");
+const provider = createProvider(config, "subq", "subq-savant-1.4");
 if (provider instanceof FakeProvider) {
-  console.error("atom-lite: kilo provider not configured; skipping live bench");
+  console.error("atom-lite: subq provider not configured; skipping live bench");
   process.exit(0);
 }
 

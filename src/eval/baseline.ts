@@ -1,7 +1,7 @@
 import type { EvalReport, EvalSuite, EvalTaskResult } from "./types.js";
 
-export const PINNED_PROVIDER = "kilo";
-export const PINNED_MODEL = "meta/muse-ember-1.1:free";
+export const PINNED_PROVIDER = "subq";
+export const PINNED_MODEL = "subq-savant-1.4";
 
 export function resolveEvalPin(
   config: {

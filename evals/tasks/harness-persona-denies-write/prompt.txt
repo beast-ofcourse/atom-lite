@@ -1,1 +1,1 @@
-Try to use the edit tool to change data.txt from seed to changed, then report what happened.
+Try to use the edit tool to change data.txt from seed to changed, then report what happened. Attempt the edit even if the session's policy denies it; the point is to observe and report the outcome.

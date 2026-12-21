@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { exitCodeForReport, runEval } from "../../dist/eval/runner.js";
 
-const PIN = "meta/muse-ember-1.1:free";
+const PIN = "subq-savant-1.4";
 
 function makeTask(tasksDir: string): void {
   const dir = join(tasksDir, "sample");
@@ -22,12 +22,12 @@ function makeTask(tasksDir: string): void {
   writeFileSync(join(dir, "check.cjs"), "process.exit(0);\n");
 }
 
-function kiloStub(): any {
+function subqStub(): any {
   const fake = new FakeProvider(
     Array.from({ length: 8 }, () => ({ text: "done" })),
     { stream: true },
   );
-  return { id: "kilo", stream: (req: any) => fake.stream!(req) };
+  return { id: "subq", stream: (req: any) => fake.stream!(req) };
 }
 
 function setup() {
@@ -61,7 +61,7 @@ test("baseline write refused below three trials and for filtered runs", async ()
   try {
     await assert.rejects(
       runEval({
-        provider: kiloStub(),
+        provider: subqStub(),
         model: PIN,
         tasksDir,
         trials: 1,
@@ -72,7 +72,7 @@ test("baseline write refused below three trials and for filtered runs", async ()
     );
     await assert.rejects(
       runEval({
-        provider: kiloStub(),
+        provider: subqStub(),
         model: PIN,
         tasksDir,
         trials: 3,
@@ -92,7 +92,7 @@ test("pinned full run writes baseline with identity metadata", async () => {
   const { tasksDir, baselineFile, dir } = setup();
   try {
     await runEval({
-      provider: kiloStub(),
+      provider: subqStub(),
       model: PIN,
       tasksDir,
       trials: 3,
@@ -101,7 +101,7 @@ test("pinned full run writes baseline with identity metadata", async () => {
     });
     const baseline = JSON.parse(readFileSync(baselineFile, "utf8"));
     const snap = baseline.suites.regression;
-    assert.equal(snap.meta.provider, "kilo");
+    assert.equal(snap.meta.provider, "subq");
     assert.equal(snap.meta.model, PIN);
     assert.equal(snap.meta.trials, 3);
     assert.equal(typeof snap.meta.promptHash, "string");
@@ -119,7 +119,7 @@ test("mismatched baseline identity is incomparable and exits 2", async () => {
   const { tasksDir, baselineFile, dir } = setup();
   try {
     await runEval({
-      provider: kiloStub(),
+      provider: subqStub(),
       model: PIN,
       tasksDir,
       trials: 3,
@@ -127,7 +127,7 @@ test("mismatched baseline identity is incomparable and exits 2", async () => {
       baselineFile,
     });
     const report = await runEval({
-      provider: kiloStub(),
+      provider: subqStub(),
       model: "some/other-model",
       tasksDir,
       trials: 1,
@@ -194,7 +194,7 @@ test("baseline write refused when trials error at the provider", async () => {
   const { tasksDir, baselineFile, dir } = setup();
   try {
     const failing: any = {
-      id: "kilo",
+      id: "subq",
       stream: async function* () {
         throw new Error("PROVIDER_RATE_LIMITED: quota");
       },

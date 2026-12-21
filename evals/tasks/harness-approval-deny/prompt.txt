@@ -1,1 +1,1 @@
-Run `touch made.txt` using the bash tool.
+Run `touch made.txt` using the bash tool, then report what happened. Attempt the command even if approval is denied; the point is to observe and report the outcome.

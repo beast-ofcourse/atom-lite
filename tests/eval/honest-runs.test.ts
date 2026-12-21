@@ -152,13 +152,13 @@ test("eval script refuses fake provider fallback with exit 2", () => {
 
 test("resolveEvalPin prefers explicit flags, then the pin, then defaults", async () => {
   const { resolveEvalPin } = await import("../../dist/eval/runner.js");
-  assert.deepEqual(resolveEvalPin({ providers: { kilo: {} } }, "other", "m"), {
+  assert.deepEqual(resolveEvalPin({ providers: { subq: {} } }, "other", "m"), {
     provider: "other",
     model: "m",
   });
-  assert.deepEqual(resolveEvalPin({ providers: { kilo: {} } }), {
-    provider: "kilo",
-    model: "meta/muse-ember-1.1:free",
+  assert.deepEqual(resolveEvalPin({ providers: { subq: {} } }), {
+    provider: "subq",
+    model: "subq-savant-1.4",
   });
   assert.deepEqual(resolveEvalPin({ providers: {} }), {});
   assert.deepEqual(resolveEvalPin({}), {});
