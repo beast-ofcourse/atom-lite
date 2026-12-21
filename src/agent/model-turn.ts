@@ -40,6 +40,20 @@ export interface ModelTurnRequest {
   onRetry?: (info: ProviderRetryInfo) => void;
 }
 
+/** Provider request options carrying the model-visible turn settings. */
+export function modelRequestOptions(request: {
+  effort: string;
+  reasoning?: string;
+  temperature?: number;
+}): Record<string, unknown> {
+  const options: Record<string, unknown> = { effort: request.effort };
+  if (request.reasoning !== undefined) options.reasoning = request.reasoning;
+  if (request.temperature !== undefined) {
+    options.temperature = request.temperature;
+  }
+  return options;
+}
+
 export type ModelTurnEvent =
   | { type: "thinking_delta"; text: string }
   | { type: "assistant_delta"; text: string }
@@ -86,17 +100,12 @@ export async function* runModelTurn(
     );
   };
 
-  const options: Record<string, unknown> = { effort: request.effort };
-  if (request.reasoning !== undefined) options.reasoning = request.reasoning;
-  if (request.temperature !== undefined) {
-    options.temperature = request.temperature;
-  }
   const modelRequest: ModelRequest = {
     model: request.model,
     messages: hoistToolImages(request.messages),
     tools: request.tools,
     signal: request.signal,
-    options,
+    options: modelRequestOptions(request),
     variant: request.variant,
     requestId: request.requestId,
     sessionId: request.sessionId,

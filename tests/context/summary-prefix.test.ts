@@ -83,6 +83,51 @@ test("the compaction request starts with the previous request's prefix", async (
   );
 });
 
+test("the compaction request reuses the previous request's cache-relevant shape", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "summary-shape-"));
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider([], {
+    respond: (request) => {
+      requests.push(request);
+      return { text: summaryText };
+    },
+  });
+  const cm = manager(dir, provider);
+  const tools = [
+    { name: "read", description: "read a file", parameters: {} },
+    { name: "goal", description: "read the goal", parameters: {} },
+  ];
+  const variant = {
+    id: "high",
+    settings: { reasoningEffort: "high" },
+    headers: { "X-Variant": "high" },
+  };
+  const options = { effort: "high", reasoning: "high", temperature: 0.25 };
+  cm.setSummaryShape({
+    sessionId: "sess-affinity",
+    tools,
+    variant,
+    options,
+  });
+  const historyMessages = history();
+
+  const before = await cm.build(dir, historyMessages);
+  cm.setForceCompact(true);
+  await cm.build(dir, historyMessages);
+
+  assert.equal(requests.length >= 1, true);
+  const summaryRequest = requests[0];
+  assert.deepEqual(summaryRequest.messages.slice(0, before.length), before);
+  assert.deepEqual(summaryRequest.tools, tools);
+  assert.equal(summaryRequest.sessionId, "sess-affinity");
+  assert.deepEqual(summaryRequest.variant, variant);
+  assert.deepEqual(summaryRequest.options, options);
+  assert.ok(
+    summaryRequest.messages.slice(before.length).some(isSummaryPrompt),
+    "summary instruction follows the prefix",
+  );
+});
+
 test("an overflowing prefix request retries with the serialized form", async () => {
   const dir = mkdtempSync(join(tmpdir(), "summary-prefix-overflow-"));
   const requests: ModelRequest[] = [];

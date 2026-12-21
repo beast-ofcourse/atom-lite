@@ -172,6 +172,47 @@ test("goal injection works in plan mode without enabling write tools", async () 
   assert.ok(!names.includes("write"));
 });
 
+test("the goal tool stays advertised so creating a goal mid-session keeps the prefix stable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const session = new EventedSession();
+  const provider = new RecordingProvider([{ text: "one" }, { text: "two" }]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool, goalTool],
+  });
+  const toolNames = () => runtime.providerTools().map((t) => t.definition.name);
+  assert.ok(toolNames().includes("goal"), "goal tool before a goal exists");
+
+  await runtime.runAgentTurn(
+    "first",
+    session as any,
+    new AbortController().signal,
+  );
+  const before = provider.requests[0];
+
+  runtime.setGoal("Ship it", session as any);
+  assert.ok(toolNames().includes("goal"), "goal tool stays advertised");
+
+  await runtime.runAgentTurn(
+    "second",
+    session as any,
+    new AbortController().signal,
+  );
+  const after = provider.requests[1];
+  assert.deepEqual(after.tools, before.tools);
+  assert.deepEqual(
+    after.messages.slice(0, before.messages.length),
+    before.messages,
+    "the provider-bound prefix up to the trailing goal context is unchanged",
+  );
+  assert.match(text(after), /## Current goal/);
+  assert.match(
+    JSON.stringify(after.messages[after.messages.length - 1]),
+    /## Current goal/,
+  );
+});
+
 test("goal state events fire on mutation", () => {
   const events: any[] = [];
   const runtime = new AgentRuntime({
