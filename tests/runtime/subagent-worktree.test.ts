@@ -56,6 +56,12 @@ function cleanup(parent: string, baseDir: string): void {
   rmSync(baseDir, { recursive: true, force: true });
 }
 
+function expireOwners(service: SubagentWorktreeService): void {
+  const records = JSON.parse(readFileSync(service.registryPath, "utf8"));
+  for (const record of records) record.ownerPid = 2_147_483_647;
+  writeFileSync(service.registryPath, JSON.stringify(records));
+}
+
 async function baselineOf(workspace: string): Promise<string> {
   const tree = await Snapshot.capture(workspace);
   assert.ok(tree);
@@ -308,6 +314,7 @@ test("reconcile removes clean orphans, preserves changed orphans, and drops miss
     writeFileSync(join(changed.worktreePath, "tracked.txt"), "worker edit\n");
     rmSync(missing.worktreePath, { recursive: true, force: true });
 
+    expireOwners(service);
     const lost = await service.reconcile();
 
     assert.deepEqual(
@@ -326,6 +333,105 @@ test("reconcile removes clean orphans, preserves changed orphans, and drops miss
     assert.equal(existsSync(changed.worktreePath), true);
   } finally {
     cleanup(parent, baseDir);
+  }
+});
+
+test("reconcile leaves a pending candidate patch untouched", async () => {
+  const { parent, baseDir, service } = makeService();
+  try {
+    const baseline = await baselineOf(parent);
+    const record = await service.create(parent, "pending", baseline);
+    writeFileSync(join(record.worktreePath, "tracked.txt"), "accepted\n");
+    const finalized = await service.finalize(record);
+    assert.ok(finalized.worktree?.patchPath);
+    const patchBefore = readFileSync(finalized.worktree.patchPath, "utf8");
+
+    writeFileSync(join(record.worktreePath, "check-artifact.txt"), "side\n");
+    expireOwners(service);
+    const lost = await service.reconcile();
+
+    assert.deepEqual(lost, []);
+    assert.equal(service.get("pending")?.state, "pending");
+    assert.equal(
+      readFileSync(finalized.worktree.patchPath, "utf8"),
+      patchBefore,
+    );
+  } finally {
+    cleanup(parent, baseDir);
+  }
+});
+
+test("the same task id in two workspaces keeps separate registry entries", async () => {
+  const parentA = initRepo();
+  const parentB = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "atom-wt-base-"));
+  try {
+    const service = new SubagentWorktreeService({ baseDir });
+    const recordA = await service.create(
+      parentA,
+      "bg-1",
+      await baselineOf(parentA),
+    );
+    const recordB = await service.create(
+      parentB,
+      "bg-1",
+      await baselineOf(parentB),
+    );
+    assert.notEqual(recordA.worktreePath, recordB.worktreePath);
+    assert.equal(
+      service.get("bg-1", parentA)?.worktreePath,
+      recordA.worktreePath,
+    );
+    assert.equal(
+      service.get("bg-1", parentB)?.worktreePath,
+      recordB.worktreePath,
+    );
+
+    writeFileSync(join(recordA.worktreePath, "from-a.txt"), "a\n");
+    writeFileSync(join(recordB.worktreePath, "from-b.txt"), "b\n");
+    await service.finalize(recordA);
+    await service.finalize(recordB);
+
+    await service.apply("bg-1", parentA);
+    assert.equal(existsSync(join(parentA, "from-a.txt")), true);
+    assert.equal(existsSync(join(parentA, "from-b.txt")), false);
+    assert.equal(existsSync(join(parentB, "from-b.txt")), false);
+    assert.equal(service.get("bg-1", parentB)?.state, "pending");
+  } finally {
+    cleanup(parentA, baseDir);
+    rmSync(parentB, { recursive: true, force: true });
+  }
+});
+
+test("reconcile skips live owners and other workspaces", async () => {
+  const parentA = initRepo();
+  const parentB = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "atom-wt-base-"));
+  try {
+    const service = new SubagentWorktreeService({ baseDir });
+    const recordA = await service.create(
+      parentA,
+      "bg-1",
+      await baselineOf(parentA),
+    );
+    const recordB = await service.create(
+      parentB,
+      "bg-1",
+      await baselineOf(parentB),
+    );
+
+    assert.deepEqual(await service.reconcile(parentA), []);
+    assert.equal(existsSync(recordA.worktreePath), true);
+    assert.equal(existsSync(recordB.worktreePath), true);
+
+    expireOwners(service);
+    assert.deepEqual(await service.reconcile(parentA), []);
+    assert.equal(existsSync(recordA.worktreePath), false);
+    assert.equal(existsSync(recordB.worktreePath), true);
+    assert.ok(service.get("bg-1", parentB));
+  } finally {
+    cleanup(parentA, baseDir);
+    rmSync(parentB, { recursive: true, force: true });
   }
 });
 

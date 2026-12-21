@@ -21,7 +21,11 @@ import {
   type RepoMapOptions,
 } from "./repoMap.js";
 import { userConfigDir } from "../config/paths.js";
-import { recordModelUsage, type UsageLedger } from "../usage/ledger.js";
+import {
+  recordModelUsage,
+  type UsageAttribution,
+  type UsageLedger,
+} from "../usage/ledger.js";
 import {
   attributeSummaryMessages,
   rememberMessageLayout,
@@ -235,9 +239,7 @@ export class ContextManager {
   private usageContext: {
     sessionId: string;
     requestId: string;
-    subagentTaskId?: string;
-    parentSessionId?: string;
-  } = {
+  } & UsageAttribution = {
     sessionId: "",
     requestId: "",
   };
@@ -464,7 +466,7 @@ export class ContextManager {
   setUsageContext(
     sessionId: string,
     requestId: string,
-    attribution?: { subagentTaskId?: string; parentSessionId?: string },
+    attribution?: UsageAttribution,
   ): void {
     this.usageContext = { sessionId, requestId, ...(attribution ?? {}) };
   }

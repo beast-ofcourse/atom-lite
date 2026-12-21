@@ -19,6 +19,7 @@ const READONLY_TOOL_ALLOWLIST: ReadonlySet<string> = new Set([
 ]);
 
 export function toolIsReadOnly(tool: Tool): boolean {
+  if (READONLY_TOOL_ALLOWLIST.has(tool.definition.name)) return true;
   if (tool.annotations?.readOnlyHint === true) return true;
   const definition = tool.definition as typeof tool.definition & {
     annotations?: Record<string, unknown>;
@@ -46,6 +47,6 @@ export function filterSubagentTools(
     if (CHILD_EXCLUDED_TOOL_NAMES.has(name)) return false;
     if (personaDeniesToolOutright(persona, name)) return false;
     if (isolation !== "readonly") return true;
-    return READONLY_TOOL_ALLOWLIST.has(name) || toolIsReadOnly(tool);
+    return toolIsReadOnly(tool);
   });
 }

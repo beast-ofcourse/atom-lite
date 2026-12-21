@@ -15,13 +15,19 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import type { Message } from "../types.js";
-import type { SessionEvent, SessionHeader, SessionSummary } from "./events.js";
+import type {
+  SessionEvent,
+  SessionHeader,
+  SessionRole,
+  SessionSummary,
+} from "./events.js";
 import {
   SESSION_HEADER_TYPE,
   SESSION_HEADER_VERSION,
   eventToMessage,
   nowIso,
   sessionHeaderFromStarted,
+  sessionRoleOf,
 } from "./events.js";
 import { userConfigDir } from "../config/paths.js";
 import {
@@ -56,6 +62,8 @@ export interface Session {
   readonly id: string;
   workspace: string;
   readonly provider: string;
+  /** Durable log path, when the session is backed by a file. */
+  readonly filePath?: string;
   /** Versioned session header when the log (or constructor) carries one. */
   readonly header?: SessionHeader;
   /** Source session id for forked/cloned sessions; undefined otherwise. */
@@ -140,7 +148,7 @@ function createSessionHeader(input: {
   workspace: string;
   provider: string;
   parentSession?: string;
-  role?: string;
+  role?: SessionRole;
   createdAt?: string;
 }): SessionHeader {
   const createdAt = input.createdAt ?? nowIso();
@@ -321,7 +329,7 @@ abstract class SessionBase implements Session {
 
 export interface InMemorySessionOptions {
   parentSession?: string;
-  role?: string;
+  role?: SessionRole;
   createdAt?: string;
   entries?: SessionEvent[];
   header?: SessionHeader;
@@ -396,7 +404,7 @@ export interface JsonlSessionOptions {
   events?: SessionEvent[];
   header?: SessionHeader;
   parentSession?: string;
-  role?: string;
+  role?: SessionRole;
   /**
    * Write the header plus all supplied entries immediately (fork/clone
    * creation). The copied entries are the complete log; no synthesized
@@ -779,7 +787,7 @@ interface LargeLogSummary {
   eventCount: number;
   messageCount: number;
   parentSession?: string;
-  role?: string;
+  role?: SessionRole;
 }
 
 // Metadata contract for logs past the full-parse window: one raw scan finds
@@ -838,7 +846,7 @@ function scanLargeLog(filePath: string): LargeLogSummary {
 function cheapSessionMeta(
   filePath: string,
   fallbackUpdatedAt: string,
-): { workspace: string; updatedAt: string; role?: string } {
+): { workspace: string; updatedAt: string; role?: SessionRole } {
   try {
     const summary = scanLargeLog(filePath);
     return {
@@ -919,7 +927,7 @@ export class JsonlSessionStore {
           typeof opts.parentSession === "string"
             ? opts.parentSession
             : undefined,
-        role: typeof opts.role === "string" ? opts.role : undefined,
+        role: sessionRoleOf(opts.role),
         store: this,
         lock,
       });
@@ -1151,9 +1159,7 @@ export class JsonlSessionStore {
         events = [];
       }
       const started = events.find((e) => e.type === "session_started");
-      const role =
-        (typeof started?.role === "string" ? started.role : undefined) ??
-        header?.role;
+      const role = sessionRoleOf(started?.role) ?? sessionRoleOf(header?.role);
       if (role === "subagent") continue;
       const baseWorkspace =
         (typeof header?.workspace === "string"

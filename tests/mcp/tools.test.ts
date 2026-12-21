@@ -89,6 +89,32 @@ test("summariseMcpResult maps text and non-text", () => {
   assert.match(text, /\[text\/plain 1 bytes\]/);
 });
 
+test("MCP tool annotations survive discovery", async () => {
+  const state = {
+    servers: {
+      srv: {
+        tools: [{ name: "look", annotations: { readOnlyHint: true } }],
+      },
+    },
+  };
+  const manager = new McpManager({
+    servers: {
+      srv: {
+        command: "fake",
+        enabled: true,
+        args: [],
+        env: {},
+        startupTimeoutMs: 1000,
+        callTimeoutMs: 1000,
+      },
+    },
+    transportFactory: makeFactory(state),
+  });
+  await manager.syncTools();
+  const [tool] = createMcpTools(manager);
+  assert.equal(tool.annotations?.readOnlyHint, true);
+});
+
 test("isError is honoured", async () => {
   const state = {
     servers: {

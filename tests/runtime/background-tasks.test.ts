@@ -675,3 +675,60 @@ test(
     }
   },
 );
+
+test("cancel latches until the producer registers its callback", async () => {
+  const mgr = new BackgroundTaskManager();
+  let fired = 0;
+  mgr.registerProducer("image", async (_params, registerCancel) => {
+    await new Promise((r) => setTimeout(r, 20));
+    registerCancel(() => {
+      fired++;
+    });
+    return "done";
+  });
+  const task = mgr.startProducedJob("image");
+  mgr.cancel(task.id);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(fired, 1);
+});
+
+test("a finished task with a pending worktree is not pruned", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-pending-retain-"));
+  try {
+    const store = createTaskStore("session", dir);
+    const mgr = new BackgroundTaskManager();
+    mgr.setStore(store);
+    const kept = mgr.startJob({ kind: "subagent", run: async () => "done" });
+    await mgr.wait(kept.id, 5000);
+    mgr.patchTask(kept.id, {
+      envelope: {
+        taskId: kept.id,
+        status: "completed",
+        agent: "worker",
+        model: "m",
+        isolation: "worktree",
+        summary: "s",
+        verified: true,
+        checks: [],
+        evidence: { commands: [], changedFiles: ["a.txt"] },
+        worktree: {
+          state: "pending",
+          path: "/tmp/kept",
+          patchPath: "/tmp/kept.patch",
+        },
+        usage: { input: 0, output: 0, total: 0 },
+      },
+    });
+    for (let i = 0; i < 40; i++) {
+      const t = mgr.startJob({ kind: "image", run: async () => "done" });
+      await mgr.wait(t.id, 5000);
+    }
+    assert.ok(mgr.get(kept.id), "manager kept the pending worktree record");
+    assert.ok(
+      store.load().some((record) => record.id === kept.id),
+      "store kept the pending worktree record",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

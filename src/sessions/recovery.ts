@@ -1,8 +1,10 @@
 import { readFileSync, existsSync } from "node:fs";
 import {
   isSessionHeader,
+  sessionRoleOf,
   type SessionEvent,
   type SessionHeader,
+  type SessionRole,
 } from "./events.js";
 
 export interface RecoveredTail {
@@ -158,7 +160,7 @@ export interface ScannedLogMetadata {
   messageCount: number;
   started?: SessionEvent;
   parentSession?: string;
-  role?: string;
+  role?: SessionRole;
   hasTreeFields?: boolean;
   firstUser?: SessionEvent;
   renamed?: SessionEvent;
@@ -178,7 +180,7 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
   let messageCount = 0;
   let started: SessionEvent | undefined;
   let parentSession: string | undefined;
-  let role: string | undefined;
+  let role: SessionRole | undefined;
   let hasTreeFields = false;
   let firstUser: SessionEvent | undefined;
   let renamed: SessionEvent | undefined;
@@ -228,9 +230,7 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
               ) {
                 parentSession = event.parentSession;
               }
-              if (!role && typeof event.role === "string" && event.role) {
-                role = event.role;
-              }
+              if (!role) role = sessionRoleOf(event.role);
             } else if (type === "user_message") firstUser ??= event;
             else if (
               type === "session_renamed" &&

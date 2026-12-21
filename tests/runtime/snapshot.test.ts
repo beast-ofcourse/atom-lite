@@ -139,6 +139,24 @@ test("diff and patch include binary changes when requested", async () => {
   }
 });
 
+test("restoreToTree round-trips quoted paths and removes new files", async () => {
+  const dir = gitTempRepo();
+  try {
+    writeFileSync(join(dir, "é.txt"), "v1\n");
+    const before = await Snapshot.capture(dir);
+    assert.ok(before);
+
+    writeFileSync(join(dir, "é.txt"), "v2\n");
+    writeFileSync(join(dir, "new.txt"), "new\n");
+    await Snapshot.restoreToTree(before!, dir);
+
+    assert.equal(readFileSync(join(dir, "é.txt"), "utf8"), "v1\n");
+    assert.equal(existsSync(join(dir, "new.txt")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("capture returns undefined outside a git repository", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-nogit-"));
   try {

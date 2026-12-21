@@ -11,11 +11,11 @@ import { InMemorySession } from "../sessions/store.js";
 import { DefaultAgentRegistry } from "../agents/registry.js";
 import { BackgroundTaskManager } from "../runtime/background-tasks.js";
 import {
+  registerSubagentCoordinator,
   SubagentCoordinator,
-  type SubagentRunContext,
-  type SubagentStartContext,
 } from "../runtime/subagent-coordinator.js";
 import { SubagentWorktreeService } from "../runtime/subagent-worktree.js";
+import type { UsageLedger, UsageRecord } from "../usage/ledger.js";
 import {
   readTool,
   writeTool,
@@ -226,6 +226,11 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     let turns = 0;
     let inputTokens = 0;
     let outputTokens = 0;
+    const subagentUsage: UsageRecord[] = [];
+    const subagentUsageLedger: UsageLedger = {
+      records: subagentUsage,
+      record: (record) => subagentUsage.push(record),
+    };
     let toolCallCount = 0;
     const toolNames: string[] = [];
     const seenToolCalls = new Set<string>();
@@ -240,29 +245,9 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         worktreeService: new SubagentWorktreeService({
           baseDir: subagentBaseDir,
         }),
+        usageLedger: subagentUsageLedger,
       });
-      taskManager.registerProducer(
-        "subagent",
-        async (params, registerCancel, fields, context) => {
-          const start = context as SubagentRunContext | undefined;
-          if (!start?.taskId) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
-          return subagentCoordinator.run(
-            start,
-            params,
-            fields ?? {},
-            registerCancel,
-          );
-        },
-        async (params, fields, context) => {
-          const start = context as SubagentStartContext | undefined;
-          if (!start) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
-          await subagentCoordinator.preflight(start, params, fields ?? {});
-        },
-      );
-      taskManager.registerControl("subagent", {
-        apply: (id) => subagentCoordinator.applyWorktree(id),
-        discard: (id) => subagentCoordinator.discardWorktree(id),
-      });
+      registerSubagentCoordinator(taskManager, subagentCoordinator);
       const evalAgents = new DefaultAgentRegistry(tmp);
       const runtime = new AgentRuntime({
         provider: options.provider,
@@ -364,6 +349,10 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
+    }
+    for (const record of subagentUsage) {
+      inputTokens += record.usage.input ?? 0;
+      outputTokens += record.usage.output ?? 0;
     }
     const wallMs = Date.now() - t0;
 

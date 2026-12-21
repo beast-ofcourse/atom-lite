@@ -46,9 +46,8 @@ import { UndoManager, type UndoRecord } from "../runtime/undo.js";
 import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import {
+  registerSubagentCoordinator,
   SubagentCoordinator,
-  type SubagentRunContext,
-  type SubagentStartContext,
 } from "../runtime/subagent-coordinator.js";
 import { SubagentWorktreeService } from "../runtime/subagent-worktree.js";
 import { redactSecrets } from "../security/redaction.js";
@@ -1132,28 +1131,7 @@ export async function run(args: string[]): Promise<void> {
     usageLedger,
     telemetry,
   });
-  backgroundTasks.registerProducer(
-    "subagent",
-    async (params, registerCancel, fields, context) => {
-      const start = context as SubagentRunContext | undefined;
-      if (!start?.taskId) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
-      return subagentCoordinator.run(
-        start,
-        params,
-        fields ?? {},
-        registerCancel,
-      );
-    },
-    async (params, fields, context) => {
-      const start = context as SubagentStartContext | undefined;
-      if (!start) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
-      await subagentCoordinator.preflight(start, params, fields ?? {});
-    },
-  );
-  backgroundTasks.registerControl("subagent", {
-    apply: (id) => subagentCoordinator.applyWorktree(id),
-    discard: (id) => subagentCoordinator.discardWorktree(id),
-  });
+  registerSubagentCoordinator(backgroundTasks, subagentCoordinator);
 
   backgroundTasks.registerProducer("image", async (params, registerCancel) => {
     const command = String(params.command ?? "");
@@ -1181,10 +1159,11 @@ export async function run(args: string[]): Promise<void> {
   });
 
   backgroundTasks.setStore(createTaskStore(process.cwd()));
-  for (const lost of await subagentCoordinator.reconcileWorktrees()) {
-    if (resolve(lost.workspaceRoot) !== resolve(process.cwd())) continue;
+  for (const lost of await subagentCoordinator.reconcileWorktrees(
+    process.cwd(),
+  )) {
     const task = backgroundTasks.get(lost.taskId);
-    if (!task?.envelope) continue;
+    if (!task?.envelope || task.status !== "lost") continue;
     backgroundTasks.patchTask(lost.taskId, {
       envelope: {
         ...task.envelope,

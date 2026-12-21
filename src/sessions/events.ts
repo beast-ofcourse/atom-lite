@@ -12,6 +12,12 @@ export interface SessionEvent {
   [key: string]: unknown;
 }
 
+export type SessionRole = "primary" | "subagent";
+
+export function sessionRoleOf(value: unknown): SessionRole | undefined {
+  return value === "primary" || value === "subagent" ? value : undefined;
+}
+
 /**
  * Versioned session header view. The persisted header fields (version,
  * createdAt, optional parentSession) ride on the `session_started` entry —
@@ -30,7 +36,7 @@ export interface SessionHeader {
   provider: string;
   parentSession?: string;
   /** "subagent" marks a child session hidden from top-level listings. */
-  role?: string;
+  role?: SessionRole;
   cwd?: string;
   [key: string]: unknown;
 }
@@ -72,6 +78,7 @@ export function sessionHeaderFromStarted(
       ? entry.createdAt
       : String(entry.timestamp ?? "");
   const workspace = typeof entry.workspace === "string" ? entry.workspace : "";
+  const role = sessionRoleOf(entry.role);
   return {
     type: SESSION_HEADER_TYPE,
     version: entry.version,
@@ -84,9 +91,7 @@ export function sessionHeaderFromStarted(
     ...(typeof entry.parentSession === "string" && entry.parentSession
       ? { parentSession: entry.parentSession }
       : {}),
-    ...(typeof entry.role === "string" && entry.role
-      ? { role: entry.role }
-      : {}),
+    ...(role ? { role } : {}),
   };
 }
 
@@ -105,7 +110,7 @@ export interface SessionSummary {
   /** Source session id when this session was forked or cloned from another. */
   parentSession?: string;
   /** Session role; "subagent" child sessions stay out of top-level lists. */
-  role?: string;
+  role?: SessionRole;
   /** Combined title/content/workspace haystack used by session search. */
   searchText?: string;
   /** Matching excerpt, populated by searchSessions. */

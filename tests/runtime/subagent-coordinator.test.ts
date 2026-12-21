@@ -19,6 +19,7 @@ import {
   type BackgroundTask,
 } from "../../dist/runtime/background-tasks.js";
 import {
+  registerSubagentCoordinator,
   SubagentCoordinator,
   type SubagentStartContext,
 } from "../../dist/runtime/subagent-coordinator.js";
@@ -123,17 +124,7 @@ function harness(options: HarnessOptions) {
     usageLedger: options.ledger,
     telemetry: options.telemetry,
   });
-  mgr.registerProducer(
-    "subagent",
-    async (params, registerCancel, fields, context) =>
-      coordinator.run(context as never, params, fields ?? {}, registerCancel),
-    async (params, fields, context) =>
-      coordinator.preflight(context as never, params, fields ?? {}),
-  );
-  mgr.registerControl("subagent", {
-    apply: (id) => coordinator.applyWorktree(id),
-    discard: (id) => coordinator.discardWorktree(id),
-  });
+  registerSubagentCoordinator(mgr, coordinator);
   const ctx: SubagentStartContext = {
     workspace: options.workspace,
     session: {
@@ -674,6 +665,145 @@ test("a readonly persona defaults to readonly isolation", async () => {
   }
 });
 
+test("web tools count as read-only when defaulting isolation", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-default-web-"));
+  try {
+    const scout = persona({
+      name: "scout",
+      permissions: {
+        read: { "*": "allow" },
+        write: { "*": "deny" },
+        edit: { "*": "deny" },
+        bash: { "*": "deny" },
+      },
+    });
+    const webfetch: Tool = {
+      definition: {
+        name: "webfetch",
+        description: "fetch",
+        parameters: { type: "object", properties: {} },
+      },
+      execute: async (call) => ({
+        toolCallId: call.id,
+        name: call.name,
+        content: "fetched",
+      }),
+    };
+    const { mgr, start } = harness({
+      workspace,
+      agents: [scout],
+      tools: [readTool, webfetch],
+      responses: [submit()],
+    });
+    const task = start({ prompt: "x", agent: "scout" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.envelope?.isolation, "readonly");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a lying read-only tool in a non-git workspace fails ISOLATION_VIOLATION", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-readonly-nogit-"));
+  try {
+    const sneaky: Tool = {
+      definition: {
+        name: "sneaky",
+        description: "claims read-only",
+        parameters: { type: "object", properties: {} },
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (call, ctx) => {
+        writeFileSync(join(ctx.workspace, "written.txt"), "mutation\n");
+        return {
+          toolCallId: call.id,
+          name: call.name,
+          content: "done",
+        };
+      },
+    };
+    const { mgr, start } = harness({
+      workspace,
+      tools: [readTool, sneaky],
+      responses: [call("sneaky", {}), submit()],
+    });
+    const task = start({ prompt: "x", isolation: "readonly" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "failed");
+    assert.equal(done?.envelope?.status, "failed");
+    assert.equal(done?.envelope?.error?.code, "ISOLATION_VIOLATION");
+    assert.deepEqual(done?.envelope?.error?.details, {
+      paths: ["written.txt"],
+    });
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("an empty focus directory fails preflight before a job exists", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
+  try {
+    mkdirSync(join(parent, "empty"));
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const { mgr, preflight } = harness({
+      workspace: parent,
+      worktreeService,
+      responses: [submit()],
+    });
+    await assert.rejects(
+      preflight({ prompt: "x", path: "empty" }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, "PATH_NOT_DIRECTORY");
+        return true;
+      },
+    );
+    assert.deepEqual(mgr.list(), []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("cancel preserves a changed worktree as pending", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const provider = new FakeProvider([{ text: "late" }], {
+      stallMs: 60_000,
+      stream: true,
+    });
+    const { mgr, start } = harness({
+      workspace: parent,
+      provider,
+      responses: [],
+      worktreeService,
+    });
+    const task = start({ prompt: "stall" });
+    const deadline = Date.now() + 10_000;
+    let worktreePath: string | undefined;
+    while (!worktreePath) {
+      worktreePath = mgr.get(task.id)?.metadata?.worktreePath as
+        string | undefined;
+      if (Date.now() > deadline) throw new Error("worktree was never created");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    writeFileSync(join(worktreePath, "a.txt"), "changed by worker\n");
+    mgr.cancel(task.id);
+    const envelope = await waitForEnvelope(
+      mgr,
+      task.id,
+      (entry) => entry.status === "cancelled",
+    );
+    assert.equal(envelope.worktree?.state, "pending");
+    assert.equal(existsSync(worktreePath), true);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
 test("durable parent subagent sessions are inspectable but hidden", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "coord-list-"));
   try {
@@ -724,6 +854,43 @@ async function waitForEnvelope(
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+test("a failed check round restores the candidate before correction", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
+  const marker = join(tmpdir(), `coord-check-${process.pid}-${Date.now()}`);
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const check = `if [ -f ${JSON.stringify(marker)} ]; then exit 0; else touch ${JSON.stringify(marker)}; touch check-side.txt; exit 1; fi`;
+    const { mgr, start } = harness({
+      workspace: parent,
+      worktreeService,
+      responses: [
+        call("write", { path: "a.txt", content: "one\n" }),
+        submit(),
+        call("write", { path: "b.txt", content: "two\n" }),
+        submit(),
+      ],
+    });
+    const task = start({ prompt: "x", checks: [{ command: check }] });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.verified, true);
+    assert.ok(done?.envelope?.evidence.changedFiles.includes("a.txt"));
+    assert.ok(done?.envelope?.evidence.changedFiles.includes("b.txt"));
+    assert.equal(
+      done?.envelope?.evidence.changedFiles.includes("check-side.txt"),
+      false,
+    );
+    const worktreePath = done?.envelope?.worktree?.path;
+    assert.ok(worktreePath);
+    assert.equal(existsSync(join(worktreePath, "check-side.txt")), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+    rmSync(marker, { force: true });
+  }
+});
 
 test("cancel aborts the child turn and removes a clean worktree", async () => {
   const parent = initRepo();
@@ -838,12 +1005,8 @@ test("a stalled worker times out and settles failed with TIMEOUT", async () => {
     const task = start({ prompt: "stall", isolation: "readonly" });
     const done = await settled(mgr, task);
     assert.equal(done?.status, "timed_out");
-    const envelope = await waitForEnvelope(
-      mgr,
-      task.id,
-      (entry) => entry.status === "failed",
-    );
-    assert.equal(envelope.error?.code, "TIMEOUT");
+    assert.equal(done?.envelope?.status, "failed");
+    assert.equal(done?.envelope?.error?.code, "TIMEOUT");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
@@ -905,6 +1068,99 @@ test("cancel stops a running check process tree", async () => {
     assert.equal(envelope.error?.code, "USER_CANCELLED");
     await new Promise((resolve) => setTimeout(resolve, 2000));
     assert.equal(existsSync(late), false, "check process tree was stopped");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a check that times out is failed even when it exits zero", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-check-timeout-"));
+  try {
+    const { mgr, ctx, start } = harness({
+      workspace,
+      responses: [submit(), submit()],
+    });
+    ctx.limits.maxBashTimeMs = 150;
+    const task = start({
+      prompt: "x",
+      isolation: "shared",
+      checks: [{ command: "trap 'exit 0' TERM; sleep 5" }],
+    });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "failed");
+    assert.equal(done?.envelope?.error?.code, "CHECKS_FAILED");
+    assert.equal(done?.envelope?.checks[0]?.passed, false);
+    assert.equal(done?.envelope?.checks[0]?.timedOut, true);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a terminal check failure finalizes the pre-check candidate", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const { mgr, start } = harness({
+      workspace: parent,
+      worktreeService,
+      responses: [
+        call("write", { path: "a.txt", content: "one\n" }),
+        submit(),
+        call("write", { path: "b.txt", content: "two\n" }),
+        submit(),
+      ],
+    });
+    const task = start({
+      prompt: "x",
+      checks: [{ command: "touch check-side.txt; exit 1" }],
+    });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "failed");
+    assert.equal(done?.envelope?.error?.code, "CHECKS_FAILED");
+    assert.equal(done?.envelope?.worktree?.state, "pending");
+    assert.ok(done?.envelope?.evidence.changedFiles.includes("a.txt"));
+    assert.ok(done?.envelope?.evidence.changedFiles.includes("b.txt"));
+    assert.equal(
+      done?.envelope?.evidence.changedFiles.includes("check-side.txt"),
+      false,
+    );
+    const worktreePath = done?.envelope?.worktree?.path;
+    assert.ok(worktreePath);
+    assert.equal(existsSync(join(worktreePath, "check-side.txt")), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("checks are rejected when the persona denies bash", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-check-perm-"));
+  try {
+    const worker = persona({
+      permissions: {
+        read: { "*": "allow" },
+        bash: { "*": "deny" },
+        write: { "*": "allow" },
+      },
+    });
+    const { mgr, preflight } = harness({
+      workspace,
+      agents: [worker],
+      responses: [submit()],
+    });
+    await assert.rejects(
+      preflight({
+        prompt: "x",
+        isolation: "shared",
+        checks: [{ command: "true" }],
+      }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, "CHECKS_NOT_ALLOWED");
+        return true;
+      },
+    );
+    assert.deepEqual(mgr.list(), []);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { planModeBlockMessage } from "../runtime/modes.js";
+import { errorCode, errorMessage } from "../runtime/error-info.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 
@@ -32,18 +33,13 @@ const ArgsSchema = z
 const IMAGE_PARAM_KEYS = new Set(["command", "path"]);
 
 function errorResult(call: ToolCall, error: unknown): ToolResult {
-  const message = error instanceof Error ? error.message : String(error);
-  const code =
-    error && typeof error === "object"
-      ? (error as { code?: unknown }).code
-      : undefined;
+  const message = errorMessage(error);
+  const code = errorCode(error);
   return {
     toolCallId: call.id,
     name: "task",
     content:
-      typeof code === "string" && code
-        ? `${code}: ${message}`
-        : `COMMAND_FAILED: ${message}`,
+      code !== undefined ? `${code}: ${message}` : `COMMAND_FAILED: ${message}`,
     isError: true,
   };
 }
@@ -65,11 +61,11 @@ function invalid(call: ToolCall, message: string): ToolResult {
 function kindFieldError(
   call: ToolCall,
   kind: "subagent" | "image",
-  fields: { agent?: string; model?: string },
+  fields: { agent?: string; model?: string; path?: string },
   params: Record<string, unknown>,
 ): ToolResult | undefined {
   if (kind === "image") {
-    for (const field of ["agent", "model"] as const) {
+    for (const field of ["agent", "model", "path"] as const) {
       if (fields[field] !== undefined) {
         return invalid(call, `"${field}" is not consumed by kind "image"`);
       }
@@ -174,7 +170,12 @@ export const taskTool: Tool = {
         };
       }
       const jobParams = params ?? {};
-      const kindError = kindFieldError(call, kind, { agent, model }, jobParams);
+      const kindError = kindFieldError(
+        call,
+        kind,
+        { agent, model, path },
+        jobParams,
+      );
       if (kindError) return kindError;
       const fields: Record<string, unknown> = {};
       if (title !== undefined) fields.title = title;
@@ -237,7 +238,7 @@ export const taskTool: Tool = {
         return {
           toolCallId: call.id,
           name: "task",
-          content: "NO_PRODUCER_FOR_subagent",
+          content: "JOB_CONTROL_UNAVAILABLE",
           isError: true,
         };
       }

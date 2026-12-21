@@ -4,6 +4,7 @@ import Value from "typebox/value";
 import { Compile } from "typebox/compile";
 import type { TSchema } from "typebox";
 import type { AgentPersona, AgentRegistry } from "../agents/registry.js";
+import { errorMessage } from "./error-info.js";
 
 export type SubagentIsolation = "worktree" | "readonly" | "shared";
 
@@ -102,10 +103,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function canonicalJson(value: unknown): string {

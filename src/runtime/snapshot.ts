@@ -66,6 +66,10 @@ async function tryGit(cwd: string, args: string[]): Promise<string> {
   }
 }
 
+function splitNul(output: string): string[] {
+  return output.split("\0").filter(Boolean);
+}
+
 export class Snapshot {
   readonly workspace: string;
 
@@ -143,24 +147,27 @@ export class Snapshot {
   async restoreToTree(targetTreeId: string): Promise<void> {
     const current = await this.capture();
     if (!current || current === targetTreeId) return;
-    const changed = await this.files({
-      from: targetTreeId,
-      to: current,
-      workspace: this.workspace,
-    });
+    const changed = splitNul(
+      await runGit(this.workspace, [
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        targetTreeId,
+        current,
+      ]),
+    );
     if (changed.length === 0) return;
     const targetFiles = new Set(
-      (
-        await tryGit(this.workspace, [
+      splitNul(
+        await runGit(this.workspace, [
           "ls-tree",
           "-r",
+          "-z",
           "--name-only",
           targetTreeId,
-        ])
-      )
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean),
+        ]),
+      ),
     );
     const files = new Map<string, string | undefined>();
     for (const relativePath of changed) {
@@ -169,7 +176,23 @@ export class Snapshot {
         targetFiles.has(relativePath) ? targetTreeId : undefined,
       );
     }
-    await this.restore({ files, workspace: this.workspace });
+    for (const [relativePath, treeId] of files) {
+      if (!treeId) {
+        rmSync(path.resolve(this.workspace, relativePath), {
+          recursive: true,
+          force: true,
+        });
+        continue;
+      }
+      await runGit(this.workspace, [
+        "restore",
+        "--source",
+        treeId,
+        "--worktree",
+        "--",
+        relativePath,
+      ]);
+    }
   }
 
   async diff(input: DiffInput): Promise<SnapshotDiff[]> {
@@ -198,17 +221,16 @@ export class Snapshot {
   }
 
   async files(input: FilesInput): Promise<string[]> {
-    return (
+    return splitNul(
       await tryGit(this.workspace, [
         "diff",
         "--name-only",
+        "-z",
+        "--no-renames",
         input.from,
         input.to,
-      ])
-    )
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+      ]),
+    );
   }
 
   static capture(workspace?: string): Promise<string | undefined> {

@@ -8,7 +8,7 @@ import type { QuestionContext } from "../runtime/questions.js";
 import type { ContextManager } from "../context/manager.js";
 import type { RepoMapOptions } from "../context/repoMap.js";
 import type { WebConfig } from "../config/schema.js";
-import type { UsageLedger } from "../usage/ledger.js";
+import type { UsageAttribution, UsageLedger } from "../usage/ledger.js";
 import type { AtomEvent } from "../extensions/types.js";
 import type { LockManager } from "../runtime/locks.js";
 import type { CodeModeSurface } from "../codemode/selection.js";
@@ -249,10 +249,7 @@ export interface AgentRuntimeOptions {
   /** Ledger session id override for child runtimes (defaults to affinity). */
   usageSessionId?: string;
   /** Extra attribution carried on every usage record of this runtime. */
-  usageAttribution?: {
-    subagentTaskId?: string;
-    parentSessionId?: string;
-  };
+  usageAttribution?: UsageAttribution;
   /** Code Mode execution limits. */
   codeMode?: {
     enabled?: boolean;
@@ -292,6 +289,8 @@ export interface AgentSession {
   id?: string;
   /** Source session id when this session was forked or cloned from another. */
   parentSession?: string;
+  /** Durable log path, when the session is backed by a file. */
+  filePath?: string;
   messages: Message[];
   events?: SessionEventLike[];
   appendMessage(m: Message): void;

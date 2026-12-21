@@ -146,6 +146,37 @@ test("fork before the first user message yields an empty linked session", async 
   }
 });
 
+test("fork and clone drop a delegated role from the copied header", async () => {
+  const { dir, store } = makeStore();
+  try {
+    const source = store.create({
+      workspace: "/w",
+      provider: "fake",
+      id: "child-src",
+      role: "subagent",
+    });
+    source.appendMessage(user("child prompt"));
+    source.appendMessage(assistant("child answer"));
+    await source.flush?.();
+    const leaf = source.getLeafId();
+    assert.ok(leaf);
+
+    const forked = await store.forkFrom(source, leaf);
+    const cloned = await store.cloneFrom(source);
+    assert.equal(forked.header?.role, undefined);
+    assert.equal(cloned.header?.role, undefined);
+    const listed = store.listSessions("/w").map((entry) => entry.id);
+    assert.equal(listed.includes("child-src"), false);
+    assert.equal(listed.includes(forked.id), true);
+    assert.equal(listed.includes(cloned.id), true);
+    forked.releaseLock?.();
+    cloned.releaseLock?.();
+    source.releaseLock?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("clone copies only the active path and materializes labels onto retained targets", async () => {
   const { dir, store } = makeStore();
   try {

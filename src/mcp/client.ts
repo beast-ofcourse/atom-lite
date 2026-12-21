@@ -248,6 +248,9 @@ export class McpClient {
           inputSchema: isRecord(raw.inputSchema)
             ? (raw.inputSchema as Record<string, unknown>)
             : undefined,
+          annotations: isRecord(raw.annotations)
+            ? (raw.annotations as Record<string, unknown>)
+            : undefined,
         });
       }
       if (typeof result.nextCursor === "string" && result.nextCursor) {

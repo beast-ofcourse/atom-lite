@@ -15,6 +15,7 @@ export const MCP_APPROVAL_PREFIX = "mcp";
  */
 export class McpTool implements Tool {
   readonly definition: Tool["definition"];
+  readonly annotations?: Record<string, unknown>;
   readonly exposure: string;
 
   constructor(
@@ -26,6 +27,7 @@ export class McpTool implements Tool {
       description: tool.description,
       parameters: tool.inputSchema,
     };
+    this.annotations = tool.annotations;
     this.exposure = tool.codemode === false ? "direct" : "codemode";
   }
 

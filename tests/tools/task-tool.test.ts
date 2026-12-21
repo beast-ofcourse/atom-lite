@@ -151,8 +151,7 @@ test("task start launches registered subagent and image producers", async () => 
       arguments: {
         action: "start",
         kind: "image",
-        params: { command: "true" },
-        path: "/tmp/generated.svg",
+        params: { command: "true", path: "/tmp/generated.svg" },
       },
     },
     ctx(mgr),
@@ -503,7 +502,7 @@ test("apply without a control or a known task fails explicitly", async () => {
     { id: "1", name: "task", arguments: { action: "apply", id: job.id } },
     ctx(mgr),
   );
-  assert.equal(noControl.content, "NO_PRODUCER_FOR_subagent");
+  assert.equal(noControl.content, "JOB_CONTROL_UNAVAILABLE");
   assert.equal(noControl.isError, true);
 
   mgr.registerControl("subagent", { apply: async () => ({}) });

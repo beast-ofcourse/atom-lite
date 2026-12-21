@@ -28,6 +28,7 @@ import {
   lostSubagentEnvelope,
   type SubagentEnvelope,
 } from "./subagent-envelope.js";
+import { errorCode, errorMessage } from "./error-info.js";
 
 const OUTPUT_DIR = join(tmpdir(), "atom-lite-task-output");
 
@@ -97,13 +98,15 @@ export interface StartJobInput {
   description?: string;
   metadata?: Record<string, unknown>;
   recovery?: RecoveryDescriptor;
-  cancel?: () => void;
+  cancel?: (reason?: JobCancelReason) => void;
 }
 
 export type JobRecoverer = (descriptor: RecoveryDescriptor) => Promise<string>;
+export type JobCancelReason = "timeout";
+
 export type JobProducer = (
   params: Record<string, unknown>,
-  registerCancel: (cancel: () => void) => void,
+  registerCancel: (cancel: (reason?: JobCancelReason) => void) => void,
   fields?: Partial<StartJobInput>,
   context?: Record<string, unknown>,
 ) => Promise<string>;
@@ -121,7 +124,7 @@ interface InternalTask extends BackgroundTask {
   child: ReturnType<typeof spawn> | null;
   timer: NodeJS.Timeout | null;
   waiters: Array<(t: BackgroundTask) => void>;
-  cancelJob?: () => void;
+  cancelJob?: (reason?: JobCancelReason) => void;
   supervised?: SupervisedProcess;
   pollTimer?: NodeJS.Timeout;
 }
@@ -168,7 +171,9 @@ export function createTaskStore(
       // Bound finished records only. Dropping by total count would evict
       // still-running records (and delete their live output files) once
       // more than MAX_FINISHED shorter jobs finish around them.
-      const finished = all.filter((t) => t.status !== "running");
+      const finished = all.filter(
+        (t) => t.status !== "running" && !hasPendingWorktree(t),
+      );
       const dropped = finished.slice(
         0,
         Math.max(0, finished.length - MAX_FINISHED),
@@ -189,7 +194,12 @@ export function createTaskStore(
 
 const MAX_CONCURRENT = 4;
 export const DEFAULT_JOB_TIMEOUT_MS = 10 * 60 * 1000;
+const TIMEOUT_SETTLE_GRACE_MS = 5000;
 const OUTPUT_CAP = 30_000;
+
+function hasPendingWorktree(task: Pick<BackgroundTask, "envelope">): boolean {
+  return task.envelope?.worktree?.state === "pending";
+}
 /**
  * Finished task records are kept so the `task` tool can report status, but
  * they are bounded: `start()` prunes the oldest finished records so long
@@ -203,7 +213,7 @@ export interface BackgroundTaskManagerOptions {
 }
 
 export class BackgroundTaskManager {
-  private readonly jobTimeoutMs: number;
+  readonly jobTimeoutMs: number;
   private tasks = new Map<string, InternalTask>();
   private counter = 0;
   private completedQueue: string[] = [];
@@ -300,7 +310,14 @@ export class BackgroundTaskManager {
     // so a rejected start has no side effects (no model call, no child process).
     this.assertCapacity();
     const id = `bg-${++this.counter}`;
-    let cancelWork: (() => void) | undefined;
+    let cancelWork: ((reason?: JobCancelReason) => void) | undefined;
+    let cancelRequested = false;
+    let cancelReason: JobCancelReason | undefined;
+    const requestCancel = (reason?: JobCancelReason): void => {
+      cancelRequested = true;
+      cancelReason = reason ?? cancelReason;
+      cancelWork?.(reason ?? cancelReason);
+    };
     let resolveWork!: (output: string) => void;
     let rejectWork!: (reason: unknown) => void;
     const work = new Promise<string>((resolve, reject) => {
@@ -312,7 +329,7 @@ export class BackgroundTaskManager {
       id,
       kind,
       recovery: { kind, id, params },
-      cancel: () => cancelWork?.(),
+      cancel: (reason) => requestCancel(reason),
       run: () => work,
     });
     const runContext: Record<string, unknown> = {
@@ -324,6 +341,7 @@ export class BackgroundTaskManager {
         params,
         (cancel) => {
           cancelWork = cancel;
+          if (cancelRequested) cancel(cancelReason);
         },
         fields,
         runContext,
@@ -431,7 +449,7 @@ export class BackgroundTaskManager {
   private prune(maxFinished: number = MAX_FINISHED): void {
     const finished: string[] = [];
     for (const [id, t] of this.tasks) {
-      if (t.status !== "running") finished.push(id);
+      if (t.status !== "running" && !hasPendingWorktree(t)) finished.push(id);
     }
     let excess = finished.length - maxFinished;
     if (excess <= 0) return;
@@ -557,8 +575,15 @@ export class BackgroundTaskManager {
     this.persist(this.snapshot(task));
 
     let active = true;
+    let timedOut = false;
+    let timeoutFallback: NodeJS.Timeout | undefined;
+    const clearTimeoutFallback = (): void => {
+      if (timeoutFallback) clearTimeout(timeoutFallback);
+      timeoutFallback = undefined;
+    };
     task.cancelJob = () => {
       active = false;
+      clearTimeoutFallback();
       input.cancel?.();
     };
     // Code Mode jobs have no wall-clock kill; they run until the script
@@ -566,9 +591,16 @@ export class BackgroundTaskManager {
     if (input.kind !== "codemode") {
       task.timer = setTimeout(() => {
         if (!active) return;
-        active = false;
-        input.cancel?.();
-        this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+        timedOut = true;
+        input.cancel?.("timeout");
+        // Give the producer a bounded window to abort its work and record a
+        // final envelope before the job settles as timed out.
+        timeoutFallback = setTimeout(() => {
+          if (!active) return;
+          active = false;
+          this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+        }, TIMEOUT_SETTLE_GRACE_MS);
+        timeoutFallback.unref();
       }, this.jobTimeoutMs);
       task.timer.unref();
     }
@@ -579,19 +611,20 @@ export class BackgroundTaskManager {
         (output) => {
           if (!active) return;
           active = false;
+          clearTimeoutFallback();
           this.recordOutput(task, output, outputPath);
+          if (timedOut) {
+            this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+            return;
+          }
           this.settle(task, "completed", 0, null);
         },
         (err) => {
           if (!active) return;
           active = false;
-          const message = err instanceof Error ? err.message : String(err);
-          const code =
-            err &&
-            typeof err === "object" &&
-            typeof (err as { code?: unknown }).code === "string"
-              ? (err as { code: string }).code
-              : "JOB_FAILED";
+          clearTimeoutFallback();
+          const message = errorMessage(err);
+          const code = errorCode(err) ?? "JOB_FAILED";
           const failureOutput =
             err &&
             typeof err === "object" &&
@@ -599,7 +632,13 @@ export class BackgroundTaskManager {
               ? (err as { output: string }).output
               : `JOB_FAILED: ${message}`;
           this.recordOutput(task, failureOutput, outputPath);
-          this.settle(task, "failed", null, null, code);
+          this.settle(
+            task,
+            timedOut ? "timed_out" : "failed",
+            null,
+            timedOut ? "TIMEOUT" : null,
+            timedOut ? "TIMEOUT" : code,
+          );
         },
       );
 

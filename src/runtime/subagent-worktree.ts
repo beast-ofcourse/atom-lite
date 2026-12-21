@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { userConfigDir } from "../config/paths.js";
 import { Snapshot } from "./snapshot.js";
@@ -35,6 +36,8 @@ export interface SubagentWorktreeRecord {
   state: SubagentWorktreeState;
   patchPath?: string;
   changedFiles?: string[];
+  ownerPid?: number;
+  ownerHost?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -97,6 +100,16 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
 function errorDetails(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
   const stderr = (error as { stderr?: unknown }).stderr;
@@ -142,6 +155,8 @@ function isWorktreeRecord(value: unknown): value is SubagentWorktreeRecord {
       record.state === "discarded") &&
     (record.patchPath === undefined || typeof record.patchPath === "string") &&
     (record.changedFiles === undefined || Array.isArray(record.changedFiles)) &&
+    (record.ownerPid === undefined || typeof record.ownerPid === "number") &&
+    (record.ownerHost === undefined || typeof record.ownerHost === "string") &&
     typeof record.createdAt === "string" &&
     typeof record.updatedAt === "string"
   );
@@ -161,6 +176,7 @@ async function repoTopLevel(workspace: string): Promise<string> {
 export class SubagentWorktreeService {
   readonly baseDir: string;
   readonly registryPath: string;
+  private readonly transitions = new Map<string, Promise<void>>();
 
   constructor(options: SubagentWorktreeServiceOptions = {}) {
     this.baseDir =
@@ -180,12 +196,42 @@ export class SubagentWorktreeService {
     }
   }
 
+  /**
+   * Whether a focus directory has any tracked or non-ignored content. An
+   * empty or ignored-only directory exists in the parent workspace but not
+   * in a baseline-seeded worktree.
+   */
+  static async pathMaterialized(
+    workspace: string,
+    relativePath: string,
+  ): Promise<boolean> {
+    const [tracked, untracked] = await Promise.all([
+      git(workspace, ["ls-files", "--", relativePath]),
+      git(workspace, [
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--",
+        relativePath,
+      ]),
+    ]);
+    return tracked.trim() !== "" || untracked.trim() !== "";
+  }
+
   list(): SubagentWorktreeRecord[] {
     return this.readRegistry();
   }
 
-  get(taskId: string): SubagentWorktreeRecord | undefined {
-    return this.readRegistry().find((record) => record.taskId === taskId);
+  get(
+    taskId: string,
+    workspaceRoot?: string,
+  ): SubagentWorktreeRecord | undefined {
+    const root = workspaceRoot ? resolve(workspaceRoot) : undefined;
+    return this.readRegistry().find(
+      (record) =>
+        record.taskId === taskId &&
+        (root === undefined || resolve(record.workspaceRoot) === root),
+    );
   }
 
   async create(
@@ -210,10 +256,10 @@ export class SubagentWorktreeService {
         `Baseline tree id is missing or not a tree: ${baselineTreeId}`,
       );
     }
-    if (this.get(taskId)) {
+    if (this.get(taskId, workspace)) {
       throw new SubagentWorktreeError(
         "WORKTREE_EXISTS",
-        `A worktree is already registered for task ${taskId}`,
+        `A worktree is already registered for task ${taskId} in ${workspace}`,
       );
     }
     const worktreePath = this.worktreePathFor(workspace, taskId);
@@ -232,6 +278,8 @@ export class SubagentWorktreeService {
       worktreePath,
       baselineTreeId,
       state: "active",
+      ownerPid: process.pid,
+      ownerHost: hostname(),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -248,7 +296,7 @@ export class SubagentWorktreeService {
         commit,
       ]);
     } catch (error) {
-      this.remove(taskId);
+      this.remove(taskId, workspace);
       rmSync(worktreePath, { recursive: true, force: true });
       await this.pruneWorktrees(workspace);
       throw new SubagentWorktreeError(
@@ -323,7 +371,7 @@ export class SubagentWorktreeService {
       : await this.capture(record);
     if (capture.changedFiles.length === 0) {
       await this.removeWorktree(record);
-      this.remove(record.taskId);
+      this.remove(record.taskId, record.workspaceRoot);
       return { changedFiles: [] };
     }
 
@@ -340,16 +388,42 @@ export class SubagentWorktreeService {
     return { changedFiles: capture.changedFiles, worktree: updated };
   }
 
+  /**
+   * Keep a changed worktree reachable by `discard` when its patch could not
+   * be captured. `apply` stays unavailable until a patch exists.
+   */
+  preservePending(record: SubagentWorktreeRecord): SubagentWorktreeRecord {
+    const updated: SubagentWorktreeRecord = {
+      ...record,
+      state: "pending",
+      updatedAt: nowIso(),
+    };
+    this.save(updated);
+    return updated;
+  }
+
   async apply(
     taskId: string,
     parentWorkspace?: string,
   ): Promise<SubagentWorktreeRecord> {
-    const record = this.get(taskId);
-    if (
-      !record ||
-      record.state !== "pending" ||
-      !existsSync(record.worktreePath)
-    ) {
+    return this.serialize(taskId, parentWorkspace, () =>
+      this.applyLocked(taskId, parentWorkspace),
+    );
+  }
+
+  private async applyLocked(
+    taskId: string,
+    parentWorkspace?: string,
+  ): Promise<SubagentWorktreeRecord> {
+    const record = this.get(taskId, parentWorkspace);
+    if (!record) {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        `Task ${taskId} has no pending worktree`,
+      );
+    }
+    if (record.state === "applied") return record;
+    if (record.state !== "pending") {
       throw new SubagentWorktreeError(
         "WORKTREE_NOT_PENDING",
         `Task ${taskId} has no pending worktree`,
@@ -375,9 +449,31 @@ export class SubagentWorktreeService {
     }
 
     let top: string;
-    let drifted: string[];
     try {
       top = await repoTopLevel(parent);
+    } catch (error) {
+      throw new SubagentWorktreeError(
+        "APPLY_CONFLICT",
+        `Could not resolve the parent workspace ${parent}`,
+        { paths: changedFiles, error: errorDetails(error) },
+      );
+    }
+
+    // A retry after a crash between `git apply` and the registry update
+    // observes the patch already present; complete the receipt instead of
+    // reporting a conflict or applying it twice.
+    if (await patchAlreadyApplied(top, record.patchPath)) {
+      return this.markApplied(record);
+    }
+    if (!existsSync(record.worktreePath)) {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        `Task ${taskId} has no pending worktree`,
+      );
+    }
+
+    let drifted: string[];
+    try {
       drifted = await changedPathsBetween(
         top,
         record.baselineTreeId,
@@ -415,6 +511,12 @@ export class SubagentWorktreeService {
       );
     }
 
+    return this.markApplied(record);
+  }
+
+  private async markApplied(
+    record: SubagentWorktreeRecord,
+  ): Promise<SubagentWorktreeRecord> {
     await this.removeWorktree(record);
     const updated: SubagentWorktreeRecord = {
       ...record,
@@ -425,8 +527,20 @@ export class SubagentWorktreeService {
     return updated;
   }
 
-  async discard(taskId: string): Promise<SubagentWorktreeRecord | undefined> {
-    const record = this.get(taskId);
+  async discard(
+    taskId: string,
+    workspaceRoot?: string,
+  ): Promise<SubagentWorktreeRecord | undefined> {
+    return this.serialize(taskId, workspaceRoot, () =>
+      this.discardLocked(taskId, workspaceRoot),
+    );
+  }
+
+  private async discardLocked(
+    taskId: string,
+    workspaceRoot?: string,
+  ): Promise<SubagentWorktreeRecord | undefined> {
+    const record = this.get(taskId, workspaceRoot);
     if (!record || record.state !== "pending") {
       throw new SubagentWorktreeError(
         "WORKTREE_NOT_PENDING",
@@ -443,28 +557,61 @@ export class SubagentWorktreeService {
     return updated;
   }
 
-  async reconcile(): Promise<SubagentWorktreeLost[]> {
-    const kept: SubagentWorktreeRecord[] = [];
+  private async serialize<T>(
+    taskId: string,
+    workspaceRoot: string | undefined,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const key = `${workspaceRoot ? resolve(workspaceRoot) : "any"}:${taskId}`;
+    const previous = this.transitions.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(operation);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.transitions.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.transitions.get(key) === tail) this.transitions.delete(key);
+    }
+  }
+
+  async reconcile(workspaceRoot?: string): Promise<SubagentWorktreeLost[]> {
+    const root = workspaceRoot ? resolve(workspaceRoot) : undefined;
     const lost: SubagentWorktreeLost[] = [];
 
     for (const record of this.readRegistry()) {
+      if (root !== undefined && resolve(record.workspaceRoot) !== root) {
+        continue;
+      }
       if (record.state === "applied" || record.state === "discarded") continue;
+      // A live owner keeps its worktree, even when this process is only
+      // starting up. Records from another host cannot be probed safely.
+      if (record.ownerHost && record.ownerHost !== hostname()) continue;
+      if (record.ownerPid && processAlive(record.ownerPid)) continue;
 
       if (!existsSync(record.worktreePath)) {
         await this.removeWorktree(record);
+        this.remove(record.taskId, record.workspaceRoot);
         continue;
       }
+
+      // A pending worktree already carries the reviewed candidate patch.
+      // Recapturing it would fold check side effects into what the parent
+      // applies, so only crash-orphaned active records are re-examined.
+      if (record.state === "pending") continue;
 
       let capture: SubagentWorktreeCapture;
       try {
         capture = await this.capture(record);
       } catch {
-        kept.push(record);
         continue;
       }
 
       if (capture.changedFiles.length === 0) {
         await this.removeWorktree(record);
+        this.remove(record.taskId, record.workspaceRoot);
         continue;
       }
 
@@ -477,7 +624,7 @@ export class SubagentWorktreeService {
         changedFiles: capture.changedFiles,
         updatedAt: nowIso(),
       };
-      kept.push(updated);
+      this.save(updated);
       lost.push({
         taskId: updated.taskId,
         workspaceRoot: updated.workspaceRoot,
@@ -487,7 +634,6 @@ export class SubagentWorktreeService {
       });
     }
 
-    this.writeRegistry(kept);
     return lost;
   }
 
@@ -568,17 +714,41 @@ export class SubagentWorktreeService {
   }
 
   private save(record: SubagentWorktreeRecord): void {
+    const root = resolve(record.workspaceRoot);
     const records = this.readRegistry().filter(
-      (entry) => entry.taskId !== record.taskId,
+      (entry) =>
+        entry.taskId !== record.taskId || resolve(entry.workspaceRoot) !== root,
     );
     records.push(record);
     this.writeRegistry(records);
   }
 
-  private remove(taskId: string): void {
+  private remove(taskId: string, workspaceRoot: string): void {
+    const root = resolve(workspaceRoot);
     const records = this.readRegistry();
-    const kept = records.filter((record) => record.taskId !== taskId);
+    const kept = records.filter(
+      (record) =>
+        record.taskId !== taskId || resolve(record.workspaceRoot) !== root,
+    );
     if (kept.length !== records.length) this.writeRegistry(kept);
+  }
+}
+
+async function patchAlreadyApplied(
+  workspace: string,
+  patchPath: string,
+): Promise<boolean> {
+  try {
+    await git(workspace, [
+      "apply",
+      "--reverse",
+      "--check",
+      "--binary",
+      patchPath,
+    ]);
+    return true;
+  } catch {
+    return false;
   }
 }
 

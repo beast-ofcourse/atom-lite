@@ -62,6 +62,7 @@ export interface McpRemoteTool {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
 }
 
 /** A discovered tool after namespacing and policy decoration. */
@@ -72,6 +73,7 @@ export interface McpToolState {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
   requiresApproval: boolean;
   callTimeoutMs: number;
   codemode: boolean;

@@ -14,6 +14,7 @@ export interface SubagentCheckResult {
   exitCode?: number | null;
   durationMs: number;
   output?: string;
+  timedOut?: boolean;
   missingPaths?: string[];
 }
 
@@ -52,6 +53,7 @@ export interface SubagentEnvelope {
   usage: SubagentUsageSummary;
   childSessionId?: string;
   childSessionPath?: string;
+  warnings?: string[];
   error?: { code: string; message: string; details?: unknown };
 }
 
@@ -106,6 +108,9 @@ export function formatSubagentTaskOutput(envelope: SubagentEnvelope): string {
         envelope.childSessionPath ? ` (${envelope.childSessionPath})` : ""
       }`,
     );
+  }
+  if (envelope.warnings) {
+    for (const warning of envelope.warnings) lines.push(`warning: ${warning}`);
   }
   const usage = envelope.usage;
   lines.push(
@@ -165,17 +170,4 @@ export function lostSubagentEnvelope(
         "Subagent process stopped before the task finished; work was not replayed.",
     },
   };
-}
-
-export function isSubagentEnvelope(value: unknown): value is SubagentEnvelope {
-  if (!value || typeof value !== "object") return false;
-  const envelope = value as Partial<SubagentEnvelope>;
-  return (
-    typeof envelope.taskId === "string" &&
-    typeof envelope.status === "string" &&
-    typeof envelope.agent === "string" &&
-    typeof envelope.model === "string" &&
-    typeof envelope.summary === "string" &&
-    typeof envelope.verified === "boolean"
-  );
 }

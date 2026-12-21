@@ -434,9 +434,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     subagents: {
       ...userSubagents,
       modelRoles:
-        userSubagents.modelRoles === undefined
-          ? {}
-          : userSubagents.modelRoles,
+        userSubagents.modelRoles === undefined ? {} : userSubagents.modelRoles,
     },
     modelVariants: normalizeModelVariants(
       userRaw.modelVariants,

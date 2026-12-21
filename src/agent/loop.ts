@@ -2832,7 +2832,7 @@ export class AgentRuntime {
                   session: {
                     id: session.id,
                     parentSession: session.parentSession,
-                    filePath: (session as { filePath?: string }).filePath,
+                    filePath: session.filePath,
                   },
                   provider: this.provider,
                   model: this.model,
@@ -3115,7 +3115,7 @@ export class AgentRuntime {
 
         // A tool can end the turn explicitly (submit_result): the result is
         // already in the session, so stop before the next model call.
-        if (orderedResults.some((r: any) => r?.endTurn === true)) {
+        if (orderedResults.some((r) => r.endTurn === true)) {
           await dispatchAgentSettled();
           return answerPrefix + text;
         }

@@ -153,6 +153,7 @@ export class McpManager {
             type: "object",
             properties: {},
           },
+          ...(remote.annotations ? { annotations: remote.annotations } : {}),
           requiresApproval: record.config.requiresApproval,
           callTimeoutMs: record.config.callTimeoutMs,
           codemode: record.config.codemode !== false,

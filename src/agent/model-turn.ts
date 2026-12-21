@@ -7,7 +7,11 @@ import type {
   TokenUsage,
 } from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
-import { recordModelUsage, type UsageLedger } from "../usage/ledger.js";
+import {
+  recordModelUsage,
+  type UsageAttribution,
+  type UsageLedger,
+} from "../usage/ledger.js";
 import { attributeMessages } from "../context/attribution.js";
 import { hoistToolImages } from "../context/tool-media.js";
 
@@ -29,7 +33,7 @@ export interface ModelTurnRequest {
   sessionId?: string;
   /** Ledger attribution override for child runtimes. */
   usageSessionId?: string;
-  usageAttribution?: { subagentTaskId?: string; parentSessionId?: string };
+  usageAttribution?: UsageAttribution;
   /** Reports time spent serializing each provider request body. */
   onSerialized?: (elapsedMs: number) => void;
   /** Reports a provider-side retry wait before the next attempt. */

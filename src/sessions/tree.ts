@@ -499,6 +499,8 @@ export function copyEntriesForNewSession(
     if (!stampedHeader && entry.type === "session_started") {
       stampedHeader = true;
       copy.version = SESSION_HEADER_VERSION;
+      // A fork or clone is a new user-owned session, not a delegated child.
+      delete copy.role;
       if (typeof copy.createdAt !== "string") {
         copy.createdAt =
           typeof entry.timestamp === "string" ? entry.timestamp : nowIso();

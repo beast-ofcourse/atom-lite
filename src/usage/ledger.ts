@@ -56,11 +56,19 @@ export interface LedgerUsage {
   cacheWrite?: number;
 }
 
+/** Identifiers carried by a model call that ran inside a subagent. */
+export interface UsageAttribution {
+  /** Subagent task that produced this record, when the call ran in a child. */
+  subagentTaskId?: string;
+  /** Session that started the subagent, when the call ran in a child. */
+  parentSessionId?: string;
+}
+
 /**
  * One per-call record. Deliberately limited to identifiers and counts: no
  * prompt, tool output, assistant text, or file content may enter the ledger.
  */
-export interface UsageRecord {
+export interface UsageRecord extends UsageAttribution {
   timestamp: string;
   sessionId: string;
   requestId: string;
@@ -75,10 +83,6 @@ export interface UsageRecord {
   compacted?: boolean;
   /** Stable-prefix size/hash and drift flag, when a cache mode is enabled. */
   prefix?: PrefixInfo;
-  /** Subagent task that produced this record, when the call ran in a child. */
-  subagentTaskId?: string;
-  /** Session that started the subagent, when the call ran in a child. */
-  parentSessionId?: string;
   /** Present only when an explicit price is configured for the model. */
   costUsd?: number;
   costIfNoCacheUsd?: number;
@@ -93,7 +97,7 @@ export interface UsageLedger {
 }
 
 /** Identity of a model call, supplied by whichever component issues it. */
-export interface UsageCallContext {
+export interface UsageCallContext extends UsageAttribution {
   sessionId: string;
   requestId: string;
   provider: string;
@@ -102,8 +106,6 @@ export interface UsageCallContext {
   attribution?: MessageAttribution;
   compacted?: boolean;
   prefix?: PrefixInfo;
-  subagentTaskId?: string;
-  parentSessionId?: string;
 }
 
 /**

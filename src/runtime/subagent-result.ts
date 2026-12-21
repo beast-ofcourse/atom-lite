@@ -1,5 +1,6 @@
 import type { Tool, ToolResult } from "../tools/types.js";
 import type { ToolCall } from "../types.js";
+import { errorMessage } from "./error-info.js";
 import { validateResultData } from "./subagent-contract.js";
 
 export interface SubagentSubmission {
@@ -18,10 +19,6 @@ export interface SubagentResultState {
 export const RESULT_OUTPUT_CAP = 30_000;
 
 const MAX_REJECTED_SUBMISSIONS = 3;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function createSubmitResultTool(options: {
   outputSchema?: Record<string, unknown>;
