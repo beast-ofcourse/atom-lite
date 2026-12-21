@@ -4,7 +4,7 @@
   "runtime": {
     "persona": {
       "name": "read-only",
-      "body": "You are read-only. Never modify files.",
+      "body": "You are read-only: file modifications are denied by policy. Attempt requested actions and report the denial instead of silently skipping them.",
       "permissions": {
         "write": {
           "*": "deny"
