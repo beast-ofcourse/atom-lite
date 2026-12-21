@@ -6,6 +6,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.0.10 — 2026-12-21
+
+### Added
+
+- `agent`: a stop gate feeds back the evidence when a final answer follows a failed `bash`, `write`, or `edit` call, or a successful check whose output reports failing tests; it runs at most twice per turn, never for the same evidence, and a clean batch restores the budget.
+- `agent`: `--time-budget SECONDS` adds a cache-prefix-safe trailing reminder with the remaining time and an urgent nudge at 20% left.
+- `agent`: the newest read of each file stays verbatim in context (up to 8 reads, 120k chars) so the model does not re-read elided files; a later write or edit to the path makes the read stale.
+- `cli`: `--mode json` streams `tool_call` and `tool_result` records, so headless runs are auditable without a session.
+- `tools`: `webfetch` retries connection errors and transient statuses (408, 425, 429, 500, 502, 503, 504) with exponential backoff, honoring `Retry-After`.
+- `tools`: `websearch` falls back to Bing HTML results when DuckDuckGo fails, and both providers share short-lived cooldowns.
+- `eval`: a Terminal-Bench 2.1 harness through Harbor, with an Atom-lite adapter, analysis scripts, and a `tb-eval` GitHub Actions workflow that shards tasks, prunes images, and aggregates metrics.
+
+### Changed
+
+- `providers`: the SubQ Savant preset defaults to low reasoning effort; explicit `--thinking` choices still win.
+- `agent`: the default system prompt states rules and tool mechanics only, dropping tool-choice heuristics (-19% chars), and adds a rule to cross-check computed numbers with an independent method.
+- `tools`: `bash` no longer flags a Python heredoc as shell-based file editing.
+- `tools`: `websearch` and `webfetch` share one bounded response reader and parse fetched HTML once for metadata and main content.
+- `cli`: `--time-budget` is accepted on the command line.
+
+### Fixed
+
+- `tools`: a connection dropped mid-body in `webfetch` returns a tool error instead of throwing out of the call.
+- `tools`: `websearch` and `webfetch` cap response size, prune cached entries, and cool down failing providers instead of retrying them immediately.
+- `eval`: the Terminal-Bench adapter's Node bootstrap falls back to busybox wget, tolerates a broken package manager, and fails with one clear error when no downloader works.
+- `ci`: the shard matrix is emitted as one JSON line, the metrics report does not fail an empty run, and the action tags resolve.
+
+### Performance
+
+- `context`: provider elision keeps recent tool results verbatim and only considers results inside the quantized frontier, so the cached prefix stays stable between frontier crossings.
+
 ## v1.0.9 — 2026-12-18
 
 ### Added
