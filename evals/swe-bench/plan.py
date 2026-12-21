@@ -4,7 +4,7 @@ Reads the Hugging Face Lite parquet directly (no datasets dependency) and
 prints one shard per line as instance ids. Pass --matrix to get the JSON
 matrix for the workflow instead.
 
-Usage: plan.py <instances.parquet> <shards> [--limit N] [--matrix]
+Usage: plan.py <instances.parquet> <shards> [--limit N] [--tickets ID,ID] [--matrix]
 """
 
 from __future__ import annotations
@@ -26,13 +26,22 @@ def main() -> int:
     parser.add_argument("parquet")
     parser.add_argument("shards", type=int)
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--tickets", default="")
     parser.add_argument("--matrix", action="store_true")
     args = parser.parse_args()
     if args.shards < 1:
         parser.error("shards must be at least 1")
 
     rows = read_instance_ids(args.parquet)
-    if args.limit:
+    if args.tickets.strip():
+        # Targeted re-run: keep exactly the requested instances, in file order.
+        wanted = {t for t in (x.strip() for x in args.tickets.replace("\n", ",").split(",")) if t}
+        known = {instance_id for instance_id, _ in rows}
+        unknown = sorted(wanted - known)
+        if unknown:
+            parser.error(f"unknown instance ids: {' '.join(unknown)}")
+        rows = [row for row in rows if row[0] in wanted]
+    elif args.limit:
         rows = rows[: args.limit]
 
     # Balance by repository so similar environments land in different shards.

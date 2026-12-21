@@ -29,6 +29,10 @@ on:
         description: Seconds per instance for the agent
         type: number
         default: 900
+      tickets:
+        description: Instance ids to run (comma or newline separated; empty = dataset selection)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -70,12 +74,14 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           LIMIT: ${{ inputs.limit }}
           GRADE_SLICES: ${{ inputs.grade_slices }}
+          TICKETS: ${{ inputs.tickets }}
         run: |
           set -euo pipefail
-          matrix=$(python3 evals/swe-bench/plan.py instances.parquet "$SHARDS" --limit "$LIMIT" --matrix)
+          python3 evals/swe-bench/plan.py instances.parquet "$SHARDS" --limit "$LIMIT" --tickets "$TICKETS" \
+            > shards.txt
+          tr ' ' '\n' < shards.txt | grep -v '^$' > instances.txt
+          matrix=$(jq -R -s -c 'split("\n") | map(select(length > 0)) | {shard: .}' shards.txt)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          python3 evals/swe-bench/plan.py instances.parquet "$SHARDS" --limit "$LIMIT" 2>/dev/null \
-            | tr ' ' '\n' > instances.txt
           echo "instances=$(wc -l < instances.txt)" >> "$GITHUB_OUTPUT"
           echo "slices=$(jq -n -c --argjson n "$GRADE_SLICES" '{slice: [range($n)]}')" >> "$GITHUB_OUTPUT"
       - name: Export instance metadata
