@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## Unreleased
+
+### Added
+
+- `providers`: layered prompt-cache profiles with per-model `providers.<name>.models.<model>.cache` overrides and built-in host/model defaults - OpenAI hosts (`prompt_cache_key`), Anthropic's OpenAI-compatible endpoint (`anthropic` markers), OpenRouter (`X-Session-Id` with `anthropic/*`, `qwen/*`/`alibaba/qwen*`, and default marker rules), Moonshot, Fireworks, Azure OpenAI, DigitalOcean, Cerebras, DeepInfra, Meta, and Mistral (`prompt_cache_key`), xAI (`x-grok-conv-id`), Vercel AI Gateway (`x-session-affinity`), and Databricks/Snowflake Cortex Claude models (`anthropic` markers). Local and unknown hosts receive nothing automatically.
+- `providers`: `markers: "alibaba"` skips tool markers and marks the leading system boundary and conversation tail; `markers: "none"` disables automatic inline markers without disabling implicit caching.
+- `context`: provider and model `cache.warming` override `context.warming`; warming re-anchors to each real request (including compaction summaries), never overlaps a real request, stops only on a real cache miss (`cacheRead < cacheWrite`, or `cacheRead === 0` when only `cacheRead` is reported), retries after a failed ping, runs only for top-level sessions, and derives `interval: "auto"` from the resolved cache lifetime (90%, or four minutes).
+- `context`: usage-ledger records gain the resolved `cacheProfile` summary and a `cacheMiss` attribution naming the first changed segment (`first-request`, `model-switch`, `options-changed`, `tools-changed`, `system-changed`, `compaction`, `history-rewritten`, `idle-ttl`, `provider-eviction`), backed by a fingerprint over model, cache-relevant request options and variant, tools, system prompt, and provider-bound messages that runs only while the ledger is enabled.
+
+### Changed
+
+- `context`: the `goal` tool stays advertised for the whole session, so creating or clearing a goal does not rewrite the leading tool declaration; calling it without a goal returns `GOAL_NOT_SET`. `question` remains gated on the interactive question bridge.
+- `context`: foreground, background, and native compaction requests reuse the last real request's prefix, tools, session affinity, variant, and request options; background precompute is skipped after a model switch and when the cache lifetime has likely expired.
+- `providers`: session affinity is trimmed and clamped to 64 Unicode code points, and every model call of a conversation (turns, summaries, native compaction, warming) sends the same root session affinity.
+- `providers`: a configured `ttl` rides placed inline markers; when no marker is placed, only OpenAI hosts get the request-level fallback (`prompt_cache_retention` for `24h`, `prompt_cache_options.ttl` otherwise).
+- `docs`: config, providers, sessions, and tools describe the automatic host defaults, per-model overrides, marker formats, TTL behavior, warming lifecycle, stable tool declaration, compaction shape reuse, and cache-share formulas.
+
 ## v1.0.10 — 2026-12-21
 
 ### Added

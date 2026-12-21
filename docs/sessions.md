@@ -92,9 +92,9 @@ Instruction text follows the same boundary. The first set is frozen as a baselin
 
 The recent tail is sized in tokens, capped at 40% of the usable window, and starts on a user message so a tool call and its result stay together. `context.keepTokens` sets its budget. `context.buffer` sets the compaction reserve as a share of the model window or an exact token count; unset, it derives from `compactAtPercent`.
 
-With `context.background: true`, Atom-lite writes a summary before the trigger and holds it in memory for the session. It swaps the held summary in when compaction is due and the recent tail is still bounded; otherwise it summarizes as usual. Held summaries are lost on restart, and a summary that is never used still costs tokens.
+With `context.background: true`, Atom-lite writes a summary before the trigger and holds it in memory for the session. It swaps the held summary in when compaction is due and the recent tail is still bounded; otherwise it summarizes as usual. The precomputed summary uses the same prefix and request shape as the turn request. Precompute is skipped after a model switch and when the provider's cache lifetime has likely expired, and resumes once the cache is warm again. Held summaries are lost on restart, and a summary that is never used still costs tokens.
 
-`context.warming` enables opt-in prompt-cache keep-alive. It reuses the last model context on a timer, stops on a reported cache miss, and never treats a provider that reports no cache counters as a miss. With `interval: "auto"` the ping is timed at 90% of the provider's cache lifetime when one is configured, and every four minutes otherwise.
+`context.warming` enables opt-in prompt-cache keep-alive, overridden by provider or model `cache.warming`. See [Cache warming](#cache-warming).
 
 A provider that advertises native compaction can store an encrypted checkpoint on its side. `context.compactionStrategy` selects `native`, `summary`, or `auto`; a provider profile and its per-model `models` map can override the global setting. The active model is used for native compaction, recent user messages stay inside the keep budget, and the provider's opaque payload is stored in the `context_compacted` event with its provider and model id. A provider rejection is an error, not a downgrade to summary. If the model changes, replay continues from the original conversation instead of the foreign payload.
 
@@ -116,7 +116,30 @@ Every model request re-sends the conversation, so what stays inside it decides t
 
 Tool arguments follow the same age: a string argument above 200 characters in a call whose result was trimmed keeps its first 120 characters, so a written file body stops being re-sent while its path and every short argument stay. Image attachments on tool results follow it too: only the newest results keep them, and an older one is replaced by a one-line note. The band boundary is quantized: the policy is applied as if the history ended at the last multiple of a small batch of tool results, and the newer tail is sent verbatim. Between batches the provider-bound prefix is byte-identical, so the provider's prompt cache survives; each batch crossing re-bills the suffix once instead of every step. Between compactions a message that was trimmed once stays trimmed, and the full output of every trimmed result remains in the session log.
 
-Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal, ledger, and active-file list change every step and form a small trailing section instead. Compaction summaries are requested with the same prefix a normal request would send, so the summarizer reuses the cache too. The footer's `CH%` is the cache-read share over the whole session (`cacheRead` over `input + cacheRead + cacheWrite`); the per-turn line uses the same formula for that turn. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
+Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal, ledger, and active-file list change every step and form a small trailing section instead. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
+
+#### Stable prefix and tool declaration
+
+The leading tool declaration is stable for the session. `goal` stays advertised even before a goal exists, so creating or clearing a goal mid-session does not rewrite the tool list; calling it without a goal returns `GOAL_NOT_SET`. `question` is advertised only when the interactive question bridge exists, which is constant for a process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change) are explicit cache boundaries and are attributed in cache-miss diagnostics. Top-level request options (`effort`, `reasoning`, `temperature`) and the selected variant change only on an explicit model, effort, variant, or persona switch.
+
+#### Summary, background, and native compaction shape reuse
+
+Foreground compaction summaries reuse the conversation's current provider-bound prefix and the last real request's tools, session affinity, variant, and request options; the summary instruction is appended after that prefix. Background summaries use the same shape and are held until compaction is due. Native compaction passes the same session affinity, tools, variant, and options. The session affinity is the root session id: the parent session for a subagent, the source session for a fork or clone, otherwise the session id.
+
+#### Cache share numbers
+
+The footer's `CH%` is the cumulative cache-read share across every call in the session: `cacheRead / (input + cacheRead + cacheWrite)`. The per-turn line uses the same formula over that turn's calls, and the last-step `cacheHitRate` uses it for the single most recent call. `R` and `W` are cumulative cache read and cache write tokens. A provider that reports no cache counters leaves the values unset.
+
+### Cache warming
+
+`context.warming` enables opt-in prompt-cache keep-alive (off by default). `providers.<name>.cache.warming` and `providers.<name>.models.<model>.cache.warming` override it in that order; `false` disables warming even when `context.warming` is true. `true` means `{ "interval": "auto", "duration": 1800000 }`; the object form takes `interval` (`"auto"` or positive integer milliseconds, default `"auto"`) and `duration` (positive integer milliseconds, default 30 minutes).
+
+- Every real model request, including compaction summaries, re-anchors the interval and warming window to its send time.
+- With `interval: "auto"`, the ping is scheduled at 90% of the resolved cache lifetime (`cache.ttl`), or four minutes when no lifetime is known. An explicit positive interval is honored. Warming stays off when the interval is not shorter than `duration`, or when an auto interval's cache lifetime is at least `duration` (a cache that outlives the warming window is not warmed).
+- A ping never runs while a real model request is in flight. A due tick waits; if the cache lifetime and warming window are still alive when the request finishes, the ping runs immediately, otherwise it is dropped and warming stops. When no cache lifetime is known, the freshness check assumes the longer of five minutes and the resolved interval.
+- A ping reuses the last real request's model, messages, tools, variant, options, and session affinity, plus one transient keep-alive user message asking for no work or tools and an exact `OK` reply. It does not persist messages, dispatch tools, or extend the warming window.
+- A ping that reports less cache read than cache write (`cacheRead < cacheWrite`, or `cacheRead === 0` when only `cacheRead` is reported) is a cache miss and stops warming until the next real request re-anchors and resumes it. A provider that reports no cache counters is never treated as a miss. A failed ping does not fail or change the session; the next interval retries.
+- Only top-level sessions warm. Subagent and goal-reviewer runtimes never create or start a warmer, and switching models resets the warmer and resolves the new provider's setting.
 
 ## Retention
 
