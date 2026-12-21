@@ -185,6 +185,58 @@ test("parses CRLF frontmatter and keeps multiline persona bodies", () => {
   }
 });
 
+test("parses an optional persona model from frontmatter", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-lite-agents-"));
+  try {
+    writeFileSync(
+      join(dir, "cheap.md"),
+      [
+        "---",
+        "description: Cheap worker.",
+        "mode: subagent",
+        "model: '  cheap-role  '",
+        "---",
+        "Body.",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(dir, "plain.md"),
+      "---\ndescription: No model.\nmode: primary\n---\nBody.\n",
+    );
+    const registry = new DefaultAgentRegistry("", {
+      dirs: {
+        bundled: join(dir, "missing"),
+        global: dir,
+        project: join(dir, "missing"),
+        opencode: join(dir, "missing"),
+      },
+    });
+    assert.equal(registry.get("cheap")?.model, "cheap-role");
+    assert.equal(registry.get("plain")?.model, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bundled worker persona is discoverable as a subagent", () => {
+  const missing = join(fixtureRoot, "missing");
+  const registry = new DefaultAgentRegistry("", {
+    dirs: {
+      bundled: defaultAgentDirs("").bundled,
+      global: missing,
+      project: missing,
+      opencode: missing,
+    },
+  });
+  const worker = registry.get("worker");
+  assert.ok(worker);
+  assert.equal(worker.mode, "subagent");
+  assert.ok(!registry.primary().some((persona) => persona.name === "worker"));
+  for (const tool of ["bash", "edit", "write"]) {
+    assert.deepEqual(worker.permissions[tool], { "*": "allow" });
+  }
+});
+
 test("default directories follow the documented locations", () => {
   const dirs = defaultAgentDirs("/workspace");
   assert.match(dirs.bundled, /agents$/);

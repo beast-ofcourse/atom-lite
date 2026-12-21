@@ -269,6 +269,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   const userWebSearch = (userWeb.search ?? {}) as Record<string, unknown>;
   const projectWebFetch = (projectWeb.fetch ?? {}) as Record<string, unknown>;
   const projectWebSearch = (projectWeb.search ?? {}) as Record<string, unknown>;
+  const userSubagents = isObject(userRaw.subagents) ? userRaw.subagents : {};
 
   if (
     projectRaw.mcpServers &&
@@ -307,6 +308,12 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   if (projectRaw.defaultProvider !== undefined) {
     warn(
       "ignoring defaultProvider from project config; it is user-config only",
+    );
+  }
+
+  if (projectRaw.subagents !== undefined) {
+    warn(
+      "ignoring subagents from project config; subagent model roles are user-config only",
     );
   }
 
@@ -421,6 +428,15 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     // process. Project entries are dropped above with a warning.
     mcpServers: {
       ...((userRaw.mcpServers as object) ?? {}),
+    },
+    // Subagent model roles are user-owned: a repository must not redirect
+    // delegation to a provider or model it controls.
+    subagents: {
+      ...userSubagents,
+      modelRoles:
+        userSubagents.modelRoles === undefined
+          ? {}
+          : userSubagents.modelRoles,
     },
     modelVariants: normalizeModelVariants(
       userRaw.modelVariants,

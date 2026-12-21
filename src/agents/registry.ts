@@ -21,6 +21,8 @@ export interface AgentPersona {
   description: string;
   mode: "primary" | "subagent";
   temperature?: number;
+  /** Default model (id or `subagents.modelRoles` key) for this persona. */
+  model?: string;
   permissions: AgentPermissionPolicy;
   body: string;
   source: AgentSource;
@@ -261,6 +263,12 @@ function personaFromText(
       ? rawTemperature
       : undefined;
 
+  const rawModel = frontmatter.model;
+  const model =
+    typeof rawModel === "string" && rawModel.trim() !== ""
+      ? rawModel.trim()
+      : undefined;
+
   return {
     name,
     description:
@@ -269,6 +277,7 @@ function personaFromText(
         : "",
     mode,
     temperature,
+    model,
     permissions:
       typeof frontmatter.permission === "object" &&
       frontmatter.permission !== null

@@ -351,6 +351,20 @@ export const PromptRewriteConfigSchema = z
   })
   .strict();
 
+export const SubagentModelRoleSchema = z
+  .object({
+    provider: z.string().min(1),
+    model: z.string().min(1),
+  })
+  .strict();
+
+export const SubagentsConfigSchema = z
+  .object({
+    /** Named provider/model pairs a task or persona model may reference. */
+    modelRoles: z.record(z.string(), SubagentModelRoleSchema).default({}),
+  })
+  .strict();
+
 export const ConfigSchema = z
   .object({
     defaultProvider: z.string().default("openai-compatible"),
@@ -391,6 +405,7 @@ export const ConfigSchema = z
     keybindings: KeybindingsConfigSchema.prefault({}),
     mcpServers: McpServersConfigSchema,
     extensions: ExtensionsConfigSchema.prefault({}),
+    subagents: SubagentsConfigSchema.prefault({}),
   })
   .strict();
 

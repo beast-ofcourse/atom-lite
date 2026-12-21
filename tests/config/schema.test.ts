@@ -255,6 +255,45 @@ test("invalid values fail loudly", () => {
   assert.throws(() => ConfigSchema.parse({ totallyUnknownField: true }));
 });
 
+test("subagents config defaults to no model roles", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.deepEqual(cfg.subagents.modelRoles, {});
+});
+
+test("subagents model roles parse provider and model pairs", () => {
+  const cfg = ConfigSchema.parse({
+    subagents: {
+      modelRoles: {
+        cheap: { provider: "openrouter", model: "example/cheap" },
+        strong: { provider: "anthropic", model: "example/strong" },
+      },
+    },
+  });
+  assert.deepEqual(cfg.subagents.modelRoles, {
+    cheap: { provider: "openrouter", model: "example/cheap" },
+    strong: { provider: "anthropic", model: "example/strong" },
+  });
+});
+
+test("subagents model roles reject invalid role shapes", () => {
+  const invalidRoles: unknown[] = [
+    {},
+    { provider: "openrouter" },
+    { model: "example/cheap" },
+    { provider: "", model: "example/cheap" },
+    { provider: "openrouter", model: "" },
+    { provider: "openrouter", model: "example/cheap", extra: true },
+    "cheap",
+  ];
+  for (const role of invalidRoles) {
+    assert.throws(
+      () => ConfigSchema.parse({ subagents: { modelRoles: { cheap: role } } }),
+      `expected ${JSON.stringify(role)} to be rejected`,
+    );
+  }
+  assert.throws(() => ConfigSchema.parse({ subagents: { unknown: true } }));
+});
+
 test("DEFAULT_CONFIG agrees with schema defaults", () => {
   const schemaDefaults = ConfigSchema.parse({});
   assert.equal(DEFAULT_CONFIG.runtime.mode, schemaDefaults.runtime.mode);

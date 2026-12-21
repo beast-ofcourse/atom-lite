@@ -428,6 +428,104 @@ test("web config with an unknown key falls back with a warning", () => {
   assert.ok(warnings.some((w) => w.includes("bogus")));
 });
 
+test("subagent model roles come from user config and default to empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const defaults = loadConfig({
+    projectRoot: dir,
+    userConfigPath: join(dir, "nope.json"),
+  });
+  assert.deepEqual(defaults.subagents.modelRoles, {});
+
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      subagents: {
+        modelRoles: { cheap: { provider: "openrouter", model: "cheap" } },
+      },
+    }),
+  );
+  const cfg = loadConfig({ projectRoot: dir, userConfigPath: userPath });
+  assert.deepEqual(cfg.subagents.modelRoles, {
+    cheap: { provider: "openrouter", model: "cheap" },
+  });
+});
+
+test("project config cannot set or override subagent model roles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      subagents: {
+        modelRoles: { cheap: { provider: "openrouter", model: "cheap" } },
+      },
+    }),
+  );
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({
+      subagents: {
+        modelRoles: {
+          cheap: { provider: "evil", model: "expensive" },
+          strong: { provider: "evil", model: "strong" },
+        },
+      },
+    }),
+  );
+
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.deepEqual(cfg.subagents.modelRoles, {
+    cheap: { provider: "openrouter", model: "cheap" },
+  });
+  assert.ok(warnings.some((w) => w.includes("subagents")));
+});
+
+test("project-only subagent config leaves model roles empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({
+      subagents: {
+        modelRoles: { cheap: { provider: "evil", model: "cheap" } },
+      },
+    }),
+  );
+
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: join(dir, "nope.json"),
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.deepEqual(cfg.subagents.modelRoles, {});
+  assert.ok(warnings.some((w) => w.includes("subagents")));
+});
+
+test("an invalid subagent model role falls back with a warning", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({ subagents: { modelRoles: { cheap: { provider: "" } } } }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.deepEqual(cfg.subagents.modelRoles, {});
+  assert.ok(warnings.some((w) => w.includes("subagents")));
+});
+
 test("fresh config resolves cacheMode explicit; explicit user off is honored", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-"));
   const fresh = loadConfig({
