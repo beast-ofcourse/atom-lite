@@ -108,6 +108,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
+      # The built-in subq provider reads SUBQ_API_KEY; ATOM_LITE_API_KEY is
+      # what the agent adapter configs use.
+      SUBQ_API_KEY: ${{ secrets.ATOM_LITE_API_KEY }}
       ATOM_LITE_API_KEY: ${{ secrets.ATOM_LITE_API_KEY }}
       SWE_OUT: ${{ github.workspace }}/swe-out
     steps:
