@@ -271,16 +271,22 @@ export class SubagentWorktreeService {
         `Could not snapshot worktree ${record.worktreePath}`,
       );
     }
+    return this.captureAt(record, candidate);
+  }
 
+  async captureAt(
+    record: SubagentWorktreeRecord,
+    candidateTreeId: string,
+  ): Promise<SubagentWorktreeCapture> {
     try {
       const changedFiles = await Snapshot.files({
         from: record.baselineTreeId,
-        to: candidate,
+        to: candidateTreeId,
         workspace: record.worktreePath,
       });
       const patch = await Snapshot.patch({
         from: record.baselineTreeId,
-        to: candidate,
+        to: candidateTreeId,
         workspace: record.worktreePath,
         binary: true,
       });
@@ -297,10 +303,24 @@ export class SubagentWorktreeService {
     }
   }
 
+  writePatchArtifact(
+    workspaceRoot: string,
+    taskId: string,
+    patch: string,
+  ): string {
+    assertTaskId(taskId);
+    const patchPath = this.patchPathFor(resolve(workspaceRoot), taskId);
+    writeFileAtomic(patchPath, patch);
+    return patchPath;
+  }
+
   async finalize(
     record: SubagentWorktreeRecord,
+    candidateTreeId?: string,
   ): Promise<SubagentWorktreeFinalizeResult> {
-    const capture = await this.capture(record);
+    const capture = candidateTreeId
+      ? await this.captureAt(record, candidateTreeId)
+      : await this.capture(record);
     if (capture.changedFiles.length === 0) {
       await this.removeWorktree(record);
       this.remove(record.taskId);

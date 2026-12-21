@@ -61,7 +61,10 @@ export function isPlanToolAllowedForCall(
 ): boolean {
   if (
     toolName === "task" &&
-    (args?.action === "start" || args?.action === "cancel")
+    (args?.action === "start" ||
+      args?.action === "cancel" ||
+      args?.action === "apply" ||
+      args?.action === "discard")
   ) {
     return false;
   }

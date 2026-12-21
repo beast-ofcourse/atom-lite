@@ -351,22 +351,54 @@ test("registered recoverer resumes running work across managers", async () => {
   const recoverer = async (descriptor: { params?: Record<string, unknown> }) =>
     `resumed:${String(descriptor.params?.token ?? "")}`;
   const first = new BackgroundTaskManager();
-  first.registerRecovery("subagent", recoverer);
+  first.registerRecovery("image", recoverer);
   first.setStore(createTaskStore("session", dir));
   const stuck = first.startJob({
-    kind: "subagent",
-    description: "delegated work",
-    recovery: { kind: "subagent", id: "pending", params: { token: "abc" } },
+    kind: "image",
+    description: "image work",
+    recovery: { kind: "image", id: "pending", params: { token: "abc" } },
     run: () => new Promise<string>(() => {}),
   });
 
   const restarted = new BackgroundTaskManager();
-  restarted.registerRecovery("subagent", recoverer);
+  restarted.registerRecovery("image", recoverer);
   restarted.setStore(createTaskStore("session", dir));
   const resumed = await restarted.wait(stuck.id, 5000);
   assert.equal(resumed?.status, "completed");
   assert.equal(resumed?.output, "resumed:abc");
-  assert.equal(resumed?.description, "delegated work");
+  assert.equal(resumed?.description, "image work");
+
+  first.cancel(stuck.id);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a running subagent is reported lost on restart, never replayed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-subagent-lost-"));
+  const first = new BackgroundTaskManager();
+  first.setStore(createTaskStore("session", dir));
+  let producerRuns = 0;
+  const stuck = first.startJob({
+    kind: "subagent",
+    agent: "worker",
+    model: "test-model",
+    metadata: { isolation: "readonly" },
+    recovery: { kind: "subagent", id: "pending", params: { prompt: "x" } },
+    run: () => {
+      producerRuns++;
+      return new Promise<string>(() => {});
+    },
+  });
+
+  const restarted = new BackgroundTaskManager();
+  restarted.setStore(createTaskStore("session", dir));
+  await new Promise((r) => setTimeout(r, 20));
+  const restored = restarted.get(stuck.id);
+  assert.equal(restored?.status, "lost");
+  assert.equal(restored?.error, "PROCESS_LOST_ON_RESTART");
+  assert.equal(producerRuns, 1, "the producer ran once, in the first process");
+  assert.equal(restored?.envelope?.status, "lost");
+  assert.equal(restored?.envelope?.isolation, "readonly");
+  assert.equal(restored?.envelope?.error?.code, "PROCESS_LOST_ON_RESTART");
 
   first.cancel(stuck.id);
   rmSync(dir, { recursive: true, force: true });

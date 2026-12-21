@@ -61,6 +61,11 @@ export interface ToolContext {
     stream: "stdout" | "stderr",
     text: string,
   ) => void;
+  /**
+   * Capture the immutable start context for a produced job at call time.
+   * Forwarded to `BackgroundTaskManager.startProducedJob`.
+   */
+  captureProducerContext?: () => Record<string, unknown> | undefined;
 }
 
 export interface ToolRegistry {

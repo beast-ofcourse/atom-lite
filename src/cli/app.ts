@@ -3,7 +3,6 @@ import { resolveTelemetryConfig } from "../telemetry/config.js";
 import {
   createTelemetryClient,
   printTelemetryNoticeOnce,
-  subagentTelemetryEmitter,
 } from "../telemetry/client.js";
 import { TelemetryIdentityStore } from "../telemetry/identity.js";
 import { TelemetryQueue } from "../telemetry/queue.js";
@@ -46,6 +45,12 @@ import {
 import { UndoManager, type UndoRecord } from "../runtime/undo.js";
 import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
+import {
+  SubagentCoordinator,
+  type SubagentRunContext,
+  type SubagentStartContext,
+} from "../runtime/subagent-coordinator.js";
+import { SubagentWorktreeService } from "../runtime/subagent-worktree.js";
 import { redactSecrets } from "../security/redaction.js";
 import {
   pruneRecallStack,
@@ -1082,6 +1087,17 @@ export async function run(args: string[]): Promise<void> {
     warming: config.context.warming,
     background: config.context.background,
     extensionDispatch,
+    subagentStartContext: (info) => ({
+      ...info,
+      profile: info.provider.id,
+      personas: agentReg,
+      modelRoles: config.subagents.modelRoles,
+      providerExists: (profile: string) =>
+        Boolean((config.providers as Record<string, unknown>)[profile]),
+      providerFactory: (profile: string, model: string) =>
+        createProvider(config, profile, model),
+      extensionDispatch,
+    }),
     onEvent: (event: unknown) => {
       if (jsonEventStream && typeof event === "object" && event !== null) {
         const type = (event as { type?: unknown }).type;
@@ -1108,35 +1124,36 @@ export async function run(args: string[]): Promise<void> {
     runtime.setVariant(variantId);
   }
 
+  const subagentWorktrees = new SubagentWorktreeService();
+  const subagentCoordinator = new SubagentCoordinator({
+    backgroundTasks,
+    worktreeService: subagentWorktrees,
+    sessionStore: store,
+    usageLedger,
+    telemetry,
+  });
   backgroundTasks.registerProducer(
     "subagent",
-    async (params, registerCancel) => {
-      const prompt = String(params.prompt ?? "");
-      const controller = new AbortController();
-      registerCancel(() => controller.abort());
-      const child = new AgentRuntime({
-        provider,
-        model: modelOverride ?? provider.model,
-        workspace: session.workspace,
-        telemetry: subagentTelemetryEmitter(telemetry),
-        tools: currentTools(false),
-        codeMode: config.runtime.codeMode,
-        mode: "yolo",
-        supportsVision: currentModelCapabilities?.supportsVision,
-        limits: {
-          maxParallelToolCalls: config.runtime.maxParallelToolCalls,
-          maxToolOutputBytes: config.runtime.maxToolOutputBytes,
-          maxBashTimeMs: config.runtime.maxBashTimeMs,
-        },
-      });
-      const childSession = new InMemorySession(
-        randomUUID(),
-        session.workspace,
-        provider.id,
+    async (params, registerCancel, fields, context) => {
+      const start = context as SubagentRunContext | undefined;
+      if (!start?.taskId) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
+      return subagentCoordinator.run(
+        start,
+        params,
+        fields ?? {},
+        registerCancel,
       );
-      return child.runAgentTurn(prompt, childSession, controller.signal);
+    },
+    async (params, fields, context) => {
+      const start = context as SubagentStartContext | undefined;
+      if (!start) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
+      await subagentCoordinator.preflight(start, params, fields ?? {});
     },
   );
+  backgroundTasks.registerControl("subagent", {
+    apply: (id) => subagentCoordinator.applyWorktree(id),
+    discard: (id) => subagentCoordinator.discardWorktree(id),
+  });
 
   backgroundTasks.registerProducer("image", async (params, registerCancel) => {
     const command = String(params.command ?? "");
@@ -1164,6 +1181,26 @@ export async function run(args: string[]): Promise<void> {
   });
 
   backgroundTasks.setStore(createTaskStore(process.cwd()));
+  for (const lost of await subagentCoordinator.reconcileWorktrees()) {
+    if (resolve(lost.workspaceRoot) !== resolve(process.cwd())) continue;
+    const task = backgroundTasks.get(lost.taskId);
+    if (!task?.envelope) continue;
+    backgroundTasks.patchTask(lost.taskId, {
+      envelope: {
+        ...task.envelope,
+        evidence: {
+          ...task.envelope.evidence,
+          changedFiles: lost.changedFiles,
+          diffPath: lost.patchPath,
+        },
+        worktree: {
+          state: "pending",
+          path: lost.worktreePath,
+          patchPath: lost.patchPath,
+        },
+      },
+    });
+  }
 
   mcpManager.onToolsChanged = () => {
     runtime.setTools(currentTools(true));

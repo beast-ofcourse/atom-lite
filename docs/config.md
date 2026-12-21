@@ -36,9 +36,10 @@ Objects (`providers`, `runtime`, `context`, `sessions`, `extensions.installed`)
 merge key by key; a project config does not replace the whole section.
 Deliberate exceptions:
 **`runtime.mode`, `runtime.maxTokensPerSession`, `runtime.maxTokensPerTurn`,
-`runtime.agent`, and the whole `ui` section are read only from user config or the
-environment**, so a repository cannot silently relax safety settings, select an
-agent persona, or change your colours and editor behaviour.
+`runtime.agent`, the whole `ui` section, and the `subagents` section are read
+only from user config or the environment**, so a repository cannot silently
+relax safety settings, select an agent persona, or change your colours and
+editor behaviour.
 
 ## Top level
 
@@ -49,6 +50,7 @@ agent persona, or change your colours and editor behaviour.
 | `modelOverrides`      | object | `{}`           | Per-model capability overrides keyed by `provider/model`. |
 | `modelVariants`       | object | `{}`           | Default variant per `provider/model`.                     |
 | `modelThinkingLevels` | object | `{}`           | Legacy thinking levels, migrated to `modelVariants`.      |
+| `subagents`           | object | `{}`           | Subagent model roles. User config only.                   |
 | `runtime`             | object | see below      | Loop, scheduler, and execution limits.                    |
 | `context`             | object | see below      | Context budget and compaction.                            |
 | `web`                 | object | see below      | Web search and fetch settings.                            |
@@ -194,6 +196,27 @@ variant selection.
 | `timeoutMs`      | positive integer                        | `120000`   | Foreground wait budget per script; on expiry the script detaches as a job (never kills it). Per-call `timeout` overrides.                                                                                                                                                                                                                                                                                                              |
 | `maxToolCalls`   | nonnegative integer                     | `500`      | Maximum tool calls per run.                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `maxOutputBytes` | positive integer                        | `100000`   | Maximum retained output bytes.                                                                                                                                                                                                                                                                                                                                                                                                         |
+
+## `subagents`
+
+Named provider and model pairs that a task or persona `model` can reference. Model resolution order is the task model, then the persona model, then the parent model. A value that matches a role key uses the role. Any other value is a model id on the parent provider profile.
+
+```json title="~/.config/atom-lite/config.json"
+{
+  "subagents": {
+    "modelRoles": {
+      "cheap": { "provider": "openrouter", "model": "example/cheap" },
+      "strong": { "provider": "anthropic", "model": "example/strong" }
+    }
+  }
+}
+```
+
+| Key          | Type   | Default | Description                                 |
+| ------------ | ------ | ------- | ------------------------------------------- |
+| `modelRoles` | object | `{}`    | Role name to `{ provider, model }` mapping. |
+
+A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project config cannot add or override roles, because a repository must not redirect delegation to a provider or model it controls.
 
 ## `promptRewrite`
 

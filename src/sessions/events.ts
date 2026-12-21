@@ -29,6 +29,8 @@ export interface SessionHeader {
   workspace: string;
   provider: string;
   parentSession?: string;
+  /** "subagent" marks a child session hidden from top-level listings. */
+  role?: string;
   cwd?: string;
   [key: string]: unknown;
 }
@@ -82,6 +84,9 @@ export function sessionHeaderFromStarted(
     ...(typeof entry.parentSession === "string" && entry.parentSession
       ? { parentSession: entry.parentSession }
       : {}),
+    ...(typeof entry.role === "string" && entry.role
+      ? { role: entry.role }
+      : {}),
   };
 }
 
@@ -99,6 +104,8 @@ export interface SessionSummary {
   messageCount?: number;
   /** Source session id when this session was forked or cloned from another. */
   parentSession?: string;
+  /** Session role; "subagent" child sessions stay out of top-level lists. */
+  role?: string;
   /** Combined title/content/workspace haystack used by session search. */
   searchText?: string;
   /** Matching excerpt, populated by searchSessions. */

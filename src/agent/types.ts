@@ -158,6 +158,31 @@ export type AgentEvent =
   | { type: "response_truncated"; model: string }
   | { type: "error"; message: string };
 
+/**
+ * Immutable per-call view of the runtime handed to the host when a produced
+ * subagent job starts. The host merges its own services (provider factory,
+ * persona registry, worktree service, session store) into a start context.
+ */
+export interface SubagentStartInfo {
+  workspace: string;
+  session: {
+    id?: string;
+    parentSession?: string;
+    filePath?: string;
+  };
+  provider: ProviderAdapter;
+  model: string;
+  tools: Tool[];
+  mode: "plan" | "yolo";
+  limits: AgentLimits;
+  web?: WebConfig;
+  systemPrompt: string;
+  instructions: string[];
+  goal?: { statement: string; criteria?: string[] };
+  maxTokensPerTurn?: number | null;
+  supportsVision?: boolean;
+}
+
 export interface AgentRuntimeOptions {
   provider: ProviderAdapter;
   model?: string;
@@ -212,7 +237,22 @@ export interface AgentRuntimeOptions {
   /** Whether the selected model supports vision input. */
   supportsVision?: boolean;
   /** Background task manager override (defaults to a new manager). */
-  backgroundTasks?: import("../runtime/background-tasks.js").BackgroundTaskManager;
+  backgroundTasks?:
+    import("../runtime/background-tasks.js").BackgroundTaskManager | null;
+  /**
+   * Host hook that captures an immutable start context for a produced
+   * subagent job. Called when `task` starts a subagent, never later.
+   */
+  subagentStartContext?: (
+    info: SubagentStartInfo,
+  ) => Record<string, unknown> | undefined;
+  /** Ledger session id override for child runtimes (defaults to affinity). */
+  usageSessionId?: string;
+  /** Extra attribution carried on every usage record of this runtime. */
+  usageAttribution?: {
+    subagentTaskId?: string;
+    parentSessionId?: string;
+  };
   /** Code Mode execution limits. */
   codeMode?: {
     enabled?: boolean;

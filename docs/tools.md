@@ -2,19 +2,19 @@
 
 Atom-lite ships built-in tools. The model chooses which to call; the runtime validates arguments, applies permissions, and schedules execution.
 
-| Tool        | Behavior                                                         |
-| ----------- | ---------------------------------------------------------------- |
-| `read`      | Inspect files, directories, images, and PDFs, with ranges.       |
-| `write`     | Create or replace a file.                                        |
-| `edit`      | Precise find-and-replace edit.                                   |
-| `bash`      | Run a shell command. Tests, Git, builds, and formatters go here. |
-| `grep`      | Search file contents with ripgrep, with a JavaScript fallback.   |
-| `glob`      | Find files matching a glob pattern.                              |
-| `webfetch`  | Fetch a URL and convert HTML to markdown.                        |
-| `websearch` | Search the web and return ranked results.                        |
-| `task`      | Inspect, wait on, cancel, or list background bash tasks.         |
-| `todo`      | Maintain the session task ledger.                                |
-| `question`  | Ask you to choose an option or type an answer mid-turn.          |
+| Tool        | Behavior                                                           |
+| ----------- | ------------------------------------------------------------------ |
+| `read`      | Inspect files, directories, images, and PDFs, with ranges.         |
+| `write`     | Create or replace a file.                                          |
+| `edit`      | Precise find-and-replace edit.                                     |
+| `bash`      | Run a shell command. Tests, Git, builds, and formatters go here.   |
+| `grep`      | Search file contents with ripgrep, with a JavaScript fallback.     |
+| `glob`      | Find files matching a glob pattern.                                |
+| `webfetch`  | Fetch a URL and convert HTML to markdown.                          |
+| `websearch` | Search the web and return ranked results.                          |
+| `task`      | Inspect, wait on, cancel, apply, discard, or list background jobs. |
+| `todo`      | Maintain the session task ledger.                                  |
+| `question`  | Ask you to choose an option or type an answer mid-turn.            |
 
 Two tools are offered only when they can act: `goal` appears once the session has a goal (see [Goals](./goals.md)), and `question` only in a client that can render a prompt. Advertising a tool that could only fail costs tokens on every request, so an inactive one is omitted from the request entirely.
 
@@ -118,22 +118,28 @@ Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When ou
 
 Use `task` to inspect or control tracked work:
 
-| Action   | Arguments          | Behavior                                                        |
-| -------- | ------------------ | --------------------------------------------------------------- |
-| `status` | `id`               | Return the live record.                                         |
-| `output` | `id`               | Return the live record, including collected output.             |
-| `wait`   | `id`, `timeoutMs`? | Block until the task ends or the deadline; reports `timed_out`. |
-| `cancel` | `id`               | Stop the process and report `cancelled` immediately.            |
-| `list`   | none               | Enumerate all tracked tasks.                                    |
-| `start`  | `kind`, `params`?  | Launch a produced job; returns a task id and `outputPath`.      |
+| Action    | Arguments          | Behavior                                                        |
+| --------- | ------------------ | --------------------------------------------------------------- |
+| `status`  | `id`               | Return the live record.                                         |
+| `output`  | `id`               | Return the live record, including collected output.             |
+| `wait`    | `id`, `timeoutMs`? | Block until the task ends or the deadline; reports `timed_out`. |
+| `cancel`  | `id`               | Stop the process and report `cancelled` immediately.            |
+| `list`    | none               | Enumerate all tracked tasks.                                    |
+| `start`   | `kind`, `params`?  | Launch a produced job; returns a task id and `outputPath`.      |
+| `apply`   | `id`               | Land a pending subagent worktree patch in the parent workspace. |
+| `discard` | `id`               | Drop a pending subagent worktree without touching the parent.   |
 
-`kind` is `subagent` or `image`. Shell jobs start through `bash` with `background:true`, and Code Mode scripts through `execute` with `background:true`; both appear as jobs here and support `status`, `output`, `wait`, `cancel`, and `list`. `subagent` delegates `params.prompt` to a child agent turn. `image` runs `params.command` and reports `params.path`. A kind without a registered producer returns `NO_PRODUCER_FOR_<kind>`.
+`kind` is `subagent` or `image`. Shell jobs start through `bash` with `background:true`, and Code Mode scripts through `execute` with `background:true`; both appear as jobs here and support `status`, `output`, `wait`, `cancel`, and `list`. `image` runs `params.command` and reports `params.path`. A kind without a registered producer returns `NO_PRODUCER_FOR_<kind>`.
 
-`timeoutMs` defaults to `30000`. At most four shell and produced jobs run at once; starting a fifth returns `COMMAND_FAILED` without invoking the producer. Internal tracking jobs (Code Mode foreground waits, goal review) are not counted. Cancelling a shell job escalates to `SIGKILL` if the process ignores `SIGTERM`. Task records are stored per workspace and survive a restart, so `task status/output/list` still work. Shell jobs store the child PID, output file, and exit-status file. On restart a still-running child is reattached and waited on; its original exit code and output are reported when it ends. On Linux the stored token is checked against `/proc/<pid>/cmdline` before reattach or kill; on other platforms only PID liveness is checked, so a recycled PID cannot be ruled out. Jobs of kind `subagent`, `image`, and `codemode` carry a recovery descriptor; a host that registers a recoverer for that kind resumes the work from the stored descriptor on restart instead. Unregistered kinds fall back to `PROCESS_LOST_ON_RESTART`. Recovered jobs are not re-announced until they settle again. Finished records are retained for later inspection, with the oldest pruned first.
+`subagent` delegates one bounded task to a persona whose mode is `subagent`. Its `params` are `prompt` (required), `agent`, `model`, `isolation` (`worktree`, `readonly`, or `shared`), `outputSchema`, `checks`, and `path`. Top-level `agent`, `model`, and `path` are aliases for the matching `params` fields; a pair with different values fails with `CONFLICTING_FIELDS`. A persona that can mutate the workspace runs in an isolated git worktree by default, and a read-only persona runs read-only. The worker submits through a hidden `submit_result` tool. The runtime validates the submitted data against `outputSchema`, runs the declared `checks` itself, and records evidence from observed commands and workspace snapshots. The task record carries a structured `envelope` with the summary, data, verification status, checks, evidence, changed files, worktree state, usage, child session, and a typed error when the task fails. Use `apply` to land a pending patch and `discard` to drop it; both require a pending worktree.
+
+A subagent never resumes. On restart a running subagent job is reported `lost` with `PROCESS_LOST_ON_RESTART`, its record stays inspectable, and a changed worktree is preserved with its patch. No model turn or tool side effect is replayed.
+
+`timeoutMs` defaults to `30000`. At most four shell and produced jobs run at once; starting a fifth returns `COMMAND_FAILED` without invoking the producer. Internal tracking jobs (Code Mode foreground waits, goal review) are not counted. Cancelling a shell job escalates to `SIGKILL` if the process ignores `SIGTERM`. Task records are stored per workspace and survive a restart, so `task status/output/list` still work. Shell jobs store the child PID, output file, and exit-status file. On restart a still-running child is reattached and waited on; its original exit code and output are reported when it ends. On Linux the stored token is checked against `/proc/<pid>/cmdline` before reattach or kill; on other platforms only PID liveness is checked, so a recycled PID cannot be ruled out. Jobs of kind `image` and `codemode` carry a recovery descriptor; a host that registers a recoverer for that kind resumes the work from the stored descriptor on restart instead. Unregistered kinds fall back to `PROCESS_LOST_ON_RESTART`. Subagent jobs are always lost on restart and are never replayed. Recovered jobs are not re-announced until they settle again. Finished records are retained for later inspection, with the oldest pruned first.
 
 ## Plan mode
 
-`plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. Toggle with Tab or set `runtime.mode`.
+`plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. The `task` actions `start`, `cancel`, `apply`, and `discard` are blocked in plan mode. Toggle with Tab or set `runtime.mode`.
 
 ## Write and edit output
 

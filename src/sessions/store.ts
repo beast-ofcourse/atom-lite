@@ -140,6 +140,7 @@ function createSessionHeader(input: {
   workspace: string;
   provider: string;
   parentSession?: string;
+  role?: string;
   createdAt?: string;
 }): SessionHeader {
   const createdAt = input.createdAt ?? nowIso();
@@ -153,6 +154,7 @@ function createSessionHeader(input: {
     provider: input.provider,
     cwd: input.workspace,
     ...(input.parentSession ? { parentSession: input.parentSession } : {}),
+    ...(input.role ? { role: input.role } : {}),
   };
 }
 
@@ -319,6 +321,7 @@ abstract class SessionBase implements Session {
 
 export interface InMemorySessionOptions {
   parentSession?: string;
+  role?: string;
   createdAt?: string;
   entries?: SessionEvent[];
   header?: SessionHeader;
@@ -339,6 +342,7 @@ export class InMemorySession extends SessionBase {
         workspace,
         provider,
         parentSession: options.parentSession,
+        role: options.role,
         createdAt: options.createdAt,
       });
     if (options.entries && options.entries.length > 0) {
@@ -392,6 +396,7 @@ export interface JsonlSessionOptions {
   events?: SessionEvent[];
   header?: SessionHeader;
   parentSession?: string;
+  role?: string;
   /**
    * Write the header plus all supplied entries immediately (fork/clone
    * creation). The copied entries are the complete log; no synthesized
@@ -474,6 +479,7 @@ export class JsonlSession extends SessionBase {
         ...(options.parentSession
           ? { parentSession: options.parentSession }
           : {}),
+        ...(options.role ? { role: options.role } : {}),
       });
       this.pushCache(started);
     }
@@ -773,6 +779,7 @@ interface LargeLogSummary {
   eventCount: number;
   messageCount: number;
   parentSession?: string;
+  role?: string;
 }
 
 // Metadata contract for logs past the full-parse window: one raw scan finds
@@ -823,6 +830,7 @@ function scanLargeLog(filePath: string): LargeLogSummary {
     eventCount,
     messageCount,
     parentSession: scanned.parentSession,
+    role: scanned.role,
   };
 }
 
@@ -830,12 +838,13 @@ function scanLargeLog(filePath: string): LargeLogSummary {
 function cheapSessionMeta(
   filePath: string,
   fallbackUpdatedAt: string,
-): { workspace: string; updatedAt: string } {
+): { workspace: string; updatedAt: string; role?: string } {
   try {
     const summary = scanLargeLog(filePath);
     return {
       workspace: summary.workspace,
       updatedAt: summary.updatedAt ?? fallbackUpdatedAt,
+      role: summary.role,
     };
   } catch {
     return { workspace: "", updatedAt: fallbackUpdatedAt };
@@ -910,6 +919,7 @@ export class JsonlSessionStore {
           typeof opts.parentSession === "string"
             ? opts.parentSession
             : undefined,
+        role: typeof opts.role === "string" ? opts.role : undefined,
         store: this,
         lock,
       });
@@ -1027,6 +1037,7 @@ export class JsonlSessionStore {
       }
       const fallbackUpdatedAt = stat.mtime.toISOString();
       const meta = cheapSessionMeta(filePath, fallbackUpdatedAt);
+      if (meta.role === "subagent") continue;
       if (workspace && meta.workspace !== workspace) continue;
       candidates.push({
         id: f.replace(/\.jsonl$/, ""),
@@ -1085,6 +1096,7 @@ export class JsonlSessionStore {
         // A workspace-scoped listing only includes logs that prove they belong
         // to that workspace. A log with no workspace metadata is not offered
         // anywhere, rather than leaking into every workspace.
+        if (summary.role === "subagent") continue;
         if (workspace && summary.workspace !== workspace) continue;
         const entry: SessionSummary = {
           id,
@@ -1097,6 +1109,7 @@ export class JsonlSessionStore {
           eventCount: summary.eventCount,
           messageCount: summary.messageCount,
           parentSession: summary.parentSession,
+          role: summary.role,
         };
         // Deep search text stays exact for large logs but is materialized only
         // when a consumer reads it (search reads searchText; the CLI table
@@ -1138,6 +1151,10 @@ export class JsonlSessionStore {
         events = [];
       }
       const started = events.find((e) => e.type === "session_started");
+      const role =
+        (typeof started?.role === "string" ? started.role : undefined) ??
+        header?.role;
+      if (role === "subagent") continue;
       const baseWorkspace =
         (typeof header?.workspace === "string"
           ? header.workspace
@@ -1171,6 +1188,7 @@ export class JsonlSessionStore {
           (typeof started?.parentSession === "string"
             ? started.parentSession
             : undefined) ?? header?.parentSession,
+        role,
       });
     }
     // Sort by updatedAt desc.

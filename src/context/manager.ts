@@ -232,7 +232,12 @@ export class ContextManager {
   private reserve: Reserve;
   private staticContext: ContextStaticState | null = null;
   private pendingContinuation: string | null = null;
-  private usageContext: { sessionId: string; requestId: string } = {
+  private usageContext: {
+    sessionId: string;
+    requestId: string;
+    subagentTaskId?: string;
+    parentSessionId?: string;
+  } = {
     sessionId: "",
     requestId: "",
   };
@@ -456,8 +461,12 @@ export class ContextManager {
   }
 
   /** Correlation ids for the next summarizer call issued by this manager. */
-  setUsageContext(sessionId: string, requestId: string): void {
-    this.usageContext = { sessionId, requestId };
+  setUsageContext(
+    sessionId: string,
+    requestId: string,
+    attribution?: { subagentTaskId?: string; parentSessionId?: string },
+  ): void {
+    this.usageContext = { sessionId, requestId, ...(attribution ?? {}) };
   }
 
   private rememberLayout(
@@ -908,6 +917,12 @@ export class ContextManager {
         {
           sessionId: this.usageContext.sessionId,
           requestId: this.usageContext.requestId,
+          ...(this.usageContext.subagentTaskId
+            ? { subagentTaskId: this.usageContext.subagentTaskId }
+            : {}),
+          ...(this.usageContext.parentSessionId
+            ? { parentSessionId: this.usageContext.parentSessionId }
+            : {}),
           provider: this.opts.provider.id,
           model,
           attribution: attributeSummaryMessages(summaryReq.messages as any),

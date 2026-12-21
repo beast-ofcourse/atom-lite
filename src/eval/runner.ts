@@ -8,6 +8,14 @@ import { AgentRuntime } from "../agent/loop.js";
 import { resolveModelCapabilities } from "../providers/model-catalog.js";
 import type { ApprovalContext } from "../runtime/approvals.js";
 import { InMemorySession } from "../sessions/store.js";
+import { DefaultAgentRegistry } from "../agents/registry.js";
+import { BackgroundTaskManager } from "../runtime/background-tasks.js";
+import {
+  SubagentCoordinator,
+  type SubagentRunContext,
+  type SubagentStartContext,
+} from "../runtime/subagent-coordinator.js";
+import { SubagentWorktreeService } from "../runtime/subagent-worktree.js";
 import {
   readTool,
   writeTool,
@@ -201,6 +209,7 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     // Each trial gets its own fresh workspace copied from the fixture, with
     // shared state and stale git history stripped from the copy.
     const tmp = mkdtempSync(join(tmpdir(), `eval-${name}-`));
+    const subagentBaseDir = mkdtempSync(join(tmpdir(), "eval-subagent-wt-"));
     try {
       copyFixture(workspaceSrc, tmp);
     } catch {
@@ -225,6 +234,36 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     const t0 = Date.now();
     const rt = manifests.get(name)?.runtime;
     try {
+      const taskManager = new BackgroundTaskManager();
+      const subagentCoordinator = new SubagentCoordinator({
+        backgroundTasks: taskManager,
+        worktreeService: new SubagentWorktreeService({
+          baseDir: subagentBaseDir,
+        }),
+      });
+      taskManager.registerProducer(
+        "subagent",
+        async (params, registerCancel, fields, context) => {
+          const start = context as SubagentRunContext | undefined;
+          if (!start?.taskId) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
+          return subagentCoordinator.run(
+            start,
+            params,
+            fields ?? {},
+            registerCancel,
+          );
+        },
+        async (params, fields, context) => {
+          const start = context as SubagentStartContext | undefined;
+          if (!start) throw new Error("SUBAGENT_START_CONTEXT_MISSING");
+          await subagentCoordinator.preflight(start, params, fields ?? {});
+        },
+      );
+      taskManager.registerControl("subagent", {
+        apply: (id) => subagentCoordinator.applyWorktree(id),
+        discard: (id) => subagentCoordinator.discardWorktree(id),
+      });
+      const evalAgents = new DefaultAgentRegistry(tmp);
       const runtime = new AgentRuntime({
         provider: options.provider,
         model,
@@ -254,6 +293,15 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         buffer: rt?.compaction?.buffer,
         limits: options.limits,
         systemPrompt: options.systemPrompt,
+        backgroundTasks: taskManager,
+        subagentStartContext: (info) => ({
+          ...info,
+          profile: options.provider.id ?? "fake",
+          personas: evalAgents,
+          modelRoles: {},
+          providerExists: () => true,
+          providerFactory: () => options.provider,
+        }),
         onEvent: (e: any) => {
           if (e?.type === "usage") {
             turns += 1;
@@ -363,10 +411,12 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     };
     messagesByIndex[index] = session ? session.messages : [];
 
-    try {
-      rmSync(tmp, { recursive: true, force: true });
-    } catch {
-      /* ignore */
+    for (const dir of [tmp, subagentBaseDir]) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* ignore */
+      }
     }
   }
 

@@ -140,6 +140,38 @@ export class Snapshot {
     }
   }
 
+  async restoreToTree(targetTreeId: string): Promise<void> {
+    const current = await this.capture();
+    if (!current || current === targetTreeId) return;
+    const changed = await this.files({
+      from: targetTreeId,
+      to: current,
+      workspace: this.workspace,
+    });
+    if (changed.length === 0) return;
+    const targetFiles = new Set(
+      (
+        await tryGit(this.workspace, [
+          "ls-tree",
+          "-r",
+          "--name-only",
+          targetTreeId,
+        ])
+      )
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    );
+    const files = new Map<string, string | undefined>();
+    for (const relativePath of changed) {
+      files.set(
+        relativePath,
+        targetFiles.has(relativePath) ? targetTreeId : undefined,
+      );
+    }
+    await this.restore({ files, workspace: this.workspace });
+  }
+
   async diff(input: DiffInput): Promise<SnapshotDiff[]> {
     const args = ["diff", "--no-color"];
     if (input.binary) args.push("--binary");
@@ -197,5 +229,12 @@ export class Snapshot {
 
   static patch(input: DiffInput): Promise<string> {
     return new Snapshot(input.workspace).patch(input);
+  }
+
+  static restoreToTree(
+    targetTreeId: string,
+    workspace?: string,
+  ): Promise<void> {
+    return new Snapshot(workspace).restoreToTree(targetTreeId);
   }
 }

@@ -24,6 +24,10 @@ import {
   waitSupervised,
   type SupervisedProcess,
 } from "./supervised-process.js";
+import {
+  lostSubagentEnvelope,
+  type SubagentEnvelope,
+} from "./subagent-envelope.js";
 
 const OUTPUT_DIR = join(tmpdir(), "atom-lite-task-output");
 
@@ -76,6 +80,7 @@ export interface BackgroundTask {
   description?: string;
   metadata?: Record<string, unknown>;
   recovery?: RecoveryDescriptor;
+  envelope?: SubagentEnvelope;
 }
 
 export interface StartJobInput {
@@ -99,7 +104,18 @@ export type JobRecoverer = (descriptor: RecoveryDescriptor) => Promise<string>;
 export type JobProducer = (
   params: Record<string, unknown>,
   registerCancel: (cancel: () => void) => void,
+  fields?: Partial<StartJobInput>,
+  context?: Record<string, unknown>,
 ) => Promise<string>;
+export interface JobControl {
+  apply?(id: string): Promise<unknown>;
+  discard?(id: string): Promise<unknown>;
+}
+export type JobPreflight = (
+  params: Record<string, unknown>,
+  fields?: Partial<StartJobInput>,
+  context?: Record<string, unknown>,
+) => void | Promise<void>;
 
 interface InternalTask extends BackgroundTask {
   child: ReturnType<typeof spawn> | null;
@@ -172,7 +188,7 @@ export function createTaskStore(
 }
 
 const MAX_CONCURRENT = 4;
-const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+export const DEFAULT_JOB_TIMEOUT_MS = 10 * 60 * 1000;
 const OUTPUT_CAP = 30_000;
 /**
  * Finished task records are kept so the `task` tool can report status, but
@@ -189,6 +205,8 @@ export class BackgroundTaskManager {
   private store?: TaskStore;
   private recoverers = new Map<JobKind, JobRecoverer>();
   private producers = new Map<JobKind, JobProducer>();
+  private preflights = new Map<JobKind, JobPreflight>();
+  private controls = new Map<JobKind, JobControl>();
 
   setOnComplete(callback: (task: BackgroundTask) => void): void {
     this.onComplete = callback;
@@ -198,12 +216,27 @@ export class BackgroundTaskManager {
     this.recoverers.set(kind, recoverer);
   }
 
-  registerProducer(kind: JobKind, producer: JobProducer): void {
+  registerProducer(
+    kind: JobKind,
+    producer: JobProducer,
+    preflight?: JobPreflight,
+  ): void {
     this.producers.set(kind, producer);
+    if (preflight) this.preflights.set(kind, preflight);
+    else this.preflights.delete(kind);
   }
 
   hasProducer(kind: JobKind): boolean {
     return this.producers.has(kind);
+  }
+
+  /** Post-completion actions a produced job kind exposes (apply, discard). */
+  registerControl(kind: JobKind, control: JobControl): void {
+    this.controls.set(kind, control);
+  }
+
+  controlFor(kind: JobKind): JobControl | undefined {
+    return this.controls.get(kind);
   }
 
   /** Capacity for externally started work: background shell commands and
@@ -231,40 +264,65 @@ export class BackgroundTaskManager {
     }
   }
 
+  async preflightProducedJob(
+    kind: JobKind,
+    params: Record<string, unknown> = {},
+    fields: Partial<StartJobInput> = {},
+    context?: Record<string, unknown>,
+  ): Promise<void> {
+    if (!this.producers.has(kind)) {
+      throw new Error(`NO_PRODUCER_FOR_${kind}`);
+    }
+    const preflight = this.preflights.get(kind);
+    if (!preflight) return;
+    await preflight(params, fields, context);
+  }
+
   startProducedJob(
     kind: JobKind,
     params: Record<string, unknown> = {},
     fields: Partial<StartJobInput> = {},
+    context?: Record<string, unknown>,
   ): BackgroundTask {
     const producer = this.producers.get(kind);
     if (!producer) throw new Error(`NO_PRODUCER_FOR_${kind}`);
-    // Check capacity before invoking the producer so a rejected start has
-    // no side effects (no model call, no child process).
+    // Check capacity before creating the job record or invoking the producer
+    // so a rejected start has no side effects (no model call, no child process).
     this.assertCapacity();
+    const id = `bg-${++this.counter}`;
     let cancelWork: (() => void) | undefined;
-    let work: Promise<string>;
+    let resolveWork!: (output: string) => void;
+    let rejectWork!: (reason: unknown) => void;
+    const work = new Promise<string>((resolve, reject) => {
+      resolveWork = resolve;
+      rejectWork = reject;
+    });
+    const task = this.startJob({
+      ...fields,
+      id,
+      kind,
+      recovery: { kind, id, params },
+      cancel: () => cancelWork?.(),
+      run: () => work,
+    });
+    const runContext: Record<string, unknown> = {
+      ...(context ?? {}),
+      taskId: id,
+    };
     try {
-      work = Promise.resolve(
-        producer(params, (cancel) => {
+      const started = producer(
+        params,
+        (cancel) => {
           cancelWork = cancel;
-        }),
+        },
+        fields,
+        runContext,
       );
+      Promise.resolve(started).then(resolveWork, rejectWork);
     } catch (err) {
-      work = Promise.reject(err);
+      rejectWork(err);
     }
-    try {
-      return this.startJob({
-        ...fields,
-        kind,
-        recovery: { kind, id: "pending", params },
-        cancel: () => cancelWork?.(),
-        run: () => work,
-      });
-    } catch (err) {
-      // Registration failed after the producer started; stop the orphan.
-      cancelWork?.();
-      throw err;
-    }
+    return task;
   }
 
   setStore(store: TaskStore): void {
@@ -300,11 +358,16 @@ export class BackgroundTaskManager {
         kind: record.type,
         id: record.id,
       };
-      // Code Mode has no resume path: a job running when the process
-      // stopped is reported as lost, its record intact, never replayed.
-      if (record.type === "codemode") {
+      // Code Mode and subagents have no resume path: a job running when the
+      // process stopped is reported as lost, its record intact, never replayed.
+      if (record.type === "codemode" || record.type === "subagent") {
         record.status = "lost";
         record.error = "PROCESS_LOST_ON_RESTART";
+        record.finishedAt = Date.now();
+        record.durationMs = Math.max(0, record.finishedAt - record.startedAt);
+        if (record.type === "subagent" && !record.envelope) {
+          record.envelope = lostSubagentEnvelope(record);
+        }
         this.persist(record);
         this.recordRestored(record);
         continue;
@@ -496,7 +559,7 @@ export class BackgroundTaskManager {
         active = false;
         input.cancel?.();
         this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
-      }, DEFAULT_TIMEOUT_MS);
+      }, DEFAULT_JOB_TIMEOUT_MS);
       task.timer.unref();
     }
 
@@ -513,8 +576,20 @@ export class BackgroundTaskManager {
           if (!active) return;
           active = false;
           const message = err instanceof Error ? err.message : String(err);
-          this.recordOutput(task, `JOB_FAILED: ${message}`, outputPath);
-          this.settle(task, "failed", null, null, "JOB_FAILED");
+          const code =
+            err &&
+            typeof err === "object" &&
+            typeof (err as { code?: unknown }).code === "string"
+              ? (err as { code: string }).code
+              : "JOB_FAILED";
+          const failureOutput =
+            err &&
+            typeof err === "object" &&
+            typeof (err as { output?: unknown }).output === "string"
+              ? (err as { output: string }).output
+              : `JOB_FAILED: ${message}`;
+          this.recordOutput(task, failureOutput, outputPath);
+          this.settle(task, "failed", null, null, code);
         },
       );
 
@@ -564,7 +639,7 @@ export class BackgroundTaskManager {
         1000,
       ).unref();
       this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
-    }, DEFAULT_TIMEOUT_MS);
+    }, DEFAULT_JOB_TIMEOUT_MS);
     task.timer.unref();
   }
 
@@ -685,7 +760,7 @@ export class BackgroundTaskManager {
       terminateProcessTree(child, "SIGTERM");
       setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
       this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
-    }, DEFAULT_TIMEOUT_MS);
+    }, DEFAULT_JOB_TIMEOUT_MS);
     task.timer.unref();
   }
 
@@ -744,6 +819,7 @@ export class BackgroundTaskManager {
       agent: t.agent,
       description: t.description,
       metadata: t.metadata ? { ...t.metadata } : undefined,
+      envelope: t.envelope,
       recovery: t.recovery
         ? {
             ...t.recovery,
@@ -756,6 +832,40 @@ export class BackgroundTaskManager {
   get(id: string): BackgroundTask | undefined {
     const t = this.tasks.get(id);
     return t ? this.snapshot(t) : undefined;
+  }
+
+  patchTask(
+    id: string,
+    patch: Partial<
+      Pick<
+        BackgroundTask,
+        | "agent"
+        | "model"
+        | "childSessionID"
+        | "metadata"
+        | "envelope"
+        | "description"
+        | "title"
+        | "path"
+      >
+    >,
+  ): BackgroundTask | undefined {
+    const t = this.tasks.get(id);
+    if (!t) return undefined;
+    if (patch.agent !== undefined) t.agent = patch.agent;
+    if (patch.model !== undefined) t.model = patch.model;
+    if (patch.childSessionID !== undefined)
+      t.childSessionID = patch.childSessionID;
+    if (patch.metadata !== undefined) {
+      t.metadata = { ...(t.metadata ?? {}), ...patch.metadata };
+    }
+    if (patch.envelope !== undefined) t.envelope = patch.envelope;
+    if (patch.description !== undefined) t.description = patch.description;
+    if (patch.title !== undefined) t.title = patch.title;
+    if (patch.path !== undefined) t.path = patch.path;
+    const snapshot = this.snapshot(t);
+    this.persist(snapshot);
+    return snapshot;
   }
 
   output(id: string): BackgroundTask | undefined {

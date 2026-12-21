@@ -453,3 +453,220 @@ test("invalid action enum is rejected", async () => {
   assert.match(r.content, /TOOL_ARGUMENT_INVALID/);
   assert.equal(r.isError, true);
 });
+
+test("apply and discard route through the registered subagent control", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({
+    kind: "subagent",
+    run: async () => "done",
+  });
+  await mgr.wait(job.id, 5000);
+  const seen: string[] = [];
+  mgr.registerControl("subagent", {
+    apply: async (id) => {
+      seen.push("apply:" + id);
+      return { id, worktree: "applied" };
+    },
+    discard: async (id) => {
+      seen.push("discard:" + id);
+      return { id, worktree: "discarded" };
+    },
+  });
+
+  const applied = await taskTool.execute(
+    { id: "1", name: "task", arguments: { action: "apply", id: job.id } },
+    ctx(mgr),
+  );
+  assert.equal(applied.isError, undefined);
+  assert.deepEqual(JSON.parse(applied.content), {
+    id: job.id,
+    worktree: "applied",
+  });
+
+  const discarded = await taskTool.execute(
+    { id: "2", name: "task", arguments: { action: "discard", id: job.id } },
+    ctx(mgr),
+  );
+  assert.deepEqual(JSON.parse(discarded.content), {
+    id: job.id,
+    worktree: "discarded",
+  });
+  assert.deepEqual(seen, ["apply:" + job.id, "discard:" + job.id]);
+});
+
+test("apply without a control or a known task fails explicitly", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({ kind: "subagent", run: async () => "done" });
+  await mgr.wait(job.id, 5000);
+
+  const noControl = await taskTool.execute(
+    { id: "1", name: "task", arguments: { action: "apply", id: job.id } },
+    ctx(mgr),
+  );
+  assert.equal(noControl.content, "NO_PRODUCER_FOR_subagent");
+  assert.equal(noControl.isError, true);
+
+  mgr.registerControl("subagent", { apply: async () => ({}) });
+  const missing = await taskTool.execute(
+    { id: "2", name: "task", arguments: { action: "apply", id: "bg-99" } },
+    ctx(mgr),
+  );
+  assert.match(missing.content, /^TASK_NOT_FOUND/);
+  assert.equal(missing.isError, true);
+});
+
+test("apply surfaces the worktree typed error instead of COMMAND_FAILED", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({ kind: "subagent", run: async () => "done" });
+  await mgr.wait(job.id, 5000);
+  mgr.registerControl("subagent", {
+    apply: async () => {
+      throw Object.assign(new Error("Task has no pending worktree"), {
+        code: "WORKTREE_NOT_PENDING",
+      });
+    },
+  });
+  const result = await taskTool.execute(
+    { id: "1", name: "task", arguments: { action: "apply", id: job.id } },
+    ctx(mgr),
+  );
+  assert.equal(
+    result.content,
+    "WORKTREE_NOT_PENDING: Task has no pending worktree",
+  );
+  assert.equal(result.isError, true);
+});
+
+test("plan mode blocks apply and discard", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({ kind: "subagent", run: async () => "done" });
+  await mgr.wait(job.id, 5000);
+  let called = 0;
+  mgr.registerControl("subagent", {
+    apply: async () => {
+      called++;
+      return {};
+    },
+    discard: async () => {
+      called++;
+      return {};
+    },
+  });
+  const planCtx: ToolContext = { ...ctx(mgr), mode: "plan" };
+  for (const action of ["apply", "discard"] as const) {
+    const result = await taskTool.execute(
+      { id: "1", name: "task", arguments: { action, id: job.id } },
+      planCtx,
+    );
+    assert.equal(result.isError, true);
+    assert.match(result.content, /Plan mode is active/);
+  }
+  assert.equal(called, 0);
+});
+
+test("kind-specific fields are rejected instead of ignored", async () => {
+  const mgr = new BackgroundTaskManager();
+  mgr.registerProducer("image", async () => "made");
+  const withAgent = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: {
+        action: "start",
+        kind: "image",
+        params: { command: "true" },
+        agent: "worker",
+      },
+    },
+    ctx(mgr),
+  );
+  assert.match(
+    withAgent.content,
+    /^TOOL_ARGUMENT_INVALID: "agent" is not consumed/,
+  );
+
+  const withExtra = await taskTool.execute(
+    {
+      id: "2",
+      name: "task",
+      arguments: {
+        action: "start",
+        kind: "image",
+        params: { command: "true", prompt: "x" },
+      },
+    },
+    ctx(mgr),
+  );
+  assert.match(
+    withExtra.content,
+    /^TOOL_ARGUMENT_INVALID: kind "image" does not consume/,
+  );
+  assert.deepEqual(mgr.list(), []);
+});
+
+test("a preflight rejection keeps its typed code and creates no job", async () => {
+  const mgr = new BackgroundTaskManager();
+  let produced = 0;
+  mgr.registerProducer(
+    "subagent",
+    async () => {
+      produced++;
+      return "done";
+    },
+    async () => {
+      throw Object.assign(new Error('agent "ghost" was not found'), {
+        code: "AGENT_NOT_FOUND",
+      });
+    },
+  );
+  const result = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: {
+        action: "start",
+        kind: "subagent",
+        params: { prompt: "x", agent: "ghost" },
+      },
+    },
+    ctx(mgr),
+  );
+  assert.equal(result.content, 'AGENT_NOT_FOUND: agent "ghost" was not found');
+  assert.equal(result.isError, true);
+  assert.equal(produced, 0);
+  assert.deepEqual(mgr.list(), []);
+});
+
+test("status and wait expose the subagent envelope", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({ kind: "subagent", run: async () => "done" });
+  await mgr.wait(job.id, 5000);
+  mgr.patchTask(job.id, {
+    envelope: {
+      taskId: job.id,
+      status: "completed",
+      agent: "worker",
+      model: "m",
+      isolation: "readonly",
+      summary: "s",
+      verified: false,
+      checks: [],
+      evidence: { commands: [], changedFiles: [] },
+      usage: { input: 0, output: 0, total: 0 },
+    },
+  });
+  const status = await taskTool.execute(
+    { id: "1", name: "task", arguments: { action: "status", id: job.id } },
+    ctx(mgr),
+  );
+  assert.equal(JSON.parse(status.content).envelope.agent, "worker");
+  const waited = await taskTool.execute(
+    {
+      id: "2",
+      name: "task",
+      arguments: { action: "wait", id: job.id, timeoutMs: 1000 },
+    },
+    ctx(mgr),
+  );
+  assert.equal(JSON.parse(waited.content).envelope.summary, "s");
+});

@@ -158,6 +158,7 @@ export interface ScannedLogMetadata {
   messageCount: number;
   started?: SessionEvent;
   parentSession?: string;
+  role?: string;
   hasTreeFields?: boolean;
   firstUser?: SessionEvent;
   renamed?: SessionEvent;
@@ -177,6 +178,7 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
   let messageCount = 0;
   let started: SessionEvent | undefined;
   let parentSession: string | undefined;
+  let role: string | undefined;
   let hasTreeFields = false;
   let firstUser: SessionEvent | undefined;
   let renamed: SessionEvent | undefined;
@@ -226,6 +228,9 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
               ) {
                 parentSession = event.parentSession;
               }
+              if (!role && typeof event.role === "string" && event.role) {
+                role = event.role;
+              }
             } else if (type === "user_message") firstUser ??= event;
             else if (
               type === "session_renamed" &&
@@ -252,6 +257,7 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
     messageCount,
     started,
     parentSession,
+    role,
     hasTreeFields,
     firstUser,
     renamed,

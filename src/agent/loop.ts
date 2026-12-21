@@ -41,6 +41,7 @@ import {
   withRuntimeEnvironment,
 } from "./system-prompt.js";
 import { BackgroundTaskManager } from "../runtime/background-tasks.js";
+import { formatSubagentCompletionNotice } from "../runtime/subagent-envelope.js";
 import { TodoStore } from "../runtime/todos.js";
 import {
   GoalStore,
@@ -549,6 +550,9 @@ export class AgentRuntime {
   private lockManager: LockManager;
   private steeringQueue: string[] | undefined;
   private telemetry: TelemetryEmitter | undefined;
+  private subagentStartContext: AgentRuntimeOptions["subagentStartContext"];
+  private usageSessionId: string | undefined;
+  private usageAttribution: AgentRuntimeOptions["usageAttribution"];
   private turnToolRuns = 0;
 
   private contextWindow: number | undefined;
@@ -561,7 +565,7 @@ export class AgentRuntime {
   private latestCacheHitRate: number | undefined;
   private cumulativeCacheHitRate: number | undefined;
   private supportsVision: boolean | undefined;
-  private backgroundTasks: BackgroundTaskManager;
+  private backgroundTasks: BackgroundTaskManager | undefined;
   private currentSession?: Pick<
     AgentSession,
     "appendMessage" | "id" | "parentSession"
@@ -649,8 +653,10 @@ export class AgentRuntime {
       );
     }
     this.backgroundTasks =
-      options.backgroundTasks ?? new BackgroundTaskManager();
-    this.backgroundTasks.setOnComplete((t) => {
+      options.backgroundTasks === null
+        ? undefined
+        : (options.backgroundTasks ?? new BackgroundTaskManager());
+    this.backgroundTasks?.setOnComplete((t) => {
       this.onEvent?.({
         type: "background_task_complete",
         id: t.id,
@@ -661,7 +667,9 @@ export class AgentRuntime {
       // reported itself to the model, and abort-path cancelAll would
       // otherwise inject one stale notice per job into the next turn.
       if (t.status === "cancelled") return;
-      const notice = `[background task completed] Task ${t.id} (${t.type}) finished with status ${t.status} (exit ${t.exitCode ?? "null"}). Output:\n${t.output}\nContinue only if the result changes what you are doing; otherwise answer the user.`;
+      const notice = t.envelope
+        ? formatSubagentCompletionNotice(t.id, t.envelope)
+        : `[background task completed] Task ${t.id} (${t.type}) finished with status ${t.status} (exit ${t.exitCode ?? "null"}). Output:\n${t.output}\nContinue only if the result changes what you are doing; otherwise answer the user.`;
       if (this.steeringQueue) this.steeringQueue.push(notice);
       else
         this.currentSession?.appendMessage({
@@ -694,6 +702,9 @@ export class AgentRuntime {
     this.lockManager = options.lockManager ?? new LockManager();
     this.steeringQueue = options.steeringQueue;
     this.telemetry = options.telemetry;
+    this.subagentStartContext = options.subagentStartContext;
+    this.usageSessionId = options.usageSessionId;
+    this.usageAttribution = options.usageAttribution;
     this.contextWindow = options.contextWindow;
     this.supportsVision = options.supportsVision;
     this.todoStore = options.todoStore ?? new TodoStore();
@@ -899,7 +910,7 @@ export class AgentRuntime {
     kind: import("../runtime/background-tasks.js").JobKind,
     recoverer: import("../runtime/background-tasks.js").JobRecoverer,
   ): void {
-    this.backgroundTasks.registerRecovery(kind, recoverer);
+    this.backgroundTasks?.registerRecovery(kind, recoverer);
   }
 
   setSteeringQueue(queue: string[]): void {
@@ -2138,7 +2149,11 @@ export class AgentRuntime {
     const requestId = (options?.requestId ?? "").trim() || randomUUID();
     // The compaction summarizer issues its own model call; give it the same
     // correlation ids so it produces a ledger record too.
-    this.contextManager.setUsageContext?.(session.id ?? "", requestId);
+    this.contextManager.setUsageContext?.(
+      session.id ?? "",
+      requestId,
+      this.usageAttribution,
+    );
     session.appendEvent?.({
       type: "model_request_id",
       requestId,
@@ -2192,7 +2207,7 @@ export class AgentRuntime {
         // A sink error must not change the turn result.
       }
     };
-    this.backgroundTasks.drainCompleted();
+    this.backgroundTasks?.drainCompleted();
 
     session.appendMessage({
       role: "user",
@@ -2269,7 +2284,7 @@ export class AgentRuntime {
           }
         }
         if (signal.aborted) {
-          this.backgroundTasks.cancelAll();
+          this.backgroundTasks?.cancelAll();
           throw new Error("USER_CANCELLED");
         }
 
@@ -2395,6 +2410,8 @@ export class AgentRuntime {
             requestId,
             usageLedger: this.usageLedger,
             sessionId: sessionAffinityId(session),
+            usageSessionId: this.usageSessionId,
+            usageAttribution: this.usageAttribution,
             onSerialized: (elapsedMs) => {
               serializeMs += elapsedMs;
             },
@@ -2808,6 +2825,35 @@ export class AgentRuntime {
           approvals: this.approvals,
           questions: this.questions,
           agentPermissions: this.persona?.permissions,
+          captureProducerContext: this.subagentStartContext
+            ? () =>
+                this.subagentStartContext?.({
+                  workspace: this.workspace,
+                  session: {
+                    id: session.id,
+                    parentSession: session.parentSession,
+                    filePath: (session as { filePath?: string }).filePath,
+                  },
+                  provider: this.provider,
+                  model: this.model,
+                  tools: [...this.tools],
+                  mode: this.mode,
+                  limits: { ...this.limits },
+                  web: this.web,
+                  systemPrompt: this.rawSystemPrompt,
+                  instructions: [
+                    ...this.contextManager.getInstructionTexts(this.workspace),
+                  ],
+                  goal: this.goalStore.get()
+                    ? {
+                        statement: this.goalStore.get()!.statement,
+                        criteria: [...this.goalStore.get()!.criteria],
+                      }
+                    : undefined,
+                  maxTokensPerTurn: this.maxTokensPerTurn,
+                  supportsVision: this.supportsVision,
+                })
+            : undefined,
           onToolOutput: (
             call: { id: string; name: string },
             stream: "stdout" | "stderr",
@@ -3067,6 +3113,13 @@ export class AgentRuntime {
 
         for (const r of orderedResults) recorder.recordToolResult(r);
 
+        // A tool can end the turn explicitly (submit_result): the result is
+        // already in the session, so stop before the next model call.
+        if (orderedResults.some((r: any) => r?.endTurn === true)) {
+          await dispatchAgentSettled();
+          return answerPrefix + text;
+        }
+
         if (
           execResults.some((result: any) => result?.name === "todo") &&
           this.toolMap.has("todo")
@@ -3101,7 +3154,7 @@ export class AgentRuntime {
           return answerPrefix + text;
         }
 
-        this.backgroundTasks.drainCompleted();
+        this.backgroundTasks?.drainCompleted();
 
         if (terminate) {
           await dispatchAgentSettled();
@@ -3111,7 +3164,7 @@ export class AgentRuntime {
       // The while(true) loop always returns or throws from inside; this line is unreachable but satisfies the return type.
       return "TASK_BUDGET_REACHED";
     } finally {
-      if (signal.aborted) this.backgroundTasks.cancelAll();
+      if (signal.aborted) this.backgroundTasks?.cancelAll();
       await drainPendingUpdates();
       const postTurnStartedAt = Date.now();
       try {
@@ -3135,7 +3188,11 @@ export class AgentRuntime {
     this.restoreGoal(session);
 
     const requestId = (options?.requestId ?? "").trim() || randomUUID();
-    this.contextManager.setUsageContext?.(session.id ?? "", requestId);
+    this.contextManager.setUsageContext?.(
+      session.id ?? "",
+      requestId,
+      this.usageAttribution,
+    );
 
     this.syncStaticContext(false, this.activeFiles(session));
 
@@ -3175,6 +3232,8 @@ export class AgentRuntime {
       requestId,
       usageLedger: this.usageLedger,
       sessionId: sessionAffinityId(session),
+      usageSessionId: this.usageSessionId,
+      usageAttribution: this.usageAttribution,
     })) {
       if (ev.type === "assistant_delta") {
         streamedText += ev.text;

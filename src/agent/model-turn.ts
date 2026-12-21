@@ -27,6 +27,9 @@ export interface ModelTurnRequest {
   usageLedger?: UsageLedger;
   /** Session id recorded alongside the call, when known. */
   sessionId?: string;
+  /** Ledger attribution override for child runtimes. */
+  usageSessionId?: string;
+  usageAttribution?: { subagentTaskId?: string; parentSessionId?: string };
   /** Reports time spent serializing each provider request body. */
   onSerialized?: (elapsedMs: number) => void;
   /** Reports a provider-side retry wait before the next attempt. */
@@ -66,7 +69,8 @@ export async function* runModelTurn(
         attribution,
         compacted,
         prefix,
-        sessionId: request.sessionId ?? "",
+        sessionId: request.usageSessionId ?? request.sessionId ?? "",
+        ...(request.usageAttribution ?? {}),
         requestId: response.requestId ?? request.requestId ?? "",
         provider: request.provider.id,
         model:

@@ -75,6 +75,10 @@ export interface UsageRecord {
   compacted?: boolean;
   /** Stable-prefix size/hash and drift flag, when a cache mode is enabled. */
   prefix?: PrefixInfo;
+  /** Subagent task that produced this record, when the call ran in a child. */
+  subagentTaskId?: string;
+  /** Session that started the subagent, when the call ran in a child. */
+  parentSessionId?: string;
   /** Present only when an explicit price is configured for the model. */
   costUsd?: number;
   costIfNoCacheUsd?: number;
@@ -98,6 +102,8 @@ export interface UsageCallContext {
   attribution?: MessageAttribution;
   compacted?: boolean;
   prefix?: PrefixInfo;
+  subagentTaskId?: string;
+  parentSessionId?: string;
 }
 
 /**

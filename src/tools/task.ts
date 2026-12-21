@@ -3,9 +3,20 @@ import { planModeBlockMessage } from "../runtime/modes.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 
+const TASK_ACTIONS = [
+  "status",
+  "output",
+  "wait",
+  "cancel",
+  "list",
+  "start",
+  "apply",
+  "discard",
+] as const;
+
 const ArgsSchema = z
   .object({
-    action: z.enum(["status", "output", "wait", "cancel", "list", "start"]),
+    action: z.enum(TASK_ACTIONS),
     id: z.string().optional(),
     timeoutMs: z.number().int().positive().optional(),
     kind: z.enum(["subagent", "image"]).optional(),
@@ -18,17 +29,75 @@ const ArgsSchema = z
   })
   .strict();
 
+const IMAGE_PARAM_KEYS = new Set(["command", "path"]);
+
+function errorResult(call: ToolCall, error: unknown): ToolResult {
+  const message = error instanceof Error ? error.message : String(error);
+  const code =
+    error && typeof error === "object"
+      ? (error as { code?: unknown }).code
+      : undefined;
+  return {
+    toolCallId: call.id,
+    name: "task",
+    content:
+      typeof code === "string" && code
+        ? `${code}: ${message}`
+        : `COMMAND_FAILED: ${message}`,
+    isError: true,
+  };
+}
+
+function invalid(call: ToolCall, message: string): ToolResult {
+  return {
+    toolCallId: call.id,
+    name: "task",
+    content: `TOOL_ARGUMENT_INVALID: ${message}`,
+    isError: true,
+  };
+}
+
+/**
+ * A produced job consumes only its own fields. Shared top-level labels are
+ * generic, but a producer-specific alias on the wrong kind is a typo the
+ * caller must see rather than an ignored value.
+ */
+function kindFieldError(
+  call: ToolCall,
+  kind: "subagent" | "image",
+  fields: { agent?: string; model?: string },
+  params: Record<string, unknown>,
+): ToolResult | undefined {
+  if (kind === "image") {
+    for (const field of ["agent", "model"] as const) {
+      if (fields[field] !== undefined) {
+        return invalid(call, `"${field}" is not consumed by kind "image"`);
+      }
+    }
+    const extra = Object.keys(params).filter(
+      (key) => !IMAGE_PARAM_KEYS.has(key),
+    );
+    if (extra.length > 0) {
+      return invalid(
+        call,
+        `kind "image" does not consume params.${extra.join(", params.")}`,
+      );
+    }
+  }
+  return undefined;
+}
+
 export const taskTool: Tool = {
   definition: {
     name: "task",
     description:
-      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image) and params to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, and list enumerates. A wait result includes timed_out when the deadline expired.",
+      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image) and params to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, apply/discard land or drop a pending subagent worktree, and list enumerates. A wait result includes timed_out when the deadline expired.",
     parameters: {
       type: "object",
       properties: {
         action: {
           type: "string",
-          enum: ["status", "output", "wait", "cancel", "list", "start"],
+          enum: [...TASK_ACTIONS],
         },
         id: { type: "string" },
         timeoutMs: { type: "integer", minimum: 1 },
@@ -57,11 +126,26 @@ export const taskTool: Tool = {
         isError: true,
       };
     }
+    const {
+      action,
+      id,
+      timeoutMs,
+      kind,
+      params,
+      title,
+      description,
+      path,
+      model,
+      agent,
+    } = parsed.data;
     // Defense in depth behind the executor's plan gate: direct execute()
-    // callers must not launch mutating producers from plan mode either.
+    // callers must not launch or land mutating producers from plan mode.
     if (
       ctx.mode === "plan" &&
-      (parsed.data.action === "start" || parsed.data.action === "cancel")
+      (action === "start" ||
+        action === "cancel" ||
+        action === "apply" ||
+        action === "discard")
     ) {
       return {
         toolCallId: call.id,
@@ -79,41 +163,31 @@ export const taskTool: Tool = {
         isError: true,
       };
     }
-    const {
-      action,
-      id,
-      timeoutMs,
-      kind,
-      params,
-      title,
-      description,
-      path,
-      model,
-      agent,
-    } = parsed.data;
     if (action === "start") {
-      if (!kind)
-        return {
-          toolCallId: call.id,
-          name: "task",
-          content: "TOOL_ARGUMENT_INVALID: kind is required for start",
-          isError: true,
-        };
-      if (!mgr.hasProducer(kind))
+      if (!kind) return invalid(call, "kind is required for start");
+      if (!mgr.hasProducer(kind)) {
         return {
           toolCallId: call.id,
           name: "task",
           content: `NO_PRODUCER_FOR_${kind}`,
           isError: true,
         };
+      }
+      const jobParams = params ?? {};
+      const kindError = kindFieldError(call, kind, { agent, model }, jobParams);
+      if (kindError) return kindError;
       const fields: Record<string, unknown> = {};
       if (title !== undefined) fields.title = title;
       if (description !== undefined) fields.description = description;
       if (path !== undefined) fields.path = path;
       if (model !== undefined) fields.model = model;
       if (agent !== undefined) fields.agent = agent;
+      // Captured at call time: a later session or model switch must not
+      // retarget the job.
+      const context = ctx.captureProducerContext?.();
       try {
-        const job = mgr.startProducedJob(kind, params ?? {}, fields);
+        await mgr.preflightProducedJob(kind, jobParams, fields, context);
+        const job = mgr.startProducedJob(kind, jobParams, fields, context);
         return {
           toolCallId: call.id,
           name: "task",
@@ -126,12 +200,7 @@ export const taskTool: Tool = {
           }),
         };
       } catch (err) {
-        return {
-          toolCallId: call.id,
-          name: "task",
-          content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-          isError: true,
-        };
+        return errorResult(call, err);
       }
     }
     if (action === "list") {
@@ -157,12 +226,31 @@ export const taskTool: Tool = {
       isError: true,
     });
     if (!id) {
-      return {
-        toolCallId: call.id,
-        name: "task",
-        content: "TOOL_ARGUMENT_INVALID: id is required for this action",
-        isError: true,
-      };
+      return invalid(call, "id is required for this action");
+    }
+    if (action === "apply" || action === "discard") {
+      const task = mgr.get(id);
+      if (!task) return notFound();
+      const control = mgr.controlFor("subagent");
+      const handler = control?.[action];
+      if (!handler) {
+        return {
+          toolCallId: call.id,
+          name: "task",
+          content: "NO_PRODUCER_FOR_subagent",
+          isError: true,
+        };
+      }
+      try {
+        const updated = await handler(id);
+        return {
+          toolCallId: call.id,
+          name: "task",
+          content: JSON.stringify(updated),
+        };
+      } catch (err) {
+        return errorResult(call, err);
+      }
     }
     if (action === "status" || action === "output") {
       const t = mgr.get(id);

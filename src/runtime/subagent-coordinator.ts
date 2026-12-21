@@ -1,0 +1,1115 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { AgentRuntime } from "../agent/loop.js";
+import type { SubagentStartInfo } from "../agent/types.js";
+import type { AgentPersona, AgentRegistry } from "../agents/registry.js";
+import type { WebConfig } from "../config/schema.js";
+import type { ProviderAdapter } from "../providers/types.js";
+import {
+  InMemorySession,
+  JsonlSessionStore,
+  type Session,
+} from "../sessions/store.js";
+import { shellInvocation, terminateProcessTree } from "../security/process.js";
+import { subagentTelemetryEmitter } from "../telemetry/client.js";
+import type { TelemetryEmitter } from "../telemetry/client.js";
+import type { Tool } from "../tools/types.js";
+import { DEFAULT_LIMITS, type AgentLimits } from "../types.js";
+import type { UsageLedger } from "../usage/ledger.js";
+import {
+  DEFAULT_JOB_TIMEOUT_MS,
+  type BackgroundTask,
+  type BackgroundTaskManager,
+} from "./background-tasks.js";
+import {
+  formatSubagentTaskOutput,
+  type SubagentCheckResult,
+  type SubagentCommandEvidence,
+  type SubagentEnvelope,
+  type SubagentUsageSummary,
+} from "./subagent-envelope.js";
+import {
+  parseSubagentContract,
+  resolveSubagentModel,
+  resolveSubagentPersona,
+  validateChecksForIsolation,
+  type SubagentCheck,
+  type SubagentContract,
+  type SubagentIsolation,
+} from "./subagent-contract.js";
+import {
+  createSubmitResultTool,
+  type SubagentResultState,
+} from "./subagent-result.js";
+import {
+  filterSubagentTools,
+  personaDeniesToolOutright,
+  toolIsReadOnly,
+} from "./subagent-tools.js";
+import {
+  SubagentWorktreeError,
+  SubagentWorktreeService,
+  type SubagentWorktreeRecord,
+} from "./subagent-worktree.js";
+import { Snapshot } from "./snapshot.js";
+
+const EVIDENCE_EXCERPT_BYTES = 2048;
+const MAX_EVIDENCE_COMMANDS = 50;
+const CHECK_OUTPUT_BUFFER_BYTES = 64 * 1024;
+const MAX_CHANGED_FILES_IN_ENVELOPE = 200;
+const CORRECTION_ROUNDS = 1;
+
+type ExtensionDispatch = (event: any, payload: any) => Promise<any[]> | any[];
+
+/**
+ * Per-call start context captured from the parent runtime and host. Every
+ * field is read when the `task` call executes, so later session or model
+ * switches cannot retarget a running job.
+ */
+export interface SubagentStartContext extends SubagentStartInfo {
+  profile: string;
+  personas: AgentRegistry;
+  modelRoles: Record<string, { provider: string; model: string }>;
+  providerExists: (profile: string) => boolean;
+  providerFactory: (profile: string, model: string) => ProviderAdapter;
+  extensionDispatch?: ExtensionDispatch;
+}
+
+export type SubagentRunContext = SubagentStartContext & { taskId: string };
+
+export interface SubagentCoordinatorDeps {
+  backgroundTasks: BackgroundTaskManager;
+  worktreeService?: SubagentWorktreeService;
+  sessionStore?: JsonlSessionStore;
+  usageLedger?: UsageLedger;
+  telemetry?: TelemetryEmitter;
+}
+
+interface PreparedSubagent {
+  contract: SubagentContract;
+  persona: AgentPersona;
+  model: { providerProfile: string; model: string };
+  isolation: SubagentIsolation;
+}
+
+interface SubagentErrorShape {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+
+/** Events a child may dispatch: tool guards only, never turn lifecycle. */
+const CHILD_EXTENSION_EVENTS: ReadonlySet<string> = new Set([
+  "tool_call",
+  "tool_result",
+  "tool_execution_start",
+  "tool_execution_end",
+  "tool_execution_update",
+]);
+
+export function childExtensionDispatch(
+  base: ExtensionDispatch | undefined,
+): ExtensionDispatch | undefined {
+  if (!base) return undefined;
+  const dispatch = (event: string, payload: unknown): Promise<any[]> | any[] =>
+    CHILD_EXTENSION_EVENTS.has(event) ? base(event, payload) : [];
+  const probe = base as unknown as {
+    hasHandler?: (event: string) => boolean;
+  };
+  return Object.assign(dispatch, {
+    hasHandler: (event: string): boolean =>
+      CHILD_EXTENSION_EVENTS.has(event) &&
+      (typeof probe.hasHandler === "function" ? probe.hasHandler(event) : true),
+  });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function failureFrom(error: unknown): SubagentErrorShape {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && code) {
+      return {
+        code,
+        message: errorMessage(error),
+        ...((error as { details?: unknown }).details !== undefined
+          ? { details: (error as { details?: unknown }).details }
+          : {}),
+      };
+    }
+  }
+  if (
+    error instanceof Error &&
+    (error.name === "AbortError" || error.message === "USER_CANCELLED")
+  ) {
+    return { code: "USER_CANCELLED", message: "Subagent was cancelled" };
+  }
+  return { code: "SUBAGENT_RUN_FAILED", message: errorMessage(error) };
+}
+
+function boundText(text: string, cap: number): string {
+  if (Buffer.byteLength(text, "utf8") <= cap) return text;
+  return `${Buffer.from(text, "utf8").subarray(0, cap).toString("utf8")}\n[excerpt truncated]`;
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return undefined;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function checkPathInside(workspace: string, focus: string): boolean {
+  const rel = relative(resolve(workspace), resolve(focus));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function excerpt(bytes: string): string {
+  return boundText(bytes, EVIDENCE_EXCERPT_BYTES);
+}
+
+function parseExitCode(content: string): number | null {
+  const match = /^exit_code: (\S+)/m.exec(content);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Record every foreground bash run the child makes, from what it returned. */
+function withBashEvidence(
+  tools: Tool[],
+  evidence: SubagentCommandEvidence[],
+): Tool[] {
+  return tools.map((tool) => {
+    if (tool.definition.name !== "bash") return tool;
+    return {
+      ...tool,
+      execute: async (call, toolCtx) => {
+        const startedAt = Date.now();
+        const result = await tool.execute(call, toolCtx);
+        evidence.push({
+          command:
+            typeof call.arguments?.command === "string"
+              ? call.arguments.command
+              : "",
+          exitCode:
+            typeof result.content === "string"
+              ? parseExitCode(result.content)
+              : null,
+          durationMs: Date.now() - startedAt,
+          output:
+            typeof result.content === "string" ? excerpt(result.content) : "",
+        });
+        if (evidence.length > MAX_EVIDENCE_COMMANDS) evidence.shift();
+        return result;
+      },
+    };
+  });
+}
+
+function personaHasMutatingTool(persona: AgentPersona, tools: Tool[]): boolean {
+  return tools.some((tool) => {
+    const name = tool.definition.name;
+    if (name === "question" || name === "goal" || name === "todo") return false;
+    if (name === "task" || name === "execute") return false;
+    if (toolIsReadOnly(tool)) return false;
+    return !personaDeniesToolOutright(persona, name);
+  });
+}
+
+function readOnlyPath(taskRoot: string, focusPath: string | undefined): string {
+  if (!focusPath || focusPath === ".") return taskRoot;
+  return join(taskRoot, focusPath);
+}
+
+function buildTaskPacket(
+  plan: PreparedSubagent,
+  ctx: SubagentStartContext,
+): string {
+  const { contract, persona, isolation, model } = plan;
+  const sections: string[] = [
+    "# Delegated task",
+    contract.prompt,
+    `You are ${persona.name}${persona.description ? `: ${persona.description}` : ""}, working on one delegated task in ${isolation} isolation on model ${model.model}.`,
+    "Work only on this task, inspect before changing, and never ask the user questions.",
+  ];
+  if (contract.title) sections.push(`Title: ${contract.title}`);
+  if (contract.description)
+    sections.push(`Description: ${contract.description}`);
+  if (contract.path) {
+    sections.push(
+      `Focus directory: ${contract.path} (relative to the task workspace; file tools and bash start there).`,
+    );
+  }
+  if (contract.outputSchema) {
+    sections.push(
+      "## Expected output schema",
+      "The `data` field of your submission must validate against this JSON Schema:",
+      "```json",
+      JSON.stringify(contract.outputSchema, null, 2),
+      "```",
+    );
+  }
+  if (contract.checks.length > 0) {
+    sections.push(
+      "## Declared checks",
+      "The runtime (not you) runs these checks after your submission:",
+      ...contract.checks.map((check) =>
+        check.command
+          ? `- command: ${check.command}${check.paths ? ` (and paths: ${check.paths.join(", ")})` : ""}`
+          : `- paths changed: ${check.paths?.join(", ")}`,
+      ),
+    );
+  }
+  sections.push(
+    "## Submission",
+    contract.outputSchema
+      ? "Finish by calling `submit_result` with a concise `summary` and `data` matching the schema. Submitting ends your turn."
+      : "Finish by calling `submit_result` with a concise `summary` and optional `data`. Submitting ends your turn.",
+  );
+  if (ctx.instructions.length > 0) {
+    sections.push("## Project instructions", ctx.instructions.join("\n\n"));
+  }
+  if (ctx.goal) {
+    const criteria = ctx.goal.criteria ?? [];
+    sections.push(
+      "## Active goal",
+      ctx.goal.statement,
+      ...(criteria.length > 0
+        ? ["Success criteria:", ...criteria.map((entry) => `- ${entry}`)]
+        : []),
+    );
+  }
+  return sections.join("\n\n");
+}
+
+function correctionPrompt(checks: SubagentCheckResult[]): string {
+  const failed = checks.filter((check) => !check.passed);
+  const lines = [
+    "Your submission was accepted, but the runtime-run checks failed. Fix the work and submit again with `submit_result`.",
+    "",
+    ...failed.flatMap((check) => {
+      const label = check.command
+        ? `command: ${check.command}`
+        : `paths: ${(check.paths ?? []).join(", ")}`;
+      const parts = [`- ${label} (exit ${check.exitCode ?? "null"})`];
+      if (check.missingPaths?.length) {
+        parts.push(`  missing changed paths: ${check.missingPaths.join(", ")}`);
+      }
+      if (check.output) {
+        parts.push(
+          "  output excerpt:",
+          ...check.output.split("\n").map((line) => `    ${line}`),
+        );
+      }
+      return parts;
+    }),
+  ];
+  return lines.join("\n");
+}
+
+function terminalSubmissionError(
+  state: SubagentResultState,
+): Error | undefined {
+  const terminal = state.terminalError;
+  if (!terminal) return undefined;
+  return Object.assign(new Error(terminal.message), {
+    code: terminal.code,
+    details: terminal.details,
+  });
+}
+
+function acceptedSubmission(
+  state: SubagentResultState,
+): { summary: string; data?: unknown } | undefined {
+  return state.submission;
+}
+
+const MISSING_SUBMISSION_REMINDER =
+  "You ended your turn without calling `submit_result`. Submit now with a concise summary" +
+  " and, when the task declared a schema, matching data. This is your last chance: an" +
+  " unsubmitted task fails with RESULT_NOT_SUBMITTED.";
+
+export class SubagentCoordinator {
+  private readonly backgroundTasks: BackgroundTaskManager;
+  private readonly worktreeService?: SubagentWorktreeService;
+  private readonly sessionStore?: JsonlSessionStore;
+  private readonly usageLedger?: UsageLedger;
+  private readonly telemetry?: TelemetryEmitter;
+
+  constructor(deps: SubagentCoordinatorDeps) {
+    this.backgroundTasks = deps.backgroundTasks;
+    this.worktreeService = deps.worktreeService;
+    this.sessionStore = deps.sessionStore;
+    this.usageLedger = deps.usageLedger;
+    this.telemetry = deps.telemetry;
+  }
+
+  async prepare(
+    ctx: SubagentStartContext,
+    params: Record<string, unknown>,
+    fields: Record<string, unknown>,
+  ): Promise<PreparedSubagent> {
+    const contract = parseSubagentContract(params, fields, {
+      workspace: ctx.workspace,
+    });
+    const persona = resolveSubagentPersona(ctx.personas, contract.agent);
+    const model = resolveSubagentModel({
+      taskModel: contract.model,
+      personaModel: persona.model,
+      parentProfile: ctx.profile,
+      parentModel: ctx.model,
+      modelRoles: ctx.modelRoles,
+      providerExists: ctx.providerExists,
+    });
+    const isolation: SubagentIsolation =
+      contract.isolation ??
+      (personaHasMutatingTool(persona, ctx.tools) ? "worktree" : "readonly");
+    validateChecksForIsolation(contract.checks, isolation);
+    if (isolation === "worktree") {
+      const available = this.worktreeService
+        ? await SubagentWorktreeService.isGitWorkspace(ctx.workspace)
+        : false;
+      if (!available) {
+        throw new SubagentWorktreeError(
+          "ISOLATION_UNAVAILABLE",
+          `Workspace ${ctx.workspace} is not a git work tree; pass isolation "shared" to run without isolation`,
+          { workspace: ctx.workspace, isolation },
+        );
+      }
+    }
+    return { contract, persona, model, isolation };
+  }
+
+  async preflight(
+    ctx: SubagentStartContext,
+    params: Record<string, unknown>,
+    fields: Record<string, unknown>,
+  ): Promise<void> {
+    await this.prepare(ctx, params, fields);
+  }
+
+  async run(
+    ctx: SubagentRunContext,
+    params: Record<string, unknown>,
+    fields: Record<string, unknown>,
+    registerCancel: (cancel: () => void) => void,
+  ): Promise<string> {
+    const plan = await this.prepare(ctx, params, fields);
+    const { contract, persona, model, isolation } = plan;
+    const taskId = ctx.taskId;
+    const controller = new AbortController();
+    registerCancel(() => controller.abort());
+    const deadline = Date.now() + DEFAULT_JOB_TIMEOUT_MS;
+
+    const state: SubagentResultState = { accepted: false, rejectedCount: 0 };
+    const commands: SubagentCommandEvidence[] = [];
+    let checks: SubagentCheckResult[] = [];
+    let changedFiles: string[] = [];
+    let diffPath: string | undefined;
+    let worktree:
+      | {
+          state: "clean" | "pending" | "applied" | "discarded";
+          path: string;
+          patchPath?: string;
+        }
+      | undefined;
+    let childSession: Session | undefined;
+    let candidateTreeId: string | undefined;
+    let terminalError: SubagentErrorShape | undefined;
+    let verified = false;
+    let summary = "";
+    let data: unknown;
+
+    try {
+      // The baseline is the parent's current workspace state, including
+      // uncommitted and untracked (non-ignored) files.
+      const baselineTreeId = await Snapshot.capture(ctx.workspace);
+      if (!baselineTreeId && isolation === "worktree") {
+        throw new SubagentWorktreeError(
+          "ISOLATION_UNAVAILABLE",
+          `Workspace ${ctx.workspace} is not a git work tree`,
+        );
+      }
+
+      let record: SubagentWorktreeRecord | undefined;
+      let taskRoot = ctx.workspace;
+      if (isolation === "worktree") {
+        record = await this.worktreeService!.create(
+          ctx.workspace,
+          taskId,
+          baselineTreeId!,
+        );
+        taskRoot = record.worktreePath;
+      }
+
+      let completed = false;
+      try {
+        const focusPath = contract.path;
+        const childWorkspace = readOnlyPath(taskRoot, focusPath);
+        if (!isDirectory(childWorkspace)) {
+          throw new SubagentWorktreeError(
+            "PATH_NOT_DIRECTORY",
+            `Focus path "${focusPath}" does not exist in the task workspace`,
+            { path: focusPath, workspace: taskRoot },
+          );
+        }
+        if (!checkPathInside(taskRoot, childWorkspace)) {
+          throw new SubagentWorktreeError(
+            "PATH_OUTSIDE_WORKSPACE",
+            `Focus path "${focusPath}" escapes the task workspace`,
+          );
+        }
+
+        childSession = await this.createChildSession(ctx, plan, taskRoot);
+        this.backgroundTasks.patchTask(taskId, {
+          agent: persona.name,
+          model: model.model,
+          ...(childSession.id ? { childSessionID: childSession.id } : {}),
+          metadata: {
+            isolation,
+            taskWorkspace: taskRoot,
+            ...(record ? { worktreePath: record.worktreePath } : {}),
+          },
+        });
+
+        const provider = ctx.providerFactory(
+          model.providerProfile,
+          model.model,
+        );
+        const submitTool = createSubmitResultTool({
+          outputSchema: contract.outputSchema,
+          state,
+          maxOutputBytes: this.limits(ctx).maxToolOutputBytes,
+        });
+        const childTools = withBashEvidence(
+          [
+            ...filterSubagentTools(ctx.tools, {
+              isolation,
+              persona,
+            }),
+            submitTool,
+          ],
+          commands,
+        );
+        const childTelemetry = this.telemetry
+          ? subagentTelemetryEmitter(this.telemetry)
+          : undefined;
+        const child = new AgentRuntime({
+          provider,
+          model: model.model,
+          workspace: childWorkspace,
+          tools: childTools,
+          persona,
+          mode: "yolo",
+          codeMode: { enabled: false },
+          backgroundTasks: null,
+          telemetry: childTelemetry,
+          extensionDispatch: childExtensionDispatch(
+            ctx.extensionDispatch,
+          ) as any,
+          limits: ctx.limits,
+          web: ctx.web,
+          supportsVision: ctx.supportsVision,
+          systemPrompt: ctx.systemPrompt,
+          maxTokensPerTurn: ctx.maxTokensPerTurn,
+          usageLedger: this.usageLedger,
+          usageSessionId: childSession.id,
+          usageAttribution: {
+            subagentTaskId: taskId,
+            ...(ctx.session.id ? { parentSessionId: ctx.session.id } : {}),
+          },
+        });
+
+        const packet = buildTaskPacket(plan, ctx);
+        await child.runAgentTurn(packet, childSession, controller.signal);
+        if (controller.signal.aborted) {
+          throw Object.assign(new Error("USER_CANCELLED"), {
+            code: "USER_CANCELLED",
+          });
+        }
+        {
+          const terminal = terminalSubmissionError(state);
+          if (terminal) throw terminal;
+        }
+        if (!state.accepted) {
+          await child.runAgentTurn(
+            MISSING_SUBMISSION_REMINDER,
+            childSession,
+            controller.signal,
+          );
+          if (controller.signal.aborted) {
+            throw Object.assign(new Error("USER_CANCELLED"), {
+              code: "USER_CANCELLED",
+            });
+          }
+          {
+            const terminal = terminalSubmissionError(state);
+            if (terminal) throw terminal;
+          }
+          if (!state.accepted) {
+            throw Object.assign(
+              new Error("The worker did not submit a result"),
+              { code: "RESULT_NOT_SUBMITTED" },
+            );
+          }
+        }
+
+        summary = acceptedSubmission(state)?.summary ?? "";
+        data = acceptedSubmission(state)?.data;
+
+        // Candidate snapshot before checks: the parent reviews and applies
+        // exactly this, so check side effects never enter the patch.
+        if (baselineTreeId) {
+          candidateTreeId = await this.captureTree(taskRoot);
+          changedFiles = await Snapshot.files({
+            from: baselineTreeId,
+            to: candidateTreeId,
+            workspace: taskRoot,
+          });
+        }
+
+        checks = await this.runChecks(contract.checks, {
+          taskRoot,
+          changedFiles,
+          signal: controller.signal,
+          deadline,
+          maxBashTimeMs: this.limits(ctx).maxBashTimeMs,
+        });
+        if (checks.length === 0) {
+          verified = false;
+        } else if (checks.every((check) => check.passed)) {
+          verified = true;
+        } else {
+          if (CORRECTION_ROUNDS < 1) {
+            throw Object.assign(new Error("Declared checks failed"), {
+              code: "CHECKS_FAILED",
+              details: { checks },
+            });
+          }
+          if (isolation === "worktree" && candidateTreeId) {
+            await Snapshot.restoreToTree(candidateTreeId, taskRoot);
+          }
+          state.submission = undefined;
+          state.accepted = false;
+          state.rejectedCount = 0;
+          state.lastRejection = undefined;
+          state.terminalError = undefined;
+          await child.runAgentTurn(
+            correctionPrompt(checks),
+            childSession,
+            controller.signal,
+          );
+          if (controller.signal.aborted) {
+            throw Object.assign(new Error("USER_CANCELLED"), {
+              code: "USER_CANCELLED",
+            });
+          }
+          {
+            const terminal = terminalSubmissionError(state);
+            if (terminal) throw terminal;
+          }
+          if (!state.accepted) {
+            throw Object.assign(
+              new Error(
+                "The worker did not submit a result after the correction turn",
+              ),
+              { code: "RESULT_NOT_SUBMITTED" },
+            );
+          }
+          summary = acceptedSubmission(state)?.summary ?? "";
+          data = acceptedSubmission(state)?.data;
+          if (baselineTreeId) {
+            candidateTreeId = await this.captureTree(taskRoot);
+            changedFiles = await Snapshot.files({
+              from: baselineTreeId,
+              to: candidateTreeId,
+              workspace: taskRoot,
+            });
+          }
+          checks = await this.runChecks(contract.checks, {
+            taskRoot,
+            changedFiles,
+            signal: controller.signal,
+            deadline,
+            maxBashTimeMs: this.limits(ctx).maxBashTimeMs,
+          });
+          if (!checks.every((check) => check.passed)) {
+            throw Object.assign(new Error("Declared checks failed"), {
+              code: "CHECKS_FAILED",
+              details: { checks },
+            });
+          }
+          verified = true;
+        }
+
+        // Isolation is enforced by the tool surface; this catches a tool
+        // that lied about being read-only.
+        if (isolation === "readonly" && baselineTreeId) {
+          const finalTree = await this.captureTree(ctx.workspace);
+          const changed = await Snapshot.files({
+            from: baselineTreeId,
+            to: finalTree,
+            workspace: ctx.workspace,
+          });
+          if (changed.length > 0) {
+            throw Object.assign(
+              new Error(
+                `Read-only subagent changed the workspace: ${changed.join(", ")}`,
+              ),
+              { code: "ISOLATION_VIOLATION", details: { paths: changed } },
+            );
+          }
+        }
+        completed = true;
+      } finally {
+        const settled = await this.settleWorkspace({
+          ctx,
+          plan,
+          taskRoot,
+          record,
+          // A failed run finalizes from a fresh snapshot so partial work is
+          // not lost; only an accepted candidate is the reviewed patch.
+          candidateTreeId: completed ? candidateTreeId : undefined,
+          baselineTreeId,
+          changedFiles,
+        });
+        changedFiles = settled.changedFiles;
+        diffPath = settled.diffPath;
+        worktree = settled.worktree;
+      }
+    } catch (error) {
+      const failure = failureOf(error, {
+        aborted: controller.signal.aborted,
+        taskStatus: this.backgroundTasks.get(taskId)?.status,
+      });
+      terminalError = failure;
+    } finally {
+      if (childSession) {
+        try {
+          await childSession.flush?.();
+        } catch {
+          // Durability is best effort; the task record still carries lineage.
+        }
+        childSession.releaseLock?.();
+      }
+    }
+
+    const record = this.backgroundTasks.get(taskId);
+    const status = this.envelopeStatus(record, terminalError);
+    const usage = this.usageSummary(taskId, childSession?.id);
+    const envelope: SubagentEnvelope = {
+      taskId,
+      status,
+      agent: persona.name,
+      model: model.model,
+      isolation,
+      summary,
+      ...(data !== undefined ? { data } : {}),
+      verified,
+      checks,
+      evidence: {
+        commands,
+        changedFiles: changedFiles.slice(0, MAX_CHANGED_FILES_IN_ENVELOPE),
+        ...(diffPath ? { diffPath } : {}),
+      },
+      ...(worktree ? { worktree } : {}),
+      usage,
+      ...(childSession?.id ? { childSessionId: childSession.id } : {}),
+      ...(typeof (childSession as unknown as { filePath?: unknown })
+        ?.filePath === "string"
+        ? {
+            childSessionPath: (childSession as unknown as { filePath: string })
+              .filePath,
+          }
+        : {}),
+      ...(terminalError ? { error: terminalError } : {}),
+    };
+    this.backgroundTasks.patchTask(taskId, { envelope });
+    const output = formatSubagentTaskOutput(envelope);
+    if (terminalError) {
+      throw Object.assign(new Error(terminalError.message), {
+        code: terminalError.code,
+        details: terminalError.details,
+        output,
+      });
+    }
+    return output;
+  }
+
+  async applyWorktree(taskId: string): Promise<BackgroundTask> {
+    const task = this.backgroundTasks.get(taskId);
+    if (!task || task.type !== "subagent") {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        `Task ${taskId} is not a subagent task`,
+      );
+    }
+    if (!this.worktreeService) {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        "No subagent worktree service is configured",
+      );
+    }
+    const record = await this.worktreeService.apply(taskId);
+    return this.patchWorktreeState(task, record, "applied");
+  }
+
+  async discardWorktree(taskId: string): Promise<BackgroundTask> {
+    const task = this.backgroundTasks.get(taskId);
+    if (!task || task.type !== "subagent") {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        `Task ${taskId} is not a subagent task`,
+      );
+    }
+    if (!this.worktreeService) {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        "No subagent worktree service is configured",
+      );
+    }
+    const record = await this.worktreeService.discard(taskId);
+    if (!record) {
+      throw new SubagentWorktreeError(
+        "WORKTREE_NOT_PENDING",
+        `Task ${taskId} has no pending worktree`,
+      );
+    }
+    return this.patchWorktreeState(task, record, "discarded");
+  }
+
+  /** Startup reconciliation: clean orphans go, changed ones stay pending. */
+  async reconcileWorktrees(): Promise<
+    Awaited<ReturnType<SubagentWorktreeService["reconcile"]>>
+  > {
+    return this.worktreeService ? this.worktreeService.reconcile() : [];
+  }
+
+  private patchWorktreeState(
+    task: BackgroundTask,
+    record: SubagentWorktreeRecord,
+    state: "applied" | "discarded",
+  ): BackgroundTask {
+    const envelope = task.envelope
+      ? {
+          ...task.envelope,
+          worktree: {
+            state,
+            path: record.worktreePath,
+            ...(record.patchPath ? { patchPath: record.patchPath } : {}),
+          },
+        }
+      : undefined;
+    return (
+      this.backgroundTasks.patchTask(task.id, {
+        ...(envelope ? { envelope } : {}),
+        metadata: { worktreeState: state },
+      }) ?? task
+    );
+  }
+
+  private limits(ctx: SubagentStartContext): AgentLimits {
+    return { ...DEFAULT_LIMITS, ...(ctx.limits ?? {}) };
+  }
+
+  private envelopeStatus(
+    record: BackgroundTask | undefined,
+    terminalError: SubagentErrorShape | undefined,
+  ): SubagentEnvelope["status"] {
+    if (record?.status === "lost") return "lost";
+    if (record?.status === "cancelled") return "cancelled";
+    if (terminalError?.code === "USER_CANCELLED") return "cancelled";
+    if (record?.status === "timed_out") return "failed";
+    return terminalError ? "failed" : "completed";
+  }
+
+  private async captureTree(workspace: string): Promise<string> {
+    const tree = await Snapshot.capture(workspace);
+    if (!tree) {
+      throw new SubagentWorktreeError(
+        "PATCH_UNAVAILABLE",
+        `Could not snapshot workspace ${workspace}`,
+      );
+    }
+    return tree;
+  }
+
+  private async createChildSession(
+    ctx: SubagentRunContext,
+    plan: PreparedSubagent,
+    taskRoot: string,
+  ): Promise<Session> {
+    const parentSession = ctx.session.id;
+    if (this.sessionStore && ctx.session.filePath) {
+      return this.sessionStore.create({
+        id: randomUUID(),
+        workspace: taskRoot,
+        provider: plan.model.providerProfile,
+        ...(parentSession ? { parentSession } : {}),
+        role: "subagent",
+      });
+    }
+    return new InMemorySession(
+      randomUUID(),
+      taskRoot,
+      plan.model.providerProfile,
+      {
+        ...(parentSession ? { parentSession } : {}),
+        role: "subagent",
+      },
+    );
+  }
+
+  private async runChecks(
+    declared: SubagentCheck[],
+    input: {
+      taskRoot: string;
+      changedFiles: string[];
+      signal: AbortSignal;
+      deadline: number;
+      maxBashTimeMs: number;
+    },
+  ): Promise<SubagentCheckResult[]> {
+    const results: SubagentCheckResult[] = [];
+    const changed = new Set(input.changedFiles);
+    for (const check of declared) {
+      if (input.signal.aborted) {
+        throw Object.assign(new Error("USER_CANCELLED"), {
+          code: "USER_CANCELLED",
+        });
+      }
+      const remaining = input.deadline - Date.now();
+      if (remaining <= 0) {
+        throw Object.assign(new Error("Subagent job timed out"), {
+          code: "TIMEOUT",
+        });
+      }
+      const missingPaths = (check.paths ?? []).filter(
+        (path) => !changed.has(path.replace(/^\.\//, "")),
+      );
+      if (!check.command) {
+        results.push({
+          paths: check.paths,
+          passed: missingPaths.length === 0,
+          durationMs: 0,
+          ...(missingPaths.length > 0 ? { missingPaths } : {}),
+        });
+        continue;
+      }
+      const outcome = await runCheckCommand(check.command, {
+        cwd: input.taskRoot,
+        signal: input.signal,
+        timeoutMs: Math.min(remaining, input.maxBashTimeMs),
+      });
+      if (input.signal.aborted) {
+        throw Object.assign(new Error("USER_CANCELLED"), {
+          code: "USER_CANCELLED",
+        });
+      }
+      results.push({
+        command: check.command,
+        ...(check.paths ? { paths: check.paths } : {}),
+        passed: outcome.exitCode === 0 && missingPaths.length === 0,
+        exitCode: outcome.exitCode,
+        durationMs: outcome.durationMs,
+        output: outcome.output,
+        ...(missingPaths.length > 0 ? { missingPaths } : {}),
+      });
+    }
+    return results;
+  }
+
+  private async settleWorkspace(input: {
+    ctx: SubagentRunContext;
+    plan: PreparedSubagent;
+    taskRoot: string;
+    record?: SubagentWorktreeRecord;
+    candidateTreeId?: string;
+    baselineTreeId?: string;
+    changedFiles: string[];
+    isolationViolation?: string[];
+  }): Promise<{
+    changedFiles: string[];
+    diffPath?: string;
+    worktree?: { state: "clean" | "pending"; path: string; patchPath?: string };
+  }> {
+    const { ctx, plan, taskRoot, record } = input;
+    if (plan.isolation === "worktree" && record && this.worktreeService) {
+      try {
+        const finalized = await this.worktreeService.finalize(
+          record,
+          input.candidateTreeId,
+        );
+        if (finalized.worktree) {
+          return {
+            changedFiles: finalized.changedFiles,
+            diffPath: finalized.worktree.patchPath,
+            worktree: {
+              state: "pending",
+              path: finalized.worktree.worktreePath,
+              ...(finalized.worktree.patchPath
+                ? { patchPath: finalized.worktree.patchPath }
+                : {}),
+            },
+          };
+        }
+        return {
+          changedFiles: [],
+          worktree: { state: "clean", path: record.worktreePath },
+        };
+      } catch (error) {
+        if (errorCodeOf(error) === "PATCH_UNAVAILABLE") {
+          return {
+            changedFiles: input.changedFiles,
+            worktree: { state: "pending", path: record.worktreePath },
+          };
+        }
+        throw error;
+      }
+    }
+
+    // shared / readonly: capture the final state and keep a patch artifact.
+    if (!input.baselineTreeId) return { changedFiles: [] };
+    const finalTree = await this.captureTree(taskRoot);
+    const changedFiles = await Snapshot.files({
+      from: input.baselineTreeId,
+      to: finalTree,
+      workspace: taskRoot,
+    });
+    let diffPath: string | undefined;
+    if (changedFiles.length > 0 && this.worktreeService && ctx.taskId) {
+      const patch = await Snapshot.patch({
+        from: input.baselineTreeId,
+        to: finalTree,
+        workspace: taskRoot,
+        binary: true,
+      });
+      try {
+        diffPath = this.worktreeService.writePatchArtifact(
+          ctx.workspace,
+          ctx.taskId,
+          patch,
+        );
+      } catch {
+        diffPath = undefined;
+      }
+    }
+    return { changedFiles, ...(diffPath ? { diffPath } : {}) };
+  }
+
+  private usageSummary(
+    taskId: string,
+    childSessionId: string | undefined,
+  ): SubagentUsageSummary {
+    const records = this.usageLedger?.records ?? [];
+    const summary: SubagentUsageSummary = {
+      input: 0,
+      output: 0,
+      total: 0,
+    };
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let cost = 0;
+    let priced = false;
+    for (const record of records) {
+      if (
+        record.subagentTaskId !== taskId &&
+        (!childSessionId || record.sessionId !== childSessionId)
+      ) {
+        continue;
+      }
+      summary.input += record.usage.input ?? 0;
+      summary.output += record.usage.output ?? 0;
+      summary.total +=
+        record.usage.total ??
+        (record.usage.input ?? 0) + (record.usage.output ?? 0);
+      cacheRead += record.usage.cacheRead ?? 0;
+      cacheWrite += record.usage.cacheWrite ?? 0;
+      if (record.costUsd !== undefined) {
+        priced = true;
+        cost += record.costUsd;
+      }
+    }
+    if (cacheRead > 0) summary.cacheRead = cacheRead;
+    if (cacheWrite > 0) summary.cacheWrite = cacheWrite;
+    if (priced) summary.costUsd = cost;
+    return summary;
+  }
+}
+
+function failureOf(
+  error: unknown,
+  state: { aborted: boolean; taskStatus?: string },
+): SubagentErrorShape {
+  if (state.aborted) {
+    if (state.taskStatus === "timed_out") {
+      return { code: "TIMEOUT", message: "Subagent job timed out" };
+    }
+    return { code: "USER_CANCELLED", message: "Subagent was cancelled" };
+  }
+  const failure = failureFrom(error);
+  // The worktree layer's isolation error is the contract-facing code.
+  if (failure.code === "ISOLATION_UNAVAILABLE") return failure;
+  return failure;
+}
+
+async function runCheckCommand(
+  command: string,
+  options: { cwd: string; signal: AbortSignal; timeoutMs: number },
+): Promise<{ exitCode: number | null; durationMs: number; output: string }> {
+  const startedAt = Date.now();
+  return new Promise((resolvePromise) => {
+    const { shell, args, options: spawnOptions } = shellInvocation(command);
+    const child = spawn(shell, args, {
+      cwd: options.cwd,
+      env: process.env,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+      ...spawnOptions,
+    });
+    let output = "";
+    let settled = false;
+    const append = (chunk: Buffer): void => {
+      output += chunk.toString("utf8");
+      if (output.length > CHECK_OUTPUT_BUFFER_BYTES) {
+        output = output.slice(-CHECK_OUTPUT_BUFFER_BYTES);
+      }
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
+    const kill = (): void => {
+      terminateProcessTree(child, "SIGTERM");
+      setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
+    };
+    const finish = (exitCode: number | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal.removeEventListener("abort", onAbort);
+      resolvePromise({
+        exitCode,
+        durationMs: Date.now() - startedAt,
+        output: excerpt(output),
+      });
+    };
+    const timer = setTimeout(kill, Math.max(1, options.timeoutMs));
+    const onAbort = (): void => kill();
+    options.signal.addEventListener("abort", onAbort, { once: true });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => finish(code));
+  });
+}
