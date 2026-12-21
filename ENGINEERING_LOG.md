@@ -14,7 +14,7 @@
 
 ### Existing baseline (model `subq/subq-savant-1.4`, Terminal-Bench 2.0 via Harbor/Podman)
 
-Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
+Recorded in historical job metrics and `findings.md`:
 
 - Passes (1.0): regex-log (346 s), nginx-request-logging (245 s), fix-git (429 s),
   sqlite-db-truncate (466 s), openssl-selfsigned-cert (175 s), log-summary-date-ranges (164 s),

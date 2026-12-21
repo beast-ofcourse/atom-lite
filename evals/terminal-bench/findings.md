@@ -1,8 +1,10 @@
 # Findings: Terminal-Bench evaluation of Atom-lite
 
-Empirical record of what the harness does well and where it loses. Every claim
-cites the recording or source line it came from. Recordings live in
-`.scratch/terminal-bench-eval/jobs/` (gitignored); summaries in `metrics/`.
+Historical experiment record from the Terminal-Bench 2.0 phase (these findings
+predate the move to Terminal-Bench 2.1). Empirical record of what the harness
+does well and where it loses. Every claim cites the recording or source line it
+came from. Recordings and per-job metrics live in
+`.scratch/terminal-bench-eval/` (gitignored).
 
 Model under test: `subq/subq-savant-1.4`. Benchmark: Terminal-Bench 2.0 via
 Harbor 0.30.0, rootless Podman. Task timeout enforced by Harbor: 900 s agent
@@ -115,15 +117,15 @@ example ignores unknown record types, so the addition is backward compatible.
 ## Finding 6 - Metrics tooling records in-progress jobs as empty
 
 `metrics.py` summarized any job directory that had a `result.json`, including
-one still running. `metrics/atom-lite-raman-fitting-t2.md` was written at
+one still running. The `atom-lite-raman-fitting-t2` summary was written at
 17:36 while the job was live ("finished: None", "Passed 0/0"). Harmless but
 misleading in the record.
 
 Fixed: `metrics.py` skips jobs whose `result.json` has no `finished_at`, and it
-now always rebuilds `metrics/summary.md` from every recorded job JSON instead
-of only when several jobs are passed in one invocation. Verified with a probe
-job directory (`skipping live-job: job has not finished yet`, exit 0) and the
-rebuilt `summary.md` (14 atom-lite jobs, including the finished t2 run).
+now always rebuilds `summary.md` from every recorded job JSON instead of only
+when several jobs are passed in one invocation. Verified with a probe job
+directory (`skipping live-job: job has not finished yet`, exit 0) and the
+rebuilt summary (14 atom-lite jobs, including the finished t2 run).
 
 ## Finding 7 - No time-budget awareness
 
@@ -213,7 +215,7 @@ baseline is the recorded run of the same task with the same model.
 - Hypothesis: dropping tool-choice heuristics keeps the pass and does not
   increase turns or output; the prompt shrank 3622 -> 2918 chars (-19%).
 - Result: **PASS**, reward 1.0, 490.7 s wall, 7 turns, 11.4k output, 226 s
-  model time (recorded in `metrics/atom-lite-regex-log-prompt.md`). The
+  model time (recorded in the `atom-lite-regex-log-prompt` job summary). The
   baseline was 6 turns, 7.6k output, 346 s (compare `atom-lite-regex-log-5`).
   The extra turn and tokens came from the agent finding no `python` binary,
   porting its checker to `node`, and testing it; the first turn alone was 6.1k

@@ -9,7 +9,7 @@ skills/improve/
 src/extensions/compatibility-matrix.ts
 # Eval task data: workspaces are deliberately broken or must stay verbatim.
 evals/tasks/
-# Generated run metrics.
-evals/terminal-bench/metrics/
+# Generated run results.
+evals/terminal-bench/results/
 # Local agent state.
 .perch/

@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
+      SUBQ_API_KEY: ${{ secrets.SUBQ_API_KEY || secrets.ATOM_LITE_API_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -31,18 +31,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Configure pinned Kilo provider
+      - name: Configure pinned SubQ provider
         run: |
           mkdir -p "$HOME/.config/atom-lite"
           cat > "$HOME/.config/atom-lite/config.json" <<'JSON'
           {
-            "defaultProvider": "kilo",
+            "defaultProvider": "subq",
             "providers": {
-              "kilo": {
+              "subq": {
                 "type": "openai-compatible",
-                "baseUrl": "https://api.kilo.ai/api/gateway",
-                "model": "meta/muse-ember-1.1:free",
-                "apiKeyEnv": "KILO_API_KEY"
+                "baseUrl": "https://api.subq.ai/v1",
+                "model": "subq-savant-1.4",
+                "apiKeyEnv": "SUBQ_API_KEY"
               }
             }
           }

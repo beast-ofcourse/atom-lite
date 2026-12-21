@@ -95,6 +95,7 @@ jobs:
       ATOM_LITE_API_KEY: ${{ secrets.ATOM_LITE_API_KEY }}
       TB_TASKS: ${{ github.workspace }}/tb-tasks/terminal-bench-2-1
       TB_JOBS: ${{ github.workspace }}/tb-jobs
+      TB_METRICS_DIR: ${{ github.workspace }}/tb-jobs/metrics
       TB_RUNTIME_DIR: ${{ github.workspace }}/tb-runtime
       TB_VENV: ${{ github.workspace }}/.tb-venv
       TB_ENV: docker
@@ -153,7 +154,6 @@ jobs:
           leftover="$TB_JOBS/leftover-${{ strategy.job-index }}.txt"
           failed="$TB_JOBS/failed-${{ strategy.job-index }}.txt"
           mkdir -p "$TB_JOBS/metrics"
-          touch "$TB_JOBS/.marker"
           : > "$leftover"
           : > "$failed"
           for repeat in $(seq 1 "$REPEATS"); do
@@ -166,9 +166,6 @@ jobs:
               if ! TB_JOB_SUFFIX="r$repeat" ./evals/terminal-bench/run.sh agent "$task"; then
                 echo "r$repeat $task" >> "$failed"
               fi
-              # Copy only metrics written by this run, not the committed history.
-              find evals/terminal-bench/metrics -newer "$TB_JOBS/.marker" -type f \
-                -exec cp -t "$TB_JOBS/metrics/" {} +
               docker system prune -af --volumes >/dev/null 2>&1 || true
             done
           done

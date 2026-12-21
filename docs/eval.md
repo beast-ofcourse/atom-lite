@@ -1,6 +1,11 @@
 # Evals
 
-Evals check harness behavior against a provider and grade the workspace each run produces. Run the deterministic smoke pass to gate the harness path, or run a real provider suite to measure quality.
+Atom-lite has two eval systems:
+
+- **Harness evals** (this page): the in-repo task corpus under `evals/tasks/`, run by the built-in runner to check harness behavior against a provider and grade the workspace each run produces. Fast, deterministic validation and smoke passes gate pull requests; a provider regression suite gates releases.
+- **Terminal-Bench**: the external benchmark run through Harbor with the adapter in [`evals/terminal-bench/`](../evals/terminal-bench/README.md). It measures capability on full containerized tasks and is not part of the merge or release gate.
+
+Run the deterministic smoke pass to gate the harness path, or run a real provider suite to measure quality.
 
 ```bash
 npm run eval:validate                       # deterministic task solvability; CI gate
@@ -45,7 +50,7 @@ A task without a manifest is a `regression` task and uses `check.cjs`. Set the s
 { "suite": "capability" }
 ```
 
-Baseline comparison is scoped to the selected suite. The accepted baseline is a committed file at `evals/baseline.json`, stamped with provider, model, prompt hash, git commit, and trial count. Comparison refuses mismatched provider, model, or prompt hash (exit 2). Writing requires `--baseline` and is refused for filtered runs, fewer than three trials, partial suites, or a resolved provider/model other than the pinned Kilo Muse Ember 1.1 Free. With `--suite`, the write updates only that suite's snapshot.
+Baseline comparison is scoped to the selected suite. It reads a committed file at `evals/baseline.json` when present (override with `--baseline-file`), stamped with provider, model, prompt hash, git commit, and trial count; if the file does not exist, runs report outcomes without a comparison. Comparison refuses mismatched provider, model, or prompt hash (exit 2). Writing requires `--baseline` and is refused for filtered runs, fewer than three trials, partial suites, or a resolved provider/model other than the pinned SubQ Savant 1.4 (`subq/subq-savant-1.4`). With `--suite`, the write updates only that suite's snapshot.
 
 ## Manifest fields
 
@@ -127,7 +132,7 @@ Every declaration has a `name` (optional; defaults to `type`) and a `type`.
 | `--trial-timeout-ms N`    | integer | `300000`              | Per-trial wall-clock timeout. A timed-out trial fails and the run continues.              |
 | `--allow-fail`            | boolean | `false`               | Exit 0 even when tasks fail (advisory runs). Incomparable baselines still exit 2.         |
 | `--baseline`              | boolean | `false`               | Write the baseline file (guarded; see Suites).                                            |
-| `--baseline-file PATH`    | string  | `evals/baseline.json` | Committed baseline file read for comparison and written with `--baseline`.                |
+| `--baseline-file PATH`    | string  | `evals/baseline.json` | Baseline file read for comparison and written with `--baseline`.                          |
 | `--review [RUN_ID]`       | string  | latest run            | Print failed trials; no value selects the latest run.                                     |
 | `--system-prompt FILE`    | string  | unset                 | Override the system prompt used for every trial. Enables prompt A/B comparison.           |
 | `--prompt-name NAME`      | string  | unset                 | Label recorded in the report for the prompt variant under test.                           |

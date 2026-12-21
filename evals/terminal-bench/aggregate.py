@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Aggregate Harbor job metrics into one report.
 
-Reads every metrics/<job>.json record written by metrics.py and prints a
+Reads every <metrics-dir>/<job>.json record written by metrics.py and prints a
 per-task table (runs, passes, mean reward, pass^k, exceptions, mean duration)
 plus a per-job table. The pass^k column is 1 when every recorded run of that
 task passed and 0 otherwise, so a task with a single flaky run drops out.

@@ -18,7 +18,7 @@ Runs Atom-lite against [Terminal-Bench 2.1](https://github.com/laude-institute/t
 ./run.sh all                 # every task under TB_TASKS
 ```
 
-Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<job-name>/` and a summary in `metrics/<job-name>.{json,md}` here (`metrics/summary.md` aggregates every job). Set `TIMEOUT_MULTIPLIER=2` to give the agent twice the task's timeout; job names get a `-t2` suffix. `TB_JOB_SUFFIX=<name>` suffixes an experiment job. By default `run.sh agent` passes `--time-budget` set to the task's agent timeout minus 120 s; `ATOM_LITE_TIME_BUDGET=<seconds>` overrides it and `ATOM_LITE_TIME_BUDGET=off` disables it. `ATOM_LITE_THINKING=low|high|max` forwards `--thinking` to the agent. `python3 analyze.py <job-dir>` summarizes any recording (turns, tool mix, duplicates, non-zero exits, re-reads, writes); `metrics.py <job-dir>` refreshes metrics.
+Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<job-name>/`. Per-job metrics (`<job-name>.{json,md}`) and `summary.md` are written to `TB_METRICS_DIR`, which defaults to `<jobs>/metrics`; they are local artifacts and are not committed. Set `TIMEOUT_MULTIPLIER=2` to give the agent twice the task's timeout; job names get a `-t2` suffix. `TB_JOB_SUFFIX=<name>` suffixes an experiment job. `TB_ENV` selects the Harbor environment (`podman` by default, `docker` in CI), `TB_CONCURRENCY` sets concurrent trials (default 1), and `TB_MAX_RETRIES` sets Harbor retries (default 0). By default `run.sh agent` passes `--time-budget` set to the task's agent timeout minus 120 s; `ATOM_LITE_TIME_BUDGET=<seconds>` overrides it and `ATOM_LITE_TIME_BUDGET=off` disables it. `ATOM_LITE_THINKING=low|high|max` forwards `--thinking` to the agent; it is only needed to override the model's default variant (SubQ Savant defaults to low effort). `python3 analyze.py <job-dir>` summarizes any recording (turns, tool mix, duplicates, non-zero exits, re-reads, writes); `metrics.py <job-dir>` refreshes the metrics in `TB_METRICS_DIR` (default `.scratch/terminal-bench-eval/jobs/metrics`).
 
 ## CI runs
 
@@ -50,23 +50,15 @@ tar -czf atom-lite-runtime.tgz -C /tmp/atom-runtime package
 
 Without the runtime tarball the adapter falls back to `npm install -g` from the registry.
 
-## Baseline (subq/subq-savant-1.4, 2026-12-20)
+## Results
 
-| Task                             | Reward        | Duration | Output tokens |
-| -------------------------------- | ------------- | -------- | ------------- |
-| regex-log                        | 1.0           | 346 s    | 7.6k          |
-| nginx-request-logging            | 1.0           | 245 s    | 3.2k          |
-| fix-git                          | 1.0           | 429 s    | 2.9k          |
-| sqlite-db-truncate               | 1.0           | 466 s    | 14.1k         |
-| openssl-selfsigned-cert          | 1.0           | 175 s    | 5.7k          |
-| log-summary-date-ranges          | 1.0           | 164 s    | 2.0k          |
-| raman-fitting                    | 0.0 (timeout) | 1002 s   | 45.5k         |
-| largest-eigenval                 | 0.0 (timeout) | 1022 s   | 60.2k         |
-| llm-inference-batching-scheduler | 0.0 (timeout) | 2093 s   | 145.5k        |
+The current benchmark record is the 2026-12-21 Terminal-Bench 2.1 run on
+`subq/subq-savant-1.4` at low reasoning effort: 59 of 85 tasks solved (69.4%
+mean reward), one sample per task. See
+[results/full-run-2026-12-21.md](./results/full-run-2026-12-21.md) for the
+per-task table and the [repository README](../../README.md#benchmarks) for the
+headline summary.
 
-With `TIMEOUT_MULTIPLIER=2` the timeouts split: largest-eigenval passed (1.0,
-1609 s, 105.5k output) while raman-fitting still timed out (1944 s, 101k).
-Passing `ATOM_LITE_TIME_BUDGET=780` to the same 1x run makes largest-eigenval
-pass in 793 s (36 turns, 47.8k output).
-See [findings.md](./findings.md) for the per-task analysis and the running
-record of harness fixes and their measured effects.
+[findings.md](./findings.md) is the historical 2.0-era experiment log that
+drove the harness fixes; job recordings and per-job metrics stay local under
+`.scratch/terminal-bench-eval/`.

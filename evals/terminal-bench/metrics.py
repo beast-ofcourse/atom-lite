@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -104,7 +105,14 @@ def main() -> int:
     if len(sys.argv) < 2:
         print("usage: metrics.py <harbor-job-dir>...", file=sys.stderr)
         return 2
-    out_dir = Path(__file__).resolve().parent / "metrics"
+    out_dir = Path(
+        os.environ.get("TB_METRICS_DIR")
+        or Path(__file__).resolve().parents[2]
+        / ".scratch"
+        / "terminal-bench-eval"
+        / "jobs"
+        / "metrics"
+    )
     out_dir.mkdir(exist_ok=True)
     for arg in sys.argv[1:]:
         for job_dir in job_dirs(Path(arg).resolve()):

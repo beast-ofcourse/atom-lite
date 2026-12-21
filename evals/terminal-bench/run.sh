@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Terminal-Bench 2.0 tasks against Atom-lite through Harbor.
+# Run Terminal-Bench 2.1 tasks against Atom-lite through Harbor.
 #
 # Usage:
 #   ./run.sh oracle <task>   # reference solution: validates the podman sandbox
@@ -7,21 +7,16 @@
 #   ./run.sh subset          # evaluate Atom-lite on the tasks listed in subset.txt
 #   ./run.sh all             # evaluate Atom-lite on every task under TB_TASKS
 #
-# Every job's recordings stay under jobs/<job-name>/ and a metrics summary is
-# written to metrics/<job-name>.{json,md}.
+# Every job's recordings stay under jobs/<job-name>/ and its metrics under
+# $TB_METRICS_DIR (default jobs/metrics); both are local run artifacts.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 VENV="${TB_VENV:-$REPO/.scratch/terminal-bench-eval/venv}"
-TB_TASKS="${TB_TASKS:-$(
-  if [[ -d /tmp/tb21-research/terminal-bench-2-1 ]]; then
-    printf '%s' /tmp/tb21-research/terminal-bench-2-1
-  else
-    printf '%s' /tmp/tb2-research
-  fi
-)}"
+TB_TASKS="${TB_TASKS:-/tmp/tb21-research/terminal-bench-2-1}"
 JOBS="${TB_JOBS:-$REPO/.scratch/terminal-bench-eval/jobs}"
+METRICS_DIR="${TB_METRICS_DIR:-$JOBS/metrics}"
 RUNTIME_DIR="${TB_RUNTIME_DIR:-$REPO/.scratch/terminal-bench-eval}"
 MODEL="${ATOM_LITE_MODEL:-subq-savant-1.4}"
 PROVIDER="${ATOM_LITE_PROVIDER:-subq}"
@@ -29,6 +24,13 @@ TB_ENV="${TB_ENV:-podman}"
 TB_CONCURRENCY="${TB_CONCURRENCY:-1}"
 TB_MAX_RETRIES="${TB_MAX_RETRIES:-0}"
 
+if [[ ! -d "$TB_TASKS" ]]; then
+  echo "Terminal-Bench 2.1 tasks not found: $TB_TASKS" >&2
+  echo "Download them with: harbor datasets download terminal-bench/terminal-bench-2-1 --export -o /tmp/tb21-research" >&2
+  exit 2
+fi
+
+export TB_METRICS_DIR="$METRICS_DIR"
 export PATH="$VENV/bin:$PATH"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 
