@@ -87,7 +87,7 @@ test("plan mode blocks write/edit but admits bash", async () => {
 
 // Regression (C-03): name-level admission of `task` let plan mode launch
 // mutating producers via start/cancel.
-test("plan mode blocks task start/cancel but allows inspection", async () => {
+test("plan mode blocks task start/cancel/apply/discard but allows inspection", async () => {
   const toolMap = new Map<string, Tool>([["task", fakeTool("task")]]);
   const results = await new ToolExecutor().run(
     [
@@ -102,18 +102,41 @@ test("plan mode blocks task start/cancel but allows inspection", async () => {
         params: { command: "true" },
       }),
       call("task", { action: "cancel", id: "t1" }),
+      call("task", { action: "apply", id: "t1" }),
+      call("task", { action: "discard", id: "t1" }),
       call("task", { action: "status", id: "t1" }),
       call("task", { action: "list" }),
     ],
     runCtx(toolMap, { mode: "plan" }),
     new AbortController().signal,
   );
-  for (const r of results.slice(0, 3)) {
+  for (const r of results.slice(0, 5)) {
     assert.equal(r.content, planModeBlockMessage("task"));
     assert.equal(r.isError, true);
   }
-  assert.match(results[3].content, /task ok/);
-  assert.match(results[4].content, /task ok/);
+  assert.match(results[5].content, /task ok/);
+  assert.match(results[6].content, /task ok/);
+});
+
+test("unattended persona ask is required, explicit deny is denied", async () => {
+  const toolMap = new Map<string, Tool>([
+    ["bash", fakeTool("bash")],
+    ["write", fakeTool("write")],
+  ]);
+  const results = await new ToolExecutor().run(
+    [call("bash", { command: "rm -rf /" }), call("write", { path: "a" })],
+    runCtx(toolMap, {
+      agentPermissions: {
+        bash: { "*": "ask" },
+        write: { "*": "deny" },
+      },
+    }),
+    new AbortController().signal,
+  );
+  assert.match(results[0].content, /^PERSONA_PERMISSION_REQUIRED: bash/);
+  assert.equal(results[0].isError, true);
+  assert.match(results[1].content, /^PERSONA_PERMISSION_DENIED: write/);
+  assert.equal(results[1].isError, true);
 });
 
 test("plan mode blocks mutating MCP and extension tools", async () => {

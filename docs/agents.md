@@ -1,6 +1,8 @@
 # Agent personas
 
-Primary agent personas are reusable prompt and permission presets for the one Atom-lite agent loop. A persona changes role instructions, temperature, and tool permissions; it does not create a second agent, conversation, or tool registry.
+Agent personas are reusable prompt and permission presets for the one Atom-lite agent loop. A persona changes role instructions, temperature, and tool permissions; it does not create a second agent, conversation, or tool registry.
+
+Primary personas drive the main session and are selected with `/agent`. Subagent personas are selected by the `task` tool when it delegates work. Both use the same registry, discovery, precedence, and trust rules.
 
 ```text
 /agents
@@ -52,7 +54,9 @@ directories:
 
 Later entries override earlier ones by persona name:
 bundled → global → `.opencode` → `.atom-lite`. Only `.md` files with a valid
-`mode: primary` frontmatter field become selectable personas.
+`mode` frontmatter field (`primary` or `subagent`) become personas. `/agents`
+and `runtime.agent` select primary personas. The `task` tool selects subagent
+personas by name.
 
 ## Trust
 
@@ -91,14 +95,15 @@ You review code changes. Focus on correctness, regressions, and missing tests.
 Report findings with file and line references. Do not rewrite unrelated code.
 ```
 
-| Field         | Type       | Required | Description                                                            |
-| ------------- | ---------- | -------- | ---------------------------------------------------------------------- |
-| `name`        | string     | no       | Persona name. Defaults to the file name without `.md`.                 |
-| `description` | string     | no       | One-line summary shown by `/agents`.                                   |
-| `mode`        | `primary`  | yes      | Personas without a valid mode are ignored. Subagents are out of scope. |
-| `temperature` | number     | no       | Sampling temperature forwarded on every model turn.                    |
-| `permission`  | nested map | no       | Per-tool `allow`, `ask`, or `deny` policy. See below.                  |
-| body          | Markdown   | no       | Role instructions after the closing `---`.                             |
+| Field         | Type       | Required | Description                                                                              |
+| ------------- | ---------- | -------- | ---------------------------------------------------------------------------------------- |
+| `name`        | string     | no       | Persona name. Defaults to the file name without `.md`.                                   |
+| `description` | string     | no       | One-line summary shown by `/agents`.                                                     |
+| `mode`        | string     | yes      | `primary` for the main session or `subagent` for delegated work. Invalid modes are ignored. |
+| `model`       | string     | no       | Default model id or `subagents.modelRoles` key for this persona.                          |
+| `temperature` | number     | no       | Sampling temperature forwarded on every model turn.                                      |
+| `permission`  | nested map | no       | Per-tool `allow`, `ask`, or `deny` policy. See below.                                     |
+| body          | Markdown   | no       | Role instructions after the closing `---`.                                                |
 
 ### Permissions
 
@@ -127,6 +132,20 @@ permission:
 Tool arguments are matched against the meaningful value: `bash` uses
 `command`, web tools use `url`/`query`, and file tools use `path`.
 
+## Subagent personas
+
+A persona with `mode: subagent` is a delegation target, not a session persona.
+The bundled `worker` persona exists so delegation works without configuration.
+`task` rejects a primary persona with `AGENT_NOT_SUBAGENT` and a project
+persona from an untrusted project with `AGENT_UNTRUSTED`.
+
+A subagent that can mutate the workspace runs in an isolated git worktree by
+default. A persona whose mutating tools are all denied runs read-only instead.
+Set `isolation` on the task to choose `worktree`, `readonly`, or `shared`
+explicitly. The persona's `model` is the second choice after a task model and
+before the parent model. See [Tools](./tools.md#background-tasks) for the task
+contract and `subagents.modelRoles` in [Config](./config.md#subagents).
+
 ## Prompt composition
 
 The persona body **replaces** the default role instructions. The base prompt's
@@ -139,6 +158,7 @@ its specialty.
 
 ## Related
 
-- [Config](./config.md) — `runtime.agent` and config
+- [Config](./config.md) — `runtime.agent`, `subagents.modelRoles`, and config
   precedence.
+- [Tools](./tools.md) — the `task` tool and the subagent contract.
 - [Extensions](./extensions.md) — extension discovery and trust review.

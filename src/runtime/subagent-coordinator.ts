@@ -885,7 +885,9 @@ export class SubagentCoordinator {
     },
   ): Promise<SubagentCheckResult[]> {
     const results: SubagentCheckResult[] = [];
-    const changed = new Set(input.changedFiles);
+    const normalize = (path: string): string =>
+      path.replace(/\\/g, "/").replace(/^\.?\//, "");
+    const changed = new Set(input.changedFiles.map(normalize));
     for (const check of declared) {
       if (input.signal.aborted) {
         throw Object.assign(new Error("USER_CANCELLED"), {
@@ -899,7 +901,7 @@ export class SubagentCoordinator {
         });
       }
       const missingPaths = (check.paths ?? []).filter(
-        (path) => !changed.has(path.replace(/^\.\//, "")),
+        (path) => !changed.has(normalize(path)),
       );
       if (!check.command) {
         results.push({
