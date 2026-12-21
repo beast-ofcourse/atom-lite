@@ -10,6 +10,8 @@ export interface ToolResult {
   /** Optional image parts returned by tools (e.g. read on image files). */
   images?: ImagePart[];
   isError?: boolean;
+  /** Tool requests the agent loop to end the current turn after recording this result. */
+  endTurn?: boolean;
   /** Pre-computed line diff for write/edit, so the UI never re-reads files. */
   diff?: string[];
   /** Preserved extension result details for renderers and session state. */
