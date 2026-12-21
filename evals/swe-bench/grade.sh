@@ -10,8 +10,8 @@ set -uo pipefail
 
 : "${SWE_INSTANCES:?SWE_INSTANCES must point at the Lite instances jsonl}"
 : "${SWE_GRADE_OUT:?SWE_GRADE_OUT must be set}"
-predictions_dir=$1
-slice_file=$2
+predictions_dir=$(realpath "$1")
+slice_file=$(realpath "$2")
 index=$3
 slices=$4
 
