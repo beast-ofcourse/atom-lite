@@ -144,6 +144,11 @@ function firstFailingCheck(output: string): string | null {
   return null;
 }
 
+// A policy refusal is a decision, not a failure to repair: the model already
+// has the message and retrying the same call changes nothing.
+const POLICY_REFUSAL_PATTERN =
+  /APPROVAL_REQUIRED|PERMISSION_DENIED|PERMISSION_REQUIRED|PATH_OUTSIDE_WORKSPACE|Plan mode is active|blocked by extension/;
+
 /**
  * Evidence that the last tool result leaves the work unverified: a failed
  * call that changed or checked the environment, or a successful bash run whose
@@ -154,14 +159,23 @@ function stopGateEvidence(result: {
   content?: unknown;
   isError?: boolean;
 }): string | null {
-  if (typeof result.content !== "string") return null;
+  const content = result.content;
+  if (typeof content !== "string") return null;
   if (result.isError) {
-    return STOP_GATE_TOOLS[result.name]
-      ? compactToolFailure(result.content)
-      : null;
+    if (!STOP_GATE_TOOLS[result.name]) return null;
+    if (POLICY_REFUSAL_PATTERN.test(content)) return null;
+    if (result.name === "bash") {
+      // bash reports a real failure as a non-zero `exit_code:`; a missing
+      // line means the command never ran, and an abort is not a failure.
+      const code = /^exit_code: (\S+)/m.exec(content)?.[1];
+      if (!code || code === "0" || /^cancelled: true/m.test(content)) {
+        return null;
+      }
+    }
+    return compactToolFailure(content);
   }
   if (result.name !== "bash") return null;
-  return firstFailingCheck(result.content);
+  return firstFailingCheck(content);
 }
 
 /**

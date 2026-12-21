@@ -65,16 +65,10 @@ function setup(responses: any[]) {
 }
 
 const run = (runtime: AgentRuntime, session: EventedSession) =>
-  runtime.runAgentTurn(
-    "work",
-    session as any,
-    new AbortController().signal,
-  );
+  runtime.runAgentTurn("work", session as any, new AbortController().signal);
 
 const failingBash = {
-  toolCalls: [
-    { id: "b1", name: "bash", arguments: { command: "exit 3" } },
-  ],
+  toolCalls: [{ id: "b1", name: "bash", arguments: { command: "exit 3" } }],
 };
 
 test("a stop after a failed tool call is nudged once with the evidence", async () => {
@@ -150,7 +144,9 @@ test("ordinary output with the word fail is not nudged", async () => {
         {
           id: "b1",
           name: "bash",
-          arguments: { command: "printf 'grep FAIL demo.txt\\nthe request may fail\\n'" },
+          arguments: {
+            command: "printf 'grep FAIL demo.txt\\nthe request may fail\\n'",
+          },
         },
       ],
     },
@@ -162,12 +158,35 @@ test("ordinary output with the word fail is not nudged", async () => {
   assert.ok(!events.some((e) => e.type === "stop_gate_nudge"));
 });
 
+test("a policy refusal is not nudged", async () => {
+  const { session, provider, runtime, events } = setup([
+    {
+      toolCalls: [
+        {
+          id: "b1",
+          name: "bash",
+          arguments: {
+            command: 'printf "PERSONA_PERMISSION_DENIED: bash matched *\\n"',
+          },
+        },
+      ],
+    },
+    { text: "understood" },
+  ]);
+  const result = await run(runtime, session);
+  assert.equal(result, "understood");
+  assert.equal(provider.requests.length, 2);
+  assert.ok(!events.some((e) => e.type === "stop_gate_nudge"));
+});
+
 test("a clean batch restores the nudge budget", async () => {
   const { session, runtime, events } = setup([
     failingBash,
     { text: "done" },
     { toolCalls: [{ id: "b2", name: "bash", arguments: { command: "true" } }] },
-    { toolCalls: [{ id: "b3", name: "bash", arguments: { command: "exit 4" } }] },
+    {
+      toolCalls: [{ id: "b3", name: "bash", arguments: { command: "exit 4" } }],
+    },
     { text: "done again" },
     { text: "fixed" },
   ]);
