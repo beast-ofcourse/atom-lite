@@ -15,6 +15,7 @@ interface DiffInput {
   to: string;
   paths?: string[];
   workspace?: string;
+  binary?: boolean;
 }
 
 interface FilesInput {
@@ -42,6 +43,7 @@ function runGit(
         env,
         encoding: "utf8",
         timeout: 10_000,
+        maxBuffer: 64 * 1024 * 1024,
       },
       (error, stdout) => {
         if (error) {
@@ -139,7 +141,9 @@ export class Snapshot {
   }
 
   async diff(input: DiffInput): Promise<SnapshotDiff[]> {
-    const args = ["diff", "--no-color", input.from, input.to];
+    const args = ["diff", "--no-color"];
+    if (input.binary) args.push("--binary");
+    args.push(input.from, input.to);
     if (input.paths && input.paths.length > 0) args.push("--", ...input.paths);
     const output = await tryGit(this.workspace, args);
     const diffs: SnapshotDiff[] = [];
@@ -151,6 +155,14 @@ export class Snapshot {
       diffs.push({ path: filePath, file: filePath, diff: text, patch: text });
     }
     return diffs;
+  }
+
+  async patch(input: DiffInput): Promise<string> {
+    const args = ["diff", "--no-color"];
+    if (input.binary) args.push("--binary");
+    args.push(input.from, input.to);
+    if (input.paths && input.paths.length > 0) args.push("--", ...input.paths);
+    return runGit(this.workspace, args);
   }
 
   async files(input: FilesInput): Promise<string[]> {
@@ -181,5 +193,9 @@ export class Snapshot {
 
   static files(input: FilesInput): Promise<string[]> {
     return new Snapshot(input.workspace).files(input);
+  }
+
+  static patch(input: DiffInput): Promise<string> {
+    return new Snapshot(input.workspace).patch(input);
   }
 }

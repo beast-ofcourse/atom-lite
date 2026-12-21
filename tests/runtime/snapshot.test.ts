@@ -84,6 +84,61 @@ test("restore removes a file absent from the snapshot tree", async () => {
   }
 });
 
+test("diff and patch include binary changes when requested", async () => {
+  const dir = gitTempRepo();
+  try {
+    writeFileSync(join(dir, "file.txt"), "before\n");
+    writeFileSync(join(dir, "binary.dat"), Buffer.from([0, 1, 2, 3]));
+    const before = await Snapshot.capture(dir);
+    assert.ok(before);
+
+    writeFileSync(join(dir, "file.txt"), "after\n");
+    writeFileSync(join(dir, "binary.dat"), Buffer.from([0, 9, 9, 9, 8]));
+    const after = await Snapshot.capture(dir);
+    assert.ok(after);
+
+    const plainDiffs = await Snapshot.diff({
+      from: before!,
+      to: after!,
+      workspace: dir,
+    });
+    assert.ok(plainDiffs.some((entry) => entry.path === "binary.dat"));
+    assert.ok(
+      plainDiffs.every((entry) => !entry.patch.includes("GIT binary patch")),
+    );
+
+    const binaryDiffs = await Snapshot.diff({
+      from: before!,
+      to: after!,
+      workspace: dir,
+      binary: true,
+    });
+    assert.ok(
+      binaryDiffs.some((entry) => entry.patch.includes("GIT binary patch")),
+    );
+
+    const patch = await Snapshot.patch({
+      from: before!,
+      to: after!,
+      workspace: dir,
+      binary: true,
+    });
+    assert.match(patch, /GIT binary patch/);
+
+    writeFileSync(join(dir, "file.txt"), "before\n");
+    writeFileSync(join(dir, "binary.dat"), Buffer.from([0, 1, 2, 3]));
+    execFileSync("git", ["apply", "--binary"], { cwd: dir, input: patch });
+
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "after\n");
+    assert.deepEqual(
+      readFileSync(join(dir, "binary.dat")),
+      Buffer.from([0, 9, 9, 9, 8]),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("capture returns undefined outside a git repository", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-nogit-"));
   try {
