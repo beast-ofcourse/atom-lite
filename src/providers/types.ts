@@ -5,6 +5,7 @@ import type {
   ModelResponse,
   ModelStreamEvent,
   ModelVariant,
+  ProviderCacheConfig,
   ToolDefinition,
 } from "../types.js";
 
@@ -17,6 +18,8 @@ export interface ProviderAdapter {
   readonly model?: string;
   /** Resolved prompt-cache lifetime in milliseconds, when the provider has one. */
   readonly cacheTtlMs?: number;
+  /** Resolved prompt-cache profile, for diagnostics and warmer decisions. */
+  readonly cacheProfile?: ProviderCacheConfig;
   generate(request: ModelRequest): Promise<ModelResponse>;
   /** Optional provider-managed compaction that returns an opaque checkpoint. */
   compact?(request: {
