@@ -1063,10 +1063,7 @@ function failureOf(
     }
     return { code: "USER_CANCELLED", message: "Subagent was cancelled" };
   }
-  const failure = failureFrom(error);
-  // The worktree layer's isolation error is the contract-facing code.
-  if (failure.code === "ISOLATION_UNAVAILABLE") return failure;
-  return failure;
+  return failureFrom(error);
 }
 
 async function runCheckCommand(
@@ -1111,6 +1108,7 @@ async function runCheckCommand(
     const timer = setTimeout(kill, Math.max(1, options.timeoutMs));
     const onAbort = (): void => kill();
     options.signal.addEventListener("abort", onAbort, { once: true });
+    if (options.signal.aborted) kill();
     child.on("error", () => finish(null));
     child.on("close", (code) => finish(code));
   });

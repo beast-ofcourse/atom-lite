@@ -38,7 +38,7 @@ The leaf is runtime state. It is not stored in the log. On load, the leaf is the
 
 The active branch is the path from a root to the leaf. The transcript, the model context, the web view, and extension session views show that path. Goal, todo, instruction baseline, and provider and model selection also rebuild from that path when you navigate or resume. Title, rename, workspace, creation time, and the parent link belong to the whole session, not to one branch. Rename events apply whichever branch they were appended on.
 
-Listing, search, and retention read the stored log. Search covers every entry in the log, including abandoned branches, so content you explored but did not continue stays findable. The message count in the session list and picker counts the active branch only. Forked and cloned sessions appear as normal sessions. Each one is its own file with its own retention and deletion lifecycle.
+Listing, search, and retention read the stored log. Search covers every entry in the log, including abandoned branches, so content you explored but did not continue stays findable. The message count in the session list and picker counts the active branch only. Forked and cloned sessions appear as normal sessions. Each one is its own file with its own retention and deletion lifecycle. A session created for a subagent carries `role: subagent` in its header and a `parentSession` link to the session that started it. It stays inspectable by id or file path, but the top-level list, search, and resume picker omit it.
 
 ### Legacy logs
 
