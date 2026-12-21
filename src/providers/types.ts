@@ -4,7 +4,9 @@ import type {
   ModelRequest,
   ModelResponse,
   ModelStreamEvent,
+  ModelVariant,
   ProviderCacheConfig,
+  ToolDefinition,
 } from "../types.js";
 
 // Re-export for convenience
@@ -26,6 +28,14 @@ export interface ProviderAdapter {
     recentUserMessages?: Message[];
     keepTokens: number;
     signal?: AbortSignal;
+    /** Cache affinity of the conversation's last request. */
+    sessionId?: string;
+    /** Tool definitions of the last request, when the protocol accepts them. */
+    tools?: ToolDefinition[];
+    /** Model variant of the last request. */
+    variant?: ModelVariant;
+    /** Provider request options of the last request. */
+    options?: Record<string, unknown>;
   }): Promise<{ payload: string }>;
   stream?(request: ModelRequest): AsyncIterable<ModelStreamEvent>;
   getModelInfo?(): Promise<ModelInfo | undefined>;

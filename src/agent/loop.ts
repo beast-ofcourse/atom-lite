@@ -7,7 +7,13 @@ import type {
   TurnStepTiming,
 } from "./types.js";
 import { DEFAULT_LIMITS } from "../types.js";
-import type { Message, AgentLimits, ModelVariant, ToolCall } from "../types.js";
+import type {
+  Message,
+  AgentLimits,
+  ModelVariant,
+  ToolCall,
+  ToolDefinition,
+} from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
 import { isRetryableStreamError } from "../providers/retry.js";
 import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
@@ -25,7 +31,10 @@ import {
   touchFile as touchLspFile,
   getDiagnostics as getLspDiagnostics,
 } from "../lsp/index.js";
-import { ContextManager } from "../context/manager.js";
+import {
+  ContextManager,
+  type SummaryRequestShape,
+} from "../context/manager.js";
 import { isOverflowError } from "../context/checkpoint.js";
 import { estimateMessageTokens } from "../context/budget.js";
 import { discoverInstructionPaths } from "../context/instructions.js";
@@ -57,7 +66,7 @@ import {
   type GoalReviewerSpawner,
   type ValidatedGoalVerdict,
 } from "../runtime/goal-review.js";
-import { runModelTurn } from "./model-turn.js";
+import { modelRequestOptions, runModelTurn } from "./model-turn.js";
 import { computeUsageCost } from "../usage/ledger.js";
 import { eventToMessage, type SessionEvent } from "../sessions/events.js";
 import {
@@ -867,6 +876,23 @@ export class AgentRuntime {
     return this.variants.find((variant) => variant.id === this.variantId);
   }
 
+  /** Cache-relevant shape of the real request the next build/summary follows. */
+  private summaryRequestShape(
+    session: { id?: string; parentSession?: string },
+    tools: ToolDefinition[],
+  ): SummaryRequestShape {
+    return {
+      sessionId: sessionAffinityId(session),
+      tools,
+      variant: this.currentVariant(),
+      options: modelRequestOptions({
+        effort: this.effort,
+        reasoning: this.reasoning,
+        temperature: this.persona?.temperature,
+      }),
+    };
+  }
+
   setMode(mode: "plan" | "yolo"): void {
     this.mode = mode;
   }
@@ -950,18 +976,18 @@ export class AgentRuntime {
   }
 
   /**
-   * A tool whose subsystem is inactive is not advertised: it costs tokens in
-   * every request and a call can only fail. Goal state is user-controlled and
-   * the question bridge exists only in interactive clients.
+   * The question bridge exists only in interactive clients. The goal tool
+   * stays advertised for the whole session: hiding it until a goal exists
+   * would rewrite the leading tool declaration mid-session and invalidate
+   * the cached prefix. Calling it without a goal returns GOAL_NOT_SET.
    */
   private toolAvailable(name: string): boolean {
-    if (name === "goal") return this.goalStore.get() !== null;
     if (name === "question") return this.questions !== undefined;
     return true;
   }
 
   private toolAvailabilityKey(): string {
-    return `${this.goalStore.get() ? "goal" : ""}|${this.questions ? "ask" : ""}`;
+    return this.questions ? "ask" : "";
   }
 
   /** Whether the configured dispatch has a handler for `event`. Absent a
@@ -1219,6 +1245,12 @@ export class AgentRuntime {
   ): Promise<string | null> {
     this.restoreContextMemory(session);
     this.syncStaticContext(false, this.activeFiles(session));
+    this.contextManager.setSummaryShape(
+      this.summaryRequestShape(
+        session,
+        this.providerTools().map((tool) => tool.definition),
+      ),
+    );
     const summary = await this.contextManager.compactHistory(
       this.workspace,
       sessionContextMessages(session),
@@ -2299,6 +2331,12 @@ export class AgentRuntime {
             preflightMs = firstBuildStartedAt - turnStartedAt;
           }
         }
+        this.contextManager.setSummaryShape(
+          this.summaryRequestShape(
+            session,
+            this.providerTools().map((tool) => tool.definition),
+          ),
+        );
         const buildStartedAt = Date.now();
         const postBatchTailMs =
           lastBatchEndedAt === null ? 0 : buildStartedAt - lastBatchEndedAt;
@@ -2382,9 +2420,6 @@ export class AgentRuntime {
           });
         }
         const providerTools = this.providerTools();
-        this.contextManager.setSummaryTools(
-          providerTools.map((tool) => tool.definition),
-        );
         let modelError: unknown;
         modelCalls += 1;
         const requestStartedAt = Date.now();
@@ -3196,6 +3231,14 @@ export class AgentRuntime {
 
     this.syncStaticContext(false, this.activeFiles(session));
 
+    const tools = options?.tools ?? [];
+    const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
+      (tool) => tool.definition,
+    );
+    this.contextManager.setSummaryShape(
+      this.summaryRequestShape(session, toolDefs),
+    );
+
     const sessionMessages = [...sessionContextMessages(session)];
     const history: Message[] = [
       ...sessionMessages,
@@ -3207,12 +3250,6 @@ export class AgentRuntime {
       signal,
     );
     this.lastBuiltMessages = messages;
-
-    const tools = options?.tools ?? [];
-    const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
-      (tool) => tool.definition,
-    );
-    this.contextManager.setSummaryTools(toolDefs);
 
     let streamedText = "";
     let finalText = "";

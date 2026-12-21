@@ -1,4 +1,11 @@
-import type { Message, AgentLimits, ToolCall } from "../types.js";
+import type {
+  Message,
+  AgentLimits,
+  ModelRequest,
+  ModelVariant,
+  ToolCall,
+  ToolDefinition,
+} from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -107,6 +114,18 @@ export interface ContextStaticState {
   } | null;
 }
 
+/** Cache-relevant shape of the last real request, replayed by summarizer calls. */
+export interface SummaryRequestShape {
+  /** Provider cache affinity id for the conversation's requests. */
+  sessionId?: string;
+  /** Tool definitions advertised to the model. */
+  tools?: ToolDefinition[];
+  /** Selected model variant. */
+  variant?: ModelVariant;
+  /** Provider request options (effort, reasoning, temperature). */
+  options?: Record<string, unknown>;
+}
+
 /** Build the one-shot instruction that follows a compaction. */
 export function renderContinuation(
   input: NonNullable<ContextStaticState["continuation"]>,
@@ -193,8 +212,12 @@ export class ContextManager {
   private promptSuffix: string | null = null;
   /** Provider-bound messages of the current build, reused as the summary prefix. */
   private summaryPrefix: Message[] | null = null;
-  /** Tool definitions of the last real request, so the summary prefix matches. */
-  private summaryTools: unknown[] = [];
+  /** Cache-relevant shape of the last real request, so the summary matches. */
+  private summaryShape: SummaryRequestShape = {};
+  /** Timestamp of the last build/request, for cache-lifetime checks. */
+  private lastRequestAt: number | null = null;
+  /** A provider/model switch makes the next precompute a cold write. */
+  private modelSwitched = false;
   private skillCache?: {
     workspace: string;
     signature: string;
@@ -251,10 +274,16 @@ export class ContextManager {
   }
 
   setProvider(provider: ProviderAdapter, model?: string): void {
+    const previousProvider = this.opts.provider.id;
+    const previousModel = this.opts.model;
     this.cancelBackgroundCompaction();
     this.opts.provider = provider;
     if (model) this.opts.model = model;
     this.precomputed = null;
+    if (provider.id !== previousProvider || this.opts.model !== previousModel) {
+      this.modelSwitched = true;
+      this.lastRequestAt = null;
+    }
     if (!this.isCheckpointPortable()) {
       this.sessionMemory = null;
       this.sessionMemoryCount = 0;
@@ -318,9 +347,14 @@ export class ContextManager {
     this.promptSuffix = suffix;
   }
 
+  /** Cache-relevant shape of the last real request, replayed by summarizer calls. */
+  setSummaryShape(shape: SummaryRequestShape): void {
+    this.summaryShape = { ...shape };
+  }
+
   /** Tool definitions of the last real request, replayed in the summary prefix. */
-  setSummaryTools(tools: unknown[]): void {
-    this.summaryTools = tools;
+  setSummaryTools(tools: ToolDefinition[]): void {
+    this.summaryShape = { ...this.summaryShape, tools };
   }
 
   setSystemPrompt(prompt: string): void {
@@ -745,6 +779,14 @@ export class ContextManager {
     }
   }
 
+  private cacheLikelyWarm(previousRequestAt: number | null): boolean {
+    const ttl = this.opts.provider.cacheTtlMs;
+    if (typeof ttl !== "number" || ttl <= 0 || previousRequestAt === null) {
+      return true;
+    }
+    return Date.now() - previousRequestAt < ttl;
+  }
+
   private budget(): number {
     // If no window has been resolved yet, do not compact prematurely on the
     // 128K default; wait for the real (possibly 1M) window to arrive.
@@ -887,6 +929,7 @@ export class ContextManager {
       reusePrefix = false,
     ): Promise<string> => {
       const prefix = reusePrefix ? this.summaryPrefix : null;
+      const reusingPrefix = prefix !== null && prefix.length > 0;
       const instruction: Message[] = [
         ...(retention
           ? [
@@ -898,22 +941,27 @@ export class ContextManager {
           : []),
         { role: "system" as const, content: prompt },
       ];
-      const summaryReq = {
+      const shape = this.summaryShape;
+      const summaryReq: ModelRequest = {
         model,
-        messages:
-          prefix && prefix.length > 0
-            ? [...prefix, ...instruction]
-            : [
-                ...instruction,
-                {
-                  role: "user" as const,
-                  content: [{ type: "text" as const, text: body }],
-                },
-              ],
-        tools: prefix && prefix.length > 0 ? (this.summaryTools as any[]) : [],
+        messages: reusingPrefix
+          ? [...prefix, ...instruction]
+          : [
+              ...instruction,
+              {
+                role: "user" as const,
+                content: [{ type: "text" as const, text: body }],
+              },
+            ],
+        tools: reusingPrefix ? (shape.tools ?? []) : [],
+        ...(shape.sessionId !== undefined
+          ? { sessionId: shape.sessionId }
+          : {}),
+        ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
+        ...(shape.options !== undefined ? { options: shape.options } : {}),
         signal: this.summarizerSignal(signal),
       };
-      const resp = await this.opts.provider.generate(summaryReq as any);
+      const resp = await this.opts.provider.generate(summaryReq);
       recordModelUsage(
         this.opts.usageLedger,
         {
@@ -927,7 +975,7 @@ export class ContextManager {
             : {}),
           provider: this.opts.provider.id,
           model,
-          attribution: attributeSummaryMessages(summaryReq.messages as any),
+          attribution: attributeSummaryMessages(summaryReq.messages),
           compacted: true,
         },
         resp.usage,
@@ -1068,6 +1116,7 @@ export class ContextManager {
     );
     const messages = split.older.length > 0 ? split.older : uncovered;
     const recent = split.older.length > 0 ? split.recent : [];
+    const shape = this.summaryShape;
     for (const step of [1, ...SHRINK_STEPS]) {
       this.throwIfAborted(signal);
       try {
@@ -1079,6 +1128,12 @@ export class ContextManager {
           ),
           keepTokens: Math.max(1, Math.floor(keepTokens * step)),
           signal: this.summarizerSignal(signal),
+          ...(shape.sessionId !== undefined
+            ? { sessionId: shape.sessionId }
+            : {}),
+          ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
+          ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
+          ...(shape.options !== undefined ? { options: shape.options } : {}),
         });
         const payload =
           typeof response?.payload === "string" ? response.payload : "";
@@ -1270,6 +1325,10 @@ export class ContextManager {
     this.lastCompactionFailure = null;
     this.pendingContinuation = null;
     this.summaryPrefix = null;
+    const previousRequestAt = this.lastRequestAt;
+    const afterModelSwitch = this.modelSwitched;
+    this.lastRequestAt = Date.now();
+    this.modelSwitched = false;
     const activeStrategy = resolveCompactionPolicy(
       { global: this.opts.compactionStrategy ?? "auto" },
       this.opts.model,
@@ -1428,7 +1487,9 @@ export class ContextManager {
       !this.precomputed &&
       !this.backgroundTask &&
       !this.forceCompact &&
-      !periodic
+      !periodic &&
+      !afterModelSwitch &&
+      this.cacheLikelyWarm(previousRequestAt)
     ) {
       const lead = Math.min(
         60_000,

@@ -493,10 +493,10 @@ test("instruction change made by a tool mid-turn is picked up next iteration", a
   }
 });
 
-// A tool whose subsystem cannot answer costs tokens on every request and a
-// call that can only fail. The goal tool needs a user-set goal, and the
-// question tool needs a client that can render a prompt.
-test("provider tools omit subsystems that are not active", async () => {
+// The goal tool stays advertised for the whole session so creating or
+// clearing a goal cannot rewrite the leading tool declaration and invalidate
+// the cached prefix; only the question tool depends on an interactive bridge.
+test("provider tools keep goal advertised and gate only question on the bridge", async () => {
   const { goalTool, questionTool, readTool } =
     await import("../../dist/tools/index.js");
   const runtime = new AgentRuntime({
@@ -505,13 +505,13 @@ test("provider tools omit subsystems that are not active", async () => {
     codeMode: { enabled: false },
   });
   const names = () => runtime.providerTools().map((t) => t.definition.name);
-  assert.deepEqual(names(), ["read"]);
+  assert.deepEqual(names(), ["read", "goal"]);
 
   runtime.setGoal("ship the feature");
   assert.deepEqual(names(), ["read", "goal"]);
 
   runtime.clearGoal();
-  assert.deepEqual(names(), ["read"]);
+  assert.deepEqual(names(), ["read", "goal"]);
 
   const interactive = new AgentRuntime({
     provider: new FakeProvider([{ text: "done" }]),
@@ -523,6 +523,6 @@ test("provider tools omit subsystems that are not active", async () => {
   });
   assert.deepEqual(
     interactive.providerTools().map((t) => t.definition.name),
-    ["read", "question"],
+    ["read", "goal", "question"],
   );
 });

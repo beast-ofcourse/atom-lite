@@ -69,6 +69,32 @@ test("native compaction records the provider payload and keeps user messages", a
   assert.match(JSON.stringify(built), /opaque-checkpoint/);
 });
 
+test("native compaction passes the last request's cache-relevant shape", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-native-shape-"));
+  const calls: any[] = [];
+  const { cm } = harness(async (request) => {
+    calls.push(request);
+    return { payload: "opaque-checkpoint" };
+  });
+  const tools = [{ name: "read", description: "read a file", parameters: {} }];
+  const variant = { id: "high", settings: { reasoningEffort: "high" } };
+  const options = { effort: "high", reasoning: "high", temperature: 0.2 };
+  cm.setSummaryShape({
+    sessionId: "sess-native",
+    tools,
+    variant,
+    options,
+  });
+  cm.setForceCompact(true);
+  await cm.build(dir, messages(10));
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].sessionId, "sess-native");
+  assert.deepEqual(calls[0].tools, tools);
+  assert.deepEqual(calls[0].variant, variant);
+  assert.deepEqual(calls[0].options, options);
+});
+
 test("the provider payload replays on later builds and after resume", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-native-replay-"));
   const { cm } = harness(async () => ({ payload: "replay-payload" }));
