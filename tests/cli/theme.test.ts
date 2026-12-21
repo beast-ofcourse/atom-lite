@@ -66,6 +66,23 @@ test("auto detects the background from COLORFGBG then defaults to dark", () => {
   );
 });
 
+test("every theme exposes tool surfaces and diff tints", () => {
+  for (const theme of [darkTheme, lightTheme]) {
+    const backgrounds = theme.backgrounds;
+    for (const value of Object.values(backgrounds)) {
+      assert.ok(value.startsWith("\x1b[48;"), `${theme.name}: ${value}`);
+    }
+    assert.notEqual(backgrounds.diffAdded, backgrounds.diffRemoved);
+  }
+  assert.notEqual(
+    darkTheme.backgrounds.toolSuccess,
+    lightTheme.backgrounds.toolSuccess,
+  );
+  for (const value of Object.values(ansiTheme.backgrounds)) {
+    assert.equal(value, "");
+  }
+});
+
 test("no-colour tokens and banner emit no escape sequences", () => {
   assert.equal(ansiTheme.tokens.banner("atom"), "atom");
   const rows = new Banner(ansiTheme).render(80);

@@ -6,6 +6,14 @@
  * and makes the choice testable without asserting on raw escape sequences.
  */
 
+import {
+  backgroundAnsi,
+  getTerminalColorMode,
+  mixColors,
+  parseColor,
+  type MarkdownTheme,
+} from "@earendil-works/pi-tui";
+
 export type ThemeMode =
   "dark" | "light" | "ansi" | "dracula" | "monokai" | "nord" | "solarized";
 
@@ -32,11 +40,21 @@ export type ThemeToken =
 
 export type ThemeStyle = (text: string) => string;
 
+/**
+ * Background surfaces as raw SGR sequences. The no-colour theme leaves every
+ * entry empty so the terminal renders its own colours.
+ */
+export type ThemeBackground =
+  "toolPending" | "toolSuccess" | "toolError" | "diffAdded" | "diffRemoved";
+
+export type ThemeBackgrounds = Record<ThemeBackground, string>;
+
 export interface Theme {
   /** Name recorded in config (never "auto"; auto resolves to dark/light). */
   readonly name: ThemeMode;
   readonly mode: ThemeMode;
   readonly tokens: Record<ThemeToken, ThemeStyle>;
+  readonly backgrounds: ThemeBackgrounds;
 }
 
 export interface ThemeOptions {
@@ -83,20 +101,96 @@ function tokens(
   return { ...base, ...overrides };
 }
 
-export const darkTheme: Theme = {
-  name: "dark",
-  mode: "dark",
-  tokens: tokens({}),
+/**
+ * Tool-box surfaces matching pi's dark and light themes. Diff rows blend a
+ * fifth of the diff hue over the surface that carries them, so added and
+ * removed lines read as a tint instead of a saturated wash.
+ */
+const DARK_TOOL_COLORS = {
+  pending: "#34383a",
+  success: "#254131",
+  error: "#5b282a",
+  added: "#68b78d",
+  removed: "#ea7f81",
 };
+
+const LIGHT_TOOL_COLORS = {
+  pending: "#e4e5e6",
+  success: "#dee9e1",
+  error: "#eee2e1",
+  added: "#337e58",
+  removed: "#c8253d",
+};
+
+const DIFF_TINT = 0.2;
+
+const EMPTY_BACKGROUNDS: ThemeBackgrounds = {
+  toolPending: "",
+  toolSuccess: "",
+  toolError: "",
+  diffAdded: "",
+  diffRemoved: "",
+};
+
+const backgroundCache = new Map<ThemeMode, ThemeBackgrounds>();
+
+/**
+ * Resolved lazily: querying terminal capabilities spawns tmux in a tmux
+ * session, so non-TUI commands never pay for it.
+ */
+function themeBackgrounds(mode: ThemeMode): ThemeBackgrounds {
+  const cached = backgroundCache.get(mode);
+  if (cached) return cached;
+  if (mode === "ansi") return EMPTY_BACKGROUNDS;
+  const colors =
+    mode === "light" || mode === "solarized"
+      ? LIGHT_TOOL_COLORS
+      : DARK_TOOL_COLORS;
+  const colorMode = getTerminalColorMode();
+  const surface = (value: string): string =>
+    backgroundAnsi(parseColor(value), colorMode);
+  const tint = (base: string, hue: string): string =>
+    backgroundAnsi(
+      mixColors(parseColor(base), parseColor(hue), DIFF_TINT, "srgb"),
+      colorMode,
+    );
+  const backgrounds: ThemeBackgrounds = {
+    toolPending: surface(colors.pending),
+    toolSuccess: surface(colors.success),
+    toolError: surface(colors.error),
+    diffAdded: tint(colors.success, colors.added),
+    diffRemoved: tint(colors.error, colors.removed),
+  };
+  backgroundCache.set(mode, backgrounds);
+  return backgrounds;
+}
+
+function themed(
+  name: ThemeMode,
+  mode: ThemeMode,
+  tokenStyles: Record<ThemeToken, ThemeStyle>,
+): Theme {
+  let resolved: ThemeBackgrounds | undefined;
+  return {
+    name,
+    mode,
+    tokens: tokenStyles,
+    get backgrounds() {
+      return (resolved ??= themeBackgrounds(mode));
+    },
+  };
+}
+
+export const darkTheme: Theme = themed("dark", "dark", tokens({}));
 
 /**
  * Dark variants for foreground colours. Standard-bright colours wash out on a
  * light background, so this theme deliberately sticks to the 30-37/90 range.
  */
-export const lightTheme: Theme = {
-  name: "light",
-  mode: "light",
-  tokens: tokens({
+export const lightTheme: Theme = themed(
+  "light",
+  "light",
+  tokens({
     accent: sgr("34"),
     border: sgr("90"),
     status: sgr("90"),
@@ -105,11 +199,9 @@ export const lightTheme: Theme = {
     code: sgr("34"),
     quote: sgr("3"),
   }),
-};
+);
 
-/** Terminal-palette/no-colour theme: every token is the identity function. */
-import type { MarkdownTheme } from "@earendil-works/pi-tui";
-
+/** Markdown styling for a theme; kept next to the token registry it reads. */
 export function markdownThemeFor(theme: Theme): MarkdownTheme {
   const bold = (text: string) => `\x1b[1m${text}\x1b[0m`;
   const italic = (text: string) => `\x1b[3m${text}\x1b[0m`;
@@ -134,10 +226,10 @@ export function markdownThemeFor(theme: Theme): MarkdownTheme {
   };
 }
 
-export const draculaTheme: Theme = {
-  name: "dracula",
-  mode: "dark",
-  tokens: tokens({
+export const draculaTheme: Theme = themed(
+  "dracula",
+  "dark",
+  tokens({
     accent: sgr("35"),
     border: sgr("95"),
     link: sgr("4;35"),
@@ -145,12 +237,12 @@ export const draculaTheme: Theme = {
     banner: sgr("1;35"),
     quote: sgr("3;35"),
   }),
-};
+);
 
-export const monokaiTheme: Theme = {
-  name: "monokai",
-  mode: "dark",
-  tokens: tokens({
+export const monokaiTheme: Theme = themed(
+  "monokai",
+  "dark",
+  tokens({
     accent: sgr("33"),
     success: sgr("32"),
     warning: sgr("33"),
@@ -159,12 +251,12 @@ export const monokaiTheme: Theme = {
     code: sgr("33"),
     banner: sgr("1;33"),
   }),
-};
+);
 
-export const nordTheme: Theme = {
-  name: "nord",
-  mode: "dark",
-  tokens: tokens({
+export const nordTheme: Theme = themed(
+  "nord",
+  "dark",
+  tokens({
     accent: sgr("36"),
     success: sgr("32"),
     border: sgr("94"),
@@ -173,12 +265,12 @@ export const nordTheme: Theme = {
     banner: sgr("1;36"),
     quote: sgr("2;36"),
   }),
-};
+);
 
-export const solarizedTheme: Theme = {
-  name: "solarized",
-  mode: "light",
-  tokens: tokens({
+export const solarizedTheme: Theme = themed(
+  "solarized",
+  "light",
+  tokens({
     accent: sgr("34"),
     success: sgr("32"),
     warning: sgr("33"),
@@ -190,12 +282,13 @@ export const solarizedTheme: Theme = {
     quote: sgr("3"),
     banner: sgr("1;34"),
   }),
-};
+);
 
-export const ansiTheme: Theme = {
-  name: "ansi",
-  mode: "ansi",
-  tokens: tokens({
+/** Terminal-palette/no-colour theme: every token is the identity function. */
+export const ansiTheme: Theme = themed(
+  "ansi",
+  "ansi",
+  tokens({
     text: identity,
     user: identity,
     dim: identity,
@@ -216,7 +309,7 @@ export const ansiTheme: Theme = {
     diffContext: identity,
     approval: identity,
   }),
-};
+);
 
 /** Names shown in the /theme picker, including the auto sentinel. */
 export function themeNames(): string[] {

@@ -11,16 +11,10 @@ import {
   formatToolArgs,
   isCompactTool,
 } from "../../dist/cli/tool-box.js";
-import { ansiTheme, lightTheme } from "../../dist/cli/theme.js";
+import { ansiTheme, darkTheme, lightTheme } from "../../dist/cli/theme.js";
 
-const CYAN = "\x1b[36m";
-const YELLOW = "\x1b[33m";
 const GREEN = "\x1b[32m";
 const RED = "\x1b[31m";
-const PANEL_BG = "\x1b[48;5;236m";
-const LIGHT_PANEL_BG = "\x1b[48;5;252m";
-const ADDED_BG = "\x1b[48;5;22m";
-const REMOVED_BG = "\x1b[48;5;52m";
 const RESET = "\x1b[0m";
 
 function mouseEvent(
@@ -42,7 +36,7 @@ function mouseEvent(
   };
 }
 
-test("running box sits on the shared neutral panel background", () => {
+test("running box uses pi's neutral pending surface", () => {
   const box = new ToolBox({
     id: "1",
     name: "bash",
@@ -54,11 +48,12 @@ test("running box sits on the shared neutral panel background", () => {
   assert.match(rendered, /bash · running/);
   assert.match(rendered, /\$ npm test/);
   assert.match(rendered, /output · live/);
-  assert.ok(rendered.includes(CYAN), "call panel is cyan");
-  assert.ok(rendered.includes(YELLOW), "live output panel is yellow");
+  assert.ok(rendered.includes("\x1b[2m"), "live output is muted");
   assert.ok(
-    rows.slice(0, -1).every((row) => row.startsWith(PANEL_BG)),
-    "running panel sits on the neutral background",
+    rows
+      .slice(0, -1)
+      .every((row) => row.startsWith(darkTheme.backgrounds.toolPending)),
+    "running box sits on the pending surface",
   );
   assert.equal(rows.at(-1), "", "plain separator follows the panel");
   for (const row of rows) {
@@ -66,18 +61,15 @@ test("running box sits on the shared neutral panel background", () => {
   }
 });
 
-test("successful and failed results colour by foreground, not by wash", () => {
+test("successful and failed results colour the box surface", () => {
   const ok = new ToolBox({ id: "1", name: "write", args: { path: "a.ts" } });
   ok.setResult("line one\nline two");
   const okRows = ok.render(60);
-  assert.ok(okRows.join("\n").includes(GREEN));
   assert.ok(
-    okRows.slice(0, -1).every((row) => row.startsWith(PANEL_BG)),
-    "successful panel sits on the neutral background",
-  );
-  assert.ok(
-    !okRows.some((row) => row.startsWith(ADDED_BG)),
-    "no saturated green wash on a plain result",
+    okRows
+      .slice(0, -1)
+      .every((row) => row.startsWith(darkTheme.backgrounds.toolSuccess)),
+    "successful box sits on the success surface",
   );
   assert.match(okRows.join("\n"), /2 lines · ctrl\+o or click to expand/);
 
@@ -92,11 +84,11 @@ test("successful and failed results colour by foreground, not by wash", () => {
   bad.setResult("boom", { isError: true });
   const badRows = bad.render(60);
   assert.ok(
-    badRows.slice(0, -1).every((row) => row.startsWith(PANEL_BG)),
-    "failed panel sits on the neutral background",
+    badRows
+      .slice(0, -1)
+      .every((row) => row.startsWith(darkTheme.backgrounds.toolError)),
+    "failed box sits on the error surface",
   );
-  assert.ok(!badRows.some((row) => row.startsWith(REMOVED_BG)), "no red wash");
-  assert.ok(badRows.join("\n").includes(RED), "error reads in red foreground");
   assert.match(badRows.join("\n"), /✗ bash/);
 });
 
@@ -114,21 +106,28 @@ test("diff results render expanded coloured lines", () => {
   assert.ok(!rendered.includes("\x1b[40m"), "no legacy black diff background");
 
   const header = rows.find((row) => row.includes("diff · a.ts"));
-  assert.ok(header?.startsWith(PANEL_BG), "diff header shares the panel bg");
   assert.ok(
-    header?.includes(`${RESET}${PANEL_BG}`),
+    header?.startsWith(darkTheme.backgrounds.toolSuccess),
+    "diff header shares the box surface",
+  );
+  assert.ok(
+    header?.includes(`${RESET}${darkTheme.backgrounds.toolSuccess}`),
     "bold header reset does not punch a hole in the fill",
   );
   assert.ok(
-    rows.find((row) => row.includes("+added"))?.startsWith(ADDED_BG),
+    rows
+      .find((row) => row.includes("+added"))
+      ?.startsWith(darkTheme.backgrounds.diffAdded),
     "added line carries the green tint",
   );
   assert.ok(
-    rows.find((row) => row.includes("-removed"))?.startsWith(REMOVED_BG),
+    rows
+      .find((row) => row.includes("-removed"))
+      ?.startsWith(darkTheme.backgrounds.diffRemoved),
     "removed line carries the red tint",
   );
   assert.ok(
-    rows.at(-2)?.startsWith(PANEL_BG),
+    rows.at(-2)?.startsWith(darkTheme.backgrounds.toolSuccess),
     "single neutral bottom pad inside the panel",
   );
   assert.equal(rows.at(-1), "", "plain separator follows the panel");
@@ -144,8 +143,10 @@ test("tool box honours light and no-colour themes", () => {
   light.setResult("written");
   const lightRows = light.render(60);
   assert.ok(
-    lightRows.slice(0, -1).every((row) => row.startsWith(LIGHT_PANEL_BG)),
-    "light panel uses the light background",
+    lightRows
+      .slice(0, -1)
+      .every((row) => row.startsWith(lightTheme.backgrounds.toolSuccess)),
+    "light box uses the light success surface",
   );
 
   const plain = new ToolBox({
@@ -156,7 +157,7 @@ test("tool box honours light and no-colour themes", () => {
   });
   plain.setResult("", { diff: ["+added", "-removed"] });
   assert.ok(
-    !plain.render(60).join("\n").includes("\x1b[48;5;"),
+    !plain.render(60).join("\n").includes("\x1b[48;"),
     "no-colour theme emits no background at all",
   );
 });
@@ -165,11 +166,11 @@ test("setTheme re-renders an existing box and its diff", () => {
   const box = new ToolBox({ id: "1", name: "edit", args: { path: "a.ts" } });
   box.setResult("", { diff: ["+added"] });
   const before = box.render(60);
-  assert.ok(before.join("\n").includes(PANEL_BG));
+  assert.ok(before.join("\n").includes(darkTheme.backgrounds.toolSuccess));
   box.setTheme(ansiTheme);
   const after = box.render(60);
   assert.notStrictEqual(after, before, "theme switch drops the render cache");
-  assert.ok(!after.join("\n").includes("\x1b[48;5;"));
+  assert.ok(!after.join("\n").includes("\x1b[48;"));
 });
 
 test("toggleExpanded flips the expanded state", () => {

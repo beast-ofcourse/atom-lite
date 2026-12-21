@@ -3,9 +3,6 @@ import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { fillBackground, panelBackground } from "./panel.js";
 import { darkTheme, type Theme } from "./theme.js";
 
-const ADDED_BG = "\x1b[48;5;22m";
-const REMOVED_BG = "\x1b[48;5;52m";
-
 /** Colorize a single unified-diff line with the theme's diff tokens. */
 export function colorizeDiff(line: string, theme: Theme = darkTheme): string {
   const tokens = theme.tokens;
@@ -22,6 +19,8 @@ export interface DiffViewOptions {
   /** Maximum number of diff lines to render before truncating. */
   maxLines?: number;
   theme?: Theme;
+  /** Base background for header and context rows; defaults to the shared panel. */
+  background?: string;
 }
 
 const DEFAULT_MAX_LINES = 400;
@@ -31,6 +30,7 @@ export class DiffView implements Component {
   private path: string | undefined;
   private maxLines: number;
   private theme: Theme;
+  private background: string | undefined;
   private added = 0;
   private removed = 0;
   private cachedWidth = -1;
@@ -41,11 +41,17 @@ export class DiffView implements Component {
     this.path = options.path;
     this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
     this.theme = options.theme ?? darkTheme;
+    this.background = options.background;
     this.recomputeStats();
   }
 
   setTheme(theme: Theme): void {
     this.theme = theme;
+    this.invalidate();
+  }
+
+  setBackground(background: string | undefined): void {
+    this.background = background;
     this.invalidate();
   }
 
@@ -71,11 +77,12 @@ export class DiffView implements Component {
     this.cachedWidth = -1;
   }
 
-  private lineBg(line: string, panelBg: string): string {
-    if (!panelBg) return "";
-    if (line.startsWith("+") && !line.startsWith("+++")) return ADDED_BG;
-    if (line.startsWith("-") && !line.startsWith("---")) return REMOVED_BG;
-    return panelBg;
+  private lineBg(line: string, base: string): string {
+    if (line.startsWith("+") && !line.startsWith("+++"))
+      return this.theme.backgrounds.diffAdded;
+    if (line.startsWith("-") && !line.startsWith("---"))
+      return this.theme.backgrounds.diffRemoved;
+    return base;
   }
 
   render(width: number): string[] {
@@ -83,8 +90,8 @@ export class DiffView implements Component {
     if (this.cachedLines && this.cachedWidth === w) return this.cachedLines;
 
     const tokens = this.theme.tokens;
-    const panelBg = panelBackground(this.theme);
-    const fill = (line: string, bg: string = panelBg): string =>
+    const baseBg = this.background ?? panelBackground(this.theme);
+    const fill = (line: string, bg: string = baseBg): string =>
       fillBackground(line, w, bg);
 
     const out: string[] = [];
@@ -103,7 +110,7 @@ export class DiffView implements Component {
     const cap = Math.min(this.maxLines, this.lines.length);
     for (let i = 0; i < cap; i++) {
       const colored = colorizeDiff(this.lines[i], this.theme);
-      const bg = this.lineBg(this.lines[i], panelBg);
+      const bg = this.lineBg(this.lines[i], baseBg);
       const wrapped = wrapTextWithAnsi(colored, Math.max(2, w - 2));
       for (let j = 0; j < wrapped.length; j++) {
         const prefix = j === 0 ? " " : "  ";

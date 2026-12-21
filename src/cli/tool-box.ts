@@ -3,7 +3,7 @@ import type {
   TuiMouseEvent,
   TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
-import { fillBackground, panelBackground } from "./panel.js";
+import { fillBackground } from "./panel.js";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { DiffView } from "./diff-view.js";
 import { darkTheme, type Theme } from "./theme.js";
@@ -214,9 +214,9 @@ function tail<T>(items: T[], count: number): T[] {
 }
 
 /**
- * A boxed tool call on the shared neutral panel background. Status is carried
- * by the title's foreground colour, so running/done/error read at a glance
- * without a saturated wash over the whole box.
+ * A boxed tool call on pi's tool surface: neutral while running, dark green
+ * when done, dark red on error. The title stays neutral and output is muted,
+ * so status reads from the surface without a saturated wash over the text.
  */
 export class ToolBox implements Component {
   readonly id: string;
@@ -255,6 +255,7 @@ export class ToolBox implements Component {
   setTheme(theme: Theme): void {
     this.theme = theme;
     this.diffView?.setTheme(theme);
+    this.diffView?.setBackground(this.background());
     this.renderVersion++;
   }
 
@@ -293,6 +294,7 @@ export class ToolBox implements Component {
       this.diffView = new DiffView({
         lines: this.diffLines,
         theme: this.theme,
+        background: this.background(),
         path:
           typeof this.args?.path === "string"
             ? this.args.path
@@ -349,17 +351,11 @@ export class ToolBox implements Component {
     if (compact) return this.renderCompact(compact, w);
 
     const tokens = this.theme.tokens;
-    const bg = panelBackground(this.theme);
+    const bg = this.background();
     const fill = (line: string): string => fillBackground(line, w, bg);
 
     const lines: string[] = [];
-    const titleStyle =
-      this.status === "error"
-        ? tokens.error
-        : this.status === "running"
-          ? tokens.accent
-          : tokens.success;
-    lines.push(fill(` ${titleStyle(this.title())}`));
+    lines.push(fill(` ${tokens.text(this.title())}`));
     lines.push(fill(""));
 
     const preview = formatToolArgs(this.name, this.args);
@@ -401,6 +397,14 @@ export class ToolBox implements Component {
     const lines = wrapTextWithAnsi(`${head}${detail}`, width);
     if (this.expanded) lines.push(...this.renderedOutput());
     return lines;
+  }
+
+  /** Background for the box body: pi's tool surface for the current status. */
+  private background(): string {
+    const backgrounds = this.theme.backgrounds;
+    if (this.status === "error") return backgrounds.toolError;
+    if (this.status === "running") return backgrounds.toolPending;
+    return backgrounds.toolSuccess;
   }
 
   private title(): string {
@@ -456,19 +460,13 @@ export class ToolBox implements Component {
   ): string[] {
     const w = Math.max(8, Math.floor(width));
     const tokens = this.theme.tokens;
-    const labelStyle =
-      this.status === "error"
-        ? tokens.error
-        : this.status === "running"
-          ? tokens.warning
-          : tokens.success;
     const label = this.status === "running" ? "output · live" : "output";
     const lines: string[] = [];
-    lines.push(fill(` ${labelStyle(label)}`));
+    lines.push(fill(` ${tokens.dim(label)}`));
     for (const raw of output) {
       const content = raw.length === 0 ? "" : raw;
       for (const line of wrapTextWithAnsi(content, w - 2)) {
-        lines.push(fill(` ${line}`));
+        lines.push(fill(` ${tokens.dim(line)}`));
       }
     }
     return lines;

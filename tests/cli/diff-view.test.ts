@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DiffView } from "../../dist/cli/diff-view.js";
+import { darkTheme } from "../../dist/cli/theme.js";
 import { GREEN, RED } from "../../dist/cli/panel.js";
 
 const PANEL_BG = "\x1b[48;5;236m";
-const ADDED_BG = "\x1b[48;5;22m";
-const REMOVED_BG = "\x1b[48;5;52m";
 const RESET = "\x1b[0m";
 
 test("DiffView renders added and removed lines with colors", () => {
@@ -29,16 +28,48 @@ test("DiffView renders added and removed lines with colors", () => {
     "bold header reset does not punch a hole in the fill",
   );
   assert.ok(
-    rows.find((row) => row.includes("+added"))?.startsWith(ADDED_BG),
+    rows
+      .find((row) => row.includes("+added"))
+      ?.startsWith(darkTheme.backgrounds.diffAdded),
     "added line carries the green tint",
   );
   assert.ok(
-    rows.find((row) => row.includes("-removed"))?.startsWith(REMOVED_BG),
+    rows
+      .find((row) => row.includes("-removed"))
+      ?.startsWith(darkTheme.backgrounds.diffRemoved),
     "removed line carries the red tint",
   );
   assert.ok(
     rows.at(-1)?.includes("-removed"),
     "no trailing blank bar after the diff",
+  );
+});
+
+test("DiffView uses an explicit base background for context rows", () => {
+  const base = "\x1b[48;5;100m";
+  const view = new DiffView({
+    lines: ["+added", "-removed", " context"],
+    background: base,
+  });
+  const rows = view.render(60);
+  assert.ok(
+    rows.find((row) => row.includes("context"))?.startsWith(base),
+    "context rows use the explicit background",
+  );
+  assert.ok(
+    rows
+      .find((row) => row.includes("+added"))
+      ?.startsWith(darkTheme.backgrounds.diffAdded),
+    "added rows keep their tint over the explicit background",
+  );
+
+  view.setBackground(undefined);
+  assert.ok(
+    view
+      .render(60)
+      .find((row) => row.includes("context"))
+      ?.startsWith(PANEL_BG),
+    "clearing the background falls back to the shared panel",
   );
 });
 
