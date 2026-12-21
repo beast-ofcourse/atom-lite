@@ -66,22 +66,22 @@ editor behaviour.
 
 A profile is a named endpoint plus model and credentials.
 
-| Key                  | Type                                  | Default          | Description                                                                                                                 |
-| -------------------- | ------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `type`               | string                                | required         | `openai-compatible`, `ollama`, or `gemini`.                                                                                 |
-| `model`              | string                                | required         | Model id. `--model` overrides it for one run.                                                                               |
-| `baseUrl`            | URL string                            | adapter-specific | `http://127.0.0.1:1234/v1` for OpenAI-compatible, `http://127.0.0.1:11434` for Ollama, provider default for Gemini.         |
-| `apiKeyEnv`          | string \| null                        | none             | Environment variable that holds the key.                                                                                    |
-| `apiKey`             | string \| null                        | none             | Inline key. Prefer `apiKeyEnv` or the credentials file.                                                                     |
-| `headers`            | object of strings                     | none             | Extra HTTP headers.                                                                                                         |
-| `contextWindow`      | positive integer                      | catalog          | Explicit context window for the profile's model. See [Context window](#context) for precedence with live metadata.          |
-| `supportsVision`     | boolean                               | model catalog    | Whether the selected model accepts image and PDF input. Overrides catalog and provider detection.                           |
-| `compactionStrategy` | `"auto"` \| `"summary"` \| `"native"` | context setting  | Provider-level compaction policy. A model entry overrides it.                                                               |
-| `models`             | object                                | none             | Map of model id to `{ "compactionStrategy": ... }` for per-model policy.                                                    |
-| `keepAlive`          | string                                | adapter default  | Ollama only: how long the model stays loaded.                                                                               |
-| `think`              | boolean \| string                     | adapter default  | Ollama only: forwarded as the `think` option for reasoning models.                                                          |
-| `options`            | object                                | none             | Ollama only: request options merged into every call (for example sampling settings).                                        |
-| `cache`              | object                                | host defaults    | Prompt-cache controls: `sessionHeader`, `sessionKey`, `markers`, `ttl`, `cachedContent`. See [Prompt cache](#prompt-cache). |
+| Key                  | Type                                  | Default                | Description                                                                                                                            |
+| -------------------- | ------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`               | string                                | required               | `openai-compatible`, `ollama`, or `gemini`.                                                                                            |
+| `model`              | string                                | required               | Model id. `--model` overrides it for one run.                                                                                          |
+| `baseUrl`            | URL string                            | adapter-specific       | `http://127.0.0.1:1234/v1` for OpenAI-compatible, `http://127.0.0.1:11434` for Ollama, provider default for Gemini.                    |
+| `apiKeyEnv`          | string \| null                        | none                   | Environment variable that holds the key.                                                                                               |
+| `apiKey`             | string \| null                        | none                   | Inline key. Prefer `apiKeyEnv` or the credentials file.                                                                                |
+| `headers`            | object of strings                     | none                   | Extra HTTP headers.                                                                                                                    |
+| `contextWindow`      | positive integer                      | catalog                | Explicit context window for the profile's model. See [Context window](#context) for precedence with live metadata.                     |
+| `supportsVision`     | boolean                               | model catalog          | Whether the selected model accepts image and PDF input. Overrides catalog and provider detection.                                      |
+| `compactionStrategy` | `"auto"` \| `"summary"` \| `"native"` | context setting        | Provider-level compaction policy. A model entry overrides it.                                                                          |
+| `models`             | object                                | none                   | Map of model id to `{ "compactionStrategy": ..., "cache": ... }` for per-model policy and prompt-cache overrides.                      |
+| `keepAlive`          | string                                | adapter default        | Ollama only: how long the model stays loaded.                                                                                          |
+| `think`              | boolean \| string                     | adapter default        | Ollama only: forwarded as the `think` option for reasoning models.                                                                     |
+| `options`            | object                                | none                   | Ollama only: request options merged into every call (for example sampling settings).                                                   |
+| `cache`              | object                                | built-in host defaults | Prompt-cache controls: `sessionHeader`, `sessionKey`, `markers`, `ttl`, `cachedContent`, `warming`. See [Prompt cache](#prompt-cache). |
 
 Credential lookup order for a profile: `apiKeyEnv` environment variable, then the
 stored credential, then inline `apiKey`.
@@ -89,18 +89,77 @@ stored credential, then inline `apiKey`.
 ### Prompt cache
 
 Providers cache the longest leading run of a request that matches an earlier
-request. Atom-lite already orders the prompt so that run is as long as possible;
-`cache` adds the provider-specific controls. Every field is optional and an
-unset field sends nothing, so a strict endpoint never sees a field it did not
-document.
+request. Atom-lite keeps that run stable and resolves one cache profile per
+provider and model. Every field resolves independently, highest priority first:
 
-| Key             | Type             | Default      | Description                                                                                                                                                                                     |
-| --------------- | ---------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessionHeader` | non-empty string | host default | HTTP header that carries the session id for cache routing.                                                                                                                                      |
-| `sessionKey`    | non-empty string | host default | Request-body field that carries the session id.                                                                                                                                                 |
-| `markers`       | `"anthropic"`    | host default | Inline cache breakpoints. `anthropic` sends `cache_control` on the last tool, the system boundary, and the conversation tail (at most four).                                                    |
-| `ttl`           | duration string  | host default | Cache lifetime such as `5m`, `1h`, or `24h`. Sent on markers when they are placed, as a request-level field otherwise where the endpoint accepts it. The keep-alive interval `auto` follows it. |
-| `cachedContent` | non-empty string | none         | Gemini only: a pre-created cached-content resource name sent with every request.                                                                                                                |
+1. `providers.<name>.models.<model>.cache` (per-model override).
+2. `providers.<name>.cache` (per-provider setting).
+3. Built-in host and model-family defaults (below).
+
+An unset field inherits from the next layer. Unknown and local hosts receive no
+automatic cache fields, so a strict endpoint never sees a field it did not
+document. `markers: "none"` disables automatic inline markers without disabling
+the provider's own implicit caching. The `cache` object is strict: unknown keys
+and invalid durations are rejected.
+
+| Key             | Type                                     | Default                              | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------- | ---------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionHeader` | non-empty string                         | built-in host default                | HTTP header that carries the session affinity value for cache routing.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `sessionKey`    | non-empty string                         | built-in host default                | Request-body field that carries the session affinity value.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `markers`       | `"none"` \| `"anthropic"` \| `"alibaba"` | built-in host default                | Inline cache breakpoints. `anthropic` places `cache_control: { "type": "ephemeral" }` on the last tool, the first and last leading system message, and the last cacheable conversation message, at most four markers allocated in tools, then system, then messages order. `alibaba` is the same except it never marks tools. `none` sends no inline markers. Volatile trailing system messages are never marked, and streaming and non-streaming requests get the same markers. |
+| `ttl`           | duration string                          | built-in host default                | Cache lifetime such as `5m`, `1h`, or `24h`; grammar `<positive integer><ms\|s\|m\|h\|d>`. Sent as `ttl` on every placed marker. When no marker is placed and the host is OpenAI (`api.openai.com` or `*.openai.com`), `24h` is sent as `prompt_cache_retention` and any other lifetime as `prompt_cache_options.ttl`; other hosts get no request-level lifetime. It also resolves `cacheTtlMs` for the warming `auto` interval and background-summary freshness.                |
+| `cachedContent` | non-empty string                         | none                                 | Gemini only: a pre-created cached-content resource name sent with every request.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `warming`       | boolean \| object                        | inherits `context.warming` (`false`) | Keep-alive override for this provider or model. `true` means `{ "interval": "auto", "duration": 1800000 }`. The object accepts `interval` (`"auto"` or positive integer milliseconds, default `"auto"`) and `duration` (positive integer milliseconds, default `1800000`). `false` disables warming even when `context.warming` is on. See [Cache warming](./sessions.md#cache-warming).                                                                                         |
+
+The session affinity value is the conversation's root session id: the parent
+session for a subagent, the source session for a fork or clone, otherwise the
+session id. It is trimmed and clamped to 64 Unicode code points. Every model
+call of the conversation (primary turns, foreground and background summaries,
+native compaction, and warming pings) sends the same value.
+
+#### Built-in host and model defaults
+
+Host matching is exact on the lowercased hostname of `baseUrl` (a trailing dot
+is ignored), except where a subdomain pattern is listed. Lookalike hosts such as
+`api.openai.com.evil.example` or `myopenrouter.ai` receive nothing. Model ids
+are trimmed, lowercased, and lose a leading `~` before the model-family rules.
+
+| Host or host pattern                                                                                                                                                                               | Model rule                                                                                                  | Automatic profile                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `api.openai.com`, `*.openai.com`                                                                                                                                                                   | any                                                                                                         | `sessionKey: "prompt_cache_key"`; no markers; request-level `ttl` accepted when configured |
+| `api.anthropic.com`                                                                                                                                                                                | any                                                                                                         | `markers: "anthropic"`; no session header or key                                           |
+| `openrouter.ai`, `*.openrouter.ai`                                                                                                                                                                 | `anthropic/*`                                                                                               | `sessionHeader: "X-Session-Id"`, `markers: "anthropic"`                                    |
+| `openrouter.ai`, `*.openrouter.ai`                                                                                                                                                                 | `qwen/*`, `alibaba/qwen*`                                                                                   | `sessionHeader: "X-Session-Id"`, `markers: "alibaba"`                                      |
+| `openrouter.ai`, `*.openrouter.ai`                                                                                                                                                                 | every other model                                                                                           | `sessionHeader: "X-Session-Id"`, `markers: "none"`                                         |
+| `api.moonshot.ai`, `api.moonshot.cn`, `api.fireworks.ai`, `inference.do-ai.run`, `api.cerebras.ai`, `api.deepinfra.com`, `api.meta.ai`, `api.mistral.ai`, `openai.azure.com`, `*.openai.azure.com` | any                                                                                                         | `sessionKey: "prompt_cache_key"`; no markers                                               |
+| `api.x.ai`                                                                                                                                                                                         | any                                                                                                         | `sessionHeader: "x-grok-conv-id"`; no markers                                              |
+| `ai-gateway.vercel.sh`                                                                                                                                                                             | any                                                                                                         | `sessionHeader: "x-session-affinity"`; no markers                                          |
+| `databricks.com`, `*.databricks.com`, `azuredatabricks.net`, `*.azuredatabricks.net`, `snowflakecomputing.com`, `*.snowflakecomputing.com`                                                         | model id has `claude` as a name segment (for example `claude-sonnet-4-5` or `databricks-claude-sonnet-4-5`) | `markers: "anthropic"`; no session header or key                                           |
+| `localhost`, `127.0.0.1`, `::1`, `[::1]`, `0.0.0.0`, any other host                                                                                                                                | any                                                                                                         | none: no cache fields are sent automatically                                               |
+
+Per-model overrides use the same `cache` object under `models.<model>`, keyed by
+the selected model id:
+
+```jsonc title="~/.config/atom-lite/config.json"
+{
+  "providers": {
+    "openrouter": {
+      "type": "openai-compatible",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "model": "anthropic/claude-sonnet-4",
+      "cache": { "ttl": "1h" },
+      "models": {
+        "anthropic/claude-sonnet-4": { "cache": { "ttl": "24h" } },
+        "qwen/qwen3-coder": { "cache": { "markers": "alibaba" } },
+        "openai/gpt-4o-mini": { "cache": { "markers": "none" } },
+      },
+    },
+  },
+}
+```
+
+A custom endpoint that is not in the table receives nothing until you configure
+what it documents:
 
 ```jsonc title="~/.config/atom-lite/config.json"
 {
@@ -115,14 +174,12 @@ document.
 }
 ```
 
-The OpenAI-compatible adapter already sends `X-Session-Id` to OpenRouter and
-`prompt_cache_key` to OpenAI hosts without any configuration. Configure the
-other gateways with what they document.
-
-> **Note:** on an OpenAI host without inline markers, `24h` is sent as
+> **Note:** on an OpenAI host without inline markers placed, `24h` is sent as
 > `prompt_cache_retention` and any other lifetime as `prompt_cache_options.ttl`,
 > which current GPT models, Kimi, and DeepInfra read. Older models can reject
-> the field, so set a lifetime only for a model known to accept it.
+> the field, so set a lifetime only for a model known to accept it. Non-OpenAI
+> hosts never receive a request-level lifetime; their `ttl` rides placed markers
+> only.
 
 ## `modelOverrides`
 
@@ -229,21 +286,21 @@ The rewrite sends the current input draft to this provider profile and replaces 
 
 ## `context`
 
-| Key                          | Type                                     | Default      | Description                                                                                                                                                                                                                                                |
-| ---------------------------- | ---------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maxInputTokens`             | positive integer \| null                 | `null`       | Input budget. `null` derives it from the model window.                                                                                                                                                                                                     |
-| `reserveOutputTokens`        | positive integer                         | `4096`       | Headroom kept for the response.                                                                                                                                                                                                                            |
-| `compactAtPercent`           | integer 1–100                            | `85`         | Context usage that triggers compaction.                                                                                                                                                                                                                    |
-| `maxProjectInstructionBytes` | positive integer                         | `30000`      | Cap on injected `AGENTS.md`/`CLAUDE.md` instructions. `MEMORY.md` injects whole, without this cap.                                                                                                                                                         |
-| `compactEveryNTurns`         | integer >= 0                             | `0`          | Compact every N turns. `0` disables periodic compaction.                                                                                                                                                                                                   |
-| `compactionModel`            | non-empty string \| null                 | `null`       | Model for compaction summaries. `null` uses the active model.                                                                                                                                                                                              |
-| `compactionStrategy`         | `"auto"` \| `"summary"` \| `"native"`    | `"auto"`     | Compaction policy. `auto` uses provider-managed compaction only when the provider advertises it; otherwise it summarizes.                                                                                                                                  |
-| `keepTokens`                 | integer >= 0                             | `15000`      | Token budget for the recent tail kept beside the summary.                                                                                                                                                                                                  |
-| `buffer`                     | percent string \| integer \| null        | `null`       | Compaction reserve. A percent is a share of the model window; an integer is an exact token reserve. `null` derives it from `compactAtPercent`. Independent of `reserveOutputTokens`.                                                                       |
-| `background`                 | boolean                                  | `false`      | Write a summary ahead of the trigger and swap it in when compaction is due. Unused summaries still cost tokens.                                                                                                                                            |
-| `warming`                    | boolean \| object                        | `false`      | Opt-in prompt-cache keep-alive. Object form accepts `interval` (`"auto"` or positive integer milliseconds) and `duration` (positive integer milliseconds). `"auto"` pings at 90% of the provider's cache lifetime, or every four minutes when it has none. |
-| `cacheMode`                  | `"off"` \| `"automatic"` \| `"explicit"` | `"explicit"` | Prompt-cache layout mode. `off` keeps today's message order.                                                                                                                                                                                               |
-| `repoMap`                    | object                                   | see below    | Opt-in bounded repo map injected as a trailing system message.                                                                                                                                                                                             |
+| Key                          | Type                                     | Default      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------- | ---------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxInputTokens`             | positive integer \| null                 | `null`       | Input budget. `null` derives it from the model window.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `reserveOutputTokens`        | positive integer                         | `4096`       | Headroom kept for the response.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `compactAtPercent`           | integer 1–100                            | `85`         | Context usage that triggers compaction.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `maxProjectInstructionBytes` | positive integer                         | `30000`      | Cap on injected `AGENTS.md`/`CLAUDE.md` instructions. `MEMORY.md` injects whole, without this cap.                                                                                                                                                                                                                                                                                                                                                          |
+| `compactEveryNTurns`         | integer >= 0                             | `0`          | Compact every N turns. `0` disables periodic compaction.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `compactionModel`            | non-empty string \| null                 | `null`       | Model for compaction summaries. `null` uses the active model.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `compactionStrategy`         | `"auto"` \| `"summary"` \| `"native"`    | `"auto"`     | Compaction policy. `auto` uses provider-managed compaction only when the provider advertises it; otherwise it summarizes.                                                                                                                                                                                                                                                                                                                                   |
+| `keepTokens`                 | integer >= 0                             | `15000`      | Token budget for the recent tail kept beside the summary.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `buffer`                     | percent string \| integer \| null        | `null`       | Compaction reserve. A percent is a share of the model window; an integer is an exact token reserve. `null` derives it from `compactAtPercent`. Independent of `reserveOutputTokens`.                                                                                                                                                                                                                                                                        |
+| `background`                 | boolean                                  | `false`      | Write a summary ahead of the trigger and swap it in when compaction is due. Unused summaries still cost tokens.                                                                                                                                                                                                                                                                                                                                             |
+| `warming`                    | boolean \| object                        | `false`      | Opt-in prompt-cache keep-alive. `true` means `{ "interval": "auto", "duration": 1800000 }`. Object form accepts `interval` (`"auto"` or positive integer milliseconds, default `"auto"`) and `duration` (positive integer milliseconds, default `1800000`). `"auto"` pings at 90% of the resolved cache lifetime, or every four minutes when it has none. Provider and model `cache.warming` override it. See [Cache warming](./sessions.md#cache-warming). |
+| `cacheMode`                  | `"off"` \| `"automatic"` \| `"explicit"` | `"explicit"` | Prompt-cache layout mode. `off` keeps today's message order.                                                                                                                                                                                                                                                                                                                                                                                                |
+| `repoMap`                    | object                                   | see below    | Opt-in bounded repo map injected as a trailing system message.                                                                                                                                                                                                                                                                                                                                                                                              |
 
 The model window is resolved from the first source that reports one:
 `modelOverrides.<provider>/<model>.contextWindow`,
@@ -258,11 +315,13 @@ instructions, skill index, session memory, replayed conversation, then a
 trailing section for the goal, task ledger, and active-file list, and the repo
 map last. The volatile state changes every step, so it stays at the tail instead
 of invalidating the prefix. `explicit` uses the same layout; it adds no markers
-of its own, but a provider that declares `cache.markers` gets inline
-`cache_control` breakpoints (see [Prompt cache](#prompt-cache)). With `off`,
-the original message order is kept. When `usage.ledgerEnabled` is true, its
-records include the prefix size, hash, and a drift flag. The layout changes
-message order, so compare answers and cost before adopting it for a workflow.
+of its own, but a provider whose resolved cache profile declares markers (a
+built-in host default or `cache.markers`) gets inline `cache_control`
+breakpoints (see [Prompt cache](#prompt-cache)). With `off`, the original
+message order is kept. When `usage.ledgerEnabled` is true, its records include
+the prefix size and hash, the resolved cache profile, and a cache-miss reason
+when the prefix changed. The layout changes message order, so compare answers
+and cost before adopting it for a workflow.
 
 ### `context.repoMap`
 
@@ -326,7 +385,16 @@ Each `prices` entry is keyed by model id and accepts these rates:
 | `cacheWrite` | number >= 0 | `0`     | Price per million cache-write tokens.  |
 
 Usage records contain counts and attribution, never prompt or tool text.
-Monetary fields appear only for models with configured prices.
+Each record includes the resolved prompt-cache profile (`cacheProfile`:
+`markers`, `sessionHeader`, `sessionKey`, `ttl`, and `ttlMs`, omitting unset
+fields). Model-call records also carry a `cacheMiss` reason with detail when the
+prefix changed: `first-request`, `model-switch`, `options-changed`,
+`tools-changed`, `system-changed`, `compaction`, `history-rewritten`,
+`idle-ttl`, or `provider-eviction`. Attribution fingerprints the model,
+cache-relevant request options and variant, tool definitions, system prompt,
+and provider-bound messages, and runs only while the ledger is enabled. Summary
+records carry `cacheProfile` and `compacted: true`. Monetary fields appear only
+for models with configured prices.
 
 ## `telemetry`
 
