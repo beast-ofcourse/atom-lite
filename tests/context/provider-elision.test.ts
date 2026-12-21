@@ -172,7 +172,11 @@ test("elided builds stay within a small fraction of the full history", async () 
     history.push({
       role: "assistant",
       toolCalls: [
-        { id: `t${i}`, name: "write", arguments: { path: `f${i}`, content: big } },
+        {
+          id: `t${i}`,
+          name: "write",
+          arguments: { path: `f${i}`, content: big },
+        },
       ],
     });
     history.push({
@@ -205,7 +209,9 @@ test("the newest read of a path stays verbatim while older reads elide", async (
     { role: "user", content: [{ type: "text", text: "start" }] },
     {
       role: "assistant",
-      toolCalls: [{ id: "read-old", name: "read", arguments: { path: "a.txt" } }],
+      toolCalls: [
+        { id: "read-old", name: "read", arguments: { path: "a.txt" } },
+      ],
     },
     {
       role: "tool",
@@ -216,7 +222,9 @@ test("the newest read of a path stays verbatim while older reads elide", async (
     ...toolTriples(9),
     {
       role: "assistant",
-      toolCalls: [{ id: "read-new", name: "read", arguments: { path: "a.txt" } }],
+      toolCalls: [
+        { id: "read-new", name: "read", arguments: { path: "a.txt" } },
+      ],
     },
     {
       role: "tool",
@@ -238,7 +246,10 @@ test("the newest read of a path stays verbatim while older reads elide", async (
     `NEW-${"b".repeat(2000)}`,
     "newest read of a path stays verbatim",
   );
-  assert.ok(results[1].content.includes(OMIT_MARK), "non-read results still elide");
+  assert.ok(
+    results[1].content.includes(OMIT_MARK),
+    "non-read results still elide",
+  );
 });
 
 test("a read is not pinned after a later edit to the same path", async () => {
@@ -259,7 +270,11 @@ test("a read is not pinned after a later edit to the same path", async () => {
     {
       role: "assistant",
       toolCalls: [
-        { id: "edit-a", name: "edit", arguments: { path: "a.txt", oldText: "x", newText: "y" } },
+        {
+          id: "edit-a",
+          name: "edit",
+          arguments: { path: "a.txt", oldText: "x", newText: "y" },
+        },
       ],
     },
     { role: "tool", toolCallId: "edit-a", name: "edit", content: "ok" },
@@ -283,22 +298,42 @@ test("different pages of the same file stay pinned together", async () => {
         { id: "page-1", name: "read", arguments: { path: "a.txt", offset: 1 } },
       ],
     },
-    { role: "tool", toolCallId: "page-1", name: "read", content: `PAGE1-${"p".repeat(2000)}` },
+    {
+      role: "tool",
+      toolCallId: "page-1",
+      name: "read",
+      content: `PAGE1-${"p".repeat(2000)}`,
+    },
     ...toolTriples(9),
     {
       role: "assistant",
       toolCalls: [
-        { id: "page-2", name: "read", arguments: { path: "a.txt", offset: 201 } },
+        {
+          id: "page-2",
+          name: "read",
+          arguments: { path: "a.txt", offset: 201 },
+        },
       ],
     },
-    { role: "tool", toolCallId: "page-2", name: "read", content: `PAGE2-${"q".repeat(2000)}` },
+    {
+      role: "tool",
+      toolCallId: "page-2",
+      name: "read",
+      content: `PAGE2-${"q".repeat(2000)}`,
+    },
     ...toolTriples(9, 9),
   ];
 
   const built = await cm.build(dir, history);
   const results = toolResults(built);
-  assert.equal(results.find((r) => r.toolCallId === "page-1")?.content, `PAGE1-${"p".repeat(2000)}`);
-  assert.equal(results.find((r) => r.toolCallId === "page-2")?.content, `PAGE2-${"q".repeat(2000)}`);
+  assert.equal(
+    results.find((r) => r.toolCallId === "page-1")?.content,
+    `PAGE1-${"p".repeat(2000)}`,
+  );
+  assert.equal(
+    results.find((r) => r.toolCallId === "page-2")?.content,
+    `PAGE2-${"q".repeat(2000)}`,
+  );
 });
 
 test("pinned reads are bounded by count", async () => {
@@ -310,7 +345,9 @@ test("pinned reads are bounded by count", async () => {
   for (let i = 0; i < 12; i++) {
     history.push({
       role: "assistant",
-      toolCalls: [{ id: `r-${i}`, name: "read", arguments: { path: `f${i}.txt` } }],
+      toolCalls: [
+        { id: `r-${i}`, name: "read", arguments: { path: `f${i}.txt` } },
+      ],
     });
     history.push({
       role: "tool",
@@ -336,7 +373,9 @@ test("older image attachments drop out of the provider context", async () => {
   for (let i = 0; i < 12; i++) {
     history.push({
       role: "assistant",
-      toolCalls: [{ id: `img-${i}`, name: "read", arguments: { path: "a.png" } }],
+      toolCalls: [
+        { id: `img-${i}`, name: "read", arguments: { path: "a.png" } },
+      ],
     });
     history.push({
       role: "tool",

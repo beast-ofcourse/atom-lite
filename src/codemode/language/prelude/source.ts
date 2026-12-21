@@ -649,4 +649,4 @@ function replaceWith(matches, rest, callback) {
   }
   return result + rest
 }
-`
+`;

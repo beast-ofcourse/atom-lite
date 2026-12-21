@@ -118,7 +118,10 @@ test("plan mode background bash requires approval and starts no job", async () =
 
 test("task start launches registered subagent and image producers", async () => {
   const mgr = new BackgroundTaskManager();
-  mgr.registerProducer("subagent", async (params) => `answer:${String(params.prompt)}`);
+  mgr.registerProducer(
+    "subagent",
+    async (params) => `answer:${String(params.prompt)}`,
+  );
   mgr.registerProducer("image", async () => "/tmp/generated.svg");
 
   const sub = await taskTool.execute(
@@ -202,7 +205,11 @@ test("task start rejects kind codemode at the schema", async () => {
     {
       id: "1",
       name: "task",
-      arguments: { action: "start", kind: "codemode", params: { code: "return 1" } },
+      arguments: {
+        action: "start",
+        kind: "codemode",
+        params: { code: "return 1" },
+      },
     },
     ctx(new BackgroundTaskManager()),
   );
@@ -248,7 +255,11 @@ test("task list omits recovery descriptors", async () => {
   mgr.startJob({
     kind: "codemode",
     title: "script",
-    recovery: { kind: "codemode", id: "pending", params: { code: "SECRET_SCRIPT" } },
+    recovery: {
+      kind: "codemode",
+      id: "pending",
+      params: { code: "SECRET_SCRIPT" },
+    },
     run: async () => "done",
   });
   const result = await taskTool.execute(
@@ -289,7 +300,9 @@ test("truncated foreground output is saved to a file", async () => {
     {
       id: "1",
       name: "bash",
-      arguments: { command: `node -e "process.stdout.write('z'.repeat(4000))"` },
+      arguments: {
+        command: `node -e "process.stdout.write('z'.repeat(4000))"`,
+      },
     },
     { ...ctx(undefined), maxToolOutputBytes: 100 },
   );
@@ -307,7 +320,10 @@ test("list action returns live task records", async () => {
         {
           id: "1",
           name: "bash",
-          arguments: { command: `node -e "setTimeout(()=>{},200)"`, background: true },
+          arguments: {
+            command: `node -e "setTimeout(()=>{},200)"`,
+            background: true,
+          },
         },
         ctx(mgr),
       )
@@ -331,7 +347,10 @@ test("wait action exposes timed_out on deadline", async () => {
         {
           id: "1",
           name: "bash",
-          arguments: { command: `node -e "setTimeout(()=>{},300)"`, background: true },
+          arguments: {
+            command: `node -e "setTimeout(()=>{},300)"`,
+            background: true,
+          },
         },
         ctx(mgr),
       )
@@ -359,14 +378,21 @@ test("cancel action reports cancelled immediately", async () => {
         {
           id: "1",
           name: "bash",
-          arguments: { command: `node -e "setInterval(()=>{},50)"`, background: true },
+          arguments: {
+            command: `node -e "setInterval(()=>{},50)"`,
+            background: true,
+          },
         },
         ctx(mgr),
       )
     ).content,
   );
   const cancelled = await taskTool.execute(
-    { id: "2", name: "task", arguments: { action: "cancel", id: start.task_id } },
+    {
+      id: "2",
+      name: "task",
+      arguments: { action: "cancel", id: start.task_id },
+    },
     ctx(mgr),
   );
   assert.equal(JSON.parse(cancelled.content).status, "cancelled");
@@ -385,7 +411,11 @@ test("plan mode blocks task start/cancel at the tool boundary", async () => {
     {
       id: "1",
       name: "task",
-      arguments: { action: "start", kind: "image", params: { command: "true" } },
+      arguments: {
+        action: "start",
+        kind: "image",
+        params: { command: "true" },
+      },
     },
     planCtx,
   );

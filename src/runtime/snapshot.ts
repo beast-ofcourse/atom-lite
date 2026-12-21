@@ -116,7 +116,14 @@ export class Snapshot {
         continue;
       }
       try {
-        await runGit(cwd, ["restore", "--source", treeId, "--worktree", "--", rel]);
+        await runGit(cwd, [
+          "restore",
+          "--source",
+          treeId,
+          "--worktree",
+          "--",
+          rel,
+        ]);
       } catch {
         try {
           await runGit(cwd, ["checkout", treeId, "--", rel]);
@@ -147,7 +154,14 @@ export class Snapshot {
   }
 
   async files(input: FilesInput): Promise<string[]> {
-    return (await tryGit(this.workspace, ["diff", "--name-only", input.from, input.to]))
+    return (
+      await tryGit(this.workspace, [
+        "diff",
+        "--name-only",
+        input.from,
+        input.to,
+      ])
+    )
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);

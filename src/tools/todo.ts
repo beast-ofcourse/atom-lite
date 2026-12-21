@@ -42,7 +42,8 @@ function notFoundMessage(
   return `TODO_NOT_FOUND: no item "${id}". Ledger ids: ${ids.length ? ids.join(", ") : "(empty)"}`;
 }
 
-function snapshot(ctx: ToolContext): Record<string, unknown> {  const store = ctx.todos;
+function snapshot(ctx: ToolContext): Record<string, unknown> {
+  const store = ctx.todos;
   if (!store) return { available: false, todos: [] };
   return {
     available: true,

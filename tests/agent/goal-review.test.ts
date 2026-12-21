@@ -70,9 +70,7 @@ function scriptedReviewer(outputs: string[]) {
 const passJson = (summary = "looks good") =>
   JSON.stringify({
     verdict: "PROMISE-DONE",
-    criteria: [
-      { criterion: "tests pass", met: true, evidence: "a.txt:1" },
-    ],
+    criteria: [{ criterion: "tests pass", met: true, evidence: "a.txt:1" }],
     findings: [],
     summary,
   });
@@ -80,9 +78,7 @@ const passJson = (summary = "looks good") =>
 const notYetJson = () =>
   JSON.stringify({
     verdict: "NOT-YET",
-    criteria: [
-      { criterion: "tests pass", met: false, evidence: "" },
-    ],
+    criteria: [{ criterion: "tests pass", met: false, evidence: "" }],
     findings: [
       {
         severity: "P1",
@@ -122,9 +118,7 @@ const turn = (runtime: AgentRuntime, session: any, signal?: AbortSignal) =>
   );
 
 const writeCall = (path: string, content: string, id = "w1") => ({
-  toolCalls: [
-    { id, name: "write", arguments: { path, content } },
-  ],
+  toolCalls: [{ id, name: "write", arguments: { path, content } }],
 });
 
 test("PROMISE-DONE completes the goal and delivers the held answer", async () => {
@@ -147,7 +141,9 @@ test("PROMISE-DONE completes the goal and delivers the held answer", async () =>
   assert.equal(runtime.getGoal()?.status, "complete");
   assert.equal(runtime.getGoal()?.review?.state, "passed");
   assert.equal(runtime.getGoal()?.review?.attempts, 1);
-  assert.ok(events.some((e) => e.type === "goal_review_started" && e.round === 1));
+  assert.ok(
+    events.some((e) => e.type === "goal_review_started" && e.round === 1),
+  );
   assert.ok(
     events.some(
       (e) => e.type === "goal_review_verdict" && e.verdict === "PROMISE-DONE",
@@ -341,11 +337,9 @@ test("abort during review cancels, consumes no attempt, keeps goal armed", async
   const provider = new RecordingProvider([{ text: "done — tests pass" }]);
   const spawner: GoalReviewerSpawner = (_packet, signal) =>
     new Promise((_resolve, reject) => {
-      signal.addEventListener(
-        "abort",
-        () => reject(new Error("aborted")),
-        { once: true },
-      );
+      signal.addEventListener("abort", () => reject(new Error("aborted")), {
+        once: true,
+      });
     });
   const runtime = new AgentRuntime({
     provider,

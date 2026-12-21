@@ -364,8 +364,7 @@ interface FetchOutcome {
 }
 
 type HopResult =
-  | { ok: true; response: Response }
-  | { ok: false; error: string };
+  { ok: true; response: Response } | { ok: false; error: string };
 
 function retryAfterMs(header: string | null): number | undefined {
   if (!header) return undefined;

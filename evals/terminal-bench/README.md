@@ -24,14 +24,14 @@ Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<j
 
 `.github/workflows/tb-eval.yml` runs the same harness on GitHub-hosted runners, so a long run does not depend on this laptop. Start it from Actions, "TB eval", "Run workflow". Inputs:
 
-| Input | Meaning | Default |
-| --- | --- | --- |
-| `mode` | `subset` (tasks in subset.txt) or `all` (every task except the four with 2 GB+ images) | `subset` |
-| `repeats` | Runs per task | `1` |
-| `shards` | Parallel jobs, each a balanced group of tasks | `8` |
-| `thinking` | Reasoning effort | `low` |
-| `timeout_multiplier` | Agent timeout multiplier | `1` |
-| `time_cap_minutes` | Stop starting new tasks in a shard after this long | `300` |
+| Input                | Meaning                                                                                | Default  |
+| -------------------- | -------------------------------------------------------------------------------------- | -------- |
+| `mode`               | `subset` (tasks in subset.txt) or `all` (every task except the four with 2 GB+ images) | `subset` |
+| `repeats`            | Runs per task                                                                          | `1`      |
+| `shards`             | Parallel jobs, each a balanced group of tasks                                          | `8`      |
+| `thinking`           | Reasoning effort                                                                       | `low`    |
+| `timeout_multiplier` | Agent timeout multiplier                                                               | `1`      |
+| `time_cap_minutes`   | Stop starting new tasks in a shard after this long                                     | `300`    |
 
 The run needs the repository secret `ATOM_LITE_API_KEY` (the `subq` key). Each shard runs its tasks one at a time and prunes container images after each task, so disk stays small. Tasks that did not start before the time cap go to `leftover-<shard>.txt`, and tasks whose run failed go to `failed-<shard>.txt`. The final `aggregate` job merges every shard's metrics and writes the report to the workflow summary and the `report` artifact. Metrics for a run are also kept in its `jobs-<shard>` artifact.
 
@@ -52,17 +52,17 @@ Without the runtime tarball the adapter falls back to `npm install -g` from the 
 
 ## Baseline (subq/subq-savant-1.4, 2026-12-20)
 
-| Task | Reward | Duration | Output tokens |
-| --- | --- | --- | --- |
-| regex-log | 1.0 | 346 s | 7.6k |
-| nginx-request-logging | 1.0 | 245 s | 3.2k |
-| fix-git | 1.0 | 429 s | 2.9k |
-| sqlite-db-truncate | 1.0 | 466 s | 14.1k |
-| openssl-selfsigned-cert | 1.0 | 175 s | 5.7k |
-| log-summary-date-ranges | 1.0 | 164 s | 2.0k |
-| raman-fitting | 0.0 (timeout) | 1002 s | 45.5k |
-| largest-eigenval | 0.0 (timeout) | 1022 s | 60.2k |
-| llm-inference-batching-scheduler | 0.0 (timeout) | 2093 s | 145.5k |
+| Task                             | Reward        | Duration | Output tokens |
+| -------------------------------- | ------------- | -------- | ------------- |
+| regex-log                        | 1.0           | 346 s    | 7.6k          |
+| nginx-request-logging            | 1.0           | 245 s    | 3.2k          |
+| fix-git                          | 1.0           | 429 s    | 2.9k          |
+| sqlite-db-truncate               | 1.0           | 466 s    | 14.1k         |
+| openssl-selfsigned-cert          | 1.0           | 175 s    | 5.7k          |
+| log-summary-date-ranges          | 1.0           | 164 s    | 2.0k          |
+| raman-fitting                    | 0.0 (timeout) | 1002 s   | 45.5k         |
+| largest-eigenval                 | 0.0 (timeout) | 1022 s   | 60.2k         |
+| llm-inference-batching-scheduler | 0.0 (timeout) | 2093 s   | 145.5k        |
 
 With `TIMEOUT_MULTIPLIER=2` the timeouts split: largest-eigenval passed (1.0,
 1609 s, 105.5k output) while raman-fitting still timed out (1944 s, 101k).

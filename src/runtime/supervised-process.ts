@@ -46,9 +46,7 @@ export function spawnSupervised(
   const wrapped = win32
     ? `(${command}) & echo !ERRORLEVEL! > "${statusPath}"`
     : `(${command}); __atom_code=$?; printf '%s' "$__atom_code" > '${statusPath}'; exit $__atom_code # atom:${token}`;
-  const args = win32
-    ? ["/v:on", "/d", "/s", "/c", wrapped]
-    : ["-c", wrapped];
+  const args = win32 ? ["/v:on", "/d", "/s", "/c", wrapped] : ["-c", wrapped];
   const child = spawn(shell, args, {
     cwd,
     env,
@@ -97,7 +95,8 @@ export function supervisedFromParams(
   params: Record<string, unknown> | undefined,
 ): SupervisedProcess | undefined {
   if (!params) return undefined;
-  const { pid, outputPath, statusPath, command, cwd, startedAt, token } = params;
+  const { pid, outputPath, statusPath, command, cwd, startedAt, token } =
+    params;
   if (
     typeof pid !== "number" ||
     typeof outputPath !== "string" ||
@@ -130,9 +129,7 @@ function sameProcess(target: SupervisedProcess): boolean {
   }
 }
 
-export function isSupervisedProcessRunning(
-  target: SupervisedProcess,
-): boolean {
+export function isSupervisedProcessRunning(target: SupervisedProcess): boolean {
   return !isSupervisedFinished(target) && sameProcess(target);
 }
 

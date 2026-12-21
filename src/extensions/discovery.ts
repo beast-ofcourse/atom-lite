@@ -466,11 +466,7 @@ export function discoverExtensions(
       installedRoots.add(target);
       const source: ExtensionSource =
         declaration.scope === "project" ? "project" : "user";
-      const found = discoverPath(
-        source,
-        `installed:${declaration.id}`,
-        target,
-      );
+      const found = discoverPath(source, `installed:${declaration.id}`, target);
       if (found.length === 0 && !existsSync(target)) {
         additions.push({
           id: declaration.id,

@@ -139,7 +139,6 @@ test("supports() reports method availability, not argument compatibility", () =>
   assert.equal(pi.supports("registerTool"), true);
   assert.equal(pi.supports("registerModel"), true, "no-op methods are true");
   assert.equal(pi.supports("registerMcpServer"), false, "Tier 3 is false");
-
 });
 
 test("codemode exposure registers successfully", async () => {
@@ -172,7 +171,9 @@ test("codemode exposure registers successfully", async () => {
     });
     await loader.loadAll();
 
-    const names = collectExtensionTools(loader).map((item) => item.definition.name);
+    const names = collectExtensionTools(loader).map(
+      (item) => item.definition.name,
+    );
     // codemode-exposure tool is collected (reachability handled by selection)
     assert.ok(names.includes("ok"), names.join(","));
   } finally {

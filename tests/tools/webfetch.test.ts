@@ -591,7 +591,10 @@ test("a blocked redirect hop aborts with the persona error", async () => {
 // tool error, not an exception that escapes execute().
 test("a connection dropped mid-body is reported as an error", async () => {
   const srv = createServer((req, res) => {
-    res.writeHead(200, { "content-type": "text/plain", "content-length": "100000" });
+    res.writeHead(200, {
+      "content-type": "text/plain",
+      "content-length": "100000",
+    });
     res.write("partial");
     setTimeout(() => res.socket?.destroy(), 20);
   });

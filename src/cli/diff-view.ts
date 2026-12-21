@@ -112,7 +112,9 @@ export class DiffView implements Component {
     }
     if (this.lines.length > cap) {
       out.push(
-        fill(` ${tokens.dim(`… ${this.lines.length - cap} more lines truncated`)}`),
+        fill(
+          ` ${tokens.dim(`… ${this.lines.length - cap} more lines truncated`)}`,
+        ),
       );
     }
     this.cachedLines = out;

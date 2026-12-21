@@ -25,17 +25,29 @@ test("Code Mode executes a tool and returns only its final result", async () => 
         {
           id: "e1",
           name: "execute",
-          arguments: { code: "const r = await tools.read({ path: 'a.txt' }); return r.split('\\n')[1].trim().toUpperCase();" },
+          arguments: {
+            code: "const r = await tools.read({ path: 'a.txt' }); return r.split('\\n')[1].trim().toUpperCase();",
+          },
         },
       ],
     },
     { text: "done" },
   ]);
-  const runtime = new AgentRuntime({ provider, workspace: dir, tools: [readTool] });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool],
+  });
   const session = new InMemorySession("s1", dir);
-  const result = await runtime.runAgentTurn("use code mode", session, new AbortController().signal);
+  const result = await runtime.runAgentTurn(
+    "use code mode",
+    session,
+    new AbortController().signal,
+  );
   assert.equal(result, "done");
-  const toolResult = session.messages.find((m) => m.role === "tool" && m.name === "execute");
+  const toolResult = session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  );
   assert.ok(toolResult);
   assert.equal(toolResult.content, '"1: HELLO"');
 });
@@ -91,10 +103,16 @@ test("Code Mode runs tool calls in parallel", async () => {
     },
     { text: "done" },
   ]);
-  const runtime = new AgentRuntime({ provider, workspace: dir, tools: [readTool] });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool],
+  });
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("parallel", session, new AbortController().signal);
-  const toolResult = session.messages.find((m) => m.role === "tool" && m.name === "execute");
+  const toolResult = session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  );
   assert.ok(toolResult?.content.includes("A"));
   assert.ok(toolResult?.content.includes("B"));
 });
@@ -107,16 +125,24 @@ test("Code Mode reports tool errors", async () => {
         {
           id: "e1",
           name: "execute",
-          arguments: { code: "return await tools.read({ path: 'missing.txt' });" },
+          arguments: {
+            code: "return await tools.read({ path: 'missing.txt' });",
+          },
         },
       ],
     },
     { text: "done" },
   ]);
-  const runtime = new AgentRuntime({ provider, workspace: dir, tools: [readTool] });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool],
+  });
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("error", session, new AbortController().signal);
-  const toolResult = session.messages.find((m) => m.role === "tool" && m.name === "execute");
+  const toolResult = session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  );
   assert.ok(toolResult);
   assert.equal(toolResult.isError, true);
   assert.match(toolResult.content, /Code Mode failed/);
@@ -140,14 +166,22 @@ test("Code Mode respects persona permissions", async () => {
     provider,
     workspace: dir,
     tools: [readTool],
-    persona: { name: "restricted", permissions: { read: { "*": "deny" } } } as any,
+    persona: {
+      name: "restricted",
+      permissions: { read: { "*": "deny" } },
+    } as any,
   });
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("perm", session, new AbortController().signal);
-  const toolResult = session.messages.find((m) => m.role === "tool" && m.name === "execute");
+  const toolResult = session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  );
   assert.ok(toolResult);
   assert.equal(toolResult.isError, true);
-  assert.match(toolResult.content, /PERSONA_PERMISSION_DENIED|Code Mode failed/);
+  assert.match(
+    toolResult.content,
+    /PERSONA_PERMISSION_DENIED|Code Mode failed/,
+  );
 });
 
 test("Code Mode cancellation aborts the run", async () => {
@@ -158,7 +192,9 @@ test("Code Mode cancellation aborts the run", async () => {
         {
           id: "e1",
           name: "execute",
-          arguments: { code: "return await tools.bash({ command: 'sleep 5' });" },
+          arguments: {
+            code: "return await tools.bash({ command: 'sleep 5' });",
+          },
         },
       ],
     },
@@ -185,16 +221,24 @@ test("Code Mode keeps intermediate tool results out of the session", async () =>
         {
           id: "e1",
           name: "execute",
-          arguments: { code: "const r = await tools.read({ path: 'a.txt' }); return r.split('\\n')[1].trim();" },
+          arguments: {
+            code: "const r = await tools.read({ path: 'a.txt' }); return r.split('\\n')[1].trim();",
+          },
         },
       ],
     },
     { text: "done" },
   ]);
-  const runtime = new AgentRuntime({ provider, workspace: dir, tools: [readTool] });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool],
+  });
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("context", session, new AbortController().signal);
-  const tools = session.messages.filter((m) => m.role === "tool").map((m) => m.name);
+  const tools = session.messages
+    .filter((m) => m.role === "tool")
+    .map((m) => m.name);
   assert.deepEqual(tools, ["execute"]);
 });
 
@@ -204,7 +248,11 @@ test("Code Mode builds nested namespaces from tool names", async () => {
     definition: {
       name: "mcp__demo__read",
       description: "namespaced read",
-      parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string" } },
+        required: ["path"],
+      },
     },
     async execute(call: any, ctx: any) {
       return readTool.execute(call, ctx);
@@ -216,16 +264,28 @@ test("Code Mode builds nested namespaces from tool names", async () => {
         {
           id: "e1",
           name: "execute",
-          arguments: { code: "const r = await tools.mcp.demo.read({ path: 'a.txt' }); return r.split('\\n')[1].trim();" },
+          arguments: {
+            code: "const r = await tools.mcp.demo.read({ path: 'a.txt' }); return r.split('\\n')[1].trim();",
+          },
         },
       ],
     },
     { text: "done" },
   ]);
-  const runtime = new AgentRuntime({ provider, workspace: dir, tools: [readTool, namespacedTool] });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [readTool, namespacedTool],
+  });
   const session = new InMemorySession("s1", dir);
-  await runtime.runAgentTurn("namespace", session, new AbortController().signal);
-  const toolResult = session.messages.find((m) => m.role === "tool" && m.name === "execute");
+  await runtime.runAgentTurn(
+    "namespace",
+    session,
+    new AbortController().signal,
+  );
+  const toolResult = session.messages.find(
+    (m) => m.role === "tool" && m.name === "execute",
+  );
   assert.ok(toolResult);
   assert.equal(toolResult.content, '"1: nested"');
 });
@@ -254,11 +314,16 @@ test("Code Mode emits tool events", async () => {
   const session = new InMemorySession("s1", dir);
   await runtime.runAgentTurn("events", session, new AbortController().signal);
   assert.ok(events.some((e) => e.type === "tool_call" && e.name === "execute"));
-  assert.ok(events.some((e) => e.type === "tool_result" && e.name === "execute"));
+  assert.ok(
+    events.some((e) => e.type === "tool_result" && e.name === "execute"),
+  );
 });
 
 test("Code Mode is listed as a model tool", () => {
-  const runtime = new AgentRuntime({ provider: new FakeProvider([]), tools: [readTool] });
+  const runtime = new AgentRuntime({
+    provider: new FakeProvider([]),
+    tools: [readTool],
+  });
   const defs = runtime["tools"].map((tool: any) => tool.definition.name);
   assert.ok(defs.includes("execute"));
   assert.ok(defs.includes("read"));

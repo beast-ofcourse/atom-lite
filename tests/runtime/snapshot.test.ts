@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Snapshot } from "../../dist/runtime/snapshot.js";
@@ -28,7 +34,11 @@ test("capture, files, diff and restore round-trip a tracked file", async () => {
     assert.ok(after);
     assert.notEqual(before, after);
 
-    const files = await Snapshot.files({ from: before!, to: after!, workspace: dir });
+    const files = await Snapshot.files({
+      from: before!,
+      to: after!,
+      workspace: dir,
+    });
     assert.deepEqual(files, ["file.txt"]);
 
     const diffs = await Snapshot.diff({
@@ -58,7 +68,11 @@ test("restore removes a file absent from the snapshot tree", async () => {
     writeFileSync(join(dir, "new.txt"), "created\n");
     const after = await Snapshot.capture(dir);
     assert.ok(after);
-    const files = await Snapshot.files({ from: before!, to: after!, workspace: dir });
+    const files = await Snapshot.files({
+      from: before!,
+      to: after!,
+      workspace: dir,
+    });
     assert.deepEqual(files, ["new.txt"]);
     await Snapshot.restore({
       files: new Map([["new.txt", before!]]),

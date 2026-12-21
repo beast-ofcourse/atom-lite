@@ -13,29 +13,29 @@ Bare `/goal` prints the statement, criteria, status, constraints, and open-todo 
 
 ## Fields
 
-| Field       | Owner        | Behavior                                                             |
-| ----------- | ------------ | -------------------------------------------------------------------- |
-| Statement   | User         | One line. Set with `/goal set`.                                      |
-| Criteria    | User         | Short list. Set with `/goal criteria`; lines and `;` separate items. |
-| Constraints | User         | Optional. Set with `/goal constraints`.                              |
-| Status      | User or tool | `active`, `paused`, or `complete`.                                   |
-| Todos       | Model        | Session task ledger, maintained with the `todo` tool.                |
+| Field       | Owner        | Behavior                                                                                 |
+| ----------- | ------------ | ---------------------------------------------------------------------------------------- |
+| Statement   | User         | One line. Set with `/goal set`.                                                          |
+| Criteria    | User         | Short list. Set with `/goal criteria`; lines and `;` separate items.                     |
+| Constraints | User         | Optional. Set with `/goal constraints`.                                                  |
+| Status      | User or tool | `active`, `paused`, or `complete`.                                                       |
+| Todos       | Model        | Session task ledger, maintained with the `todo` tool.                                    |
 | Review      | Runtime      | Attempts, last verdict, and completion provenance (reviewed, user-completed, or forced). |
 
 The model can read the goal through the `goal` tool but cannot rewrite the statement, criteria, or constraints.
 
 ## Lifecycle
 
-| Command                     | Behavior                                                      |
-| --------------------------- | ------------------------------------------------------------- |
-| `/goal set <statement>`     | Create or replace the statement, reset status to `active`, and start a turn with the statement when no turn is running. Declare criteria first if you want them checked from the start. |
-| `/goal criteria <list>`     | Replace the success criteria.                                 |
-| `/goal constraints <text>`  | Set or clear constraints.                                     |
-| `/goal pause`               | Freeze the run after in-flight tool calls finish.             |
-| `/goal resume`              | Clear pause and continue from saved state. On an active goal whose review is exhausted, rearm the review and continue. |
-| `/goal clear`               | Remove the goal and the pause gate.                           |
-| `/goal complete [--force] [evidence]` | Complete the goal yourself. This skips the reviewer; `--force` also skips the criteria gate. The completion is recorded as not reviewed. |
-| `/goal status`              | Show current state, including review attempts and the last verdict. |
+| Command                               | Behavior                                                                                                                                                                                |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/goal set <statement>`               | Create or replace the statement, reset status to `active`, and start a turn with the statement when no turn is running. Declare criteria first if you want them checked from the start. |
+| `/goal criteria <list>`               | Replace the success criteria.                                                                                                                                                           |
+| `/goal constraints <text>`            | Set or clear constraints.                                                                                                                                                               |
+| `/goal pause`                         | Freeze the run after in-flight tool calls finish.                                                                                                                                       |
+| `/goal resume`                        | Clear pause and continue from saved state. On an active goal whose review is exhausted, rearm the review and continue.                                                                  |
+| `/goal clear`                         | Remove the goal and the pause gate.                                                                                                                                                     |
+| `/goal complete [--force] [evidence]` | Complete the goal yourself. This skips the reviewer; `--force` also skips the criteria gate. The completion is recorded as not reviewed.                                                |
+| `/goal status`                        | Show current state, including review attempts and the last verdict.                                                                                                                     |
 
 ## Pause
 

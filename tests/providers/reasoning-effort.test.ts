@@ -18,7 +18,7 @@ async function capturedEffort(
       });
       res.end(
         stream
-          ? "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"
+          ? 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
           : JSON.stringify({
               choices: [{ message: { role: "assistant", content: "hi" } }],
             }),
@@ -36,7 +36,12 @@ async function capturedEffort(
     });
     const request = {
       model: "test-model",
-      messages: [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }],
+      messages: [
+        {
+          role: "user" as const,
+          content: [{ type: "text" as const, text: "hi" }],
+        },
+      ],
       options,
     };
     if (stream) {

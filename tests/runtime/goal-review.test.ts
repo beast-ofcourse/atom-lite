@@ -191,8 +191,18 @@ test("duplicate criterion entries are contradictory and never pass", () => {
 
 test("multiple verdict objects in one output parse to null", () => {
   const output = [
-    JSON.stringify({ verdict: "NOT-YET", criteria: [], findings: [], summary: "a" }),
-    JSON.stringify({ verdict: "PROMISE-DONE", criteria: [], findings: [], summary: "b" }),
+    JSON.stringify({
+      verdict: "NOT-YET",
+      criteria: [],
+      findings: [],
+      summary: "a",
+    }),
+    JSON.stringify({
+      verdict: "PROMISE-DONE",
+      criteria: [],
+      findings: [],
+      summary: "b",
+    }),
   ].join("\n");
   assert.equal(parseGoalVerdict(output), null);
   const validated = validateGoalVerdict(parseGoalVerdict(output), CRITERIA);

@@ -121,7 +121,10 @@ test("with a reviewer configured, complete is a pending request, not self-approv
   assert.equal(body.pendingReview, true);
   assert.equal(body.goal.status, "active");
   assert.equal(goal.status, "active");
-  assert.equal(goal.get()?.review?.pendingEvidence, "tests pass and docs updated");
+  assert.equal(
+    goal.get()?.review?.pendingEvidence,
+    "tests pass and docs updated",
+  );
 });
 
 test("with a reviewer configured, unmet criteria still fail at the tool", async () => {

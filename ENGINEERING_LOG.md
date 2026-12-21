@@ -3,6 +3,7 @@
 ## 2026-12-20 — Session start (resume)
 
 ### Repository state inspected
+
 - Read `AGENTS.md`, `package.json`, `evals/terminal-bench/{README,findings,run,analyze,metrics}.py`,
   `.scratch/terminal-bench-eval/{spec,research,task-inventory}.md`.
 - Read agent lifecycle: `src/agent/loop.ts`, `src/agent/system-prompt.ts`,
@@ -12,7 +13,9 @@
   (already committed by the prior session; working tree clean except untracked `AGENTS.md.save`).
 
 ### Existing baseline (model `subq/subq-savant-1.4`, Terminal-Bench 2.0 via Harbor/Podman)
+
 Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
+
 - Passes (1.0): regex-log (346 s), nginx-request-logging (245 s), fix-git (429 s),
   sqlite-db-truncate (466 s), openssl-selfsigned-cert (175 s), log-summary-date-ranges (164 s),
   largest-eigenval with `--time-budget 780` (793 s, 36 turns, 47.8k output).
@@ -23,6 +26,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
   warning, JSON tool_call/tool_result recording, metrics live-job guard.
 
 ### Root causes identified for next cycle
+
 1. `ContextManager.elideOlderToolResults` truncates every tool result after 8 calls to 1200/300 chars,
    including `read` results. Agents lose file contents and re-read the same files repeatedly
    (cost_model.py 8x, eval.py/eigen.py multiple times), wasting slow model turns.
@@ -31,6 +35,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
 3. Time budget reminder has only two states (normal, <=20% urgent); no mid-budget convergence phase.
 
 ### Next changes under test
+
 - Retain the newest `read` result per path verbatim in provider context (bounded by count/char budget,
   skipped if a later write/edit makes the read stale, and quantized with the existing elision frontier
   so prompt-cache prefix stability is preserved). Older duplicate reads and non-read results still elide.
@@ -39,6 +44,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
 - Add regression tests for pinned reads, stale reads, and existing elision/frontier invariants.
 
 ### Exact stopping point / next priorities
+
 - Stop point: implementing the above changes and running typecheck/tests.
 - Next after verification: run a Terminal-Bench task (scheduler or largest-eigenval) with the new runtime
   and compare turns/output/re-reads against the recorded baseline; keep `findings.md` updated.
@@ -48,6 +54,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
 ## 2026-12-20 — Cycle 1: pinned reads, TB 2.1 harness, thinking-effort knob
 
 ### Harness / benchmark changes
+
 - `src/context/manager.ts`: `elideOlderToolResults` now calls `pinnedReadResults` before
   truncating. The newest `read` result per `(path, offset)` inside the quantized frontier stays
   verbatim (max 8 pinned reads / 120k chars); older duplicate reads and stale reads (after a
@@ -70,11 +77,13 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
   subset).
 
 ### Verification executed
+
 - `npm run typecheck`: passed.
 - `npm test`: 2179 tests, 2176 pass, 0 fail, 3 skipped (EXIT 0).
 - Targeted context/time-budget tests: 18/18 pass after adding the half-budget test.
 
 ### Experiments in flight
+
 - E5: `TB_JOB_SUFFIX=pinread ./run.sh agent llm-inference-batching-scheduler` (TB 2.0 task,
   runtime with pinned reads + prompt + 50% reminder; default 1680s budget). Compare against
   `atom-lite-llm-inference-batching-scheduler` (1x timeout 2093s, 29 turns, 145.5k output,
@@ -86,6 +95,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
   (`adaptive-rejection-sampler-h1`, `merge-diff-arc-agi-task-h1`); they use the older runtime.
 
 ### Cycle 1 experiment results so far
+
 - E6 regex-log with `ATOM_LITE_THINKING=low`: **PASS** reward 1.0, wall 341.7 s vs 490.7 s
   baseline (`regex-log-prompt`), 7 turns, 9.1k output vs 11.4k, model time 103 s vs 226 s
   (largest turn 60 s vs 119 s). Halving reasoning effort roughly halved model time while
@@ -106,6 +116,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
   This is fit/verification quality, not pacing.
 
 ### Cycle 2 experiments in flight
+
 - E7 `ATOM_LITE_THINKING=low` adaptive-rejection-sampler (job suffix `thinklow`), runtime with
   latest prompt. Tests whether low effort turns the 900 s timeout into a pass.
 - E8 `ATOM_LITE_THINKING=low` largest-eigenval (job suffix `thinklow`). Baseline passes with
@@ -129,7 +140,7 @@ Recorded in `evals/terminal-bench/metrics/summary.md` and `findings.md`:
 - E5 scheduler `pinread` verifier: **PASS reward 1.0** (1704.1 s trial, 25 turns, 95.0k output,
   1353 s model time). Baseline scheduler timed out at 2093 s with 29 turns / 145.5k output;
   pinned reads eliminated the `cost_model.py` re-reads (read once) and the convergence reminder
-  + early-deliverable rule drove a passing plan within budget.
+  - early-deliverable rule drove a passing plan within budget.
 - E9 scheduler `thinklow`: **PASS reward 1.0** in 1010.9 s trial, 23 turns, 42.9k output,
   656 s model time. Same harness as pinread but low effort; 41% faster and 55% less output
   than pinread, both passing. Low effort has now passed every tested task:

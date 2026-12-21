@@ -339,7 +339,8 @@ export async function run(args: string[]): Promise<void> {
       noBrowser = true;
     } else if (a === "--time-budget") {
       const value = Number(args[++i]);
-      if (Number.isFinite(value) && value > 0) timeBudgetSec = Math.floor(value);
+      if (Number.isFinite(value) && value > 0)
+        timeBudgetSec = Math.floor(value);
     } else if (a === "--help") {
       process.stdout.write(
         "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--time-budget SECONDS] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]\n" +
@@ -1085,7 +1086,11 @@ export async function run(args: string[]): Promise<void> {
         const type = (event as { type?: unknown }).type;
         // Tool records make headless runs auditable: with --no-session they are
         // the only copy of what each call did.
-        if (type === "usage" || type === "tool_call" || type === "tool_result") {
+        if (
+          type === "usage" ||
+          type === "tool_call" ||
+          type === "tool_result"
+        ) {
           writeStreamRecord(event);
         }
       }

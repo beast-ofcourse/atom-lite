@@ -133,7 +133,10 @@ test("hybrid mode catalogs hidden read tools but not direct edit", async () => {
     new AbortController().signal,
   );
   const { system } = captured[0]!;
-  assert.ok(system.includes("Hybrid Code Mode is active"), system.slice(0, 2000));
+  assert.ok(
+    system.includes("Hybrid Code Mode is active"),
+    system.slice(0, 2000),
+  );
   assert.ok(system.includes("tools.read"), system.slice(0, 2000));
   assert.ok(!system.includes("tools.edit"), system.slice(0, 2000));
 });

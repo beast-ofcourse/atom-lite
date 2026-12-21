@@ -64,9 +64,19 @@ test("model facts keep an unknown window as a question mark", () => {
 
 test("variant changes are refused while a turn owns the loop", () => {
   const notices: string[] = [];
-  assert.equal(rejectVariantChange(() => true, (m) => notices.push(m)), true);
-  assert.equal(rejectVariantChange(() => false, (m) => notices.push(m)), false);
-  assert.deepEqual(notices, [
-    "cannot change variants while a turn is running",
-  ]);
+  assert.equal(
+    rejectVariantChange(
+      () => true,
+      (m) => notices.push(m),
+    ),
+    true,
+  );
+  assert.equal(
+    rejectVariantChange(
+      () => false,
+      (m) => notices.push(m),
+    ),
+    false,
+  );
+  assert.deepEqual(notices, ["cannot change variants while a turn is running"]);
 });

@@ -116,7 +116,8 @@ export const lspReferencesTool: Tool = {
   annotations: { readOnlyHint: true },
   definition: {
     name: "lsp_references",
-    description: "Find references to a symbol using LSP. Lines and columns are 1-based.",
+    description:
+      "Find references to a symbol using LSP. Lines and columns are 1-based.",
     parameters: {
       type: "object",
       properties: {

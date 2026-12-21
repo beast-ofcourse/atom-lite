@@ -192,7 +192,11 @@ async function grepJs(
             const ctxEnd = Math.min(lines.length - 1, i + context);
             // Adjacent matches share context lines; emit each line once and
             // mark a shared line as a match when it is one.
-            for (let j = Math.max(ctxStart, lastEmitted + 1); j <= ctxEnd; j++) {
+            for (
+              let j = Math.max(ctxStart, lastEmitted + 1);
+              j <= ctxEnd;
+              j++
+            ) {
               const prefix = matchedSet.has(j)
                 ? `${rel}:${j + 1}:`
                 : `${rel}-${j + 1}-`;

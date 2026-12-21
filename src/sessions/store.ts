@@ -458,7 +458,11 @@ export class JsonlSession extends SessionBase {
     const hasStarted = this.tree.entries.some(
       (e) => e.type === "session_started",
     );
-    if (!resumed && !hasStarted && (!options.queueInitialLog || entries.length === 0)) {
+    if (
+      !resumed &&
+      !hasStarted &&
+      (!options.queueInitialLog || entries.length === 0)
+    ) {
       const ts = nowIso();
       const started = this.tree.append({
         type: "session_started",
@@ -1135,7 +1139,9 @@ export class JsonlSessionStore {
       }
       const started = events.find((e) => e.type === "session_started");
       const baseWorkspace =
-        (typeof header?.workspace === "string" ? header.workspace : undefined) ??
+        (typeof header?.workspace === "string"
+          ? header.workspace
+          : undefined) ??
         (typeof started?.workspace === "string" ? started.workspace : "");
       const ws = sessionWorkspaceFromEvents(events, baseWorkspace);
       // A workspace-scoped listing only includes logs that prove they belong

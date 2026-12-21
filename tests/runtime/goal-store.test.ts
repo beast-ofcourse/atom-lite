@@ -306,7 +306,11 @@ test("resume rearms an exhausted review", () => {
 test("resume on a paused and exhausted goal both activates and rearms", () => {
   const store = new GoalStore();
   store.set("Ship it");
-  store.recordReview({ state: "exhausted", attempts: 2, lastVerdict: "NOT-YET" });
+  store.recordReview({
+    state: "exhausted",
+    attempts: 2,
+    lastVerdict: "NOT-YET",
+  });
   store.pause();
   assert.equal(store.status, "paused");
   const goal = store.resume()!;

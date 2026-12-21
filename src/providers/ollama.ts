@@ -447,8 +447,7 @@ export class OllamaAdapter implements ProviderAdapter {
             attempt: attempt + 1,
             delayMs,
             status: res.status,
-            reason:
-              res.status === 429 ? "rate limited" : "provider overloaded",
+            reason: res.status === 429 ? "rate limited" : "provider overloaded",
           });
           await delay(delayMs, request.signal);
           continue;
@@ -537,8 +536,7 @@ export class OllamaAdapter implements ProviderAdapter {
             attempt: attempt + 1,
             delayMs,
             status: res.status,
-            reason:
-              res.status === 429 ? "rate limited" : "provider overloaded",
+            reason: res.status === 429 ? "rate limited" : "provider overloaded",
           });
           await delay(delayMs, request.signal);
           continue;

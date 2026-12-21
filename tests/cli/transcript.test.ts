@@ -24,7 +24,10 @@ test("transcript collapses the oldest children behind a marker", () => {
   }
   const first = t.container.children[0];
   const lines = first.render(80).join("\n");
-  assert.match(lines, /earlier entries hidden \(session retains full history\)/);
+  assert.match(
+    lines,
+    /earlier entries hidden \(session retains full history\)/,
+  );
   const last = t.container.children[t.container.children.length - 1];
   assert.match(
     last.render(80).join("\n"),

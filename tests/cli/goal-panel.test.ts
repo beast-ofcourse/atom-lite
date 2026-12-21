@@ -169,7 +169,10 @@ test("panel renders each review state distinctly", () => {
     const panel = new GoalPanel(ansiTheme);
     panel.setState({ ...goal, review }, todos);
     const output = plain(panel);
-    assert.ok(output.includes(expected), `missing "${expected}" in:\n${output}`);
+    assert.ok(
+      output.includes(expected),
+      `missing "${expected}" in:\n${output}`,
+    );
     if (summary) assert.ok(output.includes(summary));
   }
 });

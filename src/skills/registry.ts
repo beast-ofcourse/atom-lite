@@ -243,7 +243,12 @@ function sentences(text: string): string[] {
     const ch = text[i];
     if (ch !== "." && ch !== "!" && ch !== "?") continue;
     if (i + 1 < text.length && text[i + 1] !== " ") continue;
-    const word = text.slice(start, i + 1).trim().split(/\s+/).pop() ?? "";
+    const word =
+      text
+        .slice(start, i + 1)
+        .trim()
+        .split(/\s+/)
+        .pop() ?? "";
     if (SENTENCE_ABBREVIATIONS.has(word.toLowerCase())) continue;
     if (/^[A-Za-z]$/.test(word.replace(/\.$/, ""))) continue;
     const after = text.slice(i + 2).trimStart();
@@ -275,8 +280,7 @@ function indexDescription(description: string): string {
   }
   let text = kept.join(" ");
   if (text.length > INDEX_DESCRIPTION_BUDGET) {
-    text =
-      text.slice(0, INDEX_DESCRIPTION_BUDGET).replace(/\s+\S*$/, "") + "…";
+    text = text.slice(0, INDEX_DESCRIPTION_BUDGET).replace(/\s+\S*$/, "") + "…";
   } else if (text.length < trimmed.length) {
     text += " …";
   }
@@ -334,7 +338,8 @@ export class DefaultSkillRegistry implements SkillRegistry {
       return rel.startsWith("..") ? path : rel;
     };
     const lines = this.skills.map(
-      (s) => `- ${s.name}: ${indexDescription(s.description)} (${location(s.path)})`,
+      (s) =>
+        `- ${s.name}: ${indexDescription(s.description)} (${location(s.path)})`,
     );
     return `Available skills:\n${lines.join("\n")}\n\nRead a skill's SKILL.md with the read tool when relevant.`;
   }

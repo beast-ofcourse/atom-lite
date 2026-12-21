@@ -1111,10 +1111,7 @@ export class ContextManager {
    * path made the read stale. Only results inside the quantized frontier are
    * considered so the cached prefix stays stable between frontier crossings.
    */
-  private pinnedReadResults(
-    history: Message[],
-    anchor: number,
-  ): Set<string> {
+  private pinnedReadResults(history: Message[], anchor: number): Set<string> {
     const callMeta = new Map<
       string,
       { name: string; path?: string; readKey?: string }

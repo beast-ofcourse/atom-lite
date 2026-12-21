@@ -1,31 +1,55 @@
-import { constructor, type Method, methods, prototypeFrom, receiver } from "../runtime/native.js"
-import { rangeError } from "../runtime/model.js"
-import { DateObj, Obj, coerceToNumber, coerceToString, type Value } from "../runtime/objects.js"
-import { withPrimitives } from "../runtime/callback.js"
-import type { Interpreter } from "../runtime/interpreter.js"
+import {
+  constructor,
+  type Method,
+  methods,
+  prototypeFrom,
+  receiver,
+} from "../runtime/native.js";
+import { rangeError } from "../runtime/model.js";
+import {
+  DateObj,
+  Obj,
+  coerceToNumber,
+  coerceToString,
+  type Value,
+} from "../runtime/objects.js";
+import { withPrimitives } from "../runtime/callback.js";
+import type { Interpreter } from "../runtime/interpreter.js";
 
 const constructDate = (args: Array<Value>, proto: Obj) => {
-  if (args.length === 0) return new DateObj(proto, Date.now())
+  if (args.length === 0) return new DateObj(proto, Date.now());
   if (args.length === 1) {
-    const arg = args[0]
-    if (arg instanceof DateObj) return new DateObj(proto, arg.time)
+    const arg = args[0];
+    if (arg instanceof DateObj) return new DateObj(proto, arg.time);
     return withPrimitives("default", [arg], ([value]) =>
       typeof value === "string"
         ? new DateObj(proto, Date.parse(value))
         : new DateObj(proto, new Date(coerceToNumber(value)).getTime()),
-    )
+    );
   }
   // The spec converts at most seven components, in order, so extra arguments never run program code.
-  return toNumbers(args.slice(0, 7), (parts) => new DateObj(proto, new Date(...(parts as [number, number])).getTime()))
-}
+  return toNumbers(
+    args.slice(0, 7),
+    (parts) =>
+      new DateObj(proto, new Date(...(parts as [number, number])).getTime()),
+  );
+};
 
 // ToNumber on each value in turn, so a symbol throws before any later value's conversion runs program code.
-const toNumbers = (values: Array<Value>, body: (numbers: Array<number>) => Value) =>
-  withPrimitives("number", values, (primitives) => body(primitives.map(coerceToNumber)), true)
+const toNumbers = (
+  values: Array<Value>,
+  body: (numbers: Array<number>) => Value,
+) =>
+  withPrimitives(
+    "number",
+    values,
+    (primitives) => body(primitives.map(coerceToNumber)),
+    true,
+  );
 
 type Getter = keyof {
-  [K in keyof Date as Date[K] extends () => number ? K : never]: never
-}
+  [K in keyof Date as Date[K] extends () => number ? K : never]: never;
+};
 
 const getters: ReadonlyArray<Getter> = [
   "getFullYear",
@@ -45,11 +69,18 @@ const getters: ReadonlyArray<Getter> = [
   "getUTCSeconds",
   "getUTCMilliseconds",
   "getTimezoneOffset",
-]
+];
 
 type Setter = keyof {
-  [K in keyof Date as Date[K] extends (value: number, ...rest: Array<number>) => number ? K : never]: never
-}
+  [
+    K in keyof Date as Date[K] extends (
+      value: number,
+      ...rest: Array<number>
+    ) => number
+      ? K
+      : never
+  ]: never;
+};
 
 const setters: ReadonlyArray<readonly [Setter, number]> = [
   ["setTime", 1],
@@ -67,33 +98,38 @@ const setters: ReadonlyArray<readonly [Setter, number]> = [
   ["setUTCMonth", 2],
   ["setFullYear", 3],
   ["setUTCFullYear", 3],
-]
+];
 
 export const dateGlobal = <R>(ctx: Interpreter<R>) => {
-  const builtins = ctx.builtins
-  const proto = builtins.Date
+  const builtins = ctx.builtins;
+  const proto = builtins.Date;
   const date = constructor(builtins, proto, {
     name: "Date",
     length: 7,
     // ISO instead of the host's locale string: date strings are deterministic and must not leak the host timezone.
     call: () => new Date().toISOString(),
-    construct: (args, newTarget) => constructDate(args, prototypeFrom(newTarget, proto)),
-  })
+    construct: (args, newTarget) =>
+      constructDate(args, prototypeFrom(newTarget, proto)),
+  });
   methods(builtins, date, [
     ["now", 0, () => Date.now()],
     ["parse", 1, (_, args) => Date.parse(coerceToString(args[0]))],
     [
       "UTC",
       7,
-      (_, args) => toNumbers(args.slice(0, 7), (parts) => Date.UTC(...(parts as Parameters<typeof Date.UTC>))),
+      (_, args) =>
+        toNumbers(args.slice(0, 7), (parts) =>
+          Date.UTC(...(parts as Parameters<typeof Date.UTC>)),
+        ),
     ],
-  ])
+  ]);
 
-  const self = (thisValue: Value, name: string) => receiver(DateObj, thisValue, `Date.prototype.${name}`)
+  const self = (thisValue: Value, name: string) =>
+    receiver(DateObj, thisValue, `Date.prototype.${name}`);
   const iso = (value: DateObj) => {
-    if (!Number.isFinite(value.time)) throw rangeError("Invalid time value.")
-    return new Date(value.time).toISOString()
-  }
+    if (!Number.isFinite(value.time)) throw rangeError("Invalid time value.");
+    return new Date(value.time).toISOString();
+  };
   methods(builtins, proto, [
     ["getTime", 0, (thisValue) => self(thisValue, "getTime").time],
     ["valueOf", 0, (thisValue) => self(thisValue, "valueOf").time],
@@ -102,40 +138,75 @@ export const dateGlobal = <R>(ctx: Interpreter<R>) => {
       "toJSON",
       1,
       (thisValue) => {
-        const value = self(thisValue, "toJSON")
-        return Number.isFinite(value.time) ? iso(value) : null
+        const value = self(thisValue, "toJSON");
+        return Number.isFinite(value.time) ? iso(value) : null;
       },
     ],
     ["toString", 0, (thisValue) => coerceToString(self(thisValue, "toString"))],
-    ["toDateString", 0, (thisValue) => new Date(self(thisValue, "toDateString").time).toDateString()],
-    ["toTimeString", 0, (thisValue) => new Date(self(thisValue, "toTimeString").time).toTimeString()],
-    ["toUTCString", 0, (thisValue) => new Date(self(thisValue, "toUTCString").time).toUTCString()],
-    ["toGMTString", 0, (thisValue) => new Date(self(thisValue, "toGMTString").time).toUTCString()],
-    ...(["toLocaleString", "toLocaleDateString", "toLocaleTimeString"] as const).map(
-      (name): Method => [
-        name,
-        0,
-        (thisValue) => new Date(self(thisValue, name).time)[name]("en-US", { timeZone: "UTC" }),
-      ],
-    ),
-    ...getters.map((name): Method => [name, 0, (thisValue) => new Date(self(thisValue, name).time)[name]()]),
-    ...setters.map(
-      ([name, length]): Method => [
-        name,
-        length,
-        (thisValue, args) => {
-          const target = self(thisValue, name)
-          // Native setters read the current time before argument coercion, whose callbacks may mutate the Date.
-          return toNumbers([target.time, ...args.slice(0, length)], ([time, ...values]) => {
-            const hosted = new Date(time!)
+    [
+      "toDateString",
+      0,
+      (thisValue) =>
+        new Date(self(thisValue, "toDateString").time).toDateString(),
+    ],
+    [
+      "toTimeString",
+      0,
+      (thisValue) =>
+        new Date(self(thisValue, "toTimeString").time).toTimeString(),
+    ],
+    [
+      "toUTCString",
+      0,
+      (thisValue) =>
+        new Date(self(thisValue, "toUTCString").time).toUTCString(),
+    ],
+    [
+      "toGMTString",
+      0,
+      (thisValue) =>
+        new Date(self(thisValue, "toGMTString").time).toUTCString(),
+    ],
+    ...(
+      ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"] as const
+    ).map((name): Method => [
+      name,
+      0,
+      (thisValue) =>
+        new Date(self(thisValue, name).time)[name]("en-US", {
+          timeZone: "UTC",
+        }),
+    ]),
+    ...getters.map((name): Method => [
+      name,
+      0,
+      (thisValue) => new Date(self(thisValue, name).time)[name](),
+    ]),
+    ...setters.map(([name, length]): Method => [
+      name,
+      length,
+      (thisValue, args) => {
+        const target = self(thisValue, name);
+        // Native setters read the current time before argument coercion, whose callbacks may mutate the Date.
+        return toNumbers(
+          [target.time, ...args.slice(0, length)],
+          ([time, ...values]) => {
+            const hosted = new Date(time!);
             // Every setter but setTime and setFullYear leaves an invalid Date untouched and answers NaN.
-            if (Number.isNaN(hosted.getTime()) && name !== "setTime" && !name.endsWith("FullYear")) return NaN
-            target.time = hosted[name](...(values as [number, number, number, number]))
-            return target.time
-          })
-        },
-      ],
-    ),
-  ])
-  return date
-}
+            if (
+              Number.isNaN(hosted.getTime()) &&
+              name !== "setTime" &&
+              !name.endsWith("FullYear")
+            )
+              return NaN;
+            target.time = hosted[name](
+              ...(values as [number, number, number, number]),
+            );
+            return target.time;
+          },
+        );
+      },
+    ]),
+  ]);
+  return date;
+};

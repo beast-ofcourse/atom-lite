@@ -207,9 +207,10 @@ function hasDuplicateCriteria(raw: unknown): boolean {
   return false;
 }
 
-function normalizeFindings(
-  raw: unknown,
-): { findings: GoalFinding[]; malformed: boolean } {
+function normalizeFindings(raw: unknown): {
+  findings: GoalFinding[];
+  malformed: boolean;
+} {
   if (!Array.isArray(raw)) return { findings: [], malformed: false };
   const findings: GoalFinding[] = [];
   let malformed = false;

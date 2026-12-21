@@ -1,6 +1,6 @@
-export * as Extension from "./extension.js"
+export * as Extension from "./extension.js";
 
-import type { Effect } from "effect"
+import type { Effect } from "effect";
 
 /**
  * Host values a program reaches directly as globals: functions, or objects of functions such as `fs`. Values crossing
@@ -19,14 +19,19 @@ import type { Effect } from "effect"
  *
  * Programs can also `import` or `require` a global by its Node module name; see `runtime/modules.ts`.
  */
-export type Extension<Globals extends Readonly<Record<string, unknown>> = Readonly<Record<string, unknown>>> = {
-  readonly name: string
-  readonly globals: Globals
+export type Extension<
+  Globals extends Readonly<Record<string, unknown>> = Readonly<
+    Record<string, unknown>
+  >,
+> = {
+  readonly name: string;
+  readonly globals: Globals;
   /** Module names that load one of these globals, as `{ bun: "Bun" }` makes `import { file } from "bun"` work. */
-  readonly modules?: Readonly<Record<string, keyof Globals & string>> | undefined
+  readonly modules?:
+    Readonly<Record<string, keyof Globals & string>> | undefined;
   /** How a suspended run saves the values this extension's functions returned; see `Snapshot`. */
-  readonly snapshot?: Snapshot | undefined
-}
+  readonly snapshot?: Snapshot | undefined;
+};
 
 /**
  * Lets a suspended run keep the functions inside values this extension's functions returned (a response's `text`,
@@ -36,59 +41,72 @@ export type Extension<Globals extends Readonly<Record<string, unknown>> = Readon
  * throws. A suspend fails, and the run goes on, when `encode` throws or gives anything else.
  */
 export type Snapshot = {
-  readonly encode: (value: unknown) => unknown
-  readonly decode: (data: unknown) => unknown
-}
+  readonly encode: (value: unknown) => unknown;
+  readonly decode: (data: unknown) => unknown;
+};
 
 /** The Effect environment required by an extension's Effect-returning functions, at any depth (`fs.promises.readFile`). */
-export type Services<E> = E extends { readonly globals: infer Globals } ? GlobalServices<Globals[keyof Globals]> : never
+export type Services<E> = E extends { readonly globals: infer Globals }
+  ? GlobalServices<Globals[keyof Globals]>
+  : never;
 
 type GlobalServices<Global> = Global extends (...args: never) => unknown
   ? Requirements<Global>
   : Global extends object
     ? GlobalServices<Global[keyof Global]>
-    : never
+    : never;
 
-type Requirements<F> = F extends (...args: never) => infer Result ? Effect.Services<Result> : never
+type Requirements<F> = F extends (...args: never) => infer Result
+  ? Effect.Services<Result>
+  : never;
 
 export const make = <const Globals extends Readonly<Record<string, unknown>>>(
   options: Extension<Globals>,
 ): Extension<Globals> => {
   for (const [name, value] of Object.entries(options.globals)) {
-    if (typeof value !== "function" && (typeof value !== "object" || value === null)) {
-      throw new TypeError(`Extension "${options.name}" global "${name}" must be a function or an object.`)
+    if (
+      typeof value !== "function" &&
+      (typeof value !== "object" || value === null)
+    ) {
+      throw new TypeError(
+        `Extension "${options.name}" global "${name}" must be a function or an object.`,
+      );
     }
   }
   return {
     name: options.name,
     globals: { ...options.globals },
-    ...(options.modules === undefined ? {} : { modules: { ...options.modules } }),
+    ...(options.modules === undefined
+      ? {}
+      : { modules: { ...options.modules } }),
     ...(options.snapshot === undefined ? {} : { snapshot: options.snapshot }),
-  }
-}
+  };
+};
 
-const asyncGlobals = new WeakSet<Function>()
+const asyncGlobals = new WeakSet<Function>();
 
-export { StreamingResponse } from "../language/streaming-response.js"
-const AsyncFunction = (async () => {}).constructor
+export { StreamingResponse } from "../language/streaming-response.js";
+const AsyncFunction = (async () => {}).constructor;
 
 /** Marks a global that returns a Promise or an Effect, so a denied call rejects its promise instead of throwing. */
 export const async = <F extends Function>(global: F): F => {
-  asyncGlobals.add(global)
-  return global
-}
+  asyncGlobals.add(global);
+  return global;
+};
 
-export const isAsync = (global: Function) => global instanceof AsyncFunction || asyncGlobals.has(global)
+export const isAsync = (global: Function) =>
+  global instanceof AsyncFunction || asyncGlobals.has(global);
 
-const constructibleGlobals = new WeakSet<Function>()
+const constructibleGlobals = new WeakSet<Function>();
 
 /**
  * Lets a program call a function with `new`, as it would a class such as `Bun.Glob`. `new` calls it the same way a
  * plain call does, and the program gets what it returns.
  */
 export const constructible = <F extends Function>(global: F): F => {
-  constructibleGlobals.add(global)
-  return global
-}
+  constructibleGlobals.add(global);
+  return global;
+};
 
-export const isConstructible = (global: Function) => constructibleGlobals.has(global)
+export const isConstructible = (global: Function) =>
+  constructibleGlobals.has(global);

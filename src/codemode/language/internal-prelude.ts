@@ -1,8 +1,8 @@
-import { fromJson, type Json } from "./data.js"
-import { conversions } from "./runtime/callback.js"
-import type { Builtins } from "./runtime/intrinsics.js"
-import { checkStringLength, MAX_VALUE_DEPTH } from "./runtime/limits.js"
-import { invalidData, rangeError, typeError } from "./runtime/model.js"
+import { fromJson, type Json } from "./data.js";
+import { conversions } from "./runtime/callback.js";
+import type { Builtins } from "./runtime/intrinsics.js";
+import { checkStringLength, MAX_VALUE_DEPTH } from "./runtime/limits.js";
+import { invalidData, rangeError, typeError } from "./runtime/model.js";
 import {
   Arr,
   Builtin,
@@ -21,14 +21,18 @@ import {
   SetObj,
   URLSearchParamsObj,
   type Value,
-} from "./runtime/objects.js"
-import { applyBinaryOperator, operatorConversion, propertyKey } from "./runtime/operations.js"
-import { isOpaque, typeofValue } from "./runtime/references.js"
-import { Convert } from "./runtime/signals.js"
-import type { Code } from "./code.js"
-import { builtinCodes } from "./prelude/bytecode.js"
-import { UnaryOp } from "./opcodes.js"
-import { type Vm, VmInternalFn } from "./vm.js"
+} from "./runtime/objects.js";
+import {
+  applyBinaryOperator,
+  operatorConversion,
+  propertyKey,
+} from "./runtime/operations.js";
+import { isOpaque, typeofValue } from "./runtime/references.js";
+import { Convert } from "./runtime/signals.js";
+import type { Code } from "./code.js";
+import { builtinCodes } from "./prelude/bytecode.js";
+import { UnaryOp } from "./opcodes.js";
+import { type Vm, VmInternalFn } from "./vm.js";
 
 /**
  * Lightweight internal callable for VM-only `$` intrinsics. Does not extend `Obj` or `Native`,
@@ -240,158 +244,206 @@ async function $vmResult(value) {
   while (!step.done) step = walk.next(await step.value)
   return $JsonFinish(true, step.value, null, undefined)
 }
-`
+`;
 
-let compiledInternal: ReturnType<typeof builtinCodes> | undefined
+let compiledInternal: ReturnType<typeof builtinCodes> | undefined;
 
 /** The VM's internal helpers' bytecode, and their functions' code by name. */
-export const getInternalPrelude = () => (compiledInternal ??= builtinCodes("@vm-internal", INTERNAL_SOURCE))
+export const getInternalPrelude = () =>
+  (compiledInternal ??= builtinCodes("@vm-internal", INTERNAL_SOURCE));
 
 /** The code of the internal helper `name`. */
-export const internalCode = (name: string): Code => getInternalPrelude().byName.get(name)!
+export const internalCode = (name: string): Code =>
+  getInternalPrelude().byName.get(name)!;
 
 /**
  * Adds the intrinsics available to `CodeFlags.INTERNAL` functions (both `@prelude` and `@vm-internal`) to `map`: the
  * internal helpers, and the `$` natives. Uses `VmIntrinsic` rather than `Native` so it never touches
  * `builtins.Function` or `nativeRule.sealed`.
  */
-export const registerVmIntrinsics = (map: Map<string, unknown>, vm: Vm): void => {
-  const ctx = vm.ctx
-  const builtins = ctx.builtins
-  const currentSite = () => vm.currentSite()
-  for (const [name, code] of getInternalPrelude().byName) map.set(name, new VmInternalFn(code))
+export const registerVmIntrinsics = (
+  map: Map<string, unknown>,
+  vm: Vm,
+): void => {
+  const ctx = vm.ctx;
+  const builtins = ctx.builtins;
+  const currentSite = () => vm.currentSite();
+  for (const [name, code] of getInternalPrelude().byName)
+    map.set(name, new VmInternalFn(code));
 
   const add = (name: string, fn: (args: Array<Value>) => NativeResult) => {
-    map.set(name, new VmIntrinsic(name, fn))
-  }
+    map.set(name, new VmIntrinsic(name, fn));
+  };
 
-  add("$IsObj", ([v]) => v instanceof Obj)
-  add("$IsDataObj", ([v]) => v instanceof Obj && !isOpaque(v))
-  add("$IsDate", ([v]) => v instanceof DateObj)
-  add("$IsPromise", ([v]) => v instanceof PromiseObj)
-  add("$IsArray", ([v]) => v instanceof Arr)
-  add("$IsCallableAny", ([v]) => v instanceof Callable)
+  add("$IsObj", ([v]) => v instanceof Obj);
+  add("$IsDataObj", ([v]) => v instanceof Obj && !isOpaque(v));
+  add("$IsDate", ([v]) => v instanceof DateObj);
+  add("$IsPromise", ([v]) => v instanceof PromiseObj);
+  add("$IsArray", ([v]) => v instanceof Arr);
+  add("$IsCallableAny", ([v]) => v instanceof Callable);
   add("$GetMethod", ([v, name]) => {
-    const m = get(v as Obj, name as string)
-    return m instanceof Callable ? m : undefined
-  })
-  add("$PropKey", ([v]) => propertyKey(v) as Value)
-  add("$CoerceToString", ([v]) => coerceToString(v))
+    const m = get(v as Obj, name as string);
+    return m instanceof Callable ? m : undefined;
+  });
+  add("$PropKey", ([v]) => propertyKey(v) as Value);
+  add("$CoerceToString", ([v]) => coerceToString(v));
   add("$ApplyToNumeric", ([incFlag, v]) => {
     if (isOpaque(v)) {
-      const op = incFlag === 0 ? "++" : "--"
-      throw invalidData(`'${op}' requires a data value.`, currentSite())
+      const op = incFlag === 0 ? "++" : "--";
+      throw invalidData(`'${op}' requires a data value.`, currentSite());
     }
-    return coerceToNumber(v)
-  })
+    return coerceToNumber(v);
+  });
   add("$ApplyUnary", ([sub, v]) => {
-    if (isOpaque(v)) throw invalidData("Unary operators require data values.", currentSite())
-    const n = coerceToNumber(v)
-    return sub === UnaryOp.NEG ? -n : sub === UnaryOp.PLUS ? +n : ~n
-  })
+    if (isOpaque(v))
+      throw invalidData("Unary operators require data values.", currentSite());
+    const n = coerceToNumber(v);
+    return sub === UnaryOp.NEG ? -n : sub === UnaryOp.PLUS ? +n : ~n;
+  });
   add("$OpConvKind", ([op, lhs, rhs]) => {
-    const conv = operatorConversion(op as string, lhs, rhs)
-    if (conv === undefined) return 0
-    if (conv.kind === "key") return 1
-    return conv.hint === "default" ? 2 : 3
-  })
-  add("$ApplyBinary", ([op, lhs, rhs]) => applyBinaryOperator(op as string, lhs, rhs, currentSite()!))
+    const conv = operatorConversion(op as string, lhs, rhs);
+    if (conv === undefined) return 0;
+    if (conv.kind === "key") return 1;
+    return conv.hint === "default" ? 2 : 3;
+  });
+  add("$ApplyBinary", ([op, lhs, rhs]) =>
+    applyBinaryOperator(op as string, lhs, rhs, currentSite()!),
+  );
 
   // Convert helpers
-  add("$ConvValues", ([req]) => new Arr(builtins.Array, [...(req as unknown as Convert).values]))
+  add(
+    "$ConvValues",
+    ([req]) => new Arr(builtins.Array, [...(req as unknown as Convert).values]),
+  );
   add("$ConvFlag", ([req, which]) => {
-    const c = req as unknown as Convert
-    return which === 0 ? c.coerce : c.ordinal
-  })
+    const c = req as unknown as Convert;
+    return which === 0 ? c.coerce : c.ordinal;
+  });
   add("$ConvHint", ([req, idx]) => {
-    const hints = (req as unknown as Convert).hints
-    return typeof hints === "string" ? hints : hints[idx as number]!
-  })
-  add("$ConvCoerce", ([hint, val]) => (hint === "string" ? coerceToString(val) : coerceToNumber(val)))
-  add("$IsConvert", ([res]) => res instanceof Convert)
+    const hints = (req as unknown as Convert).hints;
+    return typeof hints === "string" ? hints : hints[idx as number]!;
+  });
+  add("$ConvCoerce", ([hint, val]) =>
+    hint === "string" ? coerceToString(val) : coerceToNumber(val),
+  );
+  add("$IsConvert", ([res]) => res instanceof Convert);
   add("$ConvReplay", ([callable, target, args, constructing, replay]) => {
-    const rep = (replay as Arr).items.map((item) => (item instanceof Arr ? item.items : undefined))
-    conversions.count = 0
-    conversions.replay = rep
+    const rep = (replay as Arr).items.map((item) =>
+      item instanceof Arr ? item.items : undefined,
+    );
+    conversions.count = 0;
+    conversions.replay = rep;
     try {
-      const fnObj = callable as Builtin
-      const argList = (args as Arr).items
+      const fnObj = callable as Builtin;
+      const argList = (args as Arr).items;
       return constructing
         ? fnObj.construct!(argList, target as Builtin, currentSite())
-        : fnObj.invoke(target, argList, currentSite())
+        : fnObj.invoke(target, argList, currentSite());
     } finally {
-      conversions.replay = undefined
+      conversions.replay = undefined;
     }
-  })
+  });
 
   // JSON walk helpers
   add("$JsonClassify", ([val, boundary, ancestors]) => {
-    if (val === undefined || typeofValue(val) === "function") return 0
-    if (typeof val === "number") return Number.isFinite(val) ? 1 : 2
-    if (val === null || typeof val === "string" || typeof val === "boolean") return 1
-    if (!(val instanceof Obj)) return 3
+    if (val === undefined || typeofValue(val) === "function") return 0;
+    if (typeof val === "number") return Number.isFinite(val) ? 1 : 2;
+    if (val === null || typeof val === "string" || typeof val === "boolean")
+      return 1;
+    if (!(val instanceof Obj)) return 3;
     if (boundary && val instanceof Bytes) {
       throw invalidData(
         "A Uint8Array cannot cross to the host; pass text instead, e.g. `new TextDecoder().decode(bytes)` or `bytes.toBase64()`.",
-      )
+      );
     }
-    if ((boundary && val instanceof URLSearchParamsObj) || val instanceof HeadersObj) return 3
-    if ((ancestors as Arr).items.includes(val)) throw typeError("Converting circular structure to JSON.")
-    if (boundary && val instanceof SetObj) return 4
-    return 5
-  })
+    if (
+      (boundary && val instanceof URLSearchParamsObj) ||
+      val instanceof HeadersObj
+    )
+      return 3;
+    if ((ancestors as Arr).items.includes(val))
+      throw typeError("Converting circular structure to JSON.");
+    if (boundary && val instanceof SetObj) return 4;
+    return 5;
+  });
   add("$JsonSpecial", ([val, boundary]) => {
-    if (!(val instanceof Obj)) return new Obj(builtins.Object)
-    if (boundary && val instanceof URLSearchParamsObj) return val.params.toString()
-    if (val instanceof HeadersObj) return fromJson(ctx, Object.fromEntries(val.headers))
-    return new Obj(builtins.Object)
-  })
-  add("$SetToArray", ([val]) => new Arr(builtins.Array, [...(val as SetObj).set.liveKeys()]))
-  add("$NewNullProtoObj", () => new Obj(null))
+    if (!(val instanceof Obj)) return new Obj(builtins.Object);
+    if (boundary && val instanceof URLSearchParamsObj)
+      return val.params.toString();
+    if (val instanceof HeadersObj)
+      return fromJson(ctx, Object.fromEntries(val.headers));
+    return new Obj(builtins.Object);
+  });
+  add(
+    "$SetToArray",
+    ([val]) => new Arr(builtins.Array, [...(val as SetObj).set.liveKeys()]),
+  );
+  add("$NewNullProtoObj", () => new Obj(null));
   // The keys a JSON walk writes, in order: an error's name and message come first, then its other own keys.
   add("$JsonNames", ([target, boundary, properties]) => {
-    const error = target instanceof ErrorObj
-    const propFilter = properties instanceof Arr ? new Set(properties.items as Array<string>) : undefined
+    const error = target instanceof ErrorObj;
+    const propFilter =
+      properties instanceof Arr
+        ? new Set(properties.items as Array<string>)
+        : undefined;
     const list = keys(target as Obj).filter(
       (k) =>
         !(error && (k === "name" || k === "message")) &&
         !(boundary && k === "__proto__") &&
         (propFilter === undefined || propFilter.has(k)),
-    )
-    return new Arr(builtins.Array, error ? ["name", "message", ...list] : list)
-  })
-  add("$ArrayPop", ([arr]) => (arr as Arr).items.pop())
+    );
+    return new Arr(builtins.Array, error ? ["name", "message", ...list] : list);
+  });
+  add("$ArrayPop", ([arr]) => (arr as Arr).items.pop());
   add("$JsonFinish", ([boundary, root, properties, indent]) => {
-    const plain = toPlainJson(root)
-    if (boundary) return plain as Value
-    const props = properties instanceof Arr ? (properties.items as Array<string>) : null
-    const text = JSON.stringify(plain, props, indent as string | number | undefined)
-    if (text !== undefined) checkStringLength(text.length)
-    return text
-  })
-}
+    const plain = toPlainJson(root);
+    if (boundary) return plain as Value;
+    const props =
+      properties instanceof Arr ? (properties.items as Array<string>) : null;
+    const text = JSON.stringify(
+      plain,
+      props,
+      indent as string | number | undefined,
+    );
+    if (text !== undefined) checkStringLength(text.length);
+    return text;
+  });
+};
 
 const toPlainJson = (val: Value): Json | undefined => {
-  if (val === undefined) return undefined
-  if (val === null || typeof val === "string" || typeof val === "number" || typeof val === "boolean") return val
-  if (val instanceof Arr) return val.items.map((item) => toPlainJson(item) ?? null)
+  if (val === undefined) return undefined;
+  if (
+    val === null ||
+    typeof val === "string" ||
+    typeof val === "number" ||
+    typeof val === "boolean"
+  )
+    return val;
+  if (val instanceof Arr)
+    return val.items.map((item) => toPlainJson(item) ?? null);
   if (val instanceof Obj) {
-    const out: Record<string, Json> = {}
+    const out: Record<string, Json> = {};
     for (const [k, slot] of val.props) {
-      if (typeof k !== "string" || !slot.enumerable || !("value" in slot)) continue
-      const v = toPlainJson(slot.value)
+      if (typeof k !== "string" || !slot.enumerable || !("value" in slot))
+        continue;
+      const v = toPlainJson(slot.value);
       if (v !== undefined) {
         if (k === "__proto__") {
-          Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true })
+          Object.defineProperty(out, k, {
+            value: v,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
         } else {
-          out[k] = v
+          out[k] = v;
         }
       }
     }
-    return out
+    return out;
   }
-  return {}
-}
+  return {};
+};
 
 /**
  * Budgeted native fast path for copying plain data at the host boundary (`boundary`) or for `JSON.stringify`. Returns
@@ -409,10 +461,14 @@ export const tryFastBoundaryOrJson = (
   value: Value,
   boundary: boolean,
   revisitBudget = 2048,
-): { readonly ok: true; readonly json: Json | undefined } | { readonly ok: false } => {
-  if (value === undefined) return { ok: true, json: undefined }
-  if (value === null || typeof value === "string" || typeof value === "boolean") return { ok: true, json: value }
-  if (typeof value === "number") return { ok: true, json: Number.isFinite(value) ? value : null }
+):
+  | { readonly ok: true; readonly json: Json | undefined }
+  | { readonly ok: false } => {
+  if (value === undefined) return { ok: true, json: undefined };
+  if (value === null || typeof value === "string" || typeof value === "boolean")
+    return { ok: true, json: value };
+  if (typeof value === "number")
+    return { ok: true, json: Number.isFinite(value) ? value : null };
   if (
     value instanceof Obj &&
     value.constructor === Obj &&
@@ -421,115 +477,153 @@ export const tryFastBoundaryOrJson = (
     value.props.size <= 4 &&
     !value.props.has("toJSON")
   ) {
-    const flatOut: Record<string, Json> = {}
-    let flatOk = true
+    const flatOut: Record<string, Json> = {};
+    let flatOk = true;
     for (const [k, slot] of value.props) {
-      if (typeof k !== "string" || !slot.enumerable) continue
+      if (typeof k !== "string" || !slot.enumerable) continue;
       if (k === "__proto__") {
-        if (!boundary) flatOk = false
-        continue
+        if (!boundary) flatOk = false;
+        continue;
       }
       if (!("value" in slot)) {
-        flatOk = false
-        break
+        flatOk = false;
+        break;
       }
-      const pv = slot.value
-      if (pv === undefined) continue
+      const pv = slot.value;
+      if (pv === undefined) continue;
       if (pv === null || typeof pv === "string" || typeof pv === "boolean") {
-        flatOut[k] = pv
+        flatOut[k] = pv;
       } else if (typeof pv === "number") {
-        flatOut[k] = Number.isFinite(pv) ? pv : null
+        flatOut[k] = Number.isFinite(pv) ? pv : null;
       } else {
-        flatOk = false
-        break
+        flatOk = false;
+        break;
       }
     }
-    if (flatOk) return { ok: true, json: flatOut }
+    if (flatOk) return { ok: true, json: flatOut };
   }
-  let remainingRevisits = revisitBudget
-  const ancestors = new Set<Obj>()
-  const seen = new Set<Obj>()
-  const objectProto = builtins.Object
-  let dateProtoToJSON: Value | undefined
-  let urlProtoToJSON: Value | undefined
+  let remainingRevisits = revisitBudget;
+  const ancestors = new Set<Obj>();
+  const seen = new Set<Obj>();
+  const objectProto = builtins.Object;
+  let dateProtoToJSON: Value | undefined;
+  let urlProtoToJSON: Value | undefined;
 
   const visit = (
     cur: Value,
     depth: number,
-  ): { readonly ok: true; readonly json: Json | undefined } | { readonly ok: false } => {
-    if (depth > MAX_VALUE_DEPTH) throw rangeError(`Value exceeds the maximum depth of ${MAX_VALUE_DEPTH}.`)
-    if (cur === undefined || typeofValue(cur) === "function") return { ok: true, json: undefined }
-    if (typeof cur === "number") return { ok: true, json: Number.isFinite(cur) ? cur : null }
-    if (cur === null || typeof cur === "string" || typeof cur === "boolean") return { ok: true, json: cur }
-    if (cur instanceof PromiseObj) return { ok: false }
-    if (!(cur instanceof Obj)) return { ok: true, json: {} }
+  ):
+    | { readonly ok: true; readonly json: Json | undefined }
+    | { readonly ok: false } => {
+    if (depth > MAX_VALUE_DEPTH)
+      throw rangeError(
+        `Value exceeds the maximum depth of ${MAX_VALUE_DEPTH}.`,
+      );
+    if (cur === undefined || typeofValue(cur) === "function")
+      return { ok: true, json: undefined };
+    if (typeof cur === "number")
+      return { ok: true, json: Number.isFinite(cur) ? cur : null };
+    if (cur === null || typeof cur === "string" || typeof cur === "boolean")
+      return { ok: true, json: cur };
+    if (cur instanceof PromiseObj) return { ok: false };
+    if (!(cur instanceof Obj)) return { ok: true, json: {} };
     if (seen.has(cur)) {
-      if (--remainingRevisits <= 0) return { ok: false }
+      if (--remainingRevisits <= 0) return { ok: false };
     } else {
-      seen.add(cur)
+      seen.add(cur);
     }
-    const plain = cur.constructor === Obj
+    const plain = cur.constructor === Obj;
     const toJSON =
-      plain && cur.proto === objectProto && objectProto.intrinsic > 0 && !cur.props.has("toJSON")
+      plain &&
+      cur.proto === objectProto &&
+      objectProto.intrinsic > 0 &&
+      !cur.props.has("toJSON")
         ? undefined
-        : get(cur, "toJSON")
+        : get(cur, "toJSON");
     if (toJSON instanceof Callable) {
-      if (cur instanceof DateObj && toJSON === (dateProtoToJSON ??= get(builtins.Date, "toJSON"))) {
-        return { ok: true, json: Number.isFinite(cur.time) ? new Date(cur.time).toISOString() : null }
+      if (
+        cur instanceof DateObj &&
+        toJSON === (dateProtoToJSON ??= get(builtins.Date, "toJSON"))
+      ) {
+        return {
+          ok: true,
+          json: Number.isFinite(cur.time)
+            ? new Date(cur.time).toISOString()
+            : null,
+        };
       }
-      if (cur.tag === "URL" && toJSON === (urlProtoToJSON ??= get(builtins.URL, "toJSON"))) {
-        return { ok: true, json: cur.toString() }
+      if (
+        cur.tag === "URL" &&
+        toJSON === (urlProtoToJSON ??= get(builtins.URL, "toJSON"))
+      ) {
+        return { ok: true, json: cur.toString() };
       }
-      return { ok: false }
+      return { ok: false };
     }
     if (boundary && cur instanceof Bytes) {
       throw invalidData(
         "A Uint8Array cannot cross to the host; pass text instead, e.g. `new TextDecoder().decode(bytes)` or `bytes.toBase64()`.",
-      )
+      );
     }
-    if (boundary && cur instanceof URLSearchParamsObj) return { ok: true, json: cur.params.toString() }
-    if (cur instanceof HeadersObj) return { ok: true, json: Object.fromEntries(cur.headers) }
-    if (ancestors.has(cur)) throw typeError("Converting circular structure to JSON.")
-    ancestors.add(cur)
+    if (boundary && cur instanceof URLSearchParamsObj)
+      return { ok: true, json: cur.params.toString() };
+    if (cur instanceof HeadersObj)
+      return { ok: true, json: Object.fromEntries(cur.headers) };
+    if (ancestors.has(cur))
+      throw typeError("Converting circular structure to JSON.");
+    ancestors.add(cur);
     try {
       if (cur instanceof Arr || (boundary && cur instanceof SetObj)) {
-        const items = cur instanceof Arr ? cur.items : [...cur.set.liveKeys()]
-        const out: Array<Json> = new Array(items.length)
+        const items = cur instanceof Arr ? cur.items : [...cur.set.liveKeys()];
+        const out: Array<Json> = new Array(items.length);
         for (let i = 0; i < items.length; i++) {
-          const r = visit(items[i], depth + 1)
-          if (!r.ok) return r
-          out[i] = r.json ?? null
+          const r = visit(items[i], depth + 1);
+          if (!r.ok) return r;
+          out[i] = r.json ?? null;
         }
-        return { ok: true, json: out }
+        return { ok: true, json: out };
       }
-      const out: Record<string, Json> = {}
+      const out: Record<string, Json> = {};
       if (cur instanceof ErrorObj) {
         for (const k of ["name", "message"]) {
-          const r = visit(get(cur, k), depth + 1)
-          if (!r.ok) return r
-          if (r.json !== undefined) out[k] = r.json
+          const r = visit(get(cur, k), depth + 1);
+          if (!r.ok) return r;
+          if (r.json !== undefined) out[k] = r.json;
         }
       }
       // A plain object's own data is its property table; a wrapper (bytes, say) presents its own keys.
-      for (const [k, slot] of plain ? cur.props : keys(cur).map((key) => [key, undefined] as const)) {
-        if (typeof k !== "string" || (slot !== undefined && !slot.enumerable)) continue
-        if (boundary && k === "__proto__") continue
-        const propVal = slot === undefined ? get(cur, k) : "value" in slot ? slot.value : slot.get?.(cur)
-        const r = visit(propVal, depth + 1)
-        if (!r.ok) return r
+      for (const [k, slot] of plain
+        ? cur.props
+        : keys(cur).map((key) => [key, undefined] as const)) {
+        if (typeof k !== "string" || (slot !== undefined && !slot.enumerable))
+          continue;
+        if (boundary && k === "__proto__") continue;
+        const propVal =
+          slot === undefined
+            ? get(cur, k)
+            : "value" in slot
+              ? slot.value
+              : slot.get?.(cur);
+        const r = visit(propVal, depth + 1);
+        if (!r.ok) return r;
         if (r.json !== undefined) {
           if (k === "__proto__") {
-            Object.defineProperty(out, k, { value: r.json, enumerable: true, writable: true, configurable: true })
+            Object.defineProperty(out, k, {
+              value: r.json,
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
           } else {
-            out[k] = r.json
+            out[k] = r.json;
           }
         }
       }
-      return { ok: true, json: out }
+      return { ok: true, json: out };
     } finally {
-      ancestors.delete(cur)
+      ancestors.delete(cur);
     }
-  }
+  };
 
-  return visit(value, 0)
-}
+  return visit(value, 0);
+};

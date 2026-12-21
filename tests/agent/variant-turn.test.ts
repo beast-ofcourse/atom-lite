@@ -41,11 +41,7 @@ async function turnWith(
     "variant-turn",
     mkdtempSync(join(tmpdir(), "variant-")),
   );
-  await runtime.runAgentTurn(
-    "say hi",
-    session,
-    new AbortController().signal,
-  );
+  await runtime.runAgentTurn("say hi", session, new AbortController().signal);
   assert.equal(provider.requests.length, 1);
 }
 

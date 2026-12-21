@@ -9,8 +9,7 @@ const compareIndex = argv.indexOf("--compare");
 const comparePath = compareIndex >= 0 ? argv[compareIndex + 1] : undefined;
 const selected = argv.filter(
   (arg, index) =>
-    !arg.startsWith("--") &&
-    !(compareIndex >= 0 && index === compareIndex + 1),
+    !arg.startsWith("--") && !(compareIndex >= 0 && index === compareIndex + 1),
 );
 
 const root = mkdtempSync(join(tmpdir(), "atom-interactive-bench-"));
@@ -41,7 +40,10 @@ for (let i = 0; i < 132; i++) {
 }
 put(skillsWorkspace, "src/main.ts", "export const main = 1;\n");
 
-const delay = (ms) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
+const delay = (ms) =>
+  ms > 0
+    ? new Promise((resolve) => setTimeout(resolve, ms))
+    : Promise.resolve();
 
 function fakeTool(name, content, delayMs = 0) {
   return {
@@ -74,9 +76,18 @@ const summaryResponse = {
 };
 
 function validateRequest(request) {
-  assert.ok(Array.isArray(request.messages), "request messages must be an array");
-  assert.ok(request.messages.length > 0, "request must carry at least one message");
-  assert.ok(typeof request.model === "string" && request.model.length > 0, "request must name a model");
+  assert.ok(
+    Array.isArray(request.messages),
+    "request messages must be an array",
+  );
+  assert.ok(
+    request.messages.length > 0,
+    "request must carry at least one message",
+  );
+  assert.ok(
+    typeof request.model === "string" && request.model.length > 0,
+    "request must name a model",
+  );
   for (const message of request.messages) {
     assert.ok(
       ["system", "user", "assistant", "tool"].includes(message.role),
@@ -151,7 +162,11 @@ const scenarios = [
             execute: async (call) => {
               const slow = call.arguments?.path === "src/file-9.ts";
               await delay(slow ? 140 : 1);
-              return { toolCallId: call.id, name: call.name, content: "x".repeat(3000) };
+              return {
+                toolCallId: call.id,
+                name: call.name,
+                content: "x".repeat(3000),
+              };
             },
           },
         ],
@@ -171,11 +186,15 @@ const scenarios = [
       tools: [fakeTool("read", "y".repeat(4000))],
       responses: [
         {
-          toolCalls: [{ id: "r1", name: "read", arguments: { path: "src/file-0.ts" } }],
+          toolCalls: [
+            { id: "r1", name: "read", arguments: { path: "src/file-0.ts" } },
+          ],
           usage: usage(1300, 20),
         },
         {
-          toolCalls: [{ id: "r2", name: "read", arguments: { path: "src/file-0.ts" } }],
+          toolCalls: [
+            { id: "r2", name: "read", arguments: { path: "src/file-0.ts" } },
+          ],
           usage: usage(6000, 20, 4000),
         },
         { text: "done", usage: usage(10000, 10, 8000) },
@@ -233,7 +252,9 @@ const scenarios = [
 
 function percentile(values, fraction) {
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(fraction * (sorted.length - 1)))];
+  return sorted[
+    Math.min(sorted.length - 1, Math.floor(fraction * (sorted.length - 1)))
+  ];
 }
 
 function median(values) {
@@ -266,10 +287,18 @@ async function runScenario(scenario) {
     fixture.prepare?.(session);
 
     const startedAt = performance.now();
-    await runtime.runAgentTurn(fixture.prompt, session, new AbortController().signal);
+    await runtime.runAgentTurn(
+      fixture.prompt,
+      session,
+      new AbortController().signal,
+    );
     const wallMs = performance.now() - startedAt;
 
-    assert.equal(timings.length, 1, "a turn must emit exactly one timing record");
+    assert.equal(
+      timings.length,
+      1,
+      "a turn must emit exactly one timing record",
+    );
     assert.equal(provider.remaining, 0, "scripted responses left unconsumed");
     const timing = timings[0];
     assert.ok(timing.requestId, "timing must carry a request id");
@@ -280,8 +309,18 @@ async function runScenario(scenario) {
   return {
     scenario: scenario.name,
     repetitions: scenario.repetitions,
-    wallP50Ms: Number(percentile(samples.map((s) => s.wallMs), 0.5).toFixed(2)),
-    wallP95Ms: Number(percentile(samples.map((s) => s.wallMs), 0.95).toFixed(2)),
+    wallP50Ms: Number(
+      percentile(
+        samples.map((s) => s.wallMs),
+        0.5,
+      ).toFixed(2),
+    ),
+    wallP95Ms: Number(
+      percentile(
+        samples.map((s) => s.wallMs),
+        0.95,
+      ).toFixed(2),
+    ),
     firstTokenP50Ms: Number(field("firstTokenMs").toFixed(2)),
     modelCalls: field("modelCalls"),
     requestCount: median(samples.map((s) => s.calls)),
@@ -322,7 +361,9 @@ function printTable(results) {
   );
   console.log(columns.map(([name], i) => name.padEnd(widths[i])).join("  "));
   for (const result of results) {
-    console.log(columns.map(([, get], i) => get(result).padEnd(widths[i])).join("  "));
+    console.log(
+      columns.map(([, get], i) => get(result).padEnd(widths[i])).join("  "),
+    );
   }
 }
 
@@ -337,7 +378,8 @@ function printComparison(results, baseline) {
       continue;
     }
     const parts = metrics.map((metric) => {
-      const delta = ((result[metric] - before[metric]) / (before[metric] || 1)) * 100;
+      const delta =
+        ((result[metric] - before[metric]) / (before[metric] || 1)) * 100;
       return `${metric} ${delta >= 0 ? "+" : ""}${delta.toFixed(1)}%`;
     });
     console.log(`${result.scenario}: ${parts.join("  ")}`);
@@ -345,10 +387,14 @@ function printComparison(results, baseline) {
 }
 
 try {
-  const chosen = selected.length > 0 ? scenarios.filter((s) => selected.includes(s.name)) : scenarios;
+  const chosen =
+    selected.length > 0
+      ? scenarios.filter((s) => selected.includes(s.name))
+      : scenarios;
   assert.ok(chosen.length > 0, `no scenarios matched: ${selected.join(", ")}`);
   const known = new Set(scenarios.map((s) => s.name));
-  for (const name of selected) assert.ok(known.has(name), `unknown scenario: ${name}`);
+  for (const name of selected)
+    assert.ok(known.has(name), `unknown scenario: ${name}`);
 
   const results = [];
   for (const scenario of chosen) {
@@ -356,7 +402,13 @@ try {
   }
 
   if (jsonMode) {
-    console.log(JSON.stringify({ generatedAt: new Date().toISOString(), scenarios: results }, null, 2));
+    console.log(
+      JSON.stringify(
+        { generatedAt: new Date().toISOString(), scenarios: results },
+        null,
+        2,
+      ),
+    );
   } else {
     printTable(results);
     if (comparePath) {

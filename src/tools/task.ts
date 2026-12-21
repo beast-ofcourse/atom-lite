@@ -148,10 +148,12 @@ export const taskTool: Tool = {
     const notFound = (): ToolResult => ({
       toolCallId: call.id,
       name: "task",
-      content: `TASK_NOT_FOUND: no job "${id}". Jobs: ${mgr
-        .list()
-        .map((t) => t.id)
-        .join(", ") || "(none)"}`,
+      content: `TASK_NOT_FOUND: no job "${id}". Jobs: ${
+        mgr
+          .list()
+          .map((t) => t.id)
+          .join(", ") || "(none)"
+      }`,
       isError: true,
     });
     if (!id) {
@@ -168,8 +170,13 @@ export const taskTool: Tool = {
       // A running job's output changes every poll; the output action is the
       // one that asks for it. A finished job's output is final and included.
       const running = t.status === "running";
-      const view = action === "status" && running ? { ...t, output: undefined } : t;
-      return { toolCallId: call.id, name: "task", content: JSON.stringify(view) };
+      const view =
+        action === "status" && running ? { ...t, output: undefined } : t;
+      return {
+        toolCallId: call.id,
+        name: "task",
+        content: JSON.stringify(view),
+      };
     }
     if (action === "cancel") {
       const t = mgr.cancel(id);

@@ -497,9 +497,8 @@ test("instruction change made by a tool mid-turn is picked up next iteration", a
 // call that can only fail. The goal tool needs a user-set goal, and the
 // question tool needs a client that can render a prompt.
 test("provider tools omit subsystems that are not active", async () => {
-  const { goalTool, questionTool, readTool } = await import(
-    "../../dist/tools/index.js"
-  );
+  const { goalTool, questionTool, readTool } =
+    await import("../../dist/tools/index.js");
   const runtime = new AgentRuntime({
     provider: new FakeProvider([{ text: "done" }]),
     tools: [readTool, goalTool, questionTool],

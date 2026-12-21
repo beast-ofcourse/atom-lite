@@ -58,7 +58,8 @@ test("legacy log without session_started loads in place without rewriting", asyn
       },
     ];
     const filePath = join(dir, "legacy-no-header.jsonl");
-    const originalText = original.map((e) => JSON.stringify(e)).join("\n") + "\n";
+    const originalText =
+      original.map((e) => JSON.stringify(e)).join("\n") + "\n";
     writeFileSync(filePath, originalText);
 
     const first = store.resume("legacy-no-header");
@@ -73,10 +74,10 @@ test("legacy log without session_started loads in place without rewriting", asyn
       ],
     );
     assert.equal(first.getLeafId(), "legacy-2");
-    assert.deepEqual(first.events.map((e) => e.type), [
-      "user_message",
-      "assistant_message",
-    ]);
+    assert.deepEqual(
+      first.events.map((e) => e.type),
+      ["user_message", "assistant_message"],
+    );
     await first.flush?.();
     assert.equal(
       readFileSync(filePath, "utf8"),
@@ -146,7 +147,10 @@ test("foreign versioned header log is read by resume, listing, and search", asyn
       },
     ];
     const filePath = join(dir, "foreign-header.jsonl");
-    writeFileSync(filePath, lines.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    writeFileSync(
+      filePath,
+      lines.map((e) => JSON.stringify(e)).join("\n") + "\n",
+    );
 
     const resumed = store.resume("foreign-header");
     assert.ok(resumed);

@@ -10,23 +10,23 @@ phase per task (setup excluded), doubled with `TIMEOUT_MULTIPLIER=2`.
 
 ## Scoreboard (2026-12-20)
 
-| Task | Reward | Duration | Turns | Output tokens |
-| --- | --- | --- | --- | --- |
-| regex-log | 1.0 | 346 s | - | 7.6k |
-| regex-log (minimal prompt, E2) | 1.0 | 491 s | 7 | 11.4k |
-| nginx-request-logging | 1.0 | 245 s | 12 | 3.2k |
-| fix-git | 1.0 | 429 s | 9 | 2.9k |
-| sqlite-db-truncate | 1.0 | 466 s | 7 | 14.1k |
-| openssl-selfsigned-cert | 1.0 | 175 s | 10 | 5.7k |
-| log-summary-date-ranges | 1.0 | 164 s | 6 | 2.0k |
-| raman-fitting | 0.0 timeout | 1002 s | 17 | 45.5k |
-| raman-fitting (time budget 780 s, E3) | 0.0 delivered | 576 s | 15 | 22.3k |
-| raman-fitting (time budget 780 s, E4) | 0.0 delivered | 696 s | 18 | 41.9k |
-| raman-fitting (2x timeout) | 0.0 timeout | 1943.7 s | 30 | 101.0k |
-| largest-eigenval | 0.0 timeout | 1022 s | 20 | 60.2k |
-| largest-eigenval (2x timeout) | 1.0 PASS | 1609 s | 73 | 105.5k |
-| largest-eigenval (time budget 780 s) | 1.0 PASS | 793 s | 36 | 47.8k |
-| llm-inference-batching-scheduler | 0.0 timeout | 2093 s | 29 | 145.5k |
+| Task                                  | Reward        | Duration | Turns | Output tokens |
+| ------------------------------------- | ------------- | -------- | ----- | ------------- |
+| regex-log                             | 1.0           | 346 s    | -     | 7.6k          |
+| regex-log (minimal prompt, E2)        | 1.0           | 491 s    | 7     | 11.4k         |
+| nginx-request-logging                 | 1.0           | 245 s    | 12    | 3.2k          |
+| fix-git                               | 1.0           | 429 s    | 9     | 2.9k          |
+| sqlite-db-truncate                    | 1.0           | 466 s    | 7     | 14.1k         |
+| openssl-selfsigned-cert               | 1.0           | 175 s    | 10    | 5.7k          |
+| log-summary-date-ranges               | 1.0           | 164 s    | 6     | 2.0k          |
+| raman-fitting                         | 0.0 timeout   | 1002 s   | 17    | 45.5k         |
+| raman-fitting (time budget 780 s, E3) | 0.0 delivered | 576 s    | 15    | 22.3k         |
+| raman-fitting (time budget 780 s, E4) | 0.0 delivered | 696 s    | 18    | 41.9k         |
+| raman-fitting (2x timeout)            | 0.0 timeout   | 1943.7 s | 30    | 101.0k        |
+| largest-eigenval                      | 0.0 timeout   | 1022 s   | 20    | 60.2k         |
+| largest-eigenval (2x timeout)         | 1.0 PASS      | 1609 s   | 73    | 105.5k        |
+| largest-eigenval (time budget 780 s)  | 1.0 PASS      | 793 s    | 36    | 47.8k         |
+| llm-inference-batching-scheduler      | 0.0 timeout   | 2093 s   | 29    | 145.5k        |
 
 Oracle on regex-log: 1.0, so sandbox and verifier are sound.
 
@@ -35,12 +35,12 @@ Oracle on regex-log: 1.0, so sandbox and verifier are sound.
 Wall time decomposes into model generation and tool execution. From the
 `usage` records (`elapsedMs` is the model call time):
 
-| Task | Wall | Model time | Share | Turn max output |
-| --- | --- | --- | --- | --- |
-| largest-eigenval | 1022 s | 707 s | 69% | 13.4k tokens (143 s) |
-| llm-inference-batching-scheduler | 2093 s | 1533 s | 73% | 14.2k tokens (154 s) |
-| raman-fitting | 1002 s | 773 s | 77% | 16.4k tokens (287 s) |
-| raman-fitting-t2 | 1944 s | 1694 s | 87% | 12.2k tokens (186 s) |
+| Task                             | Wall   | Model time | Share | Turn max output      |
+| -------------------------------- | ------ | ---------- | ----- | -------------------- |
+| largest-eigenval                 | 1022 s | 707 s      | 69%   | 13.4k tokens (143 s) |
+| llm-inference-batching-scheduler | 2093 s | 1533 s     | 73%   | 14.2k tokens (154 s) |
+| raman-fitting                    | 1002 s | 773 s      | 77%   | 16.4k tokens (287 s) |
+| raman-fitting-t2                 | 1944 s | 1694 s     | 87%   | 12.2k tokens (186 s) |
 
 Doubling the budget produced more work, and the outcome split:
 
@@ -54,7 +54,6 @@ Doubling the budget produced more work, and the outcome split:
 So at least one timeout was purely a time-budget shortfall, not a capability
 limit, and one was not. Nothing in the harness tells the agent how much time
 remains (Finding 7), so it cannot tell the two situations apart either.
-
 
 ## Finding 2 - Largest-eigenval: 20 turns, never wrote the deliverable
 
@@ -150,7 +149,7 @@ baseline (timeout at 1002 s, 17 turns, 45.5k output, no `/app/results.json`).
 
 ## Finding 8 - System prompt prescribed tool choice instead of tool mechanics
 
-The prompt spent tokens telling the model *when* to use which tool (an
+The prompt spent tokens telling the model _when_ to use which tool (an
 `Investigation:` block: "prefer the cheapest sufficient tool", "use LSP when
 enabled", "use Code Mode when one script replaces several", plus a "Good fits"
 list), which duplicates what the tool schemas already say and biases the model

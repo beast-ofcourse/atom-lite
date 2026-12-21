@@ -246,13 +246,17 @@ test("a compound git command is blocked inside the reviewer run", async () => {
     const spawner = createGoalReviewerSpawner({
       provider,
       workspace,
-      tools: [readTool, grepTool, globTool, bashTool, webfetchTool, websearchTool],
+      tools: [
+        readTool,
+        grepTool,
+        globTool,
+        bashTool,
+        webfetchTool,
+        websearchTool,
+      ],
       backgroundTasks: new BackgroundTaskManager(),
     });
-    const output = await spawner(
-      packet(),
-      new AbortController().signal,
-    );
+    const output = await spawner(packet(), new AbortController().signal);
     assert.match(output, /blocked/);
     assert.equal(readFileSync(join(workspace, "a.txt"), "utf8"), "hello");
   } finally {

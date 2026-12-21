@@ -40,10 +40,12 @@ async function capture(
   return captured;
 }
 
-const jsonResponse = (value: unknown) => (res: any): void => {
-  res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify(value));
-};
+const jsonResponse =
+  (value: unknown) =>
+  (res: any): void => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(value));
+  };
 
 const messages: ModelRequest["messages"] = [
   { role: "user", content: [{ type: "text", text: "hi" }] },
@@ -162,7 +164,9 @@ test("OpenAI-compatible stream applies the variant overlay", async () => {
   const captured = await capture(
     (res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n');
+      res.end(
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
+      );
     },
     async (port) => {
       const adapter = new OpenAICompatibleAdapter({

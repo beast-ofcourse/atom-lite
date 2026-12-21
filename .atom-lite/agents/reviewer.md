@@ -196,8 +196,22 @@ and output exactly one JSON object and nothing else:
 ```json
 {
   "verdict": "PROMISE-DONE | NOT-YET | INCONCLUSIVE",
-  "criteria": [{ "criterion": "...", "met": true, "evidence": "file:line or command output" }],
-  "findings": [{ "severity": "P0|P1|P2|P3", "file": "...", "line": 1, "issue": "...", "fix": "..." }],
+  "criteria": [
+    {
+      "criterion": "...",
+      "met": true,
+      "evidence": "file:line or command output"
+    }
+  ],
+  "findings": [
+    {
+      "severity": "P0|P1|P2|P3",
+      "file": "...",
+      "line": 1,
+      "issue": "...",
+      "fix": "..."
+    }
+  ],
   "summary": "one-paragraph assessment"
 }
 ```

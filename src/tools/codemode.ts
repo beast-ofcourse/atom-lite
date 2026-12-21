@@ -88,13 +88,17 @@ function validateFetchUrl(raw: string): string | undefined {
   } catch {
     return undefined;
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+    return undefined;
   if (parsed.username || parsed.password) return undefined;
   parsed.hash = "";
   return parsed.href;
 }
 
-function permissionErrorFor(ctx: ToolContext | null, url: string): string | undefined {
+function permissionErrorFor(
+  ctx: ToolContext | null,
+  url: string,
+): string | undefined {
   const match = resolveToolPermission(ctx?.agentPermissions, "webfetch", url);
   if (!match || match.decision === "allow") return undefined;
   return `PERSONA_PERMISSION_DENIED: webfetch matched "${match.pattern}"`;
@@ -108,17 +112,24 @@ async function runFetch(
 ): Promise<unknown> {
   const validated = validateFetchUrl(String(url ?? ""));
   if (!validated) {
-    throw new Error("FETCH_URL_INVALID: URL must be http(s) without credentials");
+    throw new Error(
+      "FETCH_URL_INVALID: URL must be http(s) without credentials",
+    );
   }
   const permErr = permissionErrorFor(ctx, validated);
   if (permErr) throw new Error(permErr);
 
-  const opts = (init && typeof init === "object" ? init : {}) as Record<string, unknown>;
+  const opts = (init && typeof init === "object" ? init : {}) as Record<
+    string,
+    unknown
+  >;
   const method = String(opts.method ?? "GET").toUpperCase();
   const headers = new Headers();
   const rawHeaders = opts.headers;
   if (rawHeaders && typeof rawHeaders === "object") {
-    for (const [key, value] of Object.entries(rawHeaders as Record<string, unknown>)) {
+    for (const [key, value] of Object.entries(
+      rawHeaders as Record<string, unknown>,
+    )) {
       if (value != null) headers.set(key, String(value));
     }
   }
@@ -136,7 +147,8 @@ async function runFetch(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   const onAbort = () => controller.abort();
-  if (ctx?.signal) ctx.signal.addEventListener("abort", onAbort, { once: true });
+  if (ctx?.signal)
+    ctx.signal.addEventListener("abort", onAbort, { once: true });
 
   let current = validated;
   let currentMethod = method;
@@ -164,10 +176,7 @@ async function runFetch(
         );
       }
       const location = res.headers.get("location");
-      if (
-        location &&
-        [301, 302, 303, 307, 308].includes(res.status)
-      ) {
+      if (location && [301, 302, 303, 307, 308].includes(res.status)) {
         await res.body?.cancel();
         if (hops >= 20) {
           throw new Error("FETCH_TOO_MANY_REDIRECTS: more than 20 redirects");
@@ -315,8 +324,7 @@ export function createCodeModeTool(
         output: {} as CodeModeTool.JsonSchema,
         execute: (input: unknown, context: { key: string }) =>
           mod.Effect.promise(async () => {
-            const atomContext =
-              run.atomContext ?? runtime.getCodeModeContext();
+            const atomContext = run.atomContext ?? runtime.getCodeModeContext();
             if (!atomContext) {
               throw new Error("Code Mode has no active turn context.");
             }

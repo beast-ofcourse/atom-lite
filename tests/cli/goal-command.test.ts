@@ -187,7 +187,10 @@ test("user complete records user-completed provenance; --force bypasses the gate
   await goal("criteria tests pass", h2);
   const done = await goal("complete tests pass", h2);
   assert.equal(h2.goalStore.get()?.review?.state, "user-completed");
-  assert.match(done.lines[done.lines.length - 1], /user-completed, not reviewed/);
+  assert.match(
+    done.lines[done.lines.length - 1],
+    /user-completed, not reviewed/,
+  );
 });
 
 test("resume rearms an exhausted review; healthy active goals are a no-op", async () => {

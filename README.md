@@ -68,10 +68,10 @@ The runtime validates tool arguments, enforces workspace boundaries, applies app
 
 Terminal-Bench 2.1, run with the [harness in this repository](./evals/terminal-bench/README.md), SubQ Savant 1.4 at low reasoning effort, one sample per task:
 
-| Benchmark | Result | Notes |
-| --- | --- | --- |
-| Terminal-Bench 2.1 | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
-| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved | `raman-fitting` is the known flaky task. |
+| Benchmark                         | Result                              | Notes                                                                                                                                                                                       |
+| --------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal-Bench 2.1                | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
+| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved                       | `raman-fitting` is the known flaky task.                                                                                                                                                    |
 
 These are single-sample numbers, not the benchmark's official repeated-attempt protocol, so treat them as a signal rather than a leaderboard entry. Full per-task records: [run report](./evals/terminal-bench/metrics/full-run-2026-12-21.md), [CI run](https://github.com/beast-ofcourse/atom-lite/actions/runs/50723192432).
 

@@ -240,7 +240,9 @@ test("only the small per-step tail is sent uncached", async () => {
   assert.equal(built[1].content, "PROJECT RULES");
   assert.match(String(built[2].content), /demo: usage rules/);
   assert.deepEqual(roles.slice(3), [
-    ...Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? "user" : "assistant")),
+    ...Array.from({ length: 40 }, (_, i) =>
+      i % 2 === 0 ? "user" : "assistant",
+    ),
     "system",
     "system",
     "system",

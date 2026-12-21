@@ -1,36 +1,36 @@
-import type { DiagnosticKind } from "./runtime/model.js"
-import type { ErrorType } from "./runtime/intrinsics.js"
+import type { DiagnosticKind } from "./runtime/model.js";
+import type { ErrorType } from "./runtime/intrinsics.js";
 
 /** Uninitialized lexical binding sentinel (temporal dead zone). */
-export const HOLE: unique symbol = Symbol("codemode.hole")
+export const HOLE: unique symbol = Symbol("codemode.hole");
 
 /** Mutable box for a binding captured by a closure. */
 export class Cell {
   constructor(public v: unknown) {}
 }
 
-const initCell = new Cell(0)
-initCell.v = 1.5
-initCell.v = ""
-initCell.v = true
-initCell.v = null
-initCell.v = undefined
-initCell.v = HOLE
+const initCell = new Cell(0);
+initCell.v = 1.5;
+initCell.v = "";
+initCell.v = true;
+initCell.v = null;
+initCell.v = undefined;
+initCell.v = HOLE;
 
 const makeEmptyCells = (): ReadonlyArray<Cell> => {
-  const arr: Array<unknown> = []
-  arr.push(initCell)
-  arr.length = 0
-  return arr as Array<Cell>
-}
+  const arr: Array<unknown> = [];
+  arr.push(initCell);
+  arr.length = 0;
+  return arr as Array<Cell>;
+};
 
-export const EMPTY_CELLS: ReadonlyArray<Cell> = makeEmptyCells()
+export const EMPTY_CELLS: ReadonlyArray<Cell> = makeEmptyCells();
 
 /** Raised when the VM compiler or runtime encounters a feature scheduled for a later phase. */
 export class NotYetImplemented extends Error {
   constructor(readonly feature: string) {
-    super(`Not yet implemented in VM: ${feature}`)
-    this.name = "NotYetImplemented"
+    super(`Not yet implemented in VM: ${feature}`);
+    this.name = "NotYetImplemented";
   }
 }
 
@@ -145,14 +145,16 @@ export const Op = {
 
   // Program (1)
   END_PROGRAM: 87,
-} as const
+} as const;
 
-export type OpCode = (typeof Op)[keyof typeof Op]
+export type OpCode = (typeof Op)[keyof typeof Op];
 
-export const OpNames: ReadonlyArray<string> = Object.entries(Op).reduce<Array<string>>((acc, [name, code]) => {
-  acc[code] = name
-  return acc
-}, [])
+export const OpNames: ReadonlyArray<string> = Object.entries(Op).reduce<
+  Array<string>
+>((acc, [name, code]) => {
+  acc[code] = name;
+  return acc;
+}, []);
 
 /** Sub-ops for `Op.BINOP` (`a` operand). */
 export const BinOp = {
@@ -167,9 +169,21 @@ export const BinOp = {
   SHR: 8,
   EQ: 9,
   NE: 10,
-} as const
+} as const;
 
-export const BinOpSymbols: ReadonlyArray<string> = ["/", "%", "**", "&", "|", "^", "<<", ">>", ">>>", "==", "!="]
+export const BinOpSymbols: ReadonlyArray<string> = [
+  "/",
+  "%",
+  "**",
+  "&",
+  "|",
+  "^",
+  "<<",
+  ">>",
+  ">>>",
+  "==",
+  "!=",
+];
 
 /** Sub-ops for `Op.UNARY` (`a` operand). */
 export const UnaryOp = {
@@ -178,9 +192,15 @@ export const UnaryOp = {
   BNOT: 2,
   TYPEOF: 3,
   VOID: 4,
-} as const
+} as const;
 
-export const UnaryOpSymbols: ReadonlyArray<string> = ["-", "+", "~", "typeof", "void"]
+export const UnaryOpSymbols: ReadonlyArray<string> = [
+  "-",
+  "+",
+  "~",
+  "typeof",
+  "void",
+];
 
 /** Sub-ops for `Op.JUMP_COND` (`a` operand). */
 export const CondKind = {
@@ -196,7 +216,7 @@ export const CondKind = {
   NULLISH: 4,
   /** For `[thisValue, callable]`: if callable == null, pop callable, set top to undefined, and jump (`o.m?.()`). */
   NULLISH_METHOD: 5,
-} as const
+} as const;
 
 /** Sub-ops for `Op.PUT_LOCAL`, `Op.PUT_CELL`, `Op.PUT_UPVAL` (`a` operand). */
 export const PutKind = {
@@ -206,7 +226,7 @@ export const PutKind = {
   INIT: 1,
   /** Assignment to a `const` or read-only binding: checks TDZ first, then throws `TypeError`. */
   CONST: 2,
-} as const
+} as const;
 
 /** Sub-ops for `Op.CHECK_BASE` (`a` operand). */
 export const CheckBaseKind = {
@@ -218,7 +238,7 @@ export const CheckBaseKind = {
   WRITE_ELEM: 2,
   /** Destructuring target check: throws if top is null or undefined (`[v] -> [v]`). */
   DESTRUCTURE: 3,
-} as const
+} as const;
 
 /** Sub-ops for `Op.ITER_OPEN` and `Op.ITER_INIT` (`a` operand). */
 export const IterContext = {
@@ -229,7 +249,7 @@ export const IterContext = {
   FOR_AWAIT: 4,
   ASYNC_DELEGATE: 5,
   CHECK_OBJECT: 6,
-} as const
+} as const;
 
 /** Sub-ops for `Op.IMPORT` (`a` operand). */
 export const ImportKind = {
@@ -238,7 +258,7 @@ export const ImportKind = {
   NAMED: 2,
   SIDE_EFFECT: 3,
   DYNAMIC: 4,
-} as const
+} as const;
 
 /** Bit flags on `Code.flags`. */
 export const CodeFlags = {
@@ -251,38 +271,41 @@ export const CodeFlags = {
   INTERNAL: 1 << 6,
   PROGRAM: 1 << 7,
   NEEDS_ARGS: 1 << 9,
-} as const
+} as const;
 
 /** Constant pool descriptors. */
 export type TemplateSite = {
-  readonly cooked: ReadonlyArray<string | undefined>
-  readonly raw: ReadonlyArray<string>
-  readonly nodeIndex: number
-}
+  readonly cooked: ReadonlyArray<string | undefined>;
+  readonly raw: ReadonlyArray<string>;
+  readonly nodeIndex: number;
+};
 
 export type RegExpSite = {
-  readonly pattern: string
-  readonly flags: string
-}
+  readonly pattern: string;
+  readonly flags: string;
+};
 
 export type ErrorSite = {
-  readonly type: ErrorType
-  readonly message: string
-  readonly kind?: DiagnosticKind
-  readonly suggestions?: ReadonlyArray<string>
-}
+  readonly type: ErrorType;
+  readonly message: string;
+  readonly kind?: DiagnosticKind;
+  readonly suggestions?: ReadonlyArray<string>;
+};
 
 export type ImportSite = {
-  readonly specifier: string
-  readonly imported?: string
-}
+  readonly specifier: string;
+  readonly imported?: string;
+};
 
-export type ConstValue = string | number | TemplateSite | RegExpSite | ErrorSite | ImportSite
+export type ConstValue =
+  string | number | TemplateSite | RegExpSite | ErrorSite | ImportSite;
 
 /** Packs one instruction word: `op:8 | a:8 | bx:16`. Throws if any field does not fit its width. */
 export const packWord = (op: OpCode, a = 0, bx = 0): number => {
   if ((op & 0xff) !== op || (a & 0xff) !== a || (bx & 0xffff) !== bx) {
-    throw new RangeError(`Instruction operand out of single-word range: op=${op} a=${a} bx=${bx}`)
+    throw new RangeError(
+      `Instruction operand out of single-word range: op=${op} a=${a} bx=${bx}`,
+    );
   }
-  return op | (a << 8) | (bx << 16)
-}
+  return op | (a << 8) | (bx << 16);
+};

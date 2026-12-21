@@ -188,8 +188,7 @@ export class Activity {
       verbs[Math.floor(elapsed / this.verbIntervalMs) % verbs.length];
     const color = tokens[PHASE_COLOR[this.phase]];
     const detail = this.detail ? tokens.dim(` · ${this.detail}`) : "";
-    const label =
-      this.phase === "reviewing" ? verb : `${capitalize(verb)}…`;
+    const label = this.phase === "reviewing" ? verb : `${capitalize(verb)}…`;
     return `${color(frame)} ${color(label)} ${tokens.dim(
       formatElapsed(elapsed),
     )}${detail}`;
