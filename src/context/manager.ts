@@ -38,6 +38,7 @@ import {
   rememberMessageLayout,
   type AttributionCategory,
 } from "./attribution.js";
+import { summarizeCacheProfile } from "./cache-diagnostics.js";
 import { resolveCompactionPolicy } from "./compaction-policy.js";
 import {
   renderedInstructionTexts,
@@ -364,11 +365,6 @@ export class ContextManager {
 
   setModelRequestObserver(observer: ModelRequestObserver | undefined): void {
     this.modelRequestObserver = observer;
-  }
-
-  /** Tool definitions of the last real request, replayed in the summary prefix. */
-  setSummaryTools(tools: ToolDefinition[]): void {
-    this.summaryShape = { ...this.summaryShape, tools };
   }
 
   setSystemPrompt(prompt: string): void {
@@ -997,6 +993,7 @@ export class ContextManager {
           model,
           attribution: attributeSummaryMessages(summaryReq.messages),
           compacted: true,
+          cacheProfile: summarizeCacheProfile(this.opts.provider),
         },
         resp.usage,
       );
