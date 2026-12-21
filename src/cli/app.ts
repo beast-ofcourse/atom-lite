@@ -5077,6 +5077,12 @@ export async function run(args: string[]): Promise<void> {
         theme.tokens.warning,
       );
       tui.requestRender();
+    } else if (e.type === "stop_gate_nudge") {
+      appendLine(
+        `stop gate (${e.round}): ${e.tool} failed, sending the evidence back`,
+        theme.tokens.warning,
+      );
+      tui.requestRender();
     } else if (e.type === "budget_warning") {
       appendLine(
         `budget warning (${e.scope}): ${e.used}/${e.limit} tokens`,

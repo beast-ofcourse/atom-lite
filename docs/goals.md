@@ -59,6 +59,10 @@ If the budget runs out, the answer is delivered with a "Goal not verified" warni
 
 Your own `/goal complete` is always available and skips the reviewer. It stays subject to the local criteria gate unless you add `--force`. Both paths record how the goal closed — reviewed, user-completed, or forced — in the panel and status output. Turns without an active goal are unchanged.
 
+## Stop gate
+
+Independent of goals, a final answer that comes right after a failed `bash`, `write`, or `edit` call is usually premature. Instead of delivering it, the runtime sends the failure back to the model with the tool output as evidence and asks it to diagnose, fix or change approach, and verify before answering. The gate runs at most twice per turn, never for the same evidence twice, and a clean tool batch restores its budget. Failed exploratory `read`s and rejected goal completions do not trigger it. A `stop_gate_nudge` event marks each round in the transcript.
+
 ## Interface
 
 The goal panel opens beside the transcript whenever a goal or todos exist. It shows the statement, status, review state (attempts, last verdict, provenance), criteria, constraints, and todo statuses. `ctrl+j` toggles it. With the panel hidden, the status line still shows `todos:<count>`. The browser shows the same goal state in its right-hand panel and accepts the same `/goal` subcommands; criteria may be separated by `;` or `,`, and constraints require a value. Mutators there are refused for read-only viewers and while a turn runs.
