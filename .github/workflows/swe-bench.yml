@@ -77,7 +77,7 @@ jobs:
           python3 evals/swe-bench/plan.py instances.parquet "$SHARDS" --limit "$LIMIT" 2>/dev/null \
             | tr ' ' '\n' > instances.txt
           echo "instances=$(wc -l < instances.txt)" >> "$GITHUB_OUTPUT"
-          echo "slices=$(jq -n --argjson n "$GRADE_SLICES" '{slice: [range($n)]}')" >> "$GITHUB_OUTPUT"
+          echo "slices=$(jq -n -c --argjson n "$GRADE_SLICES" '{slice: [range($n)]}')" >> "$GITHUB_OUTPUT"
       - name: Export instance metadata
         run: |
           python3 - <<'PY'
