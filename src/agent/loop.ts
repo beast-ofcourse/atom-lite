@@ -120,6 +120,50 @@ function compactToolFailure(content: string): string {
   return head.length > 500 ? `${head.slice(0, 500)}\n…` : head;
 }
 
+// Explicit test-summary lines, not stray words: an agent grepping for "FAIL"
+// or reading a log must not be nudged, but a check that ended with failures
+// must be. One pattern per common runner output shape.
+const FAILING_CHECK_PATTERNS: RegExp[] = [
+  /\bpass(?:ed)?[=:]\s*\d+[\s,;]+fail(?:ed)?[=:]\s*[1-9]\d*/i,
+  /\b[1-9]\d* failed\b[^.]*\b\d+ passed\b/i,
+  /\b\d+ passed\b[^.]*\b[1-9]\d* failed\b/i,
+  /^\s*# fail [1-9]\d*/,
+  /^\s*FAILED\s/,
+  /^\s*not ok \d+/,
+  /^\s*--- FAIL/,
+  /^\s*FAIL\s+\S/,
+];
+
+/** The first line of a successful command's output that reports failures. */
+function firstFailingCheck(output: string): string | null {
+  for (const line of output.split("\n")) {
+    if (FAILING_CHECK_PATTERNS.some((pattern) => pattern.test(line))) {
+      return line.trim().slice(0, 300);
+    }
+  }
+  return null;
+}
+
+/**
+ * Evidence that the last tool result leaves the work unverified: a failed
+ * call that changed or checked the environment, or a successful bash run whose
+ * output reports failing tests.
+ */
+function stopGateEvidence(result: {
+  name: string;
+  content?: unknown;
+  isError?: boolean;
+}): string | null {
+  if (typeof result.content !== "string") return null;
+  if (result.isError) {
+    return STOP_GATE_TOOLS[result.name]
+      ? compactToolFailure(result.content)
+      : null;
+  }
+  if (result.name !== "bash") return null;
+  return firstFailingCheck(result.content);
+}
+
 /**
  * Keep both ends of an oversized tool result. The head carries the command,
  * file header, or first hits; the tail carries the failures, test summary, or
@@ -2919,24 +2963,20 @@ export class AgentRuntime {
             );
           }
         }
-        // Remember the last failed tool result so a stop that follows it can
-        // be nudged with the actual evidence instead of being accepted. A
-        // clean batch clears it and restores the nudge budget.
-        const lastFailed = orderedResults
-          .filter(
-            (r) =>
-              r.isError &&
-              typeof r.content === "string" &&
-              STOP_GATE_TOOLS[r.name],
-          )
+        // Remember the last tool result that leaves the work unverified so a
+        // stop that follows it can be nudged with the actual evidence instead
+        // of being accepted. A clean batch clears it and restores the budget.
+        const unverified = orderedResults
+          .map((r) => {
+            const evidence = stopGateEvidence(r);
+            return evidence === null
+              ? null
+              : { tool: r.name, evidence, signature: `${r.name}\n${evidence}` };
+          })
+          .filter((entry) => entry !== null)
           .at(-1);
-        if (lastFailed) {
-          const evidence = compactToolFailure(lastFailed.content);
-          pendingToolFailure = {
-            tool: lastFailed.name,
-            evidence,
-            signature: `${lastFailed.name}\n${evidence}`,
-          };
+        if (unverified) {
+          pendingToolFailure = unverified;
         } else {
           pendingToolFailure = null;
           stopGateNudges = 0;

@@ -121,6 +121,47 @@ test("the gate is bounded: the same failure is never fed back twice", async () =
   assert.ok(provider.requests.length >= 3);
 });
 
+test("a successful check that reports failures is nudged too", async () => {
+  const { session, provider, runtime, events } = setup([
+    {
+      toolCalls: [
+        {
+          id: "b1",
+          name: "bash",
+          arguments: { command: "printf 'pass=31 fail=1\\n'" },
+        },
+      ],
+    },
+    { text: "done" },
+    { text: "fixed" },
+  ]);
+  const result = await run(runtime, session);
+  assert.equal(result, "fixed");
+  assert.equal(provider.requests.length, 3);
+  const nudges = events.filter((e) => e.type === "stop_gate_nudge");
+  assert.equal(nudges.length, 1);
+  assert.match(nudges[0].evidence, /pass=31 fail=1/);
+});
+
+test("ordinary output with the word fail is not nudged", async () => {
+  const { session, provider, runtime, events } = setup([
+    {
+      toolCalls: [
+        {
+          id: "b1",
+          name: "bash",
+          arguments: { command: "printf 'grep FAIL demo.txt\\nthe request may fail\\n'" },
+        },
+      ],
+    },
+    { text: "done" },
+  ]);
+  const result = await run(runtime, session);
+  assert.equal(result, "done");
+  assert.equal(provider.requests.length, 2);
+  assert.ok(!events.some((e) => e.type === "stop_gate_nudge"));
+});
+
 test("a clean batch restores the nudge budget", async () => {
   const { session, runtime, events } = setup([
     failingBash,
