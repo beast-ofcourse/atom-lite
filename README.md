@@ -64,6 +64,26 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 
 The runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely. The model chooses the next step.
 
+## Benchmarks
+
+Terminal-Bench 2.1, run with the [harness in this repository](./evals/terminal-bench/README.md), SubQ Savant 1.4 at low reasoning effort, one sample per task:
+
+| Benchmark | Result | Notes |
+| --- | --- | --- |
+| Terminal-Bench 2.1 | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
+| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved | `raman-fitting` is the known flaky task. |
+
+These are single-sample numbers, not the benchmark's official repeated-attempt protocol, so treat them as a signal rather than a leaderboard entry. Full per-task records: [run report](./evals/terminal-bench/metrics/full-run-2026-12-21.md), [CI run](https://github.com/beast-ofcourse/atom-lite/actions/runs/50723192432).
+
+<details>
+<summary>Per-task results (85 tasks)</summary>
+
+Solved (59): `bn-fit-modify` `break-filter-js-from-html` `build-cython-ext` `build-pmars` `caffe-cifar-10` `cancel-async-tasks` `circuit-fibsqrt` `cobol-modernization` `code-from-image` `compile-compcert` `constraints-scheduling` `count-dataset-tokens` `crack-7z-hash` `custom-memory-heap-crash` `distribution-search` `extract-elf` `feal-differential-cryptanalysis` `feal-linear-cryptanalysis` `filter-js-from-html` `financial-document-processor` `fix-code-vulnerability` `fix-git` `fix-ocaml-gc` `git-leak-recovery` `git-multibranch` `headless-terminal` `install-windows-3.11` `kv-store-grpc` `largest-eigenval` `log-summary-date-ranges` `mailman` `mcmc-sampling-stan` `merge-diff-arc-agi-task` `modernize-scientific-stack` `multi-source-data-merger` `nginx-request-logging` `openssl-selfsigned-cert` `overfull-hbox` `password-recovery` `path-tracing` `polyglot-c-py` `polyglot-rust-c` `portfolio-optimization` `protein-assembly` `prove-plus-comm` `pypi-server` `regex-log` `reshard-c4-data` `rstan-to-pystan` `sam-cell-seg` `sanitize-git-repo` `sqlite-db-truncate` `sqlite-with-gcov` `torch-pipeline-parallelism` `torch-tensor-parallelism` `tune-mjcf` `video-processing` `vulnerable-secret` `winning-avg-corewars`
+
+Not solved (26): `adaptive-rejection-sampler` `build-pov-ray` `chess-best-move` `configure-git-webserver` `db-wal-recovery` `dna-assembly` `dna-insert` `extract-moves-from-video` `gcode-to-text` `gpt2-codegolf` `large-scale-text-editing` `llm-inference-batching-scheduler` `make-doom-for-mips` `make-mips-interpreter` `model-extraction-relu-logits` `path-tracing-reverse` `pytorch-model-cli` `qemu-alpine-ssh` `qemu-startup` `query-optimize` `raman-fitting` `regex-chess` `schemelike-metacircular-eval` `sparql-university` `train-fasttext` `write-compressor`
+
+</details>
+
 ## Documentation
 
 Start at the [documentation index](./docs/README.md).
