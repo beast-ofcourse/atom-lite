@@ -30,14 +30,16 @@ def wilson(passes: int, total: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def classify(entry: dict) -> str:
+    # Resolution wins over how the trial ended: a rate-limited run can still
+    # leave a patch that the harness resolves.
+    if entry["resolved"]:
+        return "resolved"
     if entry["status"] in {"clone-failed", "checkout-failed"}:
         return "harness bug (checkout)"
     if entry["status"].startswith("agent-exit"):
         return "agent error"
     if entry["grade_rc"] not in (0, "0"):
         return "harness bug (grading)"
-    if entry["resolved"]:
-        return "resolved"
     if not entry["patch_bytes"]:
         return "model mistake (empty patch)"
     return "model mistake (wrong patch)"
