@@ -1,0 +1,240 @@
+name: SWE-bench eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: SWE-bench dataset
+        type: choice
+        options: [SWE-bench_Lite, SWE-bench_Verified]
+        default: SWE-bench_Lite
+      limit:
+        description: Instances to run (0 = all)
+        type: number
+        default: 5
+      shards:
+        description: Parallel shards
+        type: number
+        default: 20
+      grade_slices:
+        description: Parallel grading jobs
+        type: number
+        default: 10
+      thinking:
+        description: Reasoning effort
+        type: choice
+        options: [low, high, max]
+        default: low
+      time_budget:
+        description: Seconds per instance for the agent
+        type: number
+        default: 900
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swe-bench
+  cancel-in-progress: false
+
+env:
+  SWE_DATASET: ${{ inputs.dataset }}
+  ATOM_LITE_MODEL: subq-savant-1.4
+  ATOM_LITE_PROVIDER: subq
+  SWE_TIME_BUDGET: ${{ inputs.time_budget }}
+  SWE_THINKING: ${{ inputs.thinking }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      slices: ${{ steps.plan.outputs.slices }}
+      instances: ${{ steps.plan.outputs.instances }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install planner dependencies
+        run: pip install --quiet pyarrow
+      - name: Fetch instances
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://huggingface.co/datasets/princeton-nlp/$SWE_DATASET/resolve/main/data/test-00000-of-00001.parquet" \
+            -o instances.parquet
+      - name: Plan shards
+        id: plan
+        env:
+          SHARDS: ${{ inputs.shards }}
+          LIMIT: ${{ inputs.limit }}
+          GRADE_SLICES: ${{ inputs.grade_slices }}
+        run: |
+          set -euo pipefail
+          matrix=$(python3 evals/swe-bench/plan.py instances.parquet "$SHARDS" --limit "$LIMIT" --matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          python3 evals/swe-bench/plan.py instances.parquet "$SHARDS" --limit "$LIMIT" 2>/dev/null \
+            | tr ' ' '\n' > instances.txt
+          echo "instances=$(wc -l < instances.txt)" >> "$GITHUB_OUTPUT"
+          echo "slices=$(jq -n --argjson n "$GRADE_SLICES" '{slice: [range($n)]}')" >> "$GITHUB_OUTPUT"
+      - name: Export instance metadata
+        run: |
+          python3 - <<'PY'
+          import json
+          import pyarrow.parquet as pq
+          t = pq.read_table("instances.parquet", columns=["instance_id", "repo", "base_commit", "problem_statement"])
+          rows = zip(*[t.column(c).to_pylist() for c in t.column_names])
+          with open("instances.jsonl", "w") as f:
+              for instance_id, repo, base_commit, problem in rows:
+                  f.write(json.dumps({"instance_id": instance_id, "repo": repo,
+                                      "base_commit": base_commit,
+                                      "problem_statement": problem}) + "\n")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan
+          path: |
+            instances.txt
+            instances.jsonl
+          retention-days: 30
+
+  run:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      max-parallel: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      ATOM_LITE_API_KEY: ${{ secrets.ATOM_LITE_API_KEY }}
+      SWE_OUT: ${{ github.workspace }}/swe-out
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build and install
+        run: |
+          npm run build
+          npm install -g .
+          atom-lite --version
+      - name: Require API key
+        run: |
+          if [ -z "${ATOM_LITE_API_KEY:-}" ]; then
+            echo "::error::ATOM_LITE_API_KEY secret is not set" >&2
+            exit 1
+          fi
+      - name: Download plan
+        uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - name: Run shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -uo pipefail
+          for id in $SHARD; do
+            row=$(jq -c --arg id "$id" 'select(.instance_id == $id)' plan/instances.jsonl | head -1)
+            repo=$(jq -r .repo <<<"$row")
+            base=$(jq -r .base_commit <<<"$row")
+            mkdir -p "$SWE_OUT/instances/$id"
+            jq -r .problem_statement <<<"$row" > "$SWE_OUT/instances/$id/problem.txt"
+            echo "=== $id"
+            ./evals/swe-bench/run_instance.sh "$id" "$repo" "$base" "$SWE_OUT/instances/$id/problem.txt" \
+              || echo "run_instance exited non-zero for $id"
+          done
+          df -h /
+      - name: Upload predictions and recordings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-${{ strategy.job-index }}
+          path: swe-out/
+          if-no-files-found: warn
+          retention-days: 30
+
+  grade:
+    needs: [plan, run]
+    if: always() && needs.run.result != 'cancelled'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.slices) }}
+      max-parallel: 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      SWE_GRADE_OUT: ${{ github.workspace }}/swe-grade
+      SWE_INSTANCES: ${{ github.workspace }}/plan/instances.jsonl
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install SWE-bench harness
+        run: pip install --quiet "swebench==5.0.2"
+      - name: Download plan
+        uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - name: Download agent outputs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: agent-*
+          merge-multiple: true
+          path: swe-out
+      - name: Grade slice
+        env:
+          INDEX: ${{ matrix.slice }}
+          SLICES: ${{ inputs.grade_slices }}
+        run: |
+          set -uo pipefail
+          ./evals/swe-bench/grade.sh swe-out/instances plan/instances.txt "$INDEX" "$SLICES"
+          df -h /
+      - name: Upload grading records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: grade-${{ matrix.slice }}
+          path: swe-grade/
+          if-no-files-found: warn
+          retention-days: 30
+
+  aggregate:
+    needs: [plan, run, grade]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download agent outputs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: agent-*
+          merge-multiple: true
+          path: swe-out
+      - name: Download grading records
+        uses: actions/download-artifact@v8
+        with:
+          pattern: grade-*
+          merge-multiple: true
+          path: swe-out/grade
+      - name: Report
+        run: |
+          set -uo pipefail
+          python3 evals/swe-bench/aggregate.py swe-out | tee report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload report
+        uses: actions/upload-artifact@v7
+        with:
+          name: report
+          path: |
+            report.md
+            swe-out/report.json
+          retention-days: 30
