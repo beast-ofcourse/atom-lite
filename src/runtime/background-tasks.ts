@@ -197,7 +197,13 @@ const OUTPUT_CAP = 30_000;
  */
 const MAX_FINISHED = 32;
 
+export interface BackgroundTaskManagerOptions {
+  /** Wall-clock job limit. Defaults to DEFAULT_JOB_TIMEOUT_MS. */
+  jobTimeoutMs?: number;
+}
+
 export class BackgroundTaskManager {
+  private readonly jobTimeoutMs: number;
   private tasks = new Map<string, InternalTask>();
   private counter = 0;
   private completedQueue: string[] = [];
@@ -207,6 +213,10 @@ export class BackgroundTaskManager {
   private producers = new Map<JobKind, JobProducer>();
   private preflights = new Map<JobKind, JobPreflight>();
   private controls = new Map<JobKind, JobControl>();
+
+  constructor(options: BackgroundTaskManagerOptions = {}) {
+    this.jobTimeoutMs = options.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
+  }
 
   setOnComplete(callback: (task: BackgroundTask) => void): void {
     this.onComplete = callback;
@@ -559,7 +569,7 @@ export class BackgroundTaskManager {
         active = false;
         input.cancel?.();
         this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
-      }, DEFAULT_JOB_TIMEOUT_MS);
+      }, this.jobTimeoutMs);
       task.timer.unref();
     }
 
@@ -639,7 +649,7 @@ export class BackgroundTaskManager {
         1000,
       ).unref();
       this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
-    }, DEFAULT_JOB_TIMEOUT_MS);
+    }, this.jobTimeoutMs);
     task.timer.unref();
   }
 
@@ -760,7 +770,7 @@ export class BackgroundTaskManager {
       terminateProcessTree(child, "SIGTERM");
       setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
       this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
-    }, DEFAULT_JOB_TIMEOUT_MS);
+    }, this.jobTimeoutMs);
     task.timer.unref();
   }
 

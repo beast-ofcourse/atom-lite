@@ -34,6 +34,7 @@ import {
 } from "../../dist/tools/index.js";
 import type { Tool } from "../../dist/tools/types.js";
 import type { UsageLedger, UsageRecord } from "../../dist/usage/ledger.js";
+import type { TelemetryEmitter } from "../../dist/telemetry/client.js";
 import type {
   AgentPersona,
   AgentRegistry,
@@ -106,16 +107,21 @@ interface HarnessOptions {
   modelRoles?: Record<string, { provider: string; model: string }>;
   providerExists?: (profile: string) => boolean;
   provider?: FakeProvider;
+  telemetry?: TelemetryEmitter;
+  jobTimeoutMs?: number;
 }
 
 function harness(options: HarnessOptions) {
   const provider = options.provider ?? new FakeProvider(options.responses);
-  const mgr = new BackgroundTaskManager();
+  const mgr = new BackgroundTaskManager(
+    options.jobTimeoutMs ? { jobTimeoutMs: options.jobTimeoutMs } : {},
+  );
   const coordinator = new SubagentCoordinator({
     backgroundTasks: mgr,
     worktreeService: options.worktreeService,
     sessionStore: options.sessionStore,
     usageLedger: options.ledger,
+    telemetry: options.telemetry,
   });
   mgr.registerProducer(
     "subagent",
@@ -724,7 +730,10 @@ test("cancel aborts the child turn and removes a clean worktree", async () => {
   const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
   try {
     const worktreeService = new SubagentWorktreeService({ baseDir });
-    const provider = new FakeProvider([{ text: "late" }], { stallMs: 60_000 });
+    const provider = new FakeProvider([{ text: "late" }], {
+      stallMs: 60_000,
+      stream: true,
+    });
     const { mgr, start } = harness({
       workspace: parent,
       provider,
@@ -810,5 +819,93 @@ test("path focuses the child workspace while snapshots stay at the root", async 
   } finally {
     rmSync(parent, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("a stalled worker times out and settles failed with TIMEOUT", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-timeout-"));
+  try {
+    const provider = new FakeProvider([{ text: "late" }], {
+      stallMs: 60_000,
+      stream: true,
+    });
+    const { mgr, start } = harness({
+      workspace,
+      provider,
+      responses: [],
+      jobTimeoutMs: 120,
+    });
+    const task = start({ prompt: "stall", isolation: "readonly" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "timed_out");
+    const envelope = await waitForEnvelope(
+      mgr,
+      task.id,
+      (entry) => entry.status === "failed",
+    );
+    assert.equal(envelope.error?.code, "TIMEOUT");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("child tool runs are tagged as subagent telemetry", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
+  try {
+    const runs: Array<{ tool: string; via?: string }> = [];
+    const telemetry = {
+      toolRun: (info: { tool: string; via?: string }) => runs.push(info),
+    } as unknown as TelemetryEmitter;
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const { mgr, start } = harness({
+      workspace: parent,
+      worktreeService,
+      telemetry,
+      responses: [call("bash", { command: "echo telemetry" }), submit()],
+    });
+    const task = start({ prompt: "x" });
+    await settled(mgr, task);
+    assert.ok(
+      runs.some((entry) => entry.tool === "bash" && entry.via === "subagent"),
+      JSON.stringify(runs),
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("cancel stops a running check process tree", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-check-cancel-"));
+  const started = join(workspace, "check-started.txt");
+  const late = join(workspace, "check-late.txt");
+  const command = `node -e "require('fs').writeFileSync('check-started.txt','x'); setTimeout(()=>require('fs').writeFileSync('check-late.txt','x'),1500)"`;
+  try {
+    const { mgr, start } = harness({
+      workspace,
+      responses: [submit()],
+    });
+    const task = start({
+      prompt: "run a check",
+      isolation: "shared",
+      checks: [{ command }],
+    });
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(started)) {
+      if (Date.now() > deadline) throw new Error("check never started");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    mgr.cancel(task.id);
+    const envelope = await waitForEnvelope(
+      mgr,
+      task.id,
+      (entry) => entry.status === "cancelled",
+    );
+    assert.equal(envelope.error?.code, "USER_CANCELLED");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    assert.equal(existsSync(late), false, "check process tree was stopped");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
   }
 });
