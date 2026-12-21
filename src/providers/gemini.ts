@@ -9,7 +9,7 @@ import type {
   Message,
 } from "../types.js";
 import type { ProviderAdapter } from "./types.js";
-import { parseCacheTtlMs } from "./cache.js";
+import { parseCacheTtlMs, resolveCacheProfile } from "./cache.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
 import {
@@ -209,13 +209,14 @@ function toGeminiWire(m: Message): GeminiWire {
 export class GeminiAdapter implements ProviderAdapter {
   readonly id: string;
   readonly cacheTtlMs?: number;
+  /** Resolved prompt-cache profile, for diagnostics. */
+  readonly cacheProfile: ProviderCacheConfig;
   /** Pre-created cached-content resource sent with every request, when configured. */
   readonly cachedContent?: string;
   public model: string;
   private apiKey: string | null;
   private baseUrl: string;
   private headers: Record<string, string>;
-  private cache: ProviderCacheConfig;
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<GeminiModelEntry[]>;
@@ -230,9 +231,13 @@ export class GeminiAdapter implements ProviderAdapter {
       config.baseUrl ?? "https://generativelanguage.googleapis.com"
     ).replace(/\/$/, "");
     this.headers = config.headers ?? {};
-    this.cache = config.cache ?? {};
-    this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
-    this.cachedContent = this.cache.cachedContent;
+    this.cacheProfile = resolveCacheProfile({
+      baseUrl: this.baseUrl,
+      model: this.model,
+      provider: config.cache,
+    });
+    this.cacheTtlMs = parseCacheTtlMs(this.cacheProfile.ttl);
+    this.cachedContent = this.cacheProfile.cachedContent;
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
   }
@@ -312,7 +317,8 @@ export class GeminiAdapter implements ProviderAdapter {
   ): any {
     const body: any = { contents };
     if (systemInstruction) body.systemInstruction = systemInstruction;
-    if (this.cache.cachedContent) body.cachedContent = this.cache.cachedContent;
+    if (this.cacheProfile.cachedContent)
+      body.cachedContent = this.cacheProfile.cachedContent;
     const budget = thinkingBudget(overlay, request.variant !== undefined);
     const temperature = (request.options as any)?.temperature;
     if (budget !== undefined || typeof temperature === "number") {
