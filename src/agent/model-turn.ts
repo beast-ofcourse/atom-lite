@@ -13,6 +13,10 @@ import {
   type UsageLedger,
 } from "../usage/ledger.js";
 import { attributeMessages } from "../context/attribution.js";
+import {
+  attributeCacheMiss,
+  summarizeCacheProfile,
+} from "../context/cache-diagnostics.js";
 import { hoistToolImages } from "../context/tool-media.js";
 
 export interface ModelTurnRequest {
@@ -72,6 +76,19 @@ export type ModelTurnEvent =
 export async function* runModelTurn(
   request: ModelTurnRequest,
 ): AsyncGenerator<ModelTurnEvent> {
+  const providerMessages = hoistToolImages(request.messages);
+  const modelRequest: ModelRequest = {
+    model: request.model,
+    messages: providerMessages,
+    tools: request.tools,
+    signal: request.signal,
+    options: modelRequestOptions(request),
+    variant: request.variant,
+    requestId: request.requestId,
+    sessionId: request.sessionId,
+    onSerialized: request.onSerialized,
+    onRetry: request.onRetry,
+  };
   const recordUsage = (response: {
     usage?: TokenUsage;
     requestId?: string;
@@ -81,36 +98,36 @@ export async function* runModelTurn(
       request.messages,
       request.sessionId,
     );
+    const model =
+      request.model && request.model !== "default"
+        ? request.model
+        : (request.provider.model ?? "default");
+    const cacheMiss = attributeCacheMiss({
+      sessionKey: request.usageSessionId ?? request.sessionId,
+      provider: request.provider,
+      model,
+      options: modelRequest.options,
+      variant: request.variant,
+      tools: request.tools,
+      messages: providerMessages,
+      usage: response.usage,
+    });
     recordModelUsage(
       request.usageLedger,
       {
         attribution,
         compacted,
         prefix,
+        cacheProfile: summarizeCacheProfile(request.provider),
+        ...(cacheMiss ? { cacheMiss } : {}),
         sessionId: request.usageSessionId ?? request.sessionId ?? "",
         ...(request.usageAttribution ?? {}),
         requestId: response.requestId ?? request.requestId ?? "",
         provider: request.provider.id,
-        model:
-          request.model && request.model !== "default"
-            ? request.model
-            : (request.provider.model ?? "default"),
+        model,
       },
       response.usage,
     );
-  };
-
-  const modelRequest: ModelRequest = {
-    model: request.model,
-    messages: hoistToolImages(request.messages),
-    tools: request.tools,
-    signal: request.signal,
-    options: modelRequestOptions(request),
-    variant: request.variant,
-    requestId: request.requestId,
-    sessionId: request.sessionId,
-    onSerialized: request.onSerialized,
-    onRetry: request.onRetry,
   };
 
   if (typeof request.provider.stream === "function") {

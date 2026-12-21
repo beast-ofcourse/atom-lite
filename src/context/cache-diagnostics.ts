@@ -1,0 +1,366 @@
+import { createHash } from "node:crypto";
+import { parseCacheTtlMs } from "../providers/cache.js";
+import type { ProviderAdapter } from "../providers/types.js";
+import type {
+  CacheMarkerFormat,
+  Message,
+  ModelVariant,
+  TokenUsage,
+  ToolDefinition,
+} from "../types.js";
+
+export type CacheMissReason =
+  | "first-request"
+  | "model-switch"
+  | "options-changed"
+  | "tools-changed"
+  | "system-changed"
+  | "compaction"
+  | "history-rewritten"
+  | "idle-ttl"
+  | "provider-eviction";
+
+export interface CacheMiss {
+  reason: CacheMissReason;
+  detail?: string;
+}
+
+export interface CacheProfileSummary {
+  markers?: CacheMarkerFormat;
+  sessionHeader?: string;
+  sessionKey?: string;
+  ttl?: string;
+  ttlMs?: number;
+}
+
+export function summarizeCacheProfile(
+  provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">,
+): CacheProfileSummary {
+  const profile = provider.cacheProfile;
+  const ttlMs = provider.cacheTtlMs ?? parseCacheTtlMs(profile?.ttl);
+  return {
+    ...(profile?.markers !== undefined ? { markers: profile.markers } : {}),
+    ...(profile?.sessionHeader ? { sessionHeader: profile.sessionHeader } : {}),
+    ...(profile?.sessionKey ? { sessionKey: profile.sessionKey } : {}),
+    ...(profile?.ttl ? { ttl: profile.ttl } : {}),
+    ...(ttlMs !== undefined ? { ttlMs } : {}),
+  };
+}
+
+export interface CacheFingerprintInput {
+  sessionKey?: string;
+  provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">;
+  model: string;
+  options?: Record<string, unknown>;
+  variant?: ModelVariant;
+  tools?: ToolDefinition[];
+  messages: Message[];
+  usage?: TokenUsage;
+}
+
+interface ToolStamp {
+  name: string;
+  hash: string;
+}
+
+interface CacheState {
+  at: number;
+  model: string;
+  options: Record<string, string>;
+  variantHash: string;
+  tools: ToolStamp[];
+  leadingSystem: string[];
+  conversation: string[];
+  promptTokens: number;
+}
+
+const fingerprints = new Map<string, CacheState>();
+const MAX_TRACKED_SESSIONS = 256;
+const DEFAULT_CACHE_TTL_MS = 300_000;
+const CACHE_DROP_THRESHOLD = 1024;
+const MAX_DETAIL_NAMES = 5;
+const COMPACTION_PREFIXES = [
+  "Context summary",
+  "Provider checkpoint",
+  "<conversation-checkpoint>",
+];
+
+function serializeValue(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "undefined";
+  } catch {
+    return "[unserializable]";
+  }
+}
+
+function hashValue(value: unknown): string {
+  return createHash("sha256").update(serializeValue(value)).digest("hex");
+}
+
+/**
+ * Splits provider-bound messages into the leading system run and the
+ * conversation up to the last non-system message. Trailing system messages
+ * are volatile tail state and intentionally excluded from the cached prefix.
+ */
+function splitCachedPrefix(messages: Message[]): {
+  leadingSystem: Message[];
+  conversation: Message[];
+} {
+  let leadingEnd = 0;
+  while (
+    leadingEnd < messages.length &&
+    messages[leadingEnd].role === "system"
+  ) {
+    leadingEnd++;
+  }
+  let lastNonSystem = -1;
+  for (let i = messages.length - 1; i >= leadingEnd; i--) {
+    if (messages[i].role !== "system") {
+      lastNonSystem = i;
+      break;
+    }
+  }
+  return {
+    leadingSystem: messages.slice(0, leadingEnd),
+    conversation:
+      lastNonSystem >= leadingEnd
+        ? messages.slice(leadingEnd, lastNonSystem + 1)
+        : [],
+  };
+}
+
+function messageText(message: Message): string {
+  if (message.role === "system" || message.role === "tool") {
+    return message.content;
+  }
+  return (
+    message.content
+      ?.map((part) => (part.type === "text" ? part.text : ""))
+      .join("") ?? ""
+  );
+}
+
+function hasCompactionSummary(messages: Message[]): boolean {
+  return messages.some((message) => {
+    if (message.role !== "assistant") return false;
+    const text = messageText(message).trimStart();
+    return COMPACTION_PREFIXES.some((marker) => text.startsWith(marker));
+  });
+}
+
+function firstDiffIndex(
+  previous: readonly string[],
+  current: readonly string[],
+): number {
+  const length = Math.min(previous.length, current.length);
+  for (let i = 0; i < length; i++) {
+    if (previous[i] !== current[i]) return i;
+  }
+  return length;
+}
+
+function isPrefix(
+  previous: readonly string[],
+  current: readonly string[],
+): boolean {
+  if (previous.length > current.length) return false;
+  return previous.every((hash, index) => current[index] === hash);
+}
+
+function arraysEqual(
+  previous: readonly string[],
+  current: readonly string[],
+): boolean {
+  return (
+    previous.length === current.length &&
+    firstDiffIndex(previous, current) === previous.length
+  );
+}
+
+function optionHashes(
+  options: Record<string, unknown> | undefined,
+): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const key of Object.keys(options ?? {}).sort()) {
+    hashes[key] = hashValue(options?.[key]);
+  }
+  return hashes;
+}
+
+function changedOptions(
+  previous: Record<string, string>,
+  current: Record<string, string>,
+): string[] {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(current)]);
+  return [...keys].filter((key) => previous[key] !== current[key]).sort();
+}
+
+function toolsEqual(
+  previous: readonly ToolStamp[],
+  current: readonly ToolStamp[],
+): boolean {
+  return (
+    previous.length === current.length &&
+    previous.every(
+      (tool, index) =>
+        tool.name === current[index].name && tool.hash === current[index].hash,
+    )
+  );
+}
+
+function changedTools(
+  previous: readonly ToolStamp[],
+  current: readonly ToolStamp[],
+): string[] {
+  const previousByName = new Map(
+    previous.map((tool) => [tool.name, tool.hash]),
+  );
+  const currentByName = new Map(current.map((tool) => [tool.name, tool.hash]));
+  const added = current
+    .filter((tool) => !previousByName.has(tool.name))
+    .map((tool) => `+${tool.name}`);
+  const removed = previous
+    .filter((tool) => !currentByName.has(tool.name))
+    .map((tool) => `-${tool.name}`);
+  const changed = current
+    .filter((tool) => {
+      const hash = previousByName.get(tool.name);
+      return hash !== undefined && hash !== tool.hash;
+    })
+    .map((tool) => `~${tool.name}`);
+  const names = [...added, ...removed, ...changed];
+  if (names.length === 0) {
+    for (const [index, tool] of current.entries()) {
+      if (previous[index]?.name !== tool.name) names.push(`~${tool.name}`);
+    }
+  }
+  return names.slice(0, MAX_DETAIL_NAMES);
+}
+
+function promptTokens(usage: TokenUsage | undefined): number {
+  if (!usage) return 0;
+  return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+}
+
+function effectiveCacheTtlMs(
+  provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">,
+): number {
+  return (
+    provider.cacheTtlMs ??
+    parseCacheTtlMs(provider.cacheProfile?.ttl) ??
+    DEFAULT_CACHE_TTL_MS
+  );
+}
+
+function buildState(
+  input: CacheFingerprintInput,
+  prefix: { leadingSystem: Message[]; conversation: Message[] },
+  at: number,
+): CacheState {
+  return {
+    at,
+    model: input.model,
+    options: optionHashes(input.options),
+    variantHash: hashValue(input.variant),
+    tools: (input.tools ?? []).map((tool) => ({
+      name: tool.name,
+      hash: hashValue(tool),
+    })),
+    leadingSystem: prefix.leadingSystem.map((message) => hashValue(message)),
+    conversation: prefix.conversation.map((message) => hashValue(message)),
+    promptTokens: promptTokens(input.usage),
+  };
+}
+
+function rememberState(key: string, state: CacheState): void {
+  fingerprints.delete(key);
+  fingerprints.set(key, state);
+  while (fingerprints.size > MAX_TRACKED_SESSIONS) {
+    const oldest = fingerprints.keys().next().value;
+    if (oldest === undefined) break;
+    fingerprints.delete(oldest);
+  }
+}
+
+export function attributeCacheMiss(
+  input: CacheFingerprintInput,
+): CacheMiss | undefined {
+  const key = input.sessionKey || "(anonymous)";
+  const previous = fingerprints.get(key);
+  const at = Date.now();
+  const prefix = splitCachedPrefix(input.messages);
+  const current = buildState(input, prefix, at);
+  rememberState(key, current);
+
+  if (!previous) return { reason: "first-request" };
+
+  if (previous.model !== current.model) {
+    return {
+      reason: "model-switch",
+      detail: `${previous.model} -> ${current.model}`,
+    };
+  }
+
+  const changedOptionNames = changedOptions(previous.options, current.options);
+  if (previous.variantHash !== current.variantHash) {
+    changedOptionNames.push("variant");
+  }
+  if (changedOptionNames.length > 0) {
+    return {
+      reason: "options-changed",
+      detail: changedOptionNames.sort().join(", "),
+    };
+  }
+
+  if (!toolsEqual(previous.tools, current.tools)) {
+    return {
+      reason: "tools-changed",
+      detail: changedTools(previous.tools, current.tools).join(" "),
+    };
+  }
+
+  if (!arraysEqual(previous.leadingSystem, current.leadingSystem)) {
+    const index = firstDiffIndex(previous.leadingSystem, current.leadingSystem);
+    return {
+      reason: "system-changed",
+      detail: `leading system[${index}]`,
+    };
+  }
+
+  if (!isPrefix(previous.conversation, current.conversation)) {
+    const index = firstDiffIndex(previous.conversation, current.conversation);
+    if (hasCompactionSummary(prefix.conversation)) {
+      return { reason: "compaction", detail: "compaction summary present" };
+    }
+    if (current.conversation.length < previous.conversation.length) {
+      return {
+        reason: "compaction",
+        detail: `history shrank at conversation[${index}]`,
+      };
+    }
+    return {
+      reason: "history-rewritten",
+      detail: `conversation[${index}]`,
+    };
+  }
+
+  if (input.usage?.cacheRead !== undefined && previous.promptTokens > 0) {
+    const drop = previous.promptTokens - input.usage.cacheRead;
+    if (drop > CACHE_DROP_THRESHOLD) {
+      const elapsed = at - previous.at;
+      const ttlMs = effectiveCacheTtlMs(input.provider);
+      if (elapsed > ttlMs) {
+        return {
+          reason: "idle-ttl",
+          detail: `idle ${elapsed}ms > ttl ${ttlMs}ms`,
+        };
+      }
+      return {
+        reason: "provider-eviction",
+        detail: `cacheRead ${input.usage.cacheRead} of ${previous.promptTokens} prompt tokens`,
+      };
+    }
+  }
+
+  return undefined;
+}

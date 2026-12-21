@@ -1,6 +1,10 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { MessageAttribution, PrefixInfo } from "../context/attribution.js";
+import type {
+  CacheMiss,
+  CacheProfileSummary,
+} from "../context/cache-diagnostics.js";
 import type { TokenUsage } from "../types.js";
 
 /** Explicit price for a model, in USD per one million tokens. */
@@ -83,6 +87,10 @@ export interface UsageRecord extends UsageAttribution {
   compacted?: boolean;
   /** Stable-prefix size/hash and drift flag, when a cache mode is enabled. */
   prefix?: PrefixInfo;
+  /** Resolved prompt-cache profile summary for the call. */
+  cacheProfile?: CacheProfileSummary;
+  /** Why this call missed the prompt cache, when attributed. */
+  cacheMiss?: CacheMiss;
   /** Present only when an explicit price is configured for the model. */
   costUsd?: number;
   costIfNoCacheUsd?: number;
@@ -106,6 +114,8 @@ export interface UsageCallContext extends UsageAttribution {
   attribution?: MessageAttribution;
   compacted?: boolean;
   prefix?: PrefixInfo;
+  cacheProfile?: CacheProfileSummary;
+  cacheMiss?: CacheMiss;
 }
 
 /**
