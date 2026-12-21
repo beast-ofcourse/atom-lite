@@ -660,6 +660,8 @@ export class SubagentCoordinator {
           persona,
           mode: "yolo",
           codeMode: { enabled: false },
+          warming: false,
+          allowWarming: false,
           backgroundTasks: null,
           telemetry: childTelemetry,
           extensionDispatch: childExtensionDispatch(

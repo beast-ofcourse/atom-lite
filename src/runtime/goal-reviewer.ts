@@ -171,6 +171,8 @@ export function createGoalReviewerSpawner(
             tools: filteredTools,
             persona: forcedPersona,
             mode: "yolo",
+            warming: false,
+            allowWarming: false,
             extensionDispatch: Object.assign(
               async (event: string, payload: any) => {
                 if (event !== "tool_call" || payload?.name !== "bash") {
