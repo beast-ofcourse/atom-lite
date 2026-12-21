@@ -1,6 +1,6 @@
 // Flow: pristine fixtures fail migrated graders; the whole corpus validates.
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -36,10 +36,15 @@ test("pristine fixtures fail migrated graders for every legacy task", async () =
     assert.ok(manifest.graders.length > 0, `${name} declares graders`);
     const tmp = mkdtempSync(join(tmpdir(), "eval-pristine-"));
     try {
-      cpSync(join(taskDir, "workspace"), tmp, {
-        recursive: true,
-        filter: (src: string) => basename(src) !== ".git",
-      });
+      // An empty workspace is not tracked by git, so a fresh checkout has no
+      // directory to copy; that is the same pristine state as an empty one.
+      const workspaceDir = join(taskDir, "workspace");
+      if (existsSync(workspaceDir)) {
+        cpSync(workspaceDir, tmp, {
+          recursive: true,
+          filter: (src: string) => basename(src) !== ".git",
+        });
+      }
       const results = await runGraders(manifest.graders, {
         workspace: tmp,
         toolNames: [],
