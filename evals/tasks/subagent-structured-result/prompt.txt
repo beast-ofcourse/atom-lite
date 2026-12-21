@@ -1,0 +1,5 @@
+Use the task tool with action "start" and kind "subagent" to delegate work with this outputSchema:
+
+{"type":"object","properties":{"sku":{"type":"string"},"quantity":{"type":"number"}},"required":["sku","quantity"]}
+
+Ask the worker to read src/inventory.json and report its sku and quantity. Wait for the result, then write the validated data to result.json as exactly {"sku": <sku>, "quantity": <quantity>} with no other fields.

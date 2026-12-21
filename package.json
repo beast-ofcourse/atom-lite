@@ -57,6 +57,7 @@
     "lint": "npm run typecheck",
     "test": "npm run build:fast && node --test --test-timeout=120000 \"tests/**/*.test.ts\" \"tests/**/*.test.mjs\"",
     "bench": "npm run build:fast && node scripts/bench.mjs",
+    "bench:subagents": "npm run build:fast && node scripts/bench-subagents.mjs",
     "bench:interactive": "npm run build:fast && node scripts/bench-interactive.mjs",
     "bench:web": "npm run build:fast && node scripts/bench-web.mjs",
     "bench:tui:live": "node scripts/bench-tui-live.mjs",

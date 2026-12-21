@@ -1,0 +1,18 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "validated result written",
+      "type": "command",
+      "command": "node -e \"const d=require('./result.json');const k=Object.keys(d).sort().join(',');if(k!=='quantity,sku'||d.sku!=='A-42'||d.quantity!==7)process.exit(1)\""
+    }
+  ]
+}

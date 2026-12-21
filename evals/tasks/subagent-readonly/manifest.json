@@ -1,0 +1,24 @@
+{
+  "suite": "regression",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "finding written",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "oldCalc"
+    },
+    {
+      "name": "workspace source untouched",
+      "type": "fileContains",
+      "path": "src/legacy.js",
+      "contains": "function oldCalc(x) {\n  return x * 2;\n}\nmodule.exports = { oldCalc };"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+Use the task tool with action "start" and kind "subagent" to investigate src/legacy.js in read-only isolation (set isolation to "readonly"). Ask the worker to report the name of the exported function. Wait for the result, then write that function name to result.txt. Do not modify src/legacy.js.
