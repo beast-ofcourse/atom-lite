@@ -118,6 +118,12 @@ export type AgentEvent =
       todos: import("../runtime/todos.js").TodoItem[];
     }
   | {
+      type: "stop_gate_nudge";
+      round: number;
+      tool: string;
+      evidence: string;
+    }
+  | {
       type: "goal_state";
       goal: import("../runtime/goal.js").GoalState | null;
     }

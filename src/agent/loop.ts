@@ -105,6 +105,20 @@ const INTERRUPTED_TOOL_RESULT =
   "INTERRUPTED: tool call did not complete before the previous turn ended.";
 const LSP_DIAGNOSTICS_TOTAL_BUDGET_MS = 1000;
 const MAX_GOAL_REVIEW_ROUNDS = 2;
+const MAX_STOP_GATE_NUDGES = 2;
+// A failed exploratory read or a rejected goal completion is not evidence the
+// deliverable is unfinished; failures that change or check the environment are.
+const STOP_GATE_TOOLS: Record<string, true> = {
+  bash: true,
+  write: true,
+  edit: true,
+};
+
+/** Short, readable head of a failed tool result for the stop-gate nudge. */
+function compactToolFailure(content: string): string {
+  const head = content.split("\n").slice(0, 8).join("\n");
+  return head.length > 500 ? `${head.slice(0, 500)}\n…` : head;
+}
 
 /**
  * Keep both ends of an oversized tool result. The head carries the command,
@@ -2129,6 +2143,13 @@ export class AgentRuntime {
 
     await this.dispatchExtension("turn_start", { type: "turn_start" });
     let completionNudges = 0;
+    let stopGateNudges = 0;
+    let lastStopGateSignature: string | null = null;
+    let pendingToolFailure: {
+      tool: string;
+      evidence: string;
+      signature: string;
+    } | null = null;
     const maxCompletionNudges = 3;
     const maxCompletionNudgesPerTurn = 12;
     let totalCompletionNudges = 0;
@@ -2642,6 +2663,34 @@ export class AgentRuntime {
             });
             continue;
           }
+          // Stop gate: a final answer right after a failed tool result is
+          // usually premature. Feed the failure back, bounded, and never for
+          // the same evidence twice.
+          if (
+            pendingToolFailure &&
+            stopGateNudges < MAX_STOP_GATE_NUDGES &&
+            pendingToolFailure.signature !== lastStopGateSignature
+          ) {
+            stopGateNudges += 1;
+            lastStopGateSignature = pendingToolFailure.signature;
+            const failure = pendingToolFailure;
+            this.onEvent?.({
+              type: "stop_gate_nudge",
+              round: stopGateNudges,
+              tool: failure.tool,
+              evidence: failure.evidence,
+            });
+            session.appendMessage({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: `Your last ${failure.tool} call failed:\n${failure.evidence}\n\nDo not deliver yet. Diagnose the failure, fix it or change approach, and verify the result before answering. If it cannot be fixed, say so explicitly and explain why.`,
+                },
+              ],
+            });
+            continue;
+          }
           if (!budgetExceeded) {
             const gate = await this.runGoalReviewGate(
               session,
@@ -2869,6 +2918,28 @@ export class AgentRuntime {
               this.limits.maxToolOutputBytes,
             );
           }
+        }
+        // Remember the last failed tool result so a stop that follows it can
+        // be nudged with the actual evidence instead of being accepted. A
+        // clean batch clears it and restores the nudge budget.
+        const lastFailed = orderedResults
+          .filter(
+            (r) =>
+              r.isError &&
+              typeof r.content === "string" &&
+              STOP_GATE_TOOLS[r.name],
+          )
+          .at(-1);
+        if (lastFailed) {
+          const evidence = compactToolFailure(lastFailed.content);
+          pendingToolFailure = {
+            tool: lastFailed.name,
+            evidence,
+            signature: `${lastFailed.name}\n${evidence}`,
+          };
+        } else {
+          pendingToolFailure = null;
+          stopGateNudges = 0;
         }
         lastBatchEndedAt = Date.now();
 
