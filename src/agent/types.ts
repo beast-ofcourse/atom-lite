@@ -203,8 +203,10 @@ export interface AgentRuntimeOptions {
   keepTokens?: number;
   /** Prepare summaries ahead of the trigger in a default context manager. */
   background?: boolean;
-  /** Opt-in cache keep-alive settings. */
+  /** Opt-in cache keep-alive settings; provider/model `cache.warming` overrides it. */
   warming?: import("../config/schema.js").Config["context"]["warming"];
+  /** Whether this runtime may warm its provider cache. Child runtimes pass false. */
+  allowWarming?: boolean;
   /** Resolved compaction policy for a default context manager. */
   compactionStrategy?: "auto" | "summary" | "native";
   /** Compaction reserve for a default context manager. */

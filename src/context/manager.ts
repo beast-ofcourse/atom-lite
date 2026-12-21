@@ -90,10 +90,18 @@ export interface ContextManagerOptions {
     phase: "started" | "failed",
     detail: { model: string; strategy: string; reason?: string },
   ) => void;
+  /** Observes provider calls issued for summaries and native compaction. */
+  onModelRequest?: ModelRequestObserver;
   /** Prompt-cache layout mode. Off preserves the original message order. */
   cacheMode?: "off" | "automatic" | "explicit";
   /** Resolved repo-map settings. Defaults apply when omitted. */
   repoMap?: RepoMapOptions;
+}
+
+/** Start and end hooks around a model call issued by the context manager. */
+export interface ModelRequestObserver {
+  onStart(request: ModelRequest): void;
+  onEnd(): void;
 }
 
 /** State the runtime injects every turn and feeds into the summarizer. */
@@ -267,11 +275,13 @@ export class ContextManager {
     sessionId: "",
     requestId: "",
   };
+  private modelRequestObserver: ModelRequestObserver | undefined;
 
   constructor(opts: ContextManagerOptions) {
     this.opts = opts;
     this.compactEveryNTurns = opts.compactEveryNTurns ?? 0;
     this.reserve = resolveReserve(opts.compactAtPercent, opts.buffer);
+    this.modelRequestObserver = opts.onModelRequest;
   }
 
   setProvider(provider: ProviderAdapter, model?: string): void {
@@ -351,6 +361,10 @@ export class ContextManager {
   /** Cache-relevant shape of the last real request, replayed by summarizer calls. */
   setSummaryShape(shape: SummaryRequestShape): void {
     this.summaryShape = { ...shape };
+  }
+
+  setModelRequestObserver(observer: ModelRequestObserver | undefined): void {
+    this.modelRequestObserver = observer;
   }
 
   setSystemPrompt(prompt: string): void {
@@ -957,7 +971,13 @@ export class ContextManager {
         ...(shape.options !== undefined ? { options: shape.options } : {}),
         signal: this.summarizerSignal(signal),
       };
-      const resp = await this.opts.provider.generate(summaryReq);
+      this.modelRequestObserver?.onStart(summaryReq);
+      let resp;
+      try {
+        resp = await this.opts.provider.generate(summaryReq);
+      } finally {
+        this.modelRequestObserver?.onEnd();
+      }
       recordModelUsage(
         this.opts.usageLedger,
         {
@@ -1117,21 +1137,37 @@ export class ContextManager {
     for (const step of [1, ...SHRINK_STEPS]) {
       this.throwIfAborted(signal);
       try {
-        const response = await compact({
+        const compactRequest: ModelRequest = {
           model: this.opts.model,
           messages,
-          recentUserMessages: recent.filter(
-            (message) => message.role === "user",
-          ),
-          keepTokens: Math.max(1, Math.floor(keepTokens * step)),
-          signal: this.summarizerSignal(signal),
           ...(shape.sessionId !== undefined
             ? { sessionId: shape.sessionId }
             : {}),
           ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
           ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
           ...(shape.options !== undefined ? { options: shape.options } : {}),
-        });
+        };
+        this.modelRequestObserver?.onStart(compactRequest);
+        let response;
+        try {
+          response = await compact({
+            model: this.opts.model,
+            messages,
+            recentUserMessages: recent.filter(
+              (message) => message.role === "user",
+            ),
+            keepTokens: Math.max(1, Math.floor(keepTokens * step)),
+            signal: this.summarizerSignal(signal),
+            ...(shape.sessionId !== undefined
+              ? { sessionId: shape.sessionId }
+              : {}),
+            ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
+            ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
+            ...(shape.options !== undefined ? { options: shape.options } : {}),
+          });
+        } finally {
+          this.modelRequestObserver?.onEnd();
+        }
         const payload =
           typeof response?.payload === "string" ? response.payload : "";
         if (!payload) {

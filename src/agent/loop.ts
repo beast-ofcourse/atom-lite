@@ -588,7 +588,6 @@ export class AgentRuntime {
   private todoStoreInjected: boolean;
   private goalStoreInjected: boolean;
   private warmer: CacheWarmer | null = null;
-  private lastBuiltMessages: Message[] | null = null;
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
   private providerToolsCache: {
@@ -722,31 +721,24 @@ export class AgentRuntime {
     this.goalStoreInjected = options.goalStore !== undefined;
     this.goalReviewer = options.goalReviewer;
     this.contextManager.setModelContextWindow(options.contextWindow);
-    if (options.warming) {
-      const config =
-        typeof options.warming === "object" ? options.warming : null;
+    if (options.allowWarming !== false) {
       this.warmer = new CacheWarmer({
         provider: this.provider,
         model: this.model,
-        getMessages: () => this.lastBuiltMessages,
-        getSessionId: () =>
-          this.currentSession
-            ? sessionAffinityId(this.currentSession)
-            : undefined,
-        getTools: () => this.providerTools().map((tool) => tool.definition),
-        intervalMs:
-          config && typeof config.interval === "number"
-            ? config.interval
-            : "auto",
-        durationMs: config?.duration ?? 1_800_000,
+        warming: options.warming,
+      });
+      this.contextManager.setModelRequestObserver({
+        onStart: (request) => this.warmer?.beginRequest(request),
+        onEnd: () => void this.warmer?.endRequest(),
       });
     }
   }
 
   switchModel(provider: AgentRuntimeOptions["provider"], model?: string): void {
-    this.warmer?.stop();
+    this.warmer?.reset();
     this.provider = provider;
     if (model) this.model = model;
+    this.warmer?.setProvider(provider, this.model);
     this.contextManager.setProvider(provider, this.model);
     // The new model has a fresh window; usage from the old one is meaningless.
     this.contextUsed = undefined;
@@ -818,9 +810,8 @@ export class AgentRuntime {
 
   /** Reset per-session context usage (e.g. when starting a new session). */
   resetContextUsage(): void {
-    this.warmer?.stop();
+    this.warmer?.reset();
     this.deadline = null;
-    this.lastBuiltMessages = null;
     this.contextUsed = undefined;
     this.totalTokensUsed = 0;
     this.cumulativeInput = 0;
@@ -876,6 +867,14 @@ export class AgentRuntime {
     return this.variants.find((variant) => variant.id === this.variantId);
   }
 
+  private currentRequestOptions(): Record<string, unknown> {
+    return modelRequestOptions({
+      effort: this.effort,
+      reasoning: this.reasoning,
+      temperature: this.persona?.temperature,
+    });
+  }
+
   /** Cache-relevant shape of the real request the next build/summary follows. */
   private summaryRequestShape(
     session: { id?: string; parentSession?: string },
@@ -885,11 +884,7 @@ export class AgentRuntime {
       sessionId: sessionAffinityId(session),
       tools,
       variant: this.currentVariant(),
-      options: modelRequestOptions({
-        effort: this.effort,
-        reasoning: this.reasoning,
-        temperature: this.persona?.temperature,
-      }),
+      options: this.currentRequestOptions(),
     };
   }
 
@@ -2348,8 +2343,6 @@ export class AgentRuntime {
         const buildMs = Date.now() - buildStartedAt;
         contextBuildMs += buildMs;
         turnMessages = messages;
-        this.lastBuiltMessages = messages;
-        this.warmer?.start();
         await this.dispatchExtension("context_build", {
           type: "context_build",
           messages,
@@ -2420,6 +2413,7 @@ export class AgentRuntime {
           });
         }
         const providerTools = this.providerTools();
+        const providerToolDefinitions = providerTools.map((t) => t.definition);
         let modelError: unknown;
         modelCalls += 1;
         const requestStartedAt = Date.now();
@@ -2431,12 +2425,20 @@ export class AgentRuntime {
           firstTokenMs: null,
         };
         steps.push(step);
+        this.warmer?.beginRequest({
+          model: this.model,
+          messages,
+          tools: providerToolDefinitions,
+          variant: this.currentVariant(),
+          options: this.currentRequestOptions(),
+          sessionId: sessionAffinityId(session),
+        });
         try {
           for await (const ev of runModelTurn({
             provider: this.provider,
             model: this.model,
             messages,
-            tools: providerTools.map((t) => t.definition),
+            tools: providerToolDefinitions,
             effort: this.effort,
             reasoning: this.reasoning,
             variant: this.currentVariant(),
@@ -2496,6 +2498,8 @@ export class AgentRuntime {
           }
         } catch (err) {
           modelError = err;
+        } finally {
+          void this.warmer?.endRequest();
         }
 
         if (modelError) {
@@ -3249,39 +3253,50 @@ export class AgentRuntime {
       history,
       signal,
     );
-    this.lastBuiltMessages = messages;
 
     let streamedText = "";
     let finalText = "";
     let response: {
       message?: { content?: Array<{ type: string; text?: string }> };
     } | null = null;
-    for await (const ev of runModelTurn({
-      provider: this.provider,
+    this.warmer?.beginRequest({
       model: this.model,
       messages,
       tools: toolDefs,
-      effort: this.effort,
-      reasoning: this.reasoning,
       variant: this.currentVariant(),
-      temperature: this.persona?.temperature,
-      signal,
-      requestId,
-      usageLedger: this.usageLedger,
+      options: this.currentRequestOptions(),
       sessionId: sessionAffinityId(session),
-      usageSessionId: this.usageSessionId,
-      usageAttribution: this.usageAttribution,
-    })) {
-      if (ev.type === "assistant_delta") {
-        streamedText += ev.text;
-      } else if (ev.type === "assistant_text") {
-        streamedText = ev.text;
-      } else if (ev.type === "final") {
-        response = ev.response as {
-          message?: { content?: Array<{ type: string; text?: string }> };
-        };
-        streamedText = ev.streamedText || streamedText;
+    });
+    try {
+      for await (const ev of runModelTurn({
+        provider: this.provider,
+        model: this.model,
+        messages,
+        tools: toolDefs,
+        effort: this.effort,
+        reasoning: this.reasoning,
+        variant: this.currentVariant(),
+        temperature: this.persona?.temperature,
+        signal,
+        requestId,
+        usageLedger: this.usageLedger,
+        sessionId: sessionAffinityId(session),
+        usageSessionId: this.usageSessionId,
+        usageAttribution: this.usageAttribution,
+      })) {
+        if (ev.type === "assistant_delta") {
+          streamedText += ev.text;
+        } else if (ev.type === "assistant_text") {
+          streamedText = ev.text;
+        } else if (ev.type === "final") {
+          response = ev.response as {
+            message?: { content?: Array<{ type: string; text?: string }> };
+          };
+          streamedText = ev.streamedText || streamedText;
+        }
       }
+    } finally {
+      void this.warmer?.endRequest();
     }
     if (response?.message?.content) {
       const text = response.message.content
