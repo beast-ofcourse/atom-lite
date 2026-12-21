@@ -92,3 +92,65 @@ test("transcript trims again when a live entry grows past the line budget", () =
   assert.ok(lines.length <= TRANSCRIPT_MAX_LINES + 2);
   assert.match(lines.join("\n"), /live grew/);
 });
+
+test("rewindTo drops only rows after the mark and restoreAfter puts them back in place", () => {
+  const t = new Transcript();
+  const earlier = new Text("earlier");
+  t.add(earlier);
+  const mark = t.mark();
+  const firstRow = new Text("turn row 1");
+  const secondRow = new Text("turn row 2");
+  t.add(firstRow);
+  t.add(secondRow);
+
+  const removed = t.rewindTo(mark);
+  assert.deepEqual(removed, [firstRow, secondRow]);
+  assert.equal(t.container.children.length, 1);
+  assert.equal(t.container.children[0], earlier);
+
+  const notice = new Text("Undo: reverted 1 file(s)");
+  t.add(notice);
+  t.restoreAfter(mark, removed);
+  assert.deepEqual(t.container.children, [
+    earlier,
+    firstRow,
+    secondRow,
+    notice,
+  ]);
+});
+
+test("rewindTo clears an empty transcript and restoreAfter re-adds rows", () => {
+  const t = new Transcript();
+  const mark = t.mark();
+  assert.equal(mark, undefined);
+  const row = new Text("only turn");
+  t.add(row);
+
+  const removed = t.rewindTo(mark);
+  assert.deepEqual(removed, [row]);
+  assert.equal(t.container.children.length, 0);
+
+  t.restoreAfter(mark, removed);
+  assert.deepEqual(t.container.children, [row]);
+});
+
+test("rewindTo falls back to the survivors when the boundary row was pruned", () => {
+  const t = new Transcript();
+  const seed = new Text("seed");
+  t.add(seed);
+  const mark = t.mark();
+  assert.ok(mark);
+  for (let i = 0; i < TRANSCRIPT_MAX_CHILDREN + TRANSCRIPT_PRUNE_COUNT; i++) {
+    t.add(new Text(`turn ${i}`));
+  }
+  assert.equal(t.container.children.includes(mark), false);
+
+  const before = t.container.children.length;
+  const removed = t.rewindTo(mark);
+  assert.equal(removed.length, before - 1);
+  assert.equal(t.container.children.length, 1);
+  assert.match(
+    t.container.children[0].render(80).join("\n"),
+    /earlier entries hidden/,
+  );
+});

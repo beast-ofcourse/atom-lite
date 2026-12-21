@@ -43,7 +43,8 @@ import {
   BackgroundTaskManager,
   createTaskStore,
 } from "../runtime/background-tasks.js";
-import { UndoManager } from "../runtime/undo.js";
+import { UndoManager, type UndoRecord } from "../runtime/undo.js";
+import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import { redactSecrets } from "../security/redaction.js";
 import {
@@ -2112,12 +2113,30 @@ export async function run(args: string[]): Promise<void> {
   const steeringQueue: string[] = [];
   const recallStack: RecallEntry[] = [];
   runtime.setSteeringQueue(steeringQueue);
+  const turnViews = new WeakMap<
+    UndoRecord,
+    { mark: Component | undefined; removed: Component[] }
+  >();
+
+  function markTurnStart(
+    prompt: string,
+    spacerCount = 1,
+  ): Component | undefined {
+    const mark = transcript.mark();
+    for (let i = 0; i < spacerCount; i++) transcript.add(new Spacer(1));
+    transcript.add(new UserBox(`> ${prompt}`));
+    tui.requestRender();
+    return mark;
+  }
 
   /** Run one interactive turn while keeping the status bar's activity fresh. */
   async function runTurn(
     prompt: string,
     submittedAt = Date.now(),
+    origin?: { mark: Component | undefined; prompt: string },
   ): Promise<void> {
+    // origin.mark is undefined on a first turn; only internal turns capture here.
+    const turnMark = origin ? origin.mark : transcript.mark();
     activity.start("formulating");
     turnStartedAt = Date.now();
     const queuedMs = Math.max(0, turnStartedAt - submittedAt);
@@ -2169,11 +2188,13 @@ export async function run(args: string[]): Promise<void> {
     } finally {
       if (beforeSnapshot) {
         try {
-          await undoManager.commitTurn(session, {
+          const record = await undoManager.commitTurn(session, {
             before: beforeSnapshot,
             messageCountBefore,
             messageCountAfter: session.messages.length,
+            prompt: origin?.prompt,
           });
+          if (record) turnViews.set(record, { mark: turnMark, removed: [] });
         } catch {
           // best effort
         }
@@ -2209,10 +2230,11 @@ export async function run(args: string[]): Promise<void> {
       }
       if (!cancelled && messageQueue.length > 0) {
         const next = messageQueue.shift()!;
-        transcript.add(new Spacer(1));
-        transcript.add(new UserBox(`> ${next.text}`));
-        tui.requestRender();
-        void runTurn(next.text, next.submittedAt).catch((err) => {
+        const mark = markTurnStart(next.text);
+        void runTurn(next.text, next.submittedAt, {
+          mark,
+          prompt: next.text,
+        }).catch((err) => {
           appendLine(
             `atom-lite: ${err instanceof Error ? err.message : String(err)}`,
             theme.tokens.error,
@@ -2239,6 +2261,12 @@ export async function run(args: string[]): Promise<void> {
       tui.requestRender();
       return;
     }
+    const view = turnViews.get(record);
+    if (view) view.removed = transcript.rewindTo(view.mark);
+    if (record.prompt) {
+      input.setText(record.prompt);
+      refreshInputBorder(record.prompt);
+    }
     appendLine(
       `Undo: reverted ${record.files.length} file(s)`,
       theme.tokens.success,
@@ -2259,6 +2287,12 @@ export async function run(args: string[]): Promise<void> {
       appendLine("Nothing to redo");
       tui.requestRender();
       return;
+    }
+    const view = turnViews.get(record);
+    if (view) transcript.restoreAfter(view.mark, view.removed);
+    if (record.prompt && input.getText() === record.prompt) {
+      input.setText("");
+      refreshInputBorder("");
     }
     appendLine(
       `Redo: restored ${record.files.length} file(s)`,
@@ -3471,11 +3505,8 @@ export async function run(args: string[]): Promise<void> {
       appendLine(`skill not found: ${name}`);
       return false;
     }
-    if (extra) {
-      transcript.add(new Spacer(1));
-      transcript.add(new UserBox(`> ${extra}`));
-      tui.requestRender();
-    }
+    let mark: Component | undefined;
+    if (extra) mark = markTurnStart(extra);
     session.appendMessage({ role: "system", content });
     if (typeof session.appendEvent === "function") {
       session.appendEvent({ type: "skill_loaded", name });
@@ -3487,7 +3518,7 @@ export async function run(args: string[]): Promise<void> {
     }
     appendLine(`Loaded skill: ${name}`, theme.tokens.dim);
     if (extra) {
-      await runTurn(extra);
+      await runTurn(extra, Date.now(), { mark, prompt: extra });
     }
     return true;
   }
@@ -3678,11 +3709,8 @@ export async function run(args: string[]): Promise<void> {
         trackQueued(recallStack, messageQueue, steeringQueue, "steer", message);
         appendLine(`steering: ${message}`, theme.tokens.dim);
       } else {
-        transcript.add(new Spacer(1));
-        transcript.add(new Spacer(1));
-        transcript.add(new UserBox(`> ${message}`));
-        tui.requestRender();
-        await runTurn(message);
+        const mark = markTurnStart(message, 2);
+        await runTurn(message, Date.now(), { mark, prompt: message });
       }
       tui.requestRender();
     },
@@ -5605,10 +5633,8 @@ export async function run(args: string[]): Promise<void> {
       tui.requestRender();
       return;
     }
-    transcript.add(new Spacer(1));
-    transcript.add(new UserBox(`> ${trimmed}`));
-    tui.requestRender();
-    await runTurn(trimmed);
+    const mark = markTurnStart(trimmed);
+    await runTurn(trimmed, Date.now(), { mark, prompt: trimmed });
   };
 
   approvals.handler = interactive

@@ -33,17 +33,23 @@ test("undo restores files and message pointer, redo restores both", async () => 
       { role: "assistant", content: [{ type: "text", text: "done" }] },
     );
     writeFileSync(join(dir, "file.txt"), "edited\n");
-    const record = await manager.commitTurn(session, { messageID: "m1" });
+    const record = await manager.commitTurn(session, {
+      messageID: "m1",
+      prompt: "do it",
+    });
     assert.ok(record);
     assert.deepEqual(record!.files, ["file.txt"]);
+    assert.equal(record!.prompt, "do it");
     assert.equal(manager.hasUndo(session), true);
 
-    await manager.undo(session);
+    const undone = await manager.undo(session);
+    assert.equal(undone?.prompt, "do it");
     assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "original\n");
     assert.equal(session.messages.length, 0);
     assert.equal(manager.hasRedo(session), true);
 
-    await manager.redo(session);
+    const redone = await manager.redo(session);
+    assert.equal(redone?.prompt, "do it");
     assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
     assert.equal(session.messages.length, 2);
     assert.equal(manager.hasUndo(session), true);

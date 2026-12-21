@@ -150,7 +150,6 @@ export class StreamText {
       this.live.render(warmWidth);
     }
     this.live.setText("");
-    this.transcript.add(this.live);
   }
 
   /** Place the live block after the current turn's chrome before streaming. */
@@ -209,5 +208,13 @@ export class StreamText {
     this.buffer = "";
     this.live.setText("");
     this.active = false;
+    // The live block is streaming furniture, not history: keep it out of the
+    // transcript between turns so rewind marks anchor to real rows.
+    const children = this.transcript.container.children;
+    const index = children.indexOf(this.live);
+    if (index >= 0) {
+      children.splice(index, 1);
+      this.transcript.markStructureChanged();
+    }
   }
 }

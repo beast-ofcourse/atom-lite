@@ -145,3 +145,19 @@ test("stream text reflects a later append in the next render", () => {
 
   assert.match(transcript.container.render(80).join("\n"), /beta/);
 });
+
+test("stream text detaches the live block when finalized", () => {
+  const transcript = new Transcript();
+  transcript.add(new Text("header"));
+  const stream = new StreamText(transcript, 200, 200);
+  assert.equal(transcript.container.children.length, 1);
+  stream.append("answer");
+  stream.finalize();
+  assert.equal(transcript.container.children.length, 2);
+
+  const mark = transcript.mark();
+  stream.append("next answer");
+  stream.finalize();
+  const removed = transcript.rewindTo(mark);
+  assert.equal(removed.length, 1);
+});

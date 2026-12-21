@@ -88,6 +88,46 @@ export class Transcript {
     this.markStructureChanged();
   }
 
+  /** Capture the current end of the transcript as a rewind boundary. */
+  mark(): Component | undefined {
+    const children = this.container.children;
+    return children[children.length - 1];
+  }
+
+  /** Remove every child added after `mark` and return the removed rows. */
+  rewindTo(mark: Component | undefined): Component[] {
+    const children = this.container.children;
+    let start = this.marker ? 1 : 0;
+    if (mark) {
+      const index = children.indexOf(mark);
+      if (index >= 0) start = index + 1;
+    }
+    const removed = children.splice(start) as Component[];
+    for (const child of removed) this.heights.delete(child);
+    this.markStructureChanged();
+    return removed;
+  }
+
+  /** Re-insert rows removed by `rewindTo` right after `mark`. */
+  restoreAfter(
+    mark: Component | undefined,
+    children: readonly Component[],
+  ): void {
+    if (children.length === 0) return;
+    const existing = this.container.children;
+    let index = this.marker ? 1 : 0;
+    if (mark) {
+      const found = existing.indexOf(mark);
+      if (found >= 0) index = found + 1;
+    }
+    for (const child of children) {
+      child.invalidate?.();
+      this.heights.delete(child);
+    }
+    existing.splice(index, 0, ...children);
+    this.markStructureChanged();
+  }
+
   addLine(text: string): void {
     this.add(new Text(this.theme.tokens.text(text)));
   }

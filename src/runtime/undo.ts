@@ -10,6 +10,7 @@ export interface UndoRecord {
   messageCountBefore: number;
   messageCountAfter: number;
   droppedMessages?: Message[];
+  prompt?: string;
 }
 
 interface SessionLike {
@@ -73,6 +74,7 @@ export class UndoManager {
       messageCountBefore?: number;
       messageCountAfter?: number;
       messageID?: string;
+      prompt?: string;
     } = {},
   ): Promise<UndoRecord | undefined> {
     const before = options.before ?? session.pendingSnapshot;
@@ -94,6 +96,7 @@ export class UndoManager {
         session.pendingMessageCount ??
         session.messages.length,
       messageCountAfter: options.messageCountAfter ?? session.messages.length,
+      prompt: options.prompt,
     };
     undoStack(session).push(record);
     redoStack(session).length = 0;
