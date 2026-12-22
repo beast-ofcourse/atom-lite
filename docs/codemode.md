@@ -35,17 +35,21 @@ return reads.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
 
 `runtime.codeMode.mode` selects the surface:
 
-- `direct` (default) — every tool is offered directly, plus `execute`.
-- `hybrid` — `execute`, `edit`, `write`, `bash`, and the session tools stay direct; bulk read tools (`read`, `grep`, `glob`, `webfetch`, `websearch`, LSP, MCP/extension tools) are reachable only from a script and listed in the system prompt catalog.
-- `execute` — catalog-first: the model is offered `execute`, `question`, `task`, `todo`, and `goal`. Every other tool is reachable only from a script and listed in the system prompt catalog.
+- `direct` (default) — every non-hidden tool is offered directly, plus `execute`; `deferred` and `codemode` tools are declared only after `tool_search` loads them.
+- `hybrid` — `execute`, `edit`, `write`, `bash`, and the session tools stay direct, plus `model-only` tools and any `tool_search`-loaded tools; every other script-callable tool is listed in the system prompt catalog.
+- `execute` — catalog-first: the model is offered `execute`, `question`, `task`, `todo`, `goal`, `model-only` tools, and `tool_search`-loaded tools; every other script-callable tool is listed in the system prompt catalog.
 
 Switching is one configuration value, so the surfaces can be compared on the same tasks.
 
 ## Catalog and `search`
 
-In the catalog modes (`hybrid` and `execute`) the catalog lists each hidden tool's TypeScript signature grouped by namespace, budgeted to roughly 2000 tokens and cached against the tool inventory. Dotted names and `__` separators form nested namespaces (`mcp__server__tool` and `mcp.server.tool` are both `tools.mcp.server.tool`).
+In the catalog modes (`hybrid` and `execute`) the catalog lists each catalogued tool's TypeScript signature grouped by namespace, budgeted to roughly 2000 tokens and cached against the tool inventory. Dotted names and `__` separators form nested namespaces (`mcp__server__tool` and `mcp.server.tool` are both `tools.mcp.server.tool`).
+
+`tool_search` complements the catalog in `hybrid` and `execute`: `deferred` and `codemode` tools are catalogued until `tool_search` loads them, then leave the catalog and are declared directly for the next call while remaining callable from scripts. `direct` tools stay catalogued unless they are in the surface's direct allowlist (the session tools, plus `edit`, `write`, and `bash` in `hybrid`).
 
 An overflowing namespace reports how many tools are hidden and points at `search`. Use `search("query")` or `tools.search({ query })` to find an unlisted tool, then copy a returned path verbatim. Do not build a path from a computed value. An unknown path still suggests a real one from the current inventory.
+
+Script `search()` and `tool_search` share the same Okapi BM25 ranker: an exact tool-name query ranks that tool first, tools matching more distinct query terms rank above tools matching fewer, and tokenization splits camelCase, stems plurals, and segments non-ASCII text with `Intl.Segmenter`. Ordering is deterministic for a given query and catalog. `model-only` and `hidden` tools are not script-callable and are absent from the script `tools` object and `search()`, so `tool_search` itself cannot be called from a script.
 
 ## `fetch` versus `webfetch`
 
