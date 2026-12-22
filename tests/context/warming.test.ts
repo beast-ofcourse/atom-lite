@@ -3,7 +3,7 @@
 // keep-alive message, never overlaps a real request, stops only on a real
 // cache miss, and retries after an error. "auto" is 90% of the resolved cache
 // lifetime (four minutes without one); a cache that outlives the warming window
-// is not warmed.
+// is not warmed regardless of interval mode.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CacheWarmer } from "../../dist/context/warming.js";
@@ -15,15 +15,10 @@ type Timer = { handle: number; fn: () => void; ms: number };
 
 interface HarnessOptions {
   warming?: any;
-  intervalMs?: number | "auto";
-  durationMs?: number;
   cacheTtlMs?: number;
   cacheProfile?: any;
   responses?: any[];
   respond?: (request: any, index: number) => any;
-  getMessages?: () => any;
-  getTools?: () => any;
-  getSessionId?: () => string | undefined;
   now?: () => number;
 }
 
@@ -59,19 +54,7 @@ function harness(options: HarnessOptions = {}) {
   };
   const warmer = new CacheWarmer({
     provider: provider as any,
-    model: "m",
-    getMessages:
-      options.getMessages ??
-      (() => [{ role: "system", content: "stable prefix" }]),
-    ...(options.getTools ? { getTools: options.getTools } : {}),
-    ...(options.getSessionId ? { getSessionId: options.getSessionId } : {}),
     ...(options.warming !== undefined ? { warming: options.warming } : {}),
-    ...(options.intervalMs !== undefined
-      ? { intervalMs: options.intervalMs }
-      : {}),
-    ...(options.durationMs !== undefined
-      ? { durationMs: options.durationMs }
-      : {}),
     schedule: (fn, ms) => {
       const handle = nextHandle++;
       timers.push({ handle, fn, ms });
@@ -114,9 +97,9 @@ function requestShape(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("warming is off by default and provider cache.warming overrides the global setting", () => {
+test("warming is off by default and provider cache.warming overrides the global setting", async () => {
   const off = harness();
-  off.warmer.start();
+  await off.request();
   assert.equal(off.warmer.active, false);
   assert.equal(off.timers.length, 0);
 
@@ -125,7 +108,7 @@ test("warming is off by default and provider cache.warming overrides the global 
     cacheProfile: { warming: true },
     cacheTtlMs: 60_000,
   });
-  globalOffProviderOn.warmer.start();
+  await globalOffProviderOn.request();
   assert.equal(globalOffProviderOn.warmer.active, true);
   assert.equal(globalOffProviderOn.timers[0].ms, 54_000);
 
@@ -133,7 +116,7 @@ test("warming is off by default and provider cache.warming overrides the global 
     warming: true,
     cacheProfile: { warming: false },
   });
-  globalOnProviderOff.warmer.start();
+  await globalOnProviderOff.request();
   assert.equal(globalOnProviderOff.warmer.active, false);
   assert.equal(globalOnProviderOff.timers.length, 0);
 
@@ -141,54 +124,54 @@ test("warming is off by default and provider cache.warming overrides the global 
     warming: { interval: 100_000, duration: 200_000 },
     cacheProfile: { warming: { interval: 30_000, duration: 120_000 } },
   });
-  providerTiming.warmer.start();
+  await providerTiming.request();
   assert.equal(providerTiming.timers[0].ms, 30_000);
 
   const defaults = harness({
     warming: true,
     cacheProfile: { warming: true },
   });
-  defaults.warmer.start();
+  await defaults.request();
   assert.equal(defaults.timers[0].ms, 240_000);
 });
 
-test("auto interval follows the resolved cache lifetime and falls back to four minutes", () => {
+test("auto interval follows the resolved cache lifetime and falls back to four minutes", async () => {
   const ttl = harness({
     warming: { interval: "auto", duration: 4_000_000 },
     cacheTtlMs: 3_600_000,
   });
-  ttl.warmer.start();
+  await ttl.request();
   assert.equal(ttl.timers[0].ms, 3_240_000);
 
   const fallback = harness({
     warming: { interval: "auto", duration: 4_000_000 },
   });
-  fallback.warmer.start();
+  await fallback.request();
   assert.equal(fallback.timers[0].ms, 240_000);
 
   const explicit = harness({
     warming: { interval: 5_000, duration: 10_000 },
-    cacheTtlMs: 3_600_000,
+    cacheTtlMs: 6_000,
   });
-  explicit.warmer.start();
+  await explicit.request();
   assert.equal(explicit.timers[0].ms, 5_000);
 });
 
-test("auto interval derives from cacheProfile.ttl when cacheTtlMs is absent", () => {
+test("auto interval derives from cacheProfile.ttl when cacheTtlMs is absent", async () => {
   const h = harness({
     warming: true,
     cacheProfile: { ttl: "5m", warming: true },
   });
-  h.warmer.start();
+  await h.request();
   assert.equal(h.timers[0].ms, 270_000);
 });
 
-test("a cache that outlives the warming duration is not warmed", () => {
+test("a cache that outlives the warming duration is not warmed", async () => {
   const oneHourCache = harness({
     warming: { interval: "auto", duration: 1_800_000 },
     cacheTtlMs: 3_600_000,
   });
-  oneHourCache.warmer.start();
+  await oneHourCache.request();
   assert.equal(oneHourCache.warmer.active, false);
   assert.equal(oneHourCache.timers.length, 0);
 
@@ -196,20 +179,20 @@ test("a cache that outlives the warming duration is not warmed", () => {
     warming: { interval: "auto", duration: 30_000 },
     cacheTtlMs: 30_000,
   });
-  equalToDuration.warmer.start();
+  await equalToDuration.request();
   assert.equal(equalToDuration.timers.length, 0);
 
   const shorterCache = harness({
     warming: { interval: "auto", duration: 40_000 },
     cacheTtlMs: 30_000,
   });
-  shorterCache.warmer.start();
+  await shorterCache.request();
   assert.equal(shorterCache.timers[0].ms, 27_000);
 
   const fallbackOutlivesWindow = harness({
     warming: { interval: "auto", duration: 60_000 },
   });
-  fallbackOutlivesWindow.warmer.start();
+  await fallbackOutlivesWindow.request();
   assert.equal(fallbackOutlivesWindow.warmer.active, false);
   assert.equal(fallbackOutlivesWindow.timers.length, 0);
 
@@ -217,15 +200,23 @@ test("a cache that outlives the warming duration is not warmed", () => {
     warming: { interval: 10_000, duration: 10_000 },
     cacheTtlMs: 30_000,
   });
-  explicitNotShorter.warmer.start();
+  await explicitNotShorter.request();
   assert.equal(explicitNotShorter.warmer.active, false);
   assert.equal(explicitNotShorter.timers.length, 0);
+
+  const explicitBeatenByCache = harness({
+    warming: { interval: 5_000, duration: 30_000 },
+    cacheTtlMs: 30_000,
+  });
+  await explicitBeatenByCache.request();
+  assert.equal(explicitBeatenByCache.warmer.active, false);
+  assert.equal(explicitBeatenByCache.timers.length, 0);
 
   const profileLifetime = harness({
     warming: true,
     cacheProfile: { ttl: "1h", warming: true },
   });
-  profileLifetime.warmer.start();
+  await profileLifetime.request();
   assert.equal(profileLifetime.warmer.active, false);
   assert.equal(profileLifetime.timers.length, 0);
 });
@@ -233,7 +224,7 @@ test("a cache that outlives the warming duration is not warmed", () => {
 test("every non-warming request re-anchors the interval and duration to its send time", async () => {
   const h = harness({
     warming: { interval: 4_000, duration: 5_000 },
-    cacheTtlMs: 60_000,
+    cacheTtlMs: 4_000,
   });
   await h.request({ messages: [{ role: "system", content: "first" }] });
   assert.equal(h.timers[0].ms, 4_000);
@@ -251,14 +242,14 @@ test("every non-warming request re-anchors the interval and duration to its send
   assert.match(JSON.stringify(h.requests[0].messages), /second/);
   assert.doesNotMatch(JSON.stringify(h.requests[0].messages), /first/);
   // The ping at t=4000 starts a new interval (t=8000) but keeps the window
-  // anchored at the request sent at t=3000 (expires at t=8000): 4000ms, not
-  // 1000ms left over from the first request's window.
+  // anchored at the request sent at t=3000: 4000ms, not 1000ms left over from
+  // the first request's window.
   assert.equal(h.timers[0].ms, 4_000);
 });
 
 test("a warming ping reuses the last request's full shape and appends a transient keep-alive message", async () => {
   const h = harness({
-    warming: { interval: 1_000, duration: 10_000 },
+    warming: { interval: 1_000, duration: 120_000 },
     cacheTtlMs: 60_000,
     responses: [{ cacheRead: 10, cacheWrite: 0 }],
   });
@@ -314,27 +305,21 @@ test("a warming ping reuses the last request's full shape and appends a transien
   ]);
 });
 
-test("a warming tick started without a recorded request falls back to the getters", async () => {
+test("a warming tick without a recorded request sends nothing", async () => {
   const h = harness({
     warming: true,
     cacheTtlMs: 60_000,
-    getMessages: () => [{ role: "system", content: "stable prefix" }],
-    getTools: () => [{ name: "read", description: "", parameters: {} }],
-    getSessionId: () => "sess-42",
   });
-  h.warmer.start();
   await h.warmer.tick();
-  assert.equal(h.requests[0].sessionId, "sess-42");
-  assert.deepEqual(h.requests[0].tools, [
-    { name: "read", description: "", parameters: {} },
-  ]);
-  assert.deepEqual(h.requests[0].messages, [
-    { role: "system", content: "stable prefix" },
-    {
-      role: "user",
-      content: [{ type: "text", text: KEEP_ALIVE_PROMPT }],
-    },
-  ]);
+  assert.equal(h.requests.length, 0);
+
+  const empty = harness({
+    warming: true,
+    cacheTtlMs: 60_000,
+  });
+  await empty.request({ messages: [] });
+  await empty.warmer.tick();
+  assert.equal(empty.requests.length, 0);
 });
 
 test("a ping that reports both counters stops warming only when cacheRead < cacheWrite", async () => {
@@ -417,7 +402,7 @@ test("a failed ping leaves the session untouched and retries at the next interva
 
 test("a ping is deferred while a real request is in flight and sent right after when the cache is still alive", async () => {
   const h = harness({
-    warming: { interval: 1_000, duration: 10_000 },
+    warming: { interval: 1_000, duration: 60_000 },
     cacheTtlMs: 30_000,
   });
   h.warmer.beginRequest(requestShape());
@@ -455,7 +440,7 @@ test("a deferred ping is dropped when the cache lifetime has expired", async () 
 test("a deferred ping is dropped when the warming duration has expired", async () => {
   const h = harness({
     warming: { interval: 1_000, duration: 2_000 },
-    cacheTtlMs: 30_000,
+    cacheTtlMs: 1_500,
   });
   h.warmer.beginRequest(requestShape());
   h.advance(1_000);
@@ -496,7 +481,7 @@ test("a miss stops warming until the next real request, which resumes it", async
 test("a warming ping does not extend the active window", async () => {
   const h = harness({
     warming: { interval: 4_000, duration: 6_000 },
-    cacheTtlMs: 30_000,
+    cacheTtlMs: 5_000,
   });
   await h.request();
   h.advance(4_000);
@@ -509,7 +494,7 @@ test("a warming ping does not extend the active window", async () => {
 test("the warming window stops warming when its timer fires", async () => {
   const h = harness({
     warming: { interval: 1_000, duration: 2_000 },
-    cacheTtlMs: 30_000,
+    cacheTtlMs: 1_500,
   });
   await h.request();
   h.advance(1_000);
@@ -541,10 +526,14 @@ test("stop cancels warming and reset forgets the last request", async () => {
   assert.equal(h.requests.length, 0);
 
   h.warmer.reset();
-  h.warmer.start();
+  await h.warmer.tick();
+  assert.equal(h.requests.length, 0);
+  await h.request({
+    messages: [{ role: "system", content: "new request" }],
+  });
   await h.warmer.tick();
   assert.equal(h.requests.length, 1);
-  assert.match(JSON.stringify(h.requests[0].messages), /stable prefix/);
+  assert.match(JSON.stringify(h.requests[0].messages), /new request/);
   assert.doesNotMatch(
     JSON.stringify(h.requests[0].messages),
     /recorded request/,

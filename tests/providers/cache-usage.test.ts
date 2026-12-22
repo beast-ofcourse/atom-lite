@@ -39,6 +39,58 @@ test("OpenAI-compatible usage parses Anthropic-style cache counters", () => {
   });
 });
 
+test("OpenAI-compatible usage parses DeepSeek prompt_cache_hit_tokens", () => {
+  const usage = parseOpenAIUsage({
+    prompt_tokens: 100,
+    completion_tokens: 20,
+    total_tokens: 120,
+    prompt_cache_hit_tokens: 70,
+  });
+  assert.deepEqual(usage, {
+    input: 30,
+    output: 20,
+    total: 120,
+    cacheRead: 70,
+  });
+});
+
+test("cached token precedence matches OpenCode", () => {
+  assert.equal(
+    parseOpenAIUsage({
+      prompt_tokens: 100,
+      prompt_tokens_details: { cached_tokens: 10 },
+      prompt_cache_hit_tokens: 20,
+      cached_tokens: 30,
+      cache_read_input_tokens: 40,
+    })?.cacheRead,
+    10,
+  );
+  assert.equal(
+    parseOpenAIUsage({
+      prompt_tokens: 100,
+      prompt_cache_hit_tokens: 20,
+      cached_tokens: 30,
+      cache_read_input_tokens: 40,
+    })?.cacheRead,
+    20,
+  );
+  assert.equal(
+    parseOpenAIUsage({
+      prompt_tokens: 100,
+      cached_tokens: 30,
+      cache_read_input_tokens: 40,
+    })?.cacheRead,
+    30,
+  );
+  assert.equal(
+    parseOpenAIUsage({
+      prompt_tokens: 100,
+      cache_read_input_tokens: 40,
+    })?.cacheRead,
+    40,
+  );
+});
+
 test("usage fixtures without cache fields leave the counters unset", () => {
   assert.deepEqual(
     parseOpenAIUsage({

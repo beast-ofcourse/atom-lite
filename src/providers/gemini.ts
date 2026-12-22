@@ -74,7 +74,10 @@ export interface GeminiConfig {
   headers?: Record<string, string>;
   contextWindow?: number;
   supportsVision?: boolean;
+  /** Per-provider cache layer. */
   cache?: ProviderCacheConfig;
+  /** Per-model cache layer, overriding `cache` field by field. */
+  modelCache?: ProviderCacheConfig;
 }
 
 type GeminiWire =
@@ -231,11 +234,21 @@ export class GeminiAdapter implements ProviderAdapter {
       config.baseUrl ?? "https://generativelanguage.googleapis.com"
     ).replace(/\/$/, "");
     this.headers = config.headers ?? {};
-    this.cacheProfile = resolveCacheProfile({
+    const resolved = resolveCacheProfile({
       baseUrl: this.baseUrl,
       model: this.model,
       provider: config.cache,
+      modelConfig: config.modelCache,
     });
+    // Gemini only applies cachedContent, ttl (warming/freshness), and warming;
+    // never advertise marker or session fields it does not send.
+    this.cacheProfile = {
+      ...(resolved.cachedContent !== undefined
+        ? { cachedContent: resolved.cachedContent }
+        : {}),
+      ...(resolved.ttl !== undefined ? { ttl: resolved.ttl } : {}),
+      ...(resolved.warming !== undefined ? { warming: resolved.warming } : {}),
+    };
     this.cacheTtlMs = parseCacheTtlMs(this.cacheProfile.ttl);
     this.cachedContent = this.cacheProfile.cachedContent;
     this.contextWindowOverride = config.contextWindow;

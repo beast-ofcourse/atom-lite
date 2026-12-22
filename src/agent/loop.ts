@@ -39,6 +39,7 @@ import { isOverflowError } from "../context/checkpoint.js";
 import { estimateMessageTokens } from "../context/budget.js";
 import { discoverInstructionPaths } from "../context/instructions.js";
 import { CacheWarmer } from "../context/warming.js";
+import { CacheFingerprintTracker } from "../context/cache-diagnostics.js";
 import {
   foldInstructionBaseline,
   initialBaseline,
@@ -588,6 +589,7 @@ export class AgentRuntime {
   private todoStoreInjected: boolean;
   private goalStoreInjected: boolean;
   private warmer: CacheWarmer | null = null;
+  private readonly cacheTracker = new CacheFingerprintTracker();
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
   private providerToolsCache: {
@@ -724,7 +726,6 @@ export class AgentRuntime {
     if (options.allowWarming !== false) {
       this.warmer = new CacheWarmer({
         provider: this.provider,
-        model: this.model,
         warming: options.warming,
       });
       this.contextManager.setModelRequestObserver({
@@ -738,7 +739,7 @@ export class AgentRuntime {
     this.warmer?.reset();
     this.provider = provider;
     if (model) this.model = model;
-    this.warmer?.setProvider(provider, this.model);
+    this.warmer?.setProvider(provider);
     this.contextManager.setProvider(provider, this.model);
     // The new model has a fresh window; usage from the old one is meaningless.
     this.contextUsed = undefined;
@@ -811,6 +812,7 @@ export class AgentRuntime {
   /** Reset per-session context usage (e.g. when starting a new session). */
   resetContextUsage(): void {
     this.warmer?.reset();
+    this.cacheTracker.reset();
     this.deadline = null;
     this.contextUsed = undefined;
     this.totalTokensUsed = 0;
@@ -886,6 +888,30 @@ export class AgentRuntime {
       variant: this.currentVariant(),
       options: this.currentRequestOptions(),
     };
+  }
+
+  private updateSummaryShape(
+    session: { id?: string; parentSession?: string },
+    tools: ToolDefinition[],
+  ): void {
+    this.contextManager.setSummaryShape(
+      this.summaryRequestShape(session, tools),
+    );
+  }
+
+  private beginWarming(
+    messages: Message[],
+    tools: ToolDefinition[],
+    session: { id?: string; parentSession?: string },
+  ): void {
+    this.warmer?.beginRequest({
+      model: this.model,
+      messages,
+      tools,
+      variant: this.currentVariant(),
+      options: this.currentRequestOptions(),
+      sessionId: sessionAffinityId(session),
+    });
   }
 
   setMode(mode: "plan" | "yolo"): void {
@@ -1240,11 +1266,9 @@ export class AgentRuntime {
   ): Promise<string | null> {
     this.restoreContextMemory(session);
     this.syncStaticContext(false, this.activeFiles(session));
-    this.contextManager.setSummaryShape(
-      this.summaryRequestShape(
-        session,
-        this.providerTools().map((tool) => tool.definition),
-      ),
+    this.updateSummaryShape(
+      session,
+      this.providerTools().map((tool) => tool.definition),
     );
     const summary = await this.contextManager.compactHistory(
       this.workspace,
@@ -2326,11 +2350,9 @@ export class AgentRuntime {
             preflightMs = firstBuildStartedAt - turnStartedAt;
           }
         }
-        this.contextManager.setSummaryShape(
-          this.summaryRequestShape(
-            session,
-            this.providerTools().map((tool) => tool.definition),
-          ),
+        this.updateSummaryShape(
+          session,
+          this.providerTools().map((tool) => tool.definition),
         );
         const buildStartedAt = Date.now();
         const postBatchTailMs =
@@ -2425,14 +2447,7 @@ export class AgentRuntime {
           firstTokenMs: null,
         };
         steps.push(step);
-        this.warmer?.beginRequest({
-          model: this.model,
-          messages,
-          tools: providerToolDefinitions,
-          variant: this.currentVariant(),
-          options: this.currentRequestOptions(),
-          sessionId: sessionAffinityId(session),
-        });
+        this.beginWarming(messages, providerToolDefinitions, session);
         try {
           for await (const ev of runModelTurn({
             provider: this.provider,
@@ -2446,6 +2461,7 @@ export class AgentRuntime {
             signal,
             requestId,
             usageLedger: this.usageLedger,
+            cacheTracker: this.cacheTracker,
             sessionId: sessionAffinityId(session),
             usageSessionId: this.usageSessionId,
             usageAttribution: this.usageAttribution,
@@ -3239,9 +3255,7 @@ export class AgentRuntime {
     const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
       (tool) => tool.definition,
     );
-    this.contextManager.setSummaryShape(
-      this.summaryRequestShape(session, toolDefs),
-    );
+    this.updateSummaryShape(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];
     const history: Message[] = [
@@ -3259,14 +3273,7 @@ export class AgentRuntime {
     let response: {
       message?: { content?: Array<{ type: string; text?: string }> };
     } | null = null;
-    this.warmer?.beginRequest({
-      model: this.model,
-      messages,
-      tools: toolDefs,
-      variant: this.currentVariant(),
-      options: this.currentRequestOptions(),
-      sessionId: sessionAffinityId(session),
-    });
+    this.beginWarming(messages, toolDefs, session);
     try {
       for await (const ev of runModelTurn({
         provider: this.provider,
@@ -3280,6 +3287,7 @@ export class AgentRuntime {
         signal,
         requestId,
         usageLedger: this.usageLedger,
+        cacheTracker: this.cacheTracker,
         sessionId: sessionAffinityId(session),
         usageSessionId: this.usageSessionId,
         usageAttribution: this.usageAttribution,

@@ -14,8 +14,8 @@ import {
 } from "../usage/ledger.js";
 import { attributeMessages } from "../context/attribution.js";
 import {
-  attributeCacheMiss,
   summarizeCacheProfile,
+  type CacheFingerprintTracker,
 } from "../context/cache-diagnostics.js";
 import { hoistToolImages } from "../context/tool-media.js";
 
@@ -33,6 +33,8 @@ export interface ModelTurnRequest {
   requestId?: string;
   /** Optional per-call usage ledger. Inert when absent. */
   usageLedger?: UsageLedger;
+  /** Per-runtime cache fingerprint history for miss attribution. */
+  cacheTracker?: CacheFingerprintTracker;
   /** Session id recorded alongside the call, when known. */
   sessionId?: string;
   /** Ledger attribution override for child runtimes. */
@@ -102,23 +104,35 @@ export async function* runModelTurn(
       request.model && request.model !== "default"
         ? request.model
         : (request.provider.model ?? "default");
-    const cacheMiss = attributeCacheMiss({
-      sessionKey: request.usageSessionId ?? request.sessionId,
-      provider: request.provider,
-      model,
-      options: modelRequest.options,
-      variant: request.variant,
-      tools: request.tools,
-      messages: providerMessages,
-      usage: response.usage,
-    });
+    const hasCacheCounters =
+      response.usage?.cacheRead !== undefined ||
+      response.usage?.cacheWrite !== undefined;
+    // A direct caller without a runtime-owned tracker has no cross-call state
+    // to compare against, so it gets no miss attribution instead of a
+    // misleading first-request on every call.
+    const cacheMiss =
+      hasCacheCounters && request.cacheTracker
+        ? request.cacheTracker.attribute({
+            sessionKey: request.usageSessionId ?? request.sessionId,
+            provider: request.provider,
+            model,
+            options: modelRequest.options,
+            variant: request.variant,
+            tools: request.tools,
+            messages: providerMessages,
+            usage: response.usage,
+          })
+        : undefined;
     recordModelUsage(
       request.usageLedger,
       {
         attribution,
         compacted,
         prefix,
-        cacheProfile: summarizeCacheProfile(request.provider),
+        cacheProfile: summarizeCacheProfile(
+          request.provider,
+          request.sessionId,
+        ),
         ...(cacheMiss ? { cacheMiss } : {}),
         sessionId: request.usageSessionId ?? request.sessionId ?? "",
         ...(request.usageAttribution ?? {}),

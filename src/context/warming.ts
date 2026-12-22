@@ -1,46 +1,37 @@
 import type {
   CacheWarmingConfig,
-  Message,
   ModelRequest,
   ModelResponse,
-  ModelVariant,
   ProviderCacheConfig,
   TokenUsage,
-  ToolDefinition,
 } from "../types.js";
-import { parseCacheTtlMs } from "../providers/cache.js";
+import {
+  DEFAULT_CACHE_TTL_MS,
+  DEFAULT_WARMING_DURATION_MS,
+  resolveCacheTtlMs,
+} from "../providers/cache.js";
 import { hoistToolImages } from "./tool-media.js";
 
 const DEFAULT_INTERVAL_MS = 240_000;
-const DEFAULT_DURATION_MS = 1_800_000;
-const DEFAULT_CACHE_TTL_MS = 300_000;
 const CACHE_LIFETIME_FRACTION = 0.9;
 const KEEP_ALIVE_PROMPT =
   "This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK";
 
-export interface WarmingRequest {
-  model: string;
-  messages: Message[];
-  tools?: ToolDefinition[];
-  variant?: ModelVariant;
-  options?: Record<string, unknown>;
-  sessionId?: string;
-}
+export type WarmingRequest = Pick<
+  ModelRequest,
+  "model" | "messages" | "tools" | "variant" | "options" | "sessionId"
+>;
 
-export interface WarmingConfig {
-  interval: number | "auto";
-  duration: number;
-}
+type WarmingConfig = Exclude<CacheWarmingConfig, boolean>;
 
-/** Resolve a provider/model warming override over the runtime's global setting. */
-export function resolveWarmingConfig(
+function resolveWarmingConfig(
   fallback: CacheWarmingConfig | undefined,
   override?: CacheWarmingConfig,
 ): WarmingConfig | null {
   const chosen = override !== undefined ? override : fallback;
   if (chosen === undefined || chosen === false) return null;
   if (chosen === true) {
-    return { interval: "auto", duration: DEFAULT_DURATION_MS };
+    return { interval: "auto", duration: DEFAULT_WARMING_DURATION_MS };
   }
   return { interval: chosen.interval, duration: chosen.duration };
 }
@@ -64,19 +55,6 @@ export interface WarmingOptions {
   };
   /** Runtime-default warming setting (global `context.warming`). */
   warming?: CacheWarmingConfig;
-  model: string;
-  getMessages?: () => Message[] | null;
-  /** Session id of the latest request, so a ping routes to the same cache. */
-  getSessionId?: () => string | undefined;
-  /** Tool definitions of the last real request, so the warmed prefix matches. */
-  getTools?: () => ToolDefinition[] | undefined;
-  /** Provider request options of the last real request. */
-  getOptions?: () => Record<string, unknown> | undefined;
-  /** Variant of the last real request. */
-  getVariant?: () => ModelVariant | undefined;
-  /** Explicit timing fallback when `warming` is not provided. */
-  intervalMs?: number | "auto";
-  durationMs?: number;
   schedule?: (fn: () => void, ms: number) => number;
   cancel?: (handle: number) => void;
   now?: () => number;
@@ -87,7 +65,6 @@ export class CacheWarmer {
   active = false;
   private timerHandle: number | undefined;
   private provider: WarmingOptions["provider"];
-  private model: string;
   private lastRequest: WarmingRequest | null = null;
   private inFlight = 0;
   private pinging = false;
@@ -104,7 +81,6 @@ export class CacheWarmer {
 
   constructor(private readonly options: WarmingOptions) {
     this.provider = options.provider;
-    this.model = options.model;
     this.now = options.now ?? (() => Date.now());
     this.schedule =
       options.schedule ??
@@ -119,23 +95,16 @@ export class CacheWarmer {
         clearTimeout(handle as unknown as ReturnType<typeof setTimeout>));
   }
 
-  setProvider(provider: WarmingOptions["provider"], model?: string): void {
+  setProvider(provider: WarmingOptions["provider"]): void {
     this.provider = provider;
-    if (model !== undefined) this.model = model;
     this.lastRequest = null;
   }
 
   private resolveConfig(): WarmingConfig | null {
-    const fallback =
-      this.options.warming === undefined &&
-      (this.options.intervalMs !== undefined ||
-        this.options.durationMs !== undefined)
-        ? {
-            interval: this.options.intervalMs ?? "auto",
-            duration: this.options.durationMs ?? DEFAULT_DURATION_MS,
-          }
-        : this.options.warming;
-    return resolveWarmingConfig(fallback, this.provider.cacheProfile?.warming);
+    return resolveWarmingConfig(
+      this.options.warming,
+      this.provider.cacheProfile?.warming,
+    );
   }
 
   /** Record a non-warming request and restart the interval and window from its send time. */
@@ -157,11 +126,6 @@ export class CacheWarmer {
       return;
     }
     await this.sendPing(now);
-  }
-
-  start(): void {
-    if (this.active) return;
-    this.anchor(this.now());
   }
 
   stop(): void {
@@ -200,22 +164,18 @@ export class CacheWarmer {
       this.active = false;
       return;
     }
-    const ttl = this.resolvedCacheTtlMs();
+    const ttl = resolveCacheTtlMs(this.provider);
     const interval =
       config.interval === "auto"
-        ? ttl
+        ? ttl !== undefined
           ? Math.round(ttl * CACHE_LIFETIME_FRACTION)
           : DEFAULT_INTERVAL_MS
         : config.interval;
     if (
-      config.interval === "auto" &&
-      ttl !== undefined &&
-      ttl >= config.duration
+      (ttl !== undefined && ttl >= config.duration) ||
+      interval <= 0 ||
+      interval >= config.duration
     ) {
-      this.active = false;
-      return;
-    }
-    if (interval <= 0 || interval >= config.duration) {
       this.active = false;
       return;
     }
@@ -226,13 +186,6 @@ export class CacheWarmer {
     this.nextPingAt = now + interval;
     this.cacheSentAt = now;
     this.scheduleNext(now);
-  }
-
-  private resolvedCacheTtlMs(): number | undefined {
-    const ttl =
-      this.provider.cacheTtlMs ??
-      parseCacheTtlMs(this.provider.cacheProfile?.ttl);
-    return typeof ttl === "number" && ttl > 0 ? ttl : undefined;
   }
 
   private scheduleNext(now: number): void {
@@ -254,25 +207,8 @@ export class CacheWarmer {
     this.timerHandle = undefined;
   }
 
-  private fallbackRequest(): WarmingRequest | null {
-    const messages = this.options.getMessages?.();
-    if (!messages) return null;
-    const tools = this.options.getTools?.();
-    const variant = this.options.getVariant?.();
-    const options = this.options.getOptions?.();
-    const sessionId = this.options.getSessionId?.();
-    return {
-      model: this.model,
-      messages,
-      ...(tools !== undefined ? { tools } : {}),
-      ...(variant !== undefined ? { variant } : {}),
-      ...(options !== undefined ? { options } : {}),
-      ...(sessionId !== undefined ? { sessionId } : {}),
-    };
-  }
-
   private pingRequest(): ModelRequest | null {
-    const shape = this.lastRequest ?? this.fallbackRequest();
+    const shape = this.lastRequest;
     if (!shape || shape.messages.length === 0) return null;
     return {
       model: shape.model,

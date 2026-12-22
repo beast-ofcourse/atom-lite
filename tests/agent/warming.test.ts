@@ -169,7 +169,7 @@ test("a warming ping reuses the last real request's full shape without persistin
       source: "bundled",
       path: "",
     },
-    warming: { interval: 40, duration: 5_000 },
+    warming: { interval: 40, duration: 60_000 },
   });
   try {
     const session = new InMemorySession("sess-warm", dir);
@@ -230,7 +230,7 @@ test("a new real request re-anchors the warming interval", async () => {
     isPing(request) ? hitPing() : normalAnswer(),
   );
   provider.cacheTtlMs = 30_000;
-  const runtime = newRuntime(provider, { interval: 200, duration: 5_000 });
+  const runtime = newRuntime(provider, { interval: 200, duration: 60_000 });
   try {
     const session = new InMemorySession("sess-reanchor");
     await runtime.runAgentTurn("first", session, new AbortController().signal);
@@ -257,7 +257,7 @@ test("warming waits for an in-flight model request and pings immediately after",
       : { text: "answer", usage: { input: 20, output: 2 }, delayMs: 120 },
   );
   provider.cacheTtlMs = 30_000;
-  const runtime = newRuntime(provider, { interval: 30, duration: 5_000 });
+  const runtime = newRuntime(provider, { interval: 30, duration: 60_000 });
   try {
     const session = new InMemorySession("sess-inflight");
     await runtime.runAgentTurn("slow", session, new AbortController().signal);
@@ -310,7 +310,7 @@ test("warming waits for an in-flight compaction summary and pings immediately af
     tools: [readTool],
     codeMode: { enabled: false },
     contextManager,
-    warming: { interval: 30, duration: 5_000 },
+    warming: { interval: 30, duration: 60_000 },
   });
   try {
     const session = new InMemorySession("sess-summary", dir);
@@ -349,7 +349,7 @@ test("a ping miss stops warming until the next real request", async () => {
       : hitPing();
   });
   provider.cacheTtlMs = 30_000;
-  const runtime = newRuntime(provider, { interval: 30, duration: 5_000 });
+  const runtime = newRuntime(provider, { interval: 30, duration: 60_000 });
   try {
     const session = new InMemorySession("sess-miss");
     await runtime.runAgentTurn("first", session, new AbortController().signal);
@@ -374,7 +374,7 @@ test("a failed ping is skipped and retried at the next interval", async () => {
     return hitPing();
   });
   provider.cacheTtlMs = 30_000;
-  const runtime = newRuntime(provider, { interval: 30, duration: 5_000 });
+  const runtime = newRuntime(provider, { interval: 30, duration: 60_000 });
   try {
     const session = new InMemorySession("sess-retry");
     await runtime.runAgentTurn("hello", session, new AbortController().signal);

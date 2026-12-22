@@ -70,7 +70,7 @@ test("the compaction request starts with the previous request's prefix", async (
   cm.setForceCompact(true);
   await cm.build(dir, historyMessages);
 
-  assert.equal(requests.length >= 1, true);
+  assert.ok(requests.length >= 1);
   const summaryRequest = requests[0];
   assert.deepEqual(
     summaryRequest.messages.slice(0, before.length),
@@ -115,7 +115,7 @@ test("the compaction request reuses the previous request's cache-relevant shape"
   cm.setForceCompact(true);
   await cm.build(dir, historyMessages);
 
-  assert.equal(requests.length >= 1, true);
+  assert.ok(requests.length >= 1);
   const summaryRequest = requests[0];
   assert.deepEqual(summaryRequest.messages.slice(0, before.length), before);
   assert.deepEqual(summaryRequest.tools, tools);

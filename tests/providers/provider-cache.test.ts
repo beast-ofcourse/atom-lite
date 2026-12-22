@@ -12,6 +12,7 @@ import {
   materializeProviderConfig,
 } from "../../dist/providers/catalog.js";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
+import { applyCacheMarkers } from "../../dist/providers/openai-compatible.js";
 
 interface Seen {
   headers: Record<string, string>;
@@ -161,6 +162,7 @@ test("OpenRouter and OpenAI hosts keep their documented affinity", async () => {
     adapter({ id: "oa", baseUrl: "https://api.openai.com/v1" }),
   );
   assert.equal(routerSeen.headers["x-session-id"], "sess-123");
+  assert.equal(routerSeen.body.prompt_cache_key, "sess-123");
   assert.equal(openaiSeen.body.prompt_cache_key, "sess-123");
 });
 
@@ -350,7 +352,7 @@ test("OpenRouter uses a session header and model-family marker formats", async (
     conversation,
   );
   assert.equal(anthropic.headers["x-session-id"], "sess-123");
-  assert.equal(anthropic.body.prompt_cache_key, undefined);
+  assert.equal(anthropic.body.prompt_cache_key, "sess-123");
   assert.deepEqual(anthropic.body.tools[1].cache_control, {
     type: "ephemeral",
   });
@@ -361,18 +363,20 @@ test("OpenRouter uses a session header and model-family marker formats", async (
     conversation,
   );
   assert.equal(alias.headers["x-session-id"], "sess-123");
+  assert.equal(alias.body.prompt_cache_key, "sess-123");
   assert.equal(markerParts(alias.body).length, 3);
 
   for (const model of ["qwen/qwen3-coder", "alibaba/qwen3-coder"]) {
     const qwen = await capture(router(model), conversation);
     assert.equal(qwen.headers["x-session-id"], "sess-123", model);
+    assert.equal(qwen.body.prompt_cache_key, "sess-123", model);
     assert.equal(qwen.body.tools[1].cache_control, undefined, model);
     assert.equal(markerParts(qwen.body).length, 2, model);
   }
 
   const other = await capture(router("openai/gpt-4o-mini"), conversation);
   assert.equal(other.headers["x-session-id"], "sess-123");
-  assert.equal(other.body.prompt_cache_key, undefined);
+  assert.equal(other.body.prompt_cache_key, "sess-123");
   assert.deepEqual(markerParts(other.body), []);
 });
 
@@ -387,6 +391,17 @@ test("prompt_cache_key providers get the body key automatically", async () => {
     "https://api.deepinfra.com/v1/openai",
     "https://api.meta.ai/v1",
     "https://api.mistral.ai/v1",
+    "https://api.abliteration.ai/v1",
+    "https://aihubmix.com/v1",
+    "https://api.anyapi.ai/v1",
+    "https://api.auriko.ai/v1",
+    "https://api.edenai.run/v1",
+    "https://api.jalapeno-cloud.ai/v1",
+    "https://api.llama.com/v1",
+    "https://api.morphllm.com/v1",
+    "https://api.lkeap.cloud.tencent.com/v1",
+    "https://api.upstage.ai/v1",
+    "https://api.venice.ai/v1",
   ];
   for (const baseUrl of baseUrls) {
     const seen = await capture(
@@ -417,25 +432,36 @@ test("xAI and Vercel AI Gateway send their session affinity headers", async () =
   assert.deepEqual(markerParts(gateway.body), []);
 });
 
-test("Databricks and Snowflake Cortex enable anthropic markers only for Claude models", async () => {
-  const hosts = [
-    "https://dbc-123.cloud.databricks.com/serving-endpoints",
-    "https://account.snowflakecomputing.com/api/v2/cortex/v1",
-  ];
-  for (const baseUrl of hosts) {
-    for (const model of ["databricks-claude-sonnet-4-5", "claude-sonnet-4-5"]) {
-      const seen = await capture(
-        adapter({ id: "host", baseUrl, model }),
-        conversation,
-      );
-      assert.equal(seen.body.prompt_cache_key, undefined, baseUrl);
-      assert.equal(markerParts(seen.body).length, 3, `${baseUrl} ${model}`);
-    }
-    const nonClaude = await capture(
-      adapter({ id: "host", baseUrl, model: "databricks-dbrx-instruct" }),
+test("Databricks enables anthropic markers only for Claude models", async () => {
+  const baseUrl = "https://dbc-123.cloud.databricks.com/serving-endpoints";
+  for (const model of ["databricks-claude-sonnet-4-5", "claude-sonnet-4-5"]) {
+    const seen = await capture(
+      adapter({ id: "host", baseUrl, model }),
       conversation,
     );
-    assert.deepEqual(markerParts(nonClaude.body), [], baseUrl);
+    assert.equal(seen.body.prompt_cache_key, undefined, `${baseUrl} ${model}`);
+    assert.equal(markerParts(seen.body).length, 3, `${baseUrl} ${model}`);
+  }
+  const nonClaude = await capture(
+    adapter({ id: "host", baseUrl, model: "databricks-dbrx-instruct" }),
+    conversation,
+  );
+  assert.deepEqual(markerParts(nonClaude.body), [], baseUrl);
+});
+
+test("Snowflake Cortex sends prompt_cache_key and enables anthropic markers for Claude models", async () => {
+  const baseUrl = "https://account.snowflakecomputing.com/api/v2/cortex/v1";
+  for (const model of ["claude-sonnet-4-5", "snowflake-arctic"]) {
+    const seen = await capture(
+      adapter({ id: "host", baseUrl, model }),
+      conversation,
+    );
+    assert.equal(seen.body.prompt_cache_key, "sess-123", model);
+    assert.equal(
+      markerParts(seen.body).length,
+      model.includes("claude") ? 3 : 0,
+      model,
+    );
   }
 });
 
@@ -488,6 +514,65 @@ test("streaming requests carry the resolved session affinity", async () => {
     for await (const event of stream) void event;
   });
   assert.equal(openaiSeen.body.prompt_cache_key, "sess-123");
+});
+
+test("the adapter resolves provider and model cache layers once", () => {
+  const instance = adapter({
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o",
+    cache: { markers: "alibaba", ttl: "1h" },
+    modelCache: { markers: "anthropic", ttl: "24h" },
+  });
+  assert.deepEqual(instance.cacheProfile, {
+    sessionKey: "prompt_cache_key",
+    markers: "anthropic",
+    ttl: "24h",
+  });
+  assert.equal(instance.cacheTtlMs, 86_400_000);
+});
+
+test("dropped markers are counted and warned when the breakpoint cap is reached", () => {
+  const warnings: string[] = [];
+  const original = process.emitWarning;
+  process.emitWarning = ((warning: string | Error) => {
+    warnings.push(String(warning));
+  }) as typeof process.emitWarning;
+  try {
+    const body = {
+      tools: [{ type: "function", function: { name: "read" } }],
+      messages: [
+        { role: "system", content: "SYSTEM" },
+        { role: "user", content: "hello" },
+      ],
+    };
+    const placement = applyCacheMarkers(body, "anthropic", undefined, 2);
+    assert.deepEqual(placement, { placed: 2, dropped: 1 });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /dropped 1/i);
+    assert.deepEqual((body.tools[0] as any).cache_control, {
+      type: "ephemeral",
+    });
+    assert.deepEqual(body.messages[0].content, [
+      { type: "text", text: "SYSTEM", cache_control: { type: "ephemeral" } },
+    ]);
+    assert.equal(body.messages[1].content, "hello");
+
+    warnings.length = 0;
+    const fits = {
+      tools: [{ type: "function", function: { name: "read" } }],
+      messages: [
+        { role: "system", content: "SYSTEM" },
+        { role: "user", content: "hello" },
+      ],
+    };
+    assert.deepEqual(applyCacheMarkers(fits, "anthropic", undefined), {
+      placed: 3,
+      dropped: 0,
+    });
+    assert.deepEqual(warnings, []);
+  } finally {
+    process.emitWarning = original;
+  }
 });
 
 test("per-model cache config overrides provider config over built-in defaults", async () => {
@@ -547,6 +632,7 @@ test("createProvider resolves the selected model's cache profile", () => {
   ) as OpenAICompatibleAdapter;
   assert.deepEqual(claude.cacheProfile, {
     sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
     markers: "anthropic",
     ttl: "1h",
   });
@@ -559,6 +645,7 @@ test("createProvider resolves the selected model's cache profile", () => {
   ) as OpenAICompatibleAdapter;
   assert.deepEqual(qwen.cacheProfile, {
     sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
     markers: "alibaba",
     ttl: "5m",
   });
@@ -570,6 +657,7 @@ test("createProvider resolves the selected model's cache profile", () => {
   ) as OpenAICompatibleAdapter;
   assert.deepEqual(other.cacheProfile, {
     sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
     markers: "none",
     ttl: "5m",
   });
@@ -583,6 +671,7 @@ test("explicit markers: none disables built-in markers without dropping other de
   });
   assert.deepEqual(provider.cacheProfile, {
     sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
     markers: "none",
   });
   const seen = await capture(provider, conversation);
@@ -775,6 +864,7 @@ test("preset-created providers inherit built-in cache defaults", () => {
   ) as OpenAICompatibleAdapter;
   assert.deepEqual(openrouterProvider.cacheProfile, {
     sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
     markers: "none",
   });
 });
