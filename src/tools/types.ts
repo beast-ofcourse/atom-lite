@@ -36,6 +36,8 @@ export interface ToolContext {
   web?: WebConfig;
   /** Shell settings from user config; applied by shell-running tools. */
   shell?: import("../security/process.js").ShellConfig;
+  /** Formatter settings resolved from config; applied after write/edit. */
+  formatter?: import("../config/schema.js").FormatterConfig;
   approvals?: import("../runtime/approvals.js").ApprovalContext;
   /** Current agent mode; plan blocks write/edit/bash. */
   mode?: "plan" | "yolo";

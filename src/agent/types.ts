@@ -177,6 +177,7 @@ export interface SubagentStartInfo {
   limits: AgentLimits;
   web?: WebConfig;
   shell?: import("../security/process.js").ShellConfig;
+  formatter?: import("../config/schema.js").FormatterConfig;
   systemPrompt: string;
   instructions: string[];
   goal?: { statement: string; criteria?: string[] };
@@ -220,6 +221,8 @@ export interface AgentRuntimeOptions {
   web?: WebConfig;
   /** Shell settings from user config, passed to every tool call. */
   shell?: import("../security/process.js").ShellConfig;
+  /** Formatter settings from config, passed to every tool call. */
+  formatter?: import("../config/schema.js").FormatterConfig;
   /** Optional session token budget (hard stop when exceeded). */
   maxTokensPerSession?: number | null;
   /** Optional per-turn token soft warning threshold. */

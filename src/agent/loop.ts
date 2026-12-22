@@ -548,6 +548,7 @@ export class AgentRuntime {
   private questions: AgentRuntimeOptions["questions"];
   private web: AgentRuntimeOptions["web"];
   private shell: AgentRuntimeOptions["shell"];
+  private formatter: AgentRuntimeOptions["formatter"];
   private readonly promptShell: string;
   private mode: "plan" | "yolo";
   private maxTokensPerSession: number | null;
@@ -632,6 +633,7 @@ export class AgentRuntime {
     this.questions = options.questions;
     this.web = options.web;
     this.shell = options.shell;
+    this.formatter = options.formatter;
     this.promptShell = options.shell?.shellPath
       ? shellDisplayName(options.shell)
       : defaultShell();
@@ -2952,6 +2954,7 @@ export class AgentRuntime {
           mode: this.mode,
           web: this.web,
           shell: this.shell,
+          formatter: this.formatter,
           supportsVision: this.supportsVision,
           backgroundTasks: this.backgroundTasks,
           todos: this.todoStore,
@@ -2980,6 +2983,7 @@ export class AgentRuntime {
                   limits: { ...this.limits },
                   web: this.web,
                   shell: this.shell,
+                  formatter: this.formatter,
                   systemPrompt: this.rawSystemPrompt,
                   instructions: [
                     ...this.contextManager.getInstructionTexts(this.workspace),

@@ -1059,6 +1059,7 @@ export async function run(args: string[]): Promise<void> {
       persona: agentReg.get("reviewer"),
       backgroundTasks,
       web: config.web,
+      formatter: config.formatter,
       supportsVision: currentModelCapabilities?.supportsVision,
       limits: {
         maxParallelToolCalls: config.runtime.maxParallelToolCalls,
@@ -1081,6 +1082,7 @@ export async function run(args: string[]): Promise<void> {
     mode: config.runtime.mode,
     web: config.web,
     shell: config.shell,
+    formatter: config.formatter,
     maxTokensPerSession: config.runtime.maxTokensPerSession,
     maxTokensPerTurn: config.runtime.maxTokensPerTurn,
     timeBudgetSec: timeBudgetSec ?? null,

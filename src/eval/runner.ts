@@ -278,6 +278,7 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         buffer: rt?.compaction?.buffer,
         limits: options.limits,
         systemPrompt: options.systemPrompt,
+        formatter: options.formatter,
         backgroundTasks: taskManager,
         subagentStartContext: (info) => ({
           ...info,

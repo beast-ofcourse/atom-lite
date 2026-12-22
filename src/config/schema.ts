@@ -400,6 +400,22 @@ export const ShellConfigSchema = z
   })
   .strict();
 
+export const FormatterEntrySchema = z
+  .object({
+    disabled: z.boolean().optional(),
+    command: z.array(z.string().min(1)).min(1).optional(),
+    extensions: z.array(z.string().min(1)).optional(),
+    environment: z.record(z.string(), z.string()).optional(),
+  })
+  .strict();
+
+export const FormatterConfigSchema = z
+  .union([z.boolean(), z.record(z.string(), FormatterEntrySchema)])
+  .default(false);
+
+export type FormatterEntry = z.infer<typeof FormatterEntrySchema>;
+export type FormatterConfig = z.infer<typeof FormatterConfigSchema>;
+
 export const ConfigSchema = z
   .object({
     defaultProvider: z.string().default("openai-compatible"),
@@ -440,6 +456,7 @@ export const ConfigSchema = z
     keybindings: KeybindingsConfigSchema.prefault({}),
     mcpServers: McpServersConfigSchema,
     shell: ShellConfigSchema.prefault({}),
+    formatter: FormatterConfigSchema,
     extensions: ExtensionsConfigSchema.prefault({}),
     subagents: SubagentsConfigSchema.prefault({}),
   })

@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, rename, unlink } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import { renderAddedLines, renderDiff } from "./diff.js";
+import { formatFileDetailed } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -98,14 +99,35 @@ export const writeTool: Tool = {
       await unlink(tmp).catch(() => {});
       throw err;
     }
+    const formatted = await formatFileDetailed(full, {
+      workspace: ctx.workspace,
+      config: ctx.formatter ?? false,
+    });
+    let finalContent = content;
+    let finalBytes = buf.length;
+    if (formatted.status === "formatted") {
+      try {
+        const after = await readFile(full);
+        finalContent = after.toString("utf8");
+        finalBytes = after.length;
+      } catch {
+        // The write already committed; keep the pre-format result.
+      }
+    }
+    const note =
+      formatted.status === "formatted"
+        ? ` Formatted with ${formatted.name}.`
+        : formatted.status === "failed"
+          ? ` Formatter ${formatted.name} failed; the file was left unformatted.`
+          : "";
     return {
       toolCallId: call.id,
       name: "write",
-      content: `Wrote ${buf.length} bytes to ${path}.`,
+      content: `Wrote ${finalBytes} bytes to ${path}.${note}`,
       diff:
         oldText === undefined
-          ? renderAddedLines(content)
-          : renderDiff(oldText, content),
+          ? renderAddedLines(finalContent)
+          : renderDiff(oldText, finalContent),
     };
   },
 };

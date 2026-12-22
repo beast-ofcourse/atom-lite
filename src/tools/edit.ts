@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import { renderDiff, renderRegionDiff } from "./diff.js";
 import { matchAndReplace, normalizeForMatch } from "./edit-match.js";
+import { formatFileDetailed } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -166,22 +167,40 @@ export const editTool: Tool = {
       await unlink(tmp).catch(() => {});
       throw err;
     }
+    const formatted = await formatFileDetailed(full, {
+      workspace: ctx.workspace,
+      config: ctx.formatter ?? false,
+    });
+    let finalText = newText;
+    if (formatted.status === "formatted") {
+      try {
+        finalText = (await readFile(full)).toString("utf8");
+      } catch {
+        // The edit already committed; keep the pre-format result.
+      }
+    }
+    const note =
+      formatted.status === "formatted"
+        ? ` Formatted with ${formatted.name}.`
+        : formatted.status === "failed"
+          ? ` Formatter ${formatted.name} failed; keeping the unformatted edit.`
+          : "";
     return {
       toolCallId: call.id,
       name: "edit",
-      content: `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.`,
+      content: `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.${note}`,
       ...(tier !== null && tier > 1
         ? { details: { matchTier: tier, matchCount: count } }
         : {}),
       diff:
         count > 1
-          ? renderDiff(text, newText)
+          ? renderDiff(text, finalText)
           : renderRegionDiff(
               text,
-              newText,
+              finalText,
               first.start,
               first.end - first.start,
-              newText.length - text.length + (first.end - first.start),
+              finalText.length - text.length + (first.end - first.start),
             ),
     };
   },

@@ -1,5 +1,6 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { mergeFormatterConfig } from "../tools/formatter.js";
 import {
   ConfigSchema,
   InstalledExtensionSchema,
@@ -323,6 +324,24 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     );
   }
 
+  const projectPathResolved = resolve(options.projectRoot ?? process.cwd());
+  const trustedProjectsRaw = (
+    userRaw.extensions as Record<string, unknown> | undefined
+  )?.trustedProjects;
+  const projectTrusted =
+    Array.isArray(trustedProjectsRaw) &&
+    trustedProjectsRaw.some(
+      (entry) =>
+        typeof entry === "string" && resolve(entry) === projectPathResolved,
+    );
+  let projectFormatter = projectRaw.formatter;
+  if (projectFormatter !== undefined && !projectTrusted) {
+    warn(
+      "ignoring formatter from project config; formatter settings require a trusted project",
+    );
+    projectFormatter = undefined;
+  }
+
   // Precedence (low -> high): defaults, user, project (allowed non-secret),
   // env, overrides. Security-critical user settings (approvalMode) are not
   // overridden by project config.
@@ -446,6 +465,10 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ...DEFAULT_CONFIG.shell,
       ...((userRaw.shell as object) ?? {}),
     },
+    formatter: mergeFormatterConfig(
+      mergeFormatterConfig(DEFAULT_CONFIG.formatter, userRaw.formatter),
+      projectFormatter,
+    ),
     modelVariants: normalizeModelVariants(
       userRaw.modelVariants,
       thinkingLevels,
