@@ -2140,8 +2140,53 @@ export class AgentRuntime {
       ledger: this.todoStore.renderForPrompt({ completionCheck }),
       files,
       time: this.renderTimeBudget(),
+      mcpServers: this.renderMcpServerList(),
       continuation: this.continuationInput(),
     });
+  }
+
+  /**
+   * MCP servers not fully direct, with the mechanism that reaches their tools.
+   * Direct surface only: hybrid/execute cover hidden tools in the Code Mode catalog.
+   */
+  private renderMcpServerList(): string | null {
+    if (this.codeModeSurface() !== "direct") return null;
+    const servers = new Map<
+      string,
+      { description?: string; deferred: boolean; codemode: boolean }
+    >();
+    for (const tool of this.tools ?? []) {
+      const metadata = tool.mcpServer;
+      if (!metadata) continue;
+      const exposure = tool.exposure ?? metadata.exposure ?? "direct";
+      const server = servers.get(metadata.name) ?? {
+        deferred: false,
+        codemode: false,
+      };
+      if (server.description === undefined && metadata.description) {
+        server.description = metadata.description;
+      }
+      if (exposure === "deferred") server.deferred = true;
+      else if (exposure === "codemode") server.codemode = true;
+      servers.set(metadata.name, server);
+    }
+    const lines: string[] = [];
+    const ordered = [...servers.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    for (const [name, server] of ordered) {
+      const mechanisms: string[] = [];
+      if (server.deferred) mechanisms.push("tool_search");
+      if (server.codemode) mechanisms.push("codemode");
+      if (mechanisms.length === 0) continue;
+      const stripped = (server.description ?? "")
+        .trim()
+        .replace(/\.+$/, "")
+        .trim();
+      const description = stripped || `MCP server ${name}`;
+      lines.push(`- mcp__${name} (${mechanisms.join(", ")}): ${description}.`);
+    }
+    return lines.length > 0 ? `MCP servers:\n${lines.join("\n")}` : null;
   }
 
   private armTimeBudget(): void {
