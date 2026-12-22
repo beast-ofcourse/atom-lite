@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../dist/config/load.js";
+import { ConfigSchema } from "../../dist/config/schema.js";
 
 test("loadConfig returns defaults when no files exist", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-"));
@@ -541,4 +542,145 @@ test("fresh config resolves cacheMode explicit; explicit user off is honored", (
   );
   const userOff = loadConfig({ projectRoot: dir, userConfigPath });
   assert.equal(userOff.context.cacheMode, "off");
+});
+
+test("provider cache config accepts every documented field on provider and model", () => {
+  const cfg = ConfigSchema.parse({
+    providers: {
+      main: {
+        type: "openai-compatible",
+        model: "m",
+        cache: {
+          sessionHeader: "X-Session-Id",
+          sessionKey: "cache_key",
+          markers: "alibaba",
+          ttl: "1h",
+          cachedContent: "cachedContents/abc",
+          warming: { interval: 60_000, duration: 120_000 },
+        },
+        models: {
+          m: {
+            cache: {
+              sessionHeader: "X-Model-Session",
+              sessionKey: "model_cache_key",
+              markers: "none",
+              ttl: "24h",
+              cachedContent: "cachedContents/model",
+              warming: false,
+            },
+          },
+          n: { cache: { markers: "anthropic", warming: true } },
+        },
+      },
+    },
+  });
+  assert.deepEqual(cfg.providers.main.cache, {
+    sessionHeader: "X-Session-Id",
+    sessionKey: "cache_key",
+    markers: "alibaba",
+    ttl: "1h",
+    cachedContent: "cachedContents/abc",
+    warming: { interval: 60_000, duration: 120_000 },
+  });
+  assert.deepEqual(cfg.providers.main.models, {
+    m: {
+      cache: {
+        sessionHeader: "X-Model-Session",
+        sessionKey: "model_cache_key",
+        markers: "none",
+        ttl: "24h",
+        cachedContent: "cachedContents/model",
+        warming: false,
+      },
+    },
+    n: { cache: { markers: "anthropic", warming: true } },
+  });
+
+  const warmingDefaults = ConfigSchema.parse({
+    providers: {
+      main: {
+        type: "openai-compatible",
+        model: "m",
+        cache: { warming: {} },
+      },
+    },
+  });
+  assert.deepEqual(warmingDefaults.providers.main.cache?.warming, {
+    interval: "auto",
+    duration: 1_800_000,
+  });
+});
+
+test("provider and model cache reject unknown keys and invalid durations", () => {
+  const providerCache = (cache: unknown) =>
+    ConfigSchema.parse({
+      providers: { main: { type: "openai-compatible", model: "m", cache } },
+    });
+  const modelCache = (cache: unknown) =>
+    ConfigSchema.parse({
+      providers: {
+        main: {
+          type: "openai-compatible",
+          model: "m",
+          models: { m: { cache } },
+        },
+      },
+    });
+  for (const parse of [providerCache, modelCache]) {
+    assert.throws(() => parse({ bogus: true }));
+    assert.throws(() => parse({ markers: "openai" }));
+    assert.throws(() => parse({ ttl: "forever" }));
+    assert.throws(() => parse({ ttl: "0s" }));
+    assert.throws(() => parse({ ttl: "5 minutes" }));
+    assert.throws(() => parse({ warming: { interval: 0 } }));
+    assert.throws(() => parse({ warming: { duration: 0 } }));
+    assert.throws(() =>
+      parse({ warming: { interval: "auto", duration: 1000, extra: 1 } }),
+    );
+  }
+});
+
+test("loadConfig keeps per-model cache config and rejects an invalid cache", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      defaultProvider: "main",
+      providers: {
+        main: {
+          type: "openai-compatible",
+          baseUrl: "https://openrouter.ai/api/v1",
+          model: "anthropic/claude-sonnet-4",
+          cache: { sessionHeader: "X-Session-Id" },
+          models: {
+            "anthropic/claude-sonnet-4": {
+              cache: { markers: "none", ttl: "1h" },
+            },
+          },
+        },
+        bad: {
+          type: "openai-compatible",
+          model: "m",
+          cache: { ttl: "soon" },
+        },
+      },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.deepEqual(
+    (cfg.providers as any).main.models["anthropic/claude-sonnet-4"].cache,
+    { markers: "none", ttl: "1h" },
+  );
+  assert.equal((cfg.providers as any).bad, undefined);
+  assert.ok(
+    warnings.some(
+      (w) => w.includes('provider "bad"') && w.includes("cache.ttl"),
+    ),
+  );
 });

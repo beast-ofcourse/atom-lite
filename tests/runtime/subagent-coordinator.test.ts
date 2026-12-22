@@ -1134,6 +1134,28 @@ test("a terminal check failure finalizes the pre-check candidate", async () => {
   }
 });
 
+test("a subagent child runtime never creates or starts a warmer", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-warming-"));
+  try {
+    const provider = new FakeProvider([submit(undefined, "investigated")]);
+    (provider as any).cacheProfile = {
+      warming: { interval: 10, duration: 5_000 },
+    };
+    const { mgr, start } = harness({
+      workspace,
+      responses: [],
+      provider,
+    });
+    const task = start({ prompt: "look around", isolation: "readonly" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(provider.calls, 1);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test("checks are rejected when the persona denies bash", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "coord-check-perm-"));
   try {

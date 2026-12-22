@@ -1,4 +1,11 @@
-import type { Message, AgentLimits, ToolCall } from "../types.js";
+import type {
+  Message,
+  AgentLimits,
+  ModelRequest,
+  ModelVariant,
+  ToolCall,
+  ToolDefinition,
+} from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
@@ -31,6 +38,8 @@ import {
   rememberMessageLayout,
   type AttributionCategory,
 } from "./attribution.js";
+import { summarizeCacheProfile } from "./cache-diagnostics.js";
+import { DEFAULT_CACHE_TTL_MS, resolveCacheTtlMs } from "../providers/cache.js";
 import { resolveCompactionPolicy } from "./compaction-policy.js";
 import {
   renderedInstructionTexts,
@@ -39,8 +48,10 @@ import {
 import {
   buildSummaryPrompt,
   CHECKPOINT_SCHEMA_VERSION,
+  CONTEXT_SUMMARY_PREFIX,
   hasAllSummaryHeadings,
   isOverflowError,
+  PROVIDER_CHECKPOINT_PREFIX,
   resolveReserve,
   SHRINK_STEPS,
   splitRecentTail,
@@ -82,10 +93,18 @@ export interface ContextManagerOptions {
     phase: "started" | "failed",
     detail: { model: string; strategy: string; reason?: string },
   ) => void;
+  /** Observes provider calls issued for summaries and native compaction. */
+  onModelRequest?: ModelRequestObserver;
   /** Prompt-cache layout mode. Off preserves the original message order. */
   cacheMode?: "off" | "automatic" | "explicit";
   /** Resolved repo-map settings. Defaults apply when omitted. */
   repoMap?: RepoMapOptions;
+}
+
+/** Start and end hooks around a model call issued by the context manager. */
+export interface ModelRequestObserver {
+  onStart(request: ModelRequest): void | Promise<void>;
+  onEnd(): void;
 }
 
 /** State the runtime injects every turn and feeds into the summarizer. */
@@ -105,6 +124,23 @@ export interface ContextStaticState {
     currentTodo: string;
     nextAction: string;
   } | null;
+}
+
+/** Cache-relevant shape of the last real request, replayed by summarizer calls. */
+export type SummaryRequestShape = Pick<
+  ModelRequest,
+  "sessionId" | "tools" | "variant" | "options"
+>;
+
+function cacheShapeFields(
+  shape: SummaryRequestShape,
+): Pick<ModelRequest, "sessionId" | "tools" | "variant" | "options"> {
+  return {
+    ...(shape.sessionId !== undefined ? { sessionId: shape.sessionId } : {}),
+    ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
+    ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
+    ...(shape.options !== undefined ? { options: shape.options } : {}),
+  };
 }
 
 /** Build the one-shot instruction that follows a compaction. */
@@ -193,8 +229,12 @@ export class ContextManager {
   private promptSuffix: string | null = null;
   /** Provider-bound messages of the current build, reused as the summary prefix. */
   private summaryPrefix: Message[] | null = null;
-  /** Tool definitions of the last real request, so the summary prefix matches. */
-  private summaryTools: unknown[] = [];
+  /** Cache-relevant shape of the last real request, so the summary matches. */
+  private summaryShape: SummaryRequestShape = {};
+  /** Timestamp of the last build/request, for cache-lifetime checks. */
+  private lastRequestAt: number | null = null;
+  /** A provider/model switch makes the next precompute a cold write. */
+  private modelSwitched = false;
   private skillCache?: {
     workspace: string;
     signature: string;
@@ -243,18 +283,26 @@ export class ContextManager {
     sessionId: "",
     requestId: "",
   };
+  private modelRequestObserver: ModelRequestObserver | undefined;
 
   constructor(opts: ContextManagerOptions) {
     this.opts = opts;
     this.compactEveryNTurns = opts.compactEveryNTurns ?? 0;
     this.reserve = resolveReserve(opts.compactAtPercent, opts.buffer);
+    this.modelRequestObserver = opts.onModelRequest;
   }
 
   setProvider(provider: ProviderAdapter, model?: string): void {
+    const previousProvider = this.opts.provider.id;
+    const previousModel = this.opts.model;
     this.cancelBackgroundCompaction();
     this.opts.provider = provider;
     if (model) this.opts.model = model;
     this.precomputed = null;
+    if (provider.id !== previousProvider || this.opts.model !== previousModel) {
+      this.modelSwitched = true;
+      this.lastRequestAt = null;
+    }
     if (!this.isCheckpointPortable()) {
       this.sessionMemory = null;
       this.sessionMemoryCount = 0;
@@ -318,9 +366,13 @@ export class ContextManager {
     this.promptSuffix = suffix;
   }
 
-  /** Tool definitions of the last real request, replayed in the summary prefix. */
-  setSummaryTools(tools: unknown[]): void {
-    this.summaryTools = tools;
+  /** Cache-relevant shape of the last real request, replayed by summarizer calls. */
+  setSummaryShape(shape: SummaryRequestShape): void {
+    this.summaryShape = { ...shape };
+  }
+
+  setModelRequestObserver(observer: ModelRequestObserver | undefined): void {
+    this.modelRequestObserver = observer;
   }
 
   setSystemPrompt(prompt: string): void {
@@ -745,6 +797,12 @@ export class ContextManager {
     }
   }
 
+  private cacheLikelyWarm(previousRequestAt: number | null): boolean {
+    if (previousRequestAt === null) return true;
+    const ttl = resolveCacheTtlMs(this.opts.provider) ?? DEFAULT_CACHE_TTL_MS;
+    return Date.now() - previousRequestAt < ttl;
+  }
+
   private budget(): number {
     // If no window has been resolved yet, do not compact prematurely on the
     // 128K default; wait for the real (possibly 1M) window to arrive.
@@ -887,6 +945,7 @@ export class ContextManager {
       reusePrefix = false,
     ): Promise<string> => {
       const prefix = reusePrefix ? this.summaryPrefix : null;
+      const reusingPrefix = prefix !== null && prefix.length > 0;
       const instruction: Message[] = [
         ...(retention
           ? [
@@ -898,22 +957,29 @@ export class ContextManager {
           : []),
         { role: "system" as const, content: prompt },
       ];
-      const summaryReq = {
+      const shape = this.summaryShape;
+      const summaryReq: ModelRequest = {
         model,
-        messages:
-          prefix && prefix.length > 0
-            ? [...prefix, ...instruction]
-            : [
-                ...instruction,
-                {
-                  role: "user" as const,
-                  content: [{ type: "text" as const, text: body }],
-                },
-              ],
-        tools: prefix && prefix.length > 0 ? (this.summaryTools as any[]) : [],
+        messages: reusingPrefix
+          ? [...prefix, ...instruction]
+          : [
+              ...instruction,
+              {
+                role: "user" as const,
+                content: [{ type: "text" as const, text: body }],
+              },
+            ],
+        ...cacheShapeFields(shape),
+        tools: reusingPrefix ? (shape.tools ?? []) : [],
         signal: this.summarizerSignal(signal),
       };
-      const resp = await this.opts.provider.generate(summaryReq as any);
+      await this.modelRequestObserver?.onStart(summaryReq);
+      let resp;
+      try {
+        resp = await this.opts.provider.generate(summaryReq);
+      } finally {
+        this.modelRequestObserver?.onEnd();
+      }
       recordModelUsage(
         this.opts.usageLedger,
         {
@@ -927,8 +993,13 @@ export class ContextManager {
             : {}),
           provider: this.opts.provider.id,
           model,
-          attribution: attributeSummaryMessages(summaryReq.messages as any),
+          attribution: attributeSummaryMessages(summaryReq.messages),
           compacted: true,
+          cacheProfile: summarizeCacheProfile(
+            this.opts.provider,
+            shape.sessionId,
+            model,
+          ),
         },
         resp.usage,
       );
@@ -1068,18 +1139,31 @@ export class ContextManager {
     );
     const messages = split.older.length > 0 ? split.older : uncovered;
     const recent = split.older.length > 0 ? split.recent : [];
+    const shape = this.summaryShape;
     for (const step of [1, ...SHRINK_STEPS]) {
       this.throwIfAborted(signal);
       try {
-        const response = await compact({
+        const compactRequest: ModelRequest = {
           model: this.opts.model,
           messages,
-          recentUserMessages: recent.filter(
-            (message) => message.role === "user",
-          ),
-          keepTokens: Math.max(1, Math.floor(keepTokens * step)),
-          signal: this.summarizerSignal(signal),
-        });
+          ...cacheShapeFields(shape),
+        };
+        await this.modelRequestObserver?.onStart(compactRequest);
+        let response;
+        try {
+          response = await compact({
+            model: this.opts.model,
+            messages,
+            recentUserMessages: recent.filter(
+              (message) => message.role === "user",
+            ),
+            keepTokens: Math.max(1, Math.floor(keepTokens * step)),
+            signal: this.summarizerSignal(signal),
+            ...cacheShapeFields(shape),
+          });
+        } finally {
+          this.modelRequestObserver?.onEnd();
+        }
         const payload =
           typeof response?.payload === "string" ? response.payload : "";
         if (!payload) {
@@ -1270,6 +1354,10 @@ export class ContextManager {
     this.lastCompactionFailure = null;
     this.pendingContinuation = null;
     this.summaryPrefix = null;
+    const previousRequestAt = this.lastRequestAt;
+    const afterModelSwitch = this.modelSwitched;
+    this.lastRequestAt = Date.now();
+    this.modelSwitched = false;
     const activeStrategy = resolveCompactionPolicy(
       { global: this.opts.compactionStrategy ?? "auto" },
       this.opts.model,
@@ -1339,8 +1427,8 @@ export class ContextManager {
                 text:
                   this.checkpoint?.strategy === "native" &&
                   this.checkpoint.native
-                    ? `Provider checkpoint: ${this.checkpoint.native.payload}`
-                    : `Context summary from previous compaction:\n${this.sessionMemory}`,
+                    ? `${PROVIDER_CHECKPOINT_PREFIX}: ${this.checkpoint.native.payload}`
+                    : `${CONTEXT_SUMMARY_PREFIX} from previous compaction:\n${this.sessionMemory}`,
               },
             ],
           },
@@ -1428,7 +1516,9 @@ export class ContextManager {
       !this.precomputed &&
       !this.backgroundTask &&
       !this.forceCompact &&
-      !periodic
+      !periodic &&
+      !afterModelSwitch &&
+      this.cacheLikelyWarm(previousRequestAt)
     ) {
       const lead = Math.min(
         60_000,
@@ -1697,8 +1787,8 @@ export class ContextManager {
     this.pendingContinuation = continuation;
     const checkpointText =
       checkpoint.strategy === "native"
-        ? `Provider checkpoint: ${checkpoint.native?.payload ?? ""}`
-        : `Context summary: ${summary}`;
+        ? `${PROVIDER_CHECKPOINT_PREFIX}: ${checkpoint.native?.payload ?? ""}`
+        : `${CONTEXT_SUMMARY_PREFIX}: ${summary}`;
     const compactedMemory: Message[] = [
       {
         role: "assistant",

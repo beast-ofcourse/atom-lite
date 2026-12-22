@@ -16,7 +16,7 @@ Atom-lite ships built-in tools. The model chooses which to call; the runtime val
 | `todo`      | Maintain the session task ledger.                                  |
 | `question`  | Ask you to choose an option or type an answer mid-turn.            |
 
-Two tools are offered only when they can act: `goal` appears once the session has a goal (see [Goals](./goals.md)), and `question` only in a client that can render a prompt. Advertising a tool that could only fail costs tokens on every request, so an inactive one is omitted from the request entirely.
+`goal` stays advertised for the whole session, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change) are explicit cache boundaries and appear in cache-miss diagnostics.
 
 ## Reading large files
 

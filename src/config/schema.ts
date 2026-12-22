@@ -1,4 +1,7 @@
-import { CACHE_TTL_PATTERN } from "../providers/cache.js";
+import {
+  CACHE_TTL_PATTERN,
+  DEFAULT_WARMING_DURATION_MS,
+} from "../providers/cache.js";
 import { basename } from "node:path";
 import { z } from "zod";
 
@@ -35,6 +38,36 @@ const ReasoningOptionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
+const CacheWarmingSchema = z.union([
+  z.boolean(),
+  z
+    .object({
+      interval: z
+        .union([z.literal("auto"), z.number().int().positive()])
+        .default("auto"),
+      duration: z
+        .number()
+        .int()
+        .positive()
+        .default(DEFAULT_WARMING_DURATION_MS),
+    })
+    .strict(),
+]);
+
+export const ProviderCacheConfigSchema = z
+  .object({
+    sessionHeader: z.string().min(1).optional(),
+    sessionKey: z.string().min(1).optional(),
+    markers: z.enum(["none", "anthropic", "alibaba"]).optional(),
+    ttl: z
+      .string()
+      .regex(CACHE_TTL_PATTERN, "expected a duration like 5m or 1h")
+      .optional(),
+    cachedContent: z.string().min(1).optional(),
+    warming: CacheWarmingSchema.optional(),
+  })
+  .strict();
+
 export const ProviderConfigSchema = z
   .object({
     type: z.string(),
@@ -51,27 +84,18 @@ export const ProviderConfigSchema = z
     /** Whether the model supports image/vision input. Overrides provider metadata. */
     supportsVision: z.boolean().optional(),
     /** Prompt-cache controls; unset fields send nothing. */
-    cache: z
-      .object({
-        sessionHeader: z.string().min(1).optional(),
-        sessionKey: z.string().min(1).optional(),
-        markers: z.literal("anthropic").optional(),
-        ttl: z
-          .string()
-          .regex(CACHE_TTL_PATTERN, "expected a duration like 5m or 1h")
-          .optional(),
-        cachedContent: z.string().min(1).optional(),
-      })
-      .strict()
-      .optional(),
+    cache: ProviderCacheConfigSchema.optional(),
     /** Provider-level compaction policy. Model settings override it. */
     compactionStrategy: CompactionStrategySchema.optional(),
-    /** Per-model compaction policy overrides. */
+    /** Per-model compaction and cache overrides. */
     models: z
       .record(
         z.string(),
         z
-          .object({ compactionStrategy: CompactionStrategySchema.optional() })
+          .object({
+            compactionStrategy: CompactionStrategySchema.optional(),
+            cache: ProviderCacheConfigSchema.optional(),
+          })
           .strict(),
       )
       .optional(),
@@ -172,7 +196,11 @@ export const ContextConfigSchema = z
             interval: z
               .union([z.literal("auto"), z.number().int().positive()])
               .default("auto"),
-            duration: z.number().int().positive().default(1_800_000),
+            duration: z
+              .number()
+              .int()
+              .positive()
+              .default(DEFAULT_WARMING_DURATION_MS),
           })
           .strict(),
       ])

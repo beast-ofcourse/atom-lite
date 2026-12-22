@@ -19,6 +19,7 @@ interface ProviderConfig {
   think?: boolean;
   options?: Record<string, unknown>;
   cache?: ProviderCacheConfig;
+  models?: Record<string, { cache?: ProviderCacheConfig } | undefined>;
 }
 
 export function createProvider(
@@ -35,15 +36,18 @@ export function createProvider(
       apiKeyEnv: pcfg.apiKeyEnv,
       inline: pcfg.apiKey,
     });
+    const baseUrl = pcfg.baseUrl ?? "http://127.0.0.1:1234/v1";
+    const model = modelOverride ?? pcfg.model ?? "";
     return new OpenAICompatibleAdapter({
       id: name,
-      baseUrl: pcfg.baseUrl ?? "http://127.0.0.1:1234/v1",
-      model: modelOverride ?? pcfg.model ?? "",
+      baseUrl,
+      model,
       apiKey,
       headers: pcfg.headers,
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
       cache: pcfg.cache,
+      modelCaches: pcfg.models,
     });
   }
   if (pcfg.type === "ollama") {
@@ -64,15 +68,18 @@ export function createProvider(
       apiKeyEnv: pcfg.apiKeyEnv,
       inline: pcfg.apiKey,
     });
+    const baseUrl = pcfg.baseUrl ?? "";
+    const model = modelOverride ?? pcfg.model ?? "";
     return new GeminiAdapter({
       id: name,
-      baseUrl: pcfg.baseUrl ?? "",
-      model: modelOverride ?? pcfg.model ?? "",
+      baseUrl,
+      model,
       apiKey,
       headers: pcfg.headers,
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
       cache: pcfg.cache,
+      modelCache: pcfg.models?.[model]?.cache,
     });
   }
   return new FakeProvider([

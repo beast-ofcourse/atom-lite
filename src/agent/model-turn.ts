@@ -13,6 +13,10 @@ import {
   type UsageLedger,
 } from "../usage/ledger.js";
 import { attributeMessages } from "../context/attribution.js";
+import {
+  summarizeCacheProfile,
+  type CacheFingerprintTracker,
+} from "../context/cache-diagnostics.js";
 import { hoistToolImages } from "../context/tool-media.js";
 
 export interface ModelTurnRequest {
@@ -29,6 +33,8 @@ export interface ModelTurnRequest {
   requestId?: string;
   /** Optional per-call usage ledger. Inert when absent. */
   usageLedger?: UsageLedger;
+  /** Per-runtime cache fingerprint history for miss attribution. */
+  cacheTracker?: CacheFingerprintTracker;
   /** Session id recorded alongside the call, when known. */
   sessionId?: string;
   /** Ledger attribution override for child runtimes. */
@@ -38,6 +44,20 @@ export interface ModelTurnRequest {
   onSerialized?: (elapsedMs: number) => void;
   /** Reports a provider-side retry wait before the next attempt. */
   onRetry?: (info: ProviderRetryInfo) => void;
+}
+
+/** Provider request options carrying the model-visible turn settings. */
+export function modelRequestOptions(request: {
+  effort: string;
+  reasoning?: string;
+  temperature?: number;
+}): Record<string, unknown> {
+  const options: Record<string, unknown> = { effort: request.effort };
+  if (request.reasoning !== undefined) options.reasoning = request.reasoning;
+  if (request.temperature !== undefined) {
+    options.temperature = request.temperature;
+  }
+  return options;
 }
 
 export type ModelTurnEvent =
@@ -58,6 +78,20 @@ export type ModelTurnEvent =
 export async function* runModelTurn(
   request: ModelTurnRequest,
 ): AsyncGenerator<ModelTurnEvent> {
+  const providerMessages = hoistToolImages(request.messages);
+  const modelRequest: ModelRequest = {
+    model: request.model,
+    messages: providerMessages,
+    tools: request.tools,
+    signal: request.signal,
+    options: modelRequestOptions(request),
+    variant: request.variant,
+    requestId: request.requestId,
+    sessionId: request.sessionId,
+    onSerialized: request.onSerialized,
+    onRetry: request.onRetry,
+  };
+  const startedAt = Date.now();
   const recordUsage = (response: {
     usage?: TokenUsage;
     requestId?: string;
@@ -67,45 +101,53 @@ export async function* runModelTurn(
       request.messages,
       request.sessionId,
     );
+    const model =
+      request.model && request.model !== "default"
+        ? request.model
+        : (request.provider.model ?? "default");
+    const hasCacheCounters =
+      response.usage?.cacheRead !== undefined ||
+      response.usage?.cacheWrite !== undefined;
+    // A direct caller without a runtime-owned tracker has no cross-call state
+    // to compare against, so it gets no miss attribution instead of a
+    // misleading first-request on every call.
+    const cacheMiss =
+      hasCacheCounters && request.cacheTracker
+        ? request.cacheTracker.attribute({
+            sessionKey: request.usageSessionId ?? request.sessionId,
+            provider: request.provider,
+            model,
+            options: modelRequest.options,
+            variant: request.variant,
+            tools: request.tools,
+            messages: providerMessages,
+            usage: response.usage,
+            startedAt,
+          })
+        : undefined;
     recordModelUsage(
       request.usageLedger,
       {
         attribution,
         compacted,
         prefix,
+        cacheProfile: summarizeCacheProfile(
+          request.provider,
+          request.sessionId,
+          model,
+        ),
+        ...(cacheMiss ? { cacheMiss } : {}),
         sessionId: request.usageSessionId ?? request.sessionId ?? "",
         ...(request.usageAttribution ?? {}),
         requestId: response.requestId ?? request.requestId ?? "",
         provider: request.provider.id,
-        model:
-          request.model && request.model !== "default"
-            ? request.model
-            : (request.provider.model ?? "default"),
+        model,
       },
       response.usage,
     );
   };
 
-  const options: Record<string, unknown> = { effort: request.effort };
-  if (request.reasoning !== undefined) options.reasoning = request.reasoning;
-  if (request.temperature !== undefined) {
-    options.temperature = request.temperature;
-  }
-  const modelRequest: ModelRequest = {
-    model: request.model,
-    messages: hoistToolImages(request.messages),
-    tools: request.tools,
-    signal: request.signal,
-    options,
-    variant: request.variant,
-    requestId: request.requestId,
-    sessionId: request.sessionId,
-    onSerialized: request.onSerialized,
-    onRetry: request.onRetry,
-  };
-
   if (typeof request.provider.stream === "function") {
-    const startedAt = Date.now();
     let thinkingStartedAt: number | undefined;
     let thinkingEndedAt: number | undefined;
     let response: any;
@@ -160,7 +202,6 @@ export async function* runModelTurn(
     return;
   }
 
-  const startedAt = Date.now();
   const response = await request.provider.generate(modelRequest);
   response.elapsedMs = Date.now() - startedAt;
   // Non-streaming: no per-phase timing available; leave thinkingMs unset

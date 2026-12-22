@@ -36,7 +36,12 @@ import {
   setHeader,
 } from "./http-headers.js";
 import { parseOpenAIUsage } from "./usage.js";
-import { parseCacheTtlMs } from "./cache.js";
+import {
+  cacheHost,
+  isOpenAIHost,
+  parseCacheTtlMs,
+  resolveCacheProfile,
+} from "./cache.js";
 import {
   collectValueRefs,
   serializeBody,
@@ -109,50 +114,32 @@ export interface OpenAICompatibleConfig {
   headers?: Record<string, string>;
   contextWindow?: number;
   supportsVision?: boolean;
+  /** Per-provider cache layer. */
   cache?: ProviderCacheConfig;
+  /** Per-model cache layer, overriding `cache` field by field. */
+  modelCache?: ProviderCacheConfig;
+  /** Per-model cache layers keyed by model id, matching config `models`. */
+  modelCaches?: Record<string, { cache?: ProviderCacheConfig } | undefined>;
 }
 
-function hostOf(baseUrl: string): string | undefined {
-  try {
-    return new URL(baseUrl).hostname.toLowerCase();
-  } catch {
-    return undefined;
-  }
+const MAX_CACHE_AFFINITY_LENGTH = 64;
+
+function cacheAffinityValue(sessionId: string | undefined): string | undefined {
+  const trimmed = sessionId?.trim();
+  if (!trimmed) return undefined;
+  const codePoints = Array.from(trimmed);
+  return codePoints.length <= MAX_CACHE_AFFINITY_LENGTH
+    ? trimmed
+    : codePoints.slice(0, MAX_CACHE_AFFINITY_LENGTH).join("");
 }
 
-function isOpenAIHost(host: string | undefined): boolean {
-  return host === "api.openai.com" || host?.endsWith(".openai.com") === true;
-}
-
-/**
- * Prompt-cache affinity for hosts that document it. OpenRouter uses a stable
- * session id as its sticky-routing key, so cache reads start from the first
- * request instead of waiting for an observed hit; OpenAI accepts the same
- * stable value as `prompt_cache_key`. Explicit provider config wins; unknown
- * gateways get nothing, so a custom provider never receives a field it may
- * reject.
- */
 function cacheAffinity(
-  host: string | undefined,
-  sessionId: string | undefined,
   cache: ProviderCacheConfig,
+  sessionId: string | undefined,
 ): { header?: string; bodyKey?: string; value: string } | undefined {
-  const value = sessionId?.trim();
+  const value = cacheAffinityValue(sessionId);
   if (!value) return undefined;
-  const configured =
-    cache.sessionHeader !== undefined || cache.sessionKey !== undefined;
-  const isOpenRouter =
-    host === "openrouter.ai" || host?.endsWith(".openrouter.ai") === true;
-  const header = configured
-    ? cache.sessionHeader
-    : isOpenRouter
-      ? "X-Session-Id"
-      : undefined;
-  const bodyKey = configured
-    ? cache.sessionKey
-    : isOpenAIHost(host)
-      ? "prompt_cache_key"
-      : undefined;
+  const { sessionHeader: header, sessionKey: bodyKey } = cache;
   if (!header && !bodyKey) return undefined;
   return { header, bodyKey, value };
 }
@@ -161,9 +148,9 @@ function cacheAffinity(
  * Prompt-cache breakpoints in Anthropic's inline style, applied to an
  * OpenAI-compatible wire body. A provider caches the longest leading run that
  * matches an earlier request, so markers go on the last tool, the stable head
- * (first and last leading system message), and the tail: the head stays cached
- * even while the tail changes, and the tail marker extends the cache after
- * every step. The API allows four.
+ * (first and last leading system message), and the last cacheable
+ * conversation message. Volatile trailing system messages are never marked.
+ * The API allows four.
  */
 const CACHE_MARKER_CAP = 4;
 
@@ -193,47 +180,107 @@ function markContent(
   );
 }
 
-function applyCacheMarkers(
+function hasCacheableContent(content: OpenAIWireContent): boolean {
+  if (typeof content === "string") return true;
+  return content.some((part) => part.type === "text");
+}
+
+function lastCacheableMessage(
+  messages: OpenAIWireMessage[],
+  leadingEnd: number,
+): number {
+  for (let i = messages.length - 1; i >= leadingEnd; i--) {
+    const message = messages[i];
+    if (message.role === "system") continue;
+    if (!("content" in message) || message.content === null) continue;
+    if (hasCacheableContent(message.content as OpenAIWireContent)) return i;
+  }
+  return -1;
+}
+
+export interface CacheMarkerPlacement {
+  placed: number;
+  dropped: number;
+}
+
+function warnDroppedMarkers(dropped: number, cap: number): void {
+  if (dropped <= 0) return;
+  process.emitWarning(
+    `Dropped ${dropped} prompt-cache marker(s): the request exceeded the ${cap}-breakpoint cap.`,
+  );
+}
+
+export function applyCacheMarkers(
   body: Record<string, unknown>,
+  format: "anthropic" | "alibaba",
   ttl: string | undefined,
-): void {
+  cap: number = CACHE_MARKER_CAP,
+): CacheMarkerPlacement {
   const hint = markerHint(ttl);
-  let budget = CACHE_MARKER_CAP;
-  // toWireTools hands back its cached array; never write markers into it.
-  const tools =
-    body.tools === undefined
-      ? undefined
-      : [...(body.tools as Array<Record<string, unknown>>)];
-  if (tools?.length && budget > 0) {
-    const last = tools.length - 1;
-    tools[last] = { ...tools[last], cache_control: hint };
-    budget -= 1;
-    body.tools = tools;
+  let budget = cap;
+  let placed = 0;
+  let dropped = 0;
+  if (format !== "alibaba") {
+    // toWireTools hands back its cached array; never write markers into it.
+    const tools = body.tools as Array<Record<string, unknown>> | undefined;
+    if (tools?.length) {
+      if (budget > 0) {
+        const markedTools = [...tools];
+        const last = markedTools.length - 1;
+        markedTools[last] = { ...markedTools[last], cache_control: hint };
+        body.tools = markedTools;
+        budget -= 1;
+        placed += 1;
+      } else {
+        dropped += 1;
+      }
+    }
   }
   const messages = body.messages as OpenAIWireMessage[] | undefined;
-  if (!messages?.length) return;
-  const marked = messages.slice();
+  if (!messages?.length) {
+    warnDroppedMarkers(dropped, cap);
+    return { placed, dropped };
+  }
   // The leading run of system messages is the stable head (system prompt,
   // instructions, skills). Later system messages are volatile state placed at
   // the tail on purpose, so marking the last one would cache changing bytes.
   let leadingEnd = 0;
   while (leadingEnd < messages.length && messages[leadingEnd].role === "system")
     leadingEnd++;
-  const targets: number[] = [messages.length - 1];
+  const targets: number[] = [];
   if (leadingEnd > 0) {
-    targets.unshift(0, leadingEnd - 1);
+    targets.push(0);
+    if (leadingEnd > 1) targets.push(leadingEnd - 1);
   }
-  for (const index of new Set(targets)) {
-    if (budget <= 0) break;
+  const tail = lastCacheableMessage(messages, leadingEnd);
+  if (tail >= 0) targets.push(tail);
+  const marked = messages.slice();
+  for (const index of targets) {
+    if (budget <= 0) {
+      dropped += 1;
+      continue;
+    }
     const message = marked[index];
-    if (message === undefined || !("content" in message)) continue;
-    if (message.content === null) continue;
+    if (message === undefined || !("content" in message)) {
+      dropped += 1;
+      continue;
+    }
+    if (message.content === null) {
+      dropped += 1;
+      continue;
+    }
     const content = markContent(message.content as OpenAIWireContent, hint);
-    if (content === message.content) continue;
+    if (content === message.content) {
+      dropped += 1;
+      continue;
+    }
     marked[index] = { ...message, content } as OpenAIWireMessage;
     budget -= 1;
+    placed += 1;
   }
   body.messages = marked;
+  warnDroppedMarkers(dropped, cap);
+  return { placed, dropped };
 }
 
 /** OpenAI's request-level lifetime, only where the endpoint documents it. */
@@ -252,8 +299,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private baseUrl: string;
   private apiKey: string | null;
   private headers: Record<string, string>;
-  private cache: ProviderCacheConfig;
   private host: string | undefined;
+  private readonly cache: ProviderCacheConfig | undefined;
+  private readonly modelCache: ProviderCacheConfig | undefined;
+  private readonly modelCaches: OpenAICompatibleConfig["modelCaches"];
+  private readonly cacheProfiles = new Map<string, ProviderCacheConfig>();
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<ModelListEntry[]>;
@@ -270,21 +320,49 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.model = config.model;
     this.apiKey = config.apiKey ?? null;
     this.headers = config.headers ?? {};
-    this.cache = config.cache ?? {};
-    this.host = hostOf(this.baseUrl);
-    this.cacheTtlMs = parseCacheTtlMs(this.cache.ttl);
+    this.host = cacheHost(this.baseUrl);
+    this.cache = config.cache;
+    this.modelCache = config.modelCache;
+    this.modelCaches = config.modelCaches;
+    this.cacheTtlMs = parseCacheTtlMs(this.cacheProfile.ttl);
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
   }
 
+  /** Resolved prompt-cache profile for the adapter's configured model. */
+  get cacheProfile(): ProviderCacheConfig {
+    return this.cacheProfileFor(this.model);
+  }
+
+  /** Resolved prompt-cache profile for the effective request model. */
+  cacheProfileFor(model: string): ProviderCacheConfig {
+    const effective = model && model !== "default" ? model : this.model;
+    const cached = this.cacheProfiles.get(effective);
+    if (cached) return cached;
+    const profile = resolveCacheProfile({
+      baseUrl: this.baseUrl,
+      model: effective,
+      provider: this.cache,
+      modelConfig:
+        (effective === this.model ? this.modelCache : undefined) ??
+        this.modelCaches?.[effective]?.cache,
+    });
+    this.cacheProfiles.set(effective, profile);
+    return profile;
+  }
+
   /** Inline markers when the provider declares them, else the request-level lifetime. */
-  private applyCacheControls(body: Record<string, unknown>): void {
-    if (this.cache.markers === "anthropic") {
-      applyCacheMarkers(body, this.cache.ttl);
-      return;
-    }
-    if (this.cache.ttl && isOpenAIHost(this.host)) {
-      Object.assign(body, requestCacheLifetime(this.cache.ttl));
+  private applyCacheControls(
+    body: Record<string, unknown>,
+    profile: ProviderCacheConfig,
+  ): void {
+    const format = profile.markers;
+    const placement =
+      format === "anthropic" || format === "alibaba"
+        ? applyCacheMarkers(body, format, profile.ttl)
+        : { placed: 0, dropped: 0 };
+    if (placement.placed === 0 && profile.ttl && isOpenAIHost(this.host)) {
+      Object.assign(body, requestCacheLifetime(profile.ttl));
     }
   }
 
@@ -385,6 +463,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     requestId?: string,
     variantHeaders?: Record<string, string>,
     sessionId?: string,
+    cacheProfile: ProviderCacheConfig = this.cacheProfile,
   ): Record<string, string> {
     const h = mergeHeaders(
       { "Content-Type": "application/json" },
@@ -397,7 +476,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
     const headers = mergeHeaders(h, variantHeaders);
     applyRequestId(headers, requestId);
-    const affinity = cacheAffinity(this.host, sessionId, this.cache);
+    const affinity = cacheAffinity(cacheProfile, sessionId);
     if (affinity?.header) setHeader(headers, affinity.header, affinity.value);
     return headers;
   }
@@ -496,6 +575,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const url = `${this.baseUrl}/chat/completions`;
     const model =
       request.model && request.model !== "default" ? request.model : this.model;
+    const cacheProfile = this.cacheProfileFor(model);
     const body: Record<string, unknown> = {
       model,
       messages: request.messages.map((m) => this.toWireMessage(m)),
@@ -511,9 +591,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.reasoning;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.host, request.sessionId, this.cache);
+    const affinity = cacheAffinity(cacheProfile, request.sessionId);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
-    this.applyCacheControls(body);
+    this.applyCacheControls(body, cacheProfile);
     const wireBody = mergeVariantBody(body, overlay.body);
 
     const requestId = resolveRequestId(request.requestId);
@@ -525,6 +605,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           requestId,
           overlay.headers,
           request.sessionId,
+          cacheProfile,
         ),
         body: serializeBody(wireBody, request.onSerialized),
         signal: request.signal,
@@ -579,6 +660,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const url = `${this.baseUrl}/chat/completions`;
     const model =
       request.model && request.model !== "default" ? request.model : this.model;
+    const cacheProfile = this.cacheProfileFor(model);
     const body: Record<string, unknown> = {
       model,
       messages: request.messages.map((m) => this.toWireMessage(m)),
@@ -600,9 +682,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.streamIdleMs;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.host, request.sessionId, this.cache);
+    const affinity = cacheAffinity(cacheProfile, request.sessionId);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
-    this.applyCacheControls(body);
+    this.applyCacheControls(body, cacheProfile);
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
     const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
@@ -622,6 +704,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             requestId,
             overlay.headers,
             request.sessionId,
+            cacheProfile,
           ),
           body: serializeBody(wireBody, request.onSerialized),
           signal: controller.signal,

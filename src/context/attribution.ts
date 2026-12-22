@@ -1,6 +1,7 @@
 import { createHash, type Hash } from "node:crypto";
 import type { Message } from "../types.js";
 import { estimateMessageTokens } from "./budget.js";
+import { CONTEXT_SUMMARY_PREFIX } from "./checkpoint.js";
 
 export type AttributionCategory =
   | "systemPrompt"
@@ -193,7 +194,7 @@ function classifyByContent(
     else if (
       message.role === "assistant" &&
       typeof text === "string" &&
-      text.startsWith("Context summary")
+      text.startsWith(CONTEXT_SUMMARY_PREFIX)
     )
       category = "sessionMemory";
     categories.push(category);

@@ -114,6 +114,11 @@ export interface ProviderRetryInfo {
   reason: string;
 }
 
+export type CacheMarkerFormat = "none" | "anthropic" | "alibaba";
+
+export type CacheWarmingConfig =
+  boolean | { interval: "auto" | number; duration: number };
+
 /**
  * Prompt-cache controls a provider may honor. Every field is optional and an
  * unset field means "send nothing", so a strict endpoint never sees a field it
@@ -125,11 +130,13 @@ export interface ProviderCacheConfig {
   /** Request-body field that carries the session id. */
   sessionKey?: string;
   /** Inline cache marker style the endpoint accepts. */
-  markers?: "anthropic";
+  markers?: CacheMarkerFormat;
   /** Prompt-cache lifetime, e.g. `5m`, `1h`, `24h`. */
   ttl?: string;
   /** Pre-created Gemini cached-content resource name. */
   cachedContent?: string;
+  /** Keep-alive behavior for this provider or model. */
+  warming?: CacheWarmingConfig;
 }
 
 export interface ModelRequest {

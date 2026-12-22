@@ -25,7 +25,7 @@ A provider profile names an endpoint, a model, and a credential source.
 | `ollama`            | `OllamaAdapter`           | Native Ollama chat API.                                                                                                                                                           |
 | `gemini`            | `GeminiAdapter`           | Official Gemini API.                                                                                                                                                              |
 
-Every profile requires `type` and `model`. `baseUrl` defaults per adapter. A profile can also set `headers`, `options`, `think`, `keepAlive`, and `contextWindow`. See [Config](./config.md#providersname) for the full field table.
+Every profile requires `type` and `model`. `baseUrl` defaults per adapter. A profile can also set `headers`, `options`, `think`, `keepAlive`, `cache`, and `contextWindow`. See [Config](./config.md#providersname) for the full field table.
 
 ## Default provider
 
@@ -208,23 +208,38 @@ the same `?` presentation. See [Web UI](./web.md).
 
 Every request re-sends the conversation, so providers cache the longest leading
 run of a request that matches an earlier one. Atom-lite keeps that run stable:
-volatile state sits at the tail, the tool-result trim advances in batches, and
-compaction reuses the conversation prefix. See
-[Sessions](./sessions.md#provider-context).
+volatile state sits at the tail, the tool-result trim advances in batches, the
+`goal` tool stays advertised for the session, and compaction and warming reuse
+the conversation prefix. See [Sessions](./sessions.md#provider-context).
 
-What each adapter sends on top of that:
+Cache settings resolve field by field: per-model
+`providers.<name>.models.<model>.cache` over per-provider
+`providers.<name>.cache` over built-in host and model-family defaults. Unknown
+and local hosts get nothing automatically. What each adapter does:
 
-| Adapter             | Cache controls                                                                                                                                                       |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai-compatible` | Session affinity header and/or body key, inline markers, lifetime. OpenRouter gets `X-Session-Id`; OpenAI hosts get `prompt_cache_key`. Others only when configured. |
-| `gemini`            | Implicit caching of the stable prefix; a configured `cachedContent` resource is sent with every request.                                                             |
-| `ollama`            | Nothing: the local server manages its own cache.                                                                                                                     |
+| Adapter (`type`)                                | Automatic cache controls                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Configured cache controls                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OpenAICompatibleAdapter` (`openai-compatible`) | Per host and model from the built-in table: `prompt_cache_key` on OpenAI (`api.openai.com`, `*.openai.com`), Moonshot (`api.moonshot.ai`, `api.moonshot.cn`), Fireworks, Azure OpenAI (`*.openai.azure.com`), DigitalOcean, Cerebras, DeepInfra, Meta, Mistral, the audited catalog hosts (`api.abliteration.ai`, `aihubmix.com`, `api.anyapi.ai`, `api.auriko.ai`, `api.edenai.run`, `api.jalapeno-cloud.ai`, `api.llama.com`, `api.morphllm.com`, `api.lkeap.cloud.tencent.com`, `api.upstage.ai`, `api.venice.ai`), and Snowflake Cortex (`*.snowflakecomputing.com`, which also gets `anthropic` markers for Claude models); `X-Session-Id` and `prompt_cache_key` on OpenRouter, with `anthropic` markers for `anthropic/*`, `alibaba` for `qwen/*` and `alibaba/qwen*`, and none otherwise; `anthropic` markers on `api.anthropic.com` and on Claude models at Databricks; `x-grok-conv-id` on `api.x.ai`; `x-session-affinity` on `ai-gateway.vercel.sh`. Local and unknown hosts get nothing. | `sessionHeader`, `sessionKey`, `markers` (`"none"`, `"anthropic"`, `"alibaba"`), and `ttl` under provider or per-model `cache`. Markers mark the last tool, the first and last leading system message, and the last cacheable conversation message, capped at four; `"alibaba"` skips tool markers; markers dropped beyond the cap are warned. `ttl` rides placed markers; when none are placed, OpenAI hosts get `prompt_cache_retention` for `24h` or `prompt_cache_options.ttl` otherwise, and other hosts get no request-level field. `cache.warming` overrides `context.warming`. |
+| `GeminiAdapter` (`gemini`)                      | Implicit caching of the stable prefix; no built-in host profile for `generativelanguage.googleapis.com`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `cachedContent` is sent as `body.cachedContent` on every request; `ttl` resolves the cache lifetime exposed to warming and background-summary freshness. Session affinity and inline markers are not applied, and the exposed `cacheProfile` contains only `cachedContent`, `ttl`, and `warming`.                                                                                                                                                                                                                                                                                      |
+| `OllamaAdapter` (`ollama`)                      | Nothing: the local server manages its own cache.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | None: `cache` settings are not passed to this adapter.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
-Configure per provider with `cache` under the profile. See
-[Config](./config.md#prompt-cache) for every field. Two numbers are reported:
-`R`/`W` are cumulative cache read/write tokens and `CH%` is the cumulative
-cache-read share of prompt tokens. A single uncached step does not move `CH%`
-much, which is why it is a better health signal than one step's rate.
+The session affinity value is the conversation's root session id: the parent
+session for a subagent, the source session for a fork or clone, otherwise the
+session id. It is trimmed, clamped to 64 Unicode code points, and sent on every
+call of the conversation, including summaries, native compaction, and warming
+pings. Session affinity is applied only by `OpenAICompatibleAdapter`; Gemini and
+Ollama never send a session header or body key.
+
+Configure per provider with `cache` under the profile, or per model with
+`providers.<name>.models.<model>.cache`. See
+[Config](./config.md#prompt-cache) for every field and the exact host table, and
+[Sessions](./sessions.md#provider-context) for the prefix rules and warming
+lifecycle. Two numbers are reported: `R`/`W` are cumulative cache read/write
+tokens and `CH%` is the cumulative cache-read share,
+`cacheRead / (input + cacheRead + cacheWrite)`. The per-turn line and the
+last-step value use the same formula for their scope. A single uncached step
+does not move `CH%` much, which is why it is a better health signal than one
+step's rate.
 
 ## Variants
 
