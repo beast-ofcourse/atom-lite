@@ -3550,7 +3550,8 @@ export async function run(args: string[]): Promise<void> {
     appendLine,
     clearContent: () => {
       session.messages.length = 0;
-      content.clear();
+      streamText.finalize();
+      transcript.reset();
       tui.requestRender();
     },
     newSession: () => {
@@ -3559,7 +3560,8 @@ export async function run(args: string[]): Promise<void> {
       session = next;
       sessionTrusted = false;
       session.messages.length = 0;
-      content.clear();
+      streamText.finalize();
+      transcript.reset();
       runtime.resetContextUsage();
       runtime.resetSessionState(session);
       syncGoalPanel();
