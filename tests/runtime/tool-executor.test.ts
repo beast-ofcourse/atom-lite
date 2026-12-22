@@ -297,3 +297,43 @@ test("maxParallelToolCalls caps concurrency", async () => {
   );
   assert.equal(maxConcurrent, 2);
 });
+
+test("aliased tool calls are gated by the resolved tool name in plan mode", async () => {
+  let ran = false;
+  const shellTool = fakeTool("shell", {
+    run: () => {
+      ran = true;
+      return { toolCallId: "x", name: "shell", content: "shell ok" };
+    },
+  });
+  const toolMap = new Map<string, Tool>([["shell", shellTool]]);
+  const results = await new ToolExecutor().run(
+    [call("bash", { command: "echo hi" })],
+    runCtx(toolMap, { mode: "plan" }),
+    new AbortController().signal,
+  );
+  assert.equal(ran, false);
+  assert.equal(results[0].isError, true);
+  assert.equal(results[0].content, planModeBlockMessage("shell"));
+});
+
+test("aliased tool calls are gated by persona permissions on the resolved tool name", async () => {
+  let ran = false;
+  const shellTool = fakeTool("shell", {
+    run: () => {
+      ran = true;
+      return { toolCallId: "x", name: "shell", content: "shell ok" };
+    },
+  });
+  const toolMap = new Map<string, Tool>([["shell", shellTool]]);
+  const results = await new ToolExecutor().run(
+    [call("Bash", { command: "echo hi" })],
+    runCtx(toolMap, {
+      agentPermissions: { shell: { "*": "deny" } },
+    }),
+    new AbortController().signal,
+  );
+  assert.equal(ran, false);
+  assert.equal(results[0].isError, true);
+  assert.match(results[0].content, /^PERSONA_PERMISSION_DENIED: shell/);
+});

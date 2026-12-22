@@ -155,7 +155,7 @@ A subagent never resumes. On restart a running subagent job is reported `lost` w
 2. Unicode-normalized match: curly single/double quotes, Unicode dashes/minus, and special spaces (NBSP, thin/en/em/ideographic) match their ASCII equivalents, and CRLF/LF differences match either way.
 3. Line-wise match ignoring trailing whitespace and CRLF. When `old_string` ends with a newline, the last matched line must include a newline.
 
-Matching on a normalized view never changes untouched bytes: the replacement is applied to the original text, preserving the file's existing line endings (including mixed-ending files) and every line outside the replaced region. Exact matches keep the exact-match behavior and diff. If the winning tier has more than one match and `replaceAll` is not `true`, the call returns `EDIT_AMBIGUOUS_MATCH` with the match count and original line numbers instead of guessing. On success the result text stays `Edited <path>.` (or `Edited <path>, <n> occurrences` for `replaceAll`); fuzzy-match details are reported in the structured `details` field.
+Matching on a normalized view never changes untouched bytes: the replacement is applied to the original text, preserving the file's existing line endings (including mixed-ending files) and every line outside the replaced region. The exact tier is tried first, so exact matches skip normalization; inserted replacement lines still adopt the file's line ending style. If the winning tier has more than one match and `replaceAll` is not `true`, the call returns `EDIT_AMBIGUOUS_MATCH` with the match count and original line numbers instead of guessing. On success the result text stays `Edited <path>.` (or `Edited <path>, <n> occurrences` for `replaceAll`); fuzzy-match details are reported in the structured `details` field.
 
 When no tier matches, the `EDIT_NOT_FOUND` diagnostic is returned. If `new_string` (trimmed, at least 20 characters) already appears in the normalized file, the diagnostic appends `new_string is already in the file, so this edit may already be applied.`
 
@@ -163,7 +163,7 @@ When no tier matches, the `EDIT_NOT_FOUND` diagnostic is returned. If `new_strin
 
 When [`formatter`](./config.md#formatter) is configured, `write` and `edit` run the matching formatter after the file is committed (inside the workspace, with the workspace as cwd and `$FILE` replaced by the absolute path as one argument, no shell). This is off by default. The first matching formatter that exits 0 wins; failures are logged to stderr and never fail or roll back the tool call.
 
-The tool's diff, byte count, and reported file content reflect the post-format file on disk. The result notes when a formatter ran (`Formatted with <name>.`) or when every attempted formatter failed (`Formatter <name> failed; ...`). Formatting applies only to `write` and `edit`, not to files changed through `bash`. See [Config](./config.md#formatter) for the built-in formatter list, detection, and custom entries.
+The tool's diff and reported file content reflect the post-format file on disk, and `write`'s byte count does too. The result notes when a formatter ran (`Formatted with <name>.`) or when every attempted formatter failed (`Formatter <name> failed; ...`). Formatting applies only to `write` and `edit`, not to files changed through `bash`. See [Config](./config.md#formatter) for the built-in formatter list, detection, and custom entries.
 
 ## Tool input repair
 

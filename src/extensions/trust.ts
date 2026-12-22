@@ -1,4 +1,4 @@
-import { loadConfig } from "../config/load.js";
+import { isTrustedProjectPath, loadConfig } from "../config/load.js";
 import { updateUserConfig } from "../config/write.js";
 import { resolve } from "node:path";
 
@@ -23,8 +23,10 @@ export function isProjectTrusted(
   projectDir: string,
   configPath?: string,
 ): boolean {
-  const normalized = normalizeProjectPath(projectDir);
-  return readExtensions(configPath).trustedProjects.includes(normalized);
+  return isTrustedProjectPath(
+    readExtensions(configPath).trustedProjects,
+    projectDir,
+  );
 }
 
 export function isProjectDenied(

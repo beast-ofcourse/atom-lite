@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -232,6 +233,37 @@ test("empty status file is not mistaken for exit zero", async () => {
     clearInterval(keepAlive);
   }
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("spawnSupervised runs through a configured shell path and prefix", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "task-shell-"));
+  const outDir = mkdtempSync(join(tmpdir(), "task-shell-out-"));
+  const marker = join(dir, "marker.txt");
+  const shell = join(dir, "myshell");
+  writeFileSync(
+    shell,
+    `#!/bin/sh\necho custom >> ${JSON.stringify(marker)}\nexec /bin/sh "$@"\n`,
+  );
+  chmodSync(shell, 0o755);
+  try {
+    const descriptor = spawnSupervised("echo $FOO", dir, process.env, outDir, {
+      shellPath: shell,
+      shellCommandPrefix: "export FOO=supervised",
+    });
+    const keepAlive = setInterval(() => {}, 20);
+    try {
+      const result = await waitSupervised(descriptor, 20);
+      assert.equal(result.code, 0, result.output);
+      assert.match(result.output, /supervised/);
+      assert.match(readFileSync(marker, "utf8"), /custom/);
+    } finally {
+      clearInterval(keepAlive);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outDir, { recursive: true, force: true });
+  }
 });
 
 // Regression (C-04): spawn failure (bad cwd) must settle as a failed result,

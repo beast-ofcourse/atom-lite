@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { mergeFormatterConfig } from "../tools/formatter.js";
+import { mergeFormatterConfig } from "./formatter-merge.js";
 import {
   ConfigSchema,
   InstalledExtensionSchema,
@@ -28,6 +28,17 @@ function defaultWarning(message: string): void {
   } catch {
     // Diagnostics must never break startup.
   }
+}
+
+export function isTrustedProjectPath(
+  trustedProjects: unknown,
+  projectRoot: string,
+): boolean {
+  if (!Array.isArray(trustedProjects)) return false;
+  const resolved = resolve(projectRoot);
+  return trustedProjects.some(
+    (entry) => typeof entry === "string" && resolve(entry) === resolved,
+  );
 }
 
 function formatIssues(error: {
@@ -328,12 +339,10 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   const trustedProjectsRaw = (
     userRaw.extensions as Record<string, unknown> | undefined
   )?.trustedProjects;
-  const projectTrusted =
-    Array.isArray(trustedProjectsRaw) &&
-    trustedProjectsRaw.some(
-      (entry) =>
-        typeof entry === "string" && resolve(entry) === projectPathResolved,
-    );
+  const projectTrusted = isTrustedProjectPath(
+    trustedProjectsRaw,
+    projectPathResolved,
+  );
   let projectFormatter = projectRaw.formatter;
   if (projectFormatter !== undefined && !projectTrusted) {
     warn(

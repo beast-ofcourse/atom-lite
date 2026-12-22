@@ -128,3 +128,24 @@ test("background bash runs use the configured shell prefix", async () => {
   assert.equal(done?.status, "completed", done?.output);
   assert.match(done?.output ?? "", /bar/);
 });
+
+test("BackgroundTaskManager shell option applies to background bash runs", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const manager = new BackgroundTaskManager({
+    shell: { shellCommandPrefix: "export FOO=ctor" },
+  });
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: { command: "echo $FOO", background: true },
+    },
+    ctx(dir, { backgroundTasks: manager }),
+  );
+  assert.ok(!r.isError, r.content);
+  const started = JSON.parse(r.content) as { task_id: string };
+  const done = await manager.wait(started.task_id, 10000);
+  assert.equal(done?.status, "completed", done?.output);
+  assert.match(done?.output ?? "", /ctor/);
+});

@@ -390,6 +390,41 @@ test("executor repairs args before execute and leaves the recorded call unchange
   assert.match(results[0].content, /2: two/);
 });
 
+test("executor aliases Bash to shell with a repair note", async () => {
+  const seen: string[] = [];
+  const shellTool: any = {
+    definition: {
+      name: "shell",
+      description: "fake shell",
+      parameters: {
+        type: "object",
+        properties: { command: { type: "string" } },
+        required: ["command"],
+        additionalProperties: false,
+      },
+    },
+    async execute(call: any) {
+      seen.push(call.name);
+      return { toolCallId: call.id, name: call.name, content: "ran" };
+    },
+  };
+  const executor = new ToolExecutor();
+  const results = await executor.run(
+    [{ id: "c1", name: "Bash", arguments: { command: "echo hi" } }],
+    {
+      workspace: "/tmp",
+      signal: new AbortController().signal,
+      toolMap: new Map([["shell", shellTool]]),
+    } as any,
+    new AbortController().signal,
+  );
+  assert.deepEqual(seen, ["shell"]);
+  assert.match(
+    results[0].content,
+    /^<tool-repair>There is no "Bash" tool, so this ran as "shell"\. Call "shell" next time\.<\/tool-repair>\nran$/,
+  );
+});
+
 test("runtime aliases bash to shell with a repair note", async () => {
   const dir = mkdtempSync(join(tmpdir(), "repair-alias-"));
   const shellTool: any = {

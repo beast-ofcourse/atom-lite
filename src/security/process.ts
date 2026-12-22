@@ -24,18 +24,23 @@ function expandLeadingTilde(path: string): string {
   return path;
 }
 
+function shellExists(candidate: string): boolean {
+  if (existsSync(candidate)) return true;
+  return process.platform === "win32" && existsSync(`${candidate}.exe`);
+}
+
 export function resolveShellPath(shellPath?: string): string {
   if (!shellPath) return defaultShell();
   const expanded = expandLeadingTilde(shellPath);
   if (expanded.includes("/") || expanded.includes("\\")) {
-    if (!existsSync(expanded)) {
+    if (!shellExists(expanded)) {
       throw new Error(`Custom shell path not found: ${expanded}`);
     }
     return expanded;
   }
   const onPath = (process.env.PATH ?? "")
     .split(delimiter)
-    .some((dir) => dir !== "" && existsSync(join(dir, expanded)));
+    .some((dir) => dir !== "" && shellExists(join(dir, expanded)));
   if (!onPath) {
     throw new Error(`Custom shell path not found: ${shellPath}`);
   }

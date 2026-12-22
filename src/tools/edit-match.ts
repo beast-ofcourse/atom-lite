@@ -189,17 +189,28 @@ function buildReplacement(
 
 function applyMatches(
   source: string,
-  lines: SourceLine[],
+  getLines: () => SourceLine[],
   matches: TextMatch[],
   newString: string,
 ): string {
+  const sorted = [...matches].sort((a, b) => a.start - b.start);
+  if (!newString.includes("\n")) {
+    let out = "";
+    let cursor = 0;
+    for (const match of sorted) {
+      out += source.slice(cursor, match.start) + newString;
+      cursor = match.end;
+    }
+    return out + source.slice(cursor);
+  }
+  const lines = getLines();
   const fileEnding = dominantEnding(
     lines.map((l) => l.ending),
     "\n",
   );
   let out = "";
   let cursor = 0;
-  for (const match of [...matches].sort((a, b) => a.start - b.start)) {
+  for (const match of sorted) {
     out += source.slice(cursor, match.start);
     out += buildReplacement(source, lines, fileEnding, match, newString);
     cursor = match.end;
@@ -333,7 +344,7 @@ export function matchAndReplace(
           ? selection
           : [selection];
     if (selected.length === 0) return source;
-    return applyMatches(source, sourceLines(), selected, newString);
+    return applyMatches(source, sourceLines, selected, newString);
   };
 
   return { tier, matches, apply, text: apply() };

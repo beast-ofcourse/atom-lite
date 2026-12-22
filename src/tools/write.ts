@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, rename, unlink } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import { renderAddedLines, renderDiff } from "./diff.js";
-import { formatFileDetailed } from "./formatter.js";
+import { formatCommittedFile } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -99,31 +99,22 @@ export const writeTool: Tool = {
       await unlink(tmp).catch(() => {});
       throw err;
     }
-    const formatted = await formatFileDetailed(full, {
+    const formatted = await formatCommittedFile(full, {
       workspace: ctx.workspace,
       config: ctx.formatter ?? false,
+      failureNote: (name) =>
+        ` Formatter ${name} failed; the file was left unformatted.`,
     });
-    let finalContent = content;
-    let finalBytes = buf.length;
-    if (formatted.status === "formatted") {
-      try {
-        const after = await readFile(full);
-        finalContent = after.toString("utf8");
-        finalBytes = after.length;
-      } catch {
-        // The write already committed; keep the pre-format result.
-      }
-    }
-    const note =
-      formatted.status === "formatted"
-        ? ` Formatted with ${formatted.name}.`
-        : formatted.status === "failed"
-          ? ` Formatter ${formatted.name} failed; the file was left unformatted.`
-          : "";
+    const finalContent = formatted.content
+      ? formatted.content.toString("utf8")
+      : content;
+    const finalBytes = formatted.content
+      ? formatted.content.length
+      : buf.length;
     return {
       toolCallId: call.id,
       name: "write",
-      content: `Wrote ${finalBytes} bytes to ${path}.${note}`,
+      content: `Wrote ${finalBytes} bytes to ${path}.${formatted.note}`,
       diff:
         oldText === undefined
           ? renderAddedLines(finalContent)

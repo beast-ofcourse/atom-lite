@@ -133,12 +133,7 @@ async function runBuiltinPrompt(
   prompt: string,
   args: string,
 ): Promise<void> {
-  const text =
-    prompt.includes("$ARGUMENTS") || prompt.includes("$@")
-      ? expandPromptTemplate(prompt, args)
-      : args.trim()
-        ? `${prompt}\n\n${args.trim()}`
-        : prompt;
+  const text = expandPromptTemplate(prompt, args);
   if (ctx.isTurnActive?.()) await ctx.steer(text);
   else await ctx.runTurn(text);
 }

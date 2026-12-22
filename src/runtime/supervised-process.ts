@@ -45,8 +45,6 @@ export function spawnSupervised(
   const token = randomUUID();
   const outputPath = join(dir, `${token}.log`);
   const statusPath = join(dir, `${token}.status`);
-  writeFileSync(outputPath, "");
-  const out = openSync(outputPath, "a");
   const win32 = process.platform === "win32";
   const shell = shellConfig?.shellPath
     ? resolveShellPath(shellConfig.shellPath)
@@ -61,6 +59,8 @@ export function spawnSupervised(
     ? `(${executed}) & echo !ERRORLEVEL! > "${statusPath}"`
     : `(${executed}); __atom_code=$?; printf '%s' "$__atom_code" > '${statusPath}'; exit $__atom_code # atom:${token}`;
   const args = win32 ? ["/v:on", "/d", "/s", "/c", wrapped] : ["-c", wrapped];
+  writeFileSync(outputPath, "");
+  const out = openSync(outputPath, "a");
   const child = spawn(shell, args, {
     cwd,
     env,

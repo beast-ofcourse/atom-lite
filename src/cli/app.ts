@@ -1895,12 +1895,7 @@ export async function run(args: string[]): Promise<void> {
       extensionCommands: collectExtensionCommands(),
       promptTemplates: refreshedTemplates,
     });
-    for (const name of shadowedBuiltinTemplates(refreshedTemplates)) {
-      appendLine(
-        `warning: prompt template "${name}" is shadowed by the built-in /${name} command`,
-        theme.tokens.warning,
-      );
-    }
+    reportShadowedBuiltinTemplates(refreshedTemplates);
     registrySkillSignature = sig;
     input.setAutocompleteProvider(
       new CombinedAutocompleteProvider(
@@ -2032,6 +2027,19 @@ export async function run(args: string[]): Promise<void> {
     transcript.add(new Text(style(text)));
     tui.requestRender();
   }
+
+  function reportShadowedBuiltinTemplates(
+    templates: readonly { name: string }[],
+  ): void {
+    for (const name of shadowedBuiltinTemplates(templates)) {
+      appendLine(
+        `warning: prompt template "${name}" is shadowed by the built-in /${name} command`,
+        theme.tokens.warning,
+      );
+    }
+  }
+
+  reportShadowedBuiltinTemplates(promptTemplates);
 
   function appendDelta(delta: string): void {
     streamText.append(delta);

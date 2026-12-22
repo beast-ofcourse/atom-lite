@@ -289,7 +289,7 @@ Shell settings for every shell run: the `bash` tool (foreground, background, and
 | `shellPath`          | string | platform default | Shell executable. A leading `~` is expanded and a bare name is looked up on `PATH`. A missing path fails loudly with `Custom shell path not found: <path>` (the `bash` tool returns `COMMAND_FAILED: Custom shell path not found: <path>`); it never falls back to another shell. |
 | `shellCommandPrefix` | string | unset            | Snippet prepended to every command, joined with a newline (`<prefix>\n<command>`). Applied per command, never persisted in a shell session; changes take effect on the next command.                                                                                              |
 
-Without `shellPath`, the default shell is used (`$SHELL` on POSIX, `ComSpec` on Windows). The prefix applies only to the executed command string: the model-visible command, the recorded `task.command`, and repeated-call detection still use the command as written. The resolved shell name is shown in the `bash` tool description and the runtime environment note.
+Without `shellPath`, the `bash` tool, `!` shell mode, and image jobs use the platform default shell (`$SHELL` on POSIX, `ComSpec` on Windows); background supervised jobs default to `/bin/sh` on POSIX (or `cmd.exe` on Windows), matching their pre-existing behavior. The prefix applies only to the executed command string: the model-visible command, the recorded `task.command`, and repeated-call detection still use the command as written. The resolved shell name is shown in the `bash` tool description and the runtime environment note.
 
 ```json title="~/.config/atom-lite/config.json"
 {

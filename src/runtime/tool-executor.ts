@@ -203,12 +203,18 @@ export class ToolExecutor {
 
     const tasks = calls.map((call, i) => {
       return (async () => {
+        const alias = resolveToolAlias(call.name, toolMap);
+        const aliasedFrom = alias ? call.name : undefined;
+        const targetCall: ToolCall = alias
+          ? { ...call, name: alias.name }
+          : call;
+        const tool = alias?.tool ?? toolMap.get(call.name);
         if (
           (ctx.mode as "plan" | "yolo" | undefined) === "plan" &&
           !isPlanToolAllowedForCall(
-            call.name,
-            call.arguments,
-            toolMap.get(call.name)?.annotations?.readOnlyHint === true,
+            targetCall.name,
+            targetCall.arguments,
+            tool?.annotations?.readOnlyHint === true,
           )
         ) {
           // Plan mode blocks the mutating built-ins. MCP and extension tools
@@ -217,7 +223,7 @@ export class ToolExecutor {
           results[i] = {
             toolCallId: call.id,
             name: call.name,
-            content: planModeBlockMessage(call.name),
+            content: planModeBlockMessage(targetCall.name),
             isError: true,
           };
           return;
@@ -245,7 +251,7 @@ export class ToolExecutor {
         }
         try {
           const permissionResult = await personaPermissionResult(
-            call,
+            targetCall,
             ctx,
             signal,
           );
@@ -253,7 +259,7 @@ export class ToolExecutor {
             results[i] = permissionResult;
             return;
           }
-          release = await acquire(call);
+          release = await acquire(targetCall);
           if (signal.aborted) {
             results[i] = {
               toolCallId: call.id,
@@ -262,17 +268,6 @@ export class ToolExecutor {
               isError: true,
             };
             return;
-          }
-          let tool = toolMap.get(call.name);
-          let aliasedFrom: string | undefined;
-          let aliasTarget: string | undefined;
-          if (!tool) {
-            const alias = resolveToolAlias(call.name, toolMap);
-            if (alias) {
-              tool = alias.tool;
-              aliasedFrom = call.name;
-              aliasTarget = alias.name;
-            }
           }
           if (!tool) {
             results[i] = {
@@ -283,18 +278,14 @@ export class ToolExecutor {
             };
           } else {
             const repaired = repairToolInput(
-              call.arguments,
+              targetCall.arguments,
               tool.definition.parameters,
             );
-            const args = isRecord(repaired) ? repaired : call.arguments;
+            const args = isRecord(repaired) ? repaired : targetCall.arguments;
             const deliveryCall: ToolCall =
-              aliasedFrom !== undefined || args !== call.arguments
-                ? {
-                    ...call,
-                    name: aliasTarget ?? call.name,
-                    arguments: args,
-                  }
-                : call;
+              aliasedFrom !== undefined || args !== targetCall.arguments
+                ? { ...targetCall, arguments: args }
+                : targetCall;
             const r = await tool.execute(deliveryCall, ctx);
             results[i] = aliasedFrom
               ? { ...r, content: withToolRepairNote(r.content, aliasedFrom) }

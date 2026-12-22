@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { delimiter, extname, join, resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
+import { terminateProcessTree } from "../security/process.js";
 import type { FormatterConfig, FormatterEntry } from "../config/schema.js";
 
 export type { FormatterConfig, FormatterEntry };
@@ -313,7 +315,8 @@ function hasPackageDep(
   const text = read(join(workspace, "package.json"));
   if (!text) return false;
   try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(text);
+    if (!isRecord(parsed)) return false;
     for (const section of [
       "dependencies",
       "devDependencies",
@@ -450,8 +453,8 @@ function builtinInfo(
   useCache: boolean,
 ): FormatterInfo {
   const overridden = entry.command !== undefined;
-  const command = overridden
-    ? [...(entry.command as string[])]
+  const command = entry.command
+    ? [...entry.command]
     : builtinCommand(def, workspace, exists);
   return {
     name: def.name,
@@ -477,53 +480,28 @@ function builtinInfo(
   };
 }
 
-function mergeEntry(base: unknown, layer: unknown): unknown {
-  if (!isRecord(base) || !isRecord(layer)) return layer;
-  const out: Record<string, unknown> = { ...base };
-  if (layer.disabled !== undefined) out.disabled = layer.disabled;
-  if (layer.command !== undefined) out.command = layer.command;
-  if (layer.extensions !== undefined) out.extensions = layer.extensions;
-  if (layer.environment !== undefined) {
-    out.environment = isRecord(layer.environment)
-      ? {
-          ...(isRecord(base.environment) ? base.environment : {}),
-          ...layer.environment,
-        }
-      : layer.environment;
-  }
-  return out;
-}
-
-export function mergeFormatterConfig(base: unknown, layer: unknown): unknown {
-  if (layer === undefined) return base;
-  if (typeof layer === "boolean") return layer;
-  if (!isRecord(layer)) return layer;
-  if (!isRecord(base)) return layer;
-  const merged: Record<string, unknown> = { ...base };
-  for (const [name, entry] of Object.entries(layer)) {
-    merged[name] = name in merged ? mergeEntry(merged[name], entry) : entry;
-  }
-  return merged;
-}
+export { mergeFormatterConfig } from "../config/formatter-merge.js";
 
 function runFormatter(spec: FormatterRunSpec): Promise<FormatterRunResult> {
   return new Promise((resolveRun) => {
     let settled = false;
     let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const done = (result: FormatterRunResult) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
       resolveRun(result);
     };
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       child = spawn(spec.command[0], spec.command.slice(1), {
         cwd: spec.cwd,
         env: spec.env,
         stdio: "ignore",
+        detached: process.platform !== "win32",
       });
     } catch (err) {
       done({
@@ -532,19 +510,11 @@ function runFormatter(spec: FormatterRunSpec): Promise<FormatterRunResult> {
       });
       return;
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Child may already be gone.
-      }
+      terminateProcessTree(child, "SIGTERM");
       killTimer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // Child may already be gone.
-        }
+        terminateProcessTree(child, "SIGKILL");
       }, 250);
       killTimer.unref();
     }, spec.timeoutMs);
@@ -633,4 +603,39 @@ export async function formatFile(
 ): Promise<{ name: string } | false> {
   const result = await formatFileDetailed(filePath, options);
   return result.status === "formatted" ? { name: result.name } : false;
+}
+
+export interface FormatCommittedResult {
+  content?: Buffer;
+  note: string;
+}
+
+export async function formatCommittedFile(
+  filePath: string,
+  options: {
+    workspace: string;
+    config?: FormatterConfig;
+    failureNote: (name: string) => string;
+  },
+): Promise<FormatCommittedResult> {
+  const formatted = await formatFileDetailed(filePath, {
+    workspace: options.workspace,
+    config: options.config,
+  });
+  if (formatted.status === "formatted") {
+    let content: Buffer | undefined;
+    try {
+      content = await readFile(filePath);
+    } catch {
+      // The write already committed; keep the pre-format result.
+    }
+    return {
+      ...(content ? { content } : {}),
+      note: ` Formatted with ${formatted.name}.`,
+    };
+  }
+  if (formatted.status === "failed") {
+    return { note: options.failureNote(formatted.name) };
+  }
+  return { note: "" };
 }
