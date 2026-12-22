@@ -8,6 +8,7 @@ evals/out/
 # Architecture decision records are private to the maintainer. They stay on
 # disk for local reference but are never published to the repository.
 docs/adr/
+docs/agents/
 *.log
 *.tgz
 __pycache__/
