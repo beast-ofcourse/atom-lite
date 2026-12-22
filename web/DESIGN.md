@@ -43,10 +43,10 @@ Adopted from ChatGPT:
 - 260px left sidebar, 52px header, hairline separators, no main-area border.
 - Monochrome palette. Blue appears only on links and focus rings.
 - User prompts as right-aligned soft-gray bubbles; assistant replies as
-  unframed prose with a small mark, never a bubble.
+  unframed prose, never a bubble.
 - 16px/1.75 prose, 14px UI, 12px metadata, 400/500/600 weights.
-- Centered 900px conversation column on desktop and a 768px, 28px-radius
-  composer with a circular send button.
+- Centered 900px conversation column on desktop with a matching 900px,
+  28px-radius composer and a circular send button.
 - Centered "What can I help with?" empty state on a new conversation.
 - Dated, filterable chat history rows with 40px height and 10px radius.
 - Frosted-glass shells over a quiet aurora field on the page ground;
@@ -154,8 +154,8 @@ stylesheet owns colour, so there is no vendored highlight theme.
 
 Weights are 400 for prose, 500 for navigation and emphasis, 600 for headings
 and state labels. Body line-height is 1.75 (ChatGPT prose rhythm); UI is 1.4.
-Prose measure is capped by the 900px transcript column on desktop; the composer
-stays at 768px. User bubbles cap at 70% of the column.
+Prose measure is capped by the 900px transcript column on desktop, and the
+composer uses the same 900px cap. User bubbles cap at 70% of the column.
 
 ### Space, radius, motion
 
@@ -183,7 +183,7 @@ collapse.
 │ Today                             │        (user bubbles right)          │
 │   session rows (40px)             │                                      │
 │ Yesterday                         │                                      │
-│   …                               │   composer 768px, 28px radius        │
+│   …                               │   composer 900px, 28px radius        │
 │ workspace footer                  │                                      │
 └───────────────────────────────────┴──────────────────────────────────────┘
 ```
@@ -267,8 +267,8 @@ and the resizer is hidden.
 
 ### Transcript and messages
 
-- Single 900px desktop column. Assistant blocks: 24px mark, prose, optional copy
-  action. No avatar for user messages; no role labels.
+- Single 900px desktop column. Assistant blocks: prose, optional copy action.
+  No avatar or role labels.
 - User bubble: `--user-bubble`, 18px radius with a 4px bottom-right corner,
   padding 10px 16px, max-width 70%, wraps anywhere.
 - Assistant prose: 16px/1.75, headings at 1.5 / 1.25 / 1.125 / 1em, 600 weight,
@@ -406,16 +406,17 @@ cannot be used behind it. Dismissing stops the turn without a fabricated answer.
 
 ### Composer
 
-Centered 768px shell, 28px radius, `--composer-bg`, 1px `--border` and the
-light composer shadow (dark: inset hairline only). Textarea is 16px with 16px
-padding; Enter sends, Shift+Enter breaks; it grows to 200px. The bottom row
-carries the native file-picker plus button, effort and plan/yolo chips on the
-left, a 36px mic button, and a 36px circular send button on the right, filled
-`--send-bg` with an up-arrow in `--send-fg`. While a turn runs, the send button
-becomes the stop control: the glyph changes to a square and a quiet 1.8s ring
-pulse marks the active state. Clicking it stops the turn, as does Escape and
-`/stop`; Enter in the textarea still queues a steering message. Reduced motion
-keeps a static ring instead of the pulse.
+Centered 900px shell matching the transcript column, 28px radius,
+`--composer-bg`, 1px `--border` and the light composer shadow (dark: inset
+hairline only). Textarea is 16px with 16px padding; Enter sends, Shift+Enter
+breaks; it grows to 200px. The bottom row carries the native file-picker plus
+button, effort and plan/yolo chips on the left, a 36px mic button, and a 36px
+circular send button on the right, filled `--send-bg` with an up-arrow in
+`--send-fg`. While a turn runs, the send button becomes the stop control: the
+glyph changes to a square and a quiet 1.8s ring pulse marks the active state.
+Clicking it stops the turn, as does Escape and `/stop`; Enter in the textarea
+still queues a steering message. Reduced motion keeps a static ring instead of
+the pulse.
 The bulb button rewrites the draft through the hidden prompt-engineer model.
 While it runs, the bulb turns `--warn`, flickers in stepped increments, and four
 square pixels chase clockwise around it; the label reads "Rewriting prompt" and
@@ -946,6 +947,28 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   composer 18px/1.4 → 14px/1.25). Noted, pre-existing and unchanged: with a
   terminal focused, `Ctrl/Cmd+R` reaches readline reverse-search before the
   workbench toggle shortcut.
+
+- **Composer column width (2026-12-22):** the V2 direction from
+  `temp/composer-width-variants.html` was promoted for desktop only:
+  `--thread-max` (768px) and `--transcript-max` (900px) were merged into one
+  `--column-max: 900px` used by `.transcript > *` and `.composer-wrap`. In
+  Chromium against the real server, the transcript block and composer both
+  measured 900px with identical edges (400–1300 at 1440×900) at 1920, 1440,
+  1280, and 1200; both filled identically at 1100 (808px), 1024 (732px), and
+  900 (608px), and the home title stayed centered over the composer. Mobile is
+  unchanged: at 768, 390, and 320 the transcript keeps its 12px gutters and the
+  composer keeps its 10px gutters (744/748, 366/370, 296/300). History after
+  reload stayed aligned; dark and light themes rendered correctly, no
+  horizontal overflow at any tested width, no console errors.
+
+- **Assistant avatar removal (2026-12-22):** the 24px round atom mark beside
+  assistant replies was removed (`web/app.js`, `.msg-avatar` CSS, and the
+  40/36/30px avatar-left offsets on thinking and suppressed-chat rows).
+  Verified in Chromium against the real server at 1440×900 and 390×844, dark
+  and light: no `.msg-avatar` or atom mark in live or history replies; prose,
+  code block, inline preview, copy/stats row, thinking block, suppressed line,
+  and suppressed summary all share the transcript column edges (400–1300 at
+  1440; 12–378 at 390); no horizontal overflow, no console errors.
 
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming

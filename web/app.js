@@ -1572,10 +1572,6 @@ function assistantBlock() {
     const wrap = document.createElement("div");
     wrap.className = "msg msg-assistant live";
 
-    const avatar = document.createElement("div");
-    avatar.className = "msg-avatar";
-    avatar.append(icon("atom"));
-
     const content = document.createElement("div");
     content.className = "msg-content";
 
@@ -1622,7 +1618,7 @@ function assistantBlock() {
     lastAssistantActions = actions;
 
     content.append(body, actions);
-    wrap.append(avatar, content);
+    wrap.append(content);
     renderTarget.append(wrap);
     assistantNode = body;
   }

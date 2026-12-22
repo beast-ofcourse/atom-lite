@@ -38,8 +38,7 @@
   --sidebar-width: 260px;
   --todo-width: 300px;
   --header-height: 52px;
-  --thread-max: 768px;
-  --transcript-max: 900px;
+  --column-max: 900px;
   --cap-output: 320px;
   --cap-input: 200px;
 
@@ -1236,7 +1235,7 @@ body.sidebar-collapsed .sidebar-toggle-main,
 }
 
 .transcript > * {
-  max-width: var(--transcript-max);
+  max-width: var(--column-max);
   margin-left: auto;
   margin-right: auto;
 }
@@ -1354,34 +1353,6 @@ body.sidebar-collapsed .sidebar-toggle-main,
 
 .edit-prompt-actions .edit-prompt-save {
   font-weight: 600;
-}
-
-.msg-assistant {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-}
-
-.msg-avatar {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
-  margin-top: 3px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--text);
-}
-
-.msg-avatar .icon {
-  width: 15px;
-  height: 15px;
-}
-
-.msg-content {
-  flex: 1;
-  min-width: 0;
 }
 
 .msg-markdown {
@@ -1867,7 +1838,6 @@ body.sidebar-collapsed .sidebar-toggle-main,
 /* ---------- thinking ---------- */
 
 .thinking {
-  padding-left: 40px;
   margin-bottom: var(--space-5);
 }
 
@@ -2223,7 +2193,6 @@ body.sidebar-collapsed .sidebar-toggle-main,
   display: none;
   align-items: center;
   margin-bottom: var(--space-4);
-  padding-left: 40px;
   color: var(--text-dim);
   font-size: var(--text-ui);
   line-height: 1.5;
@@ -2246,14 +2215,12 @@ body.suppressed-chat .thinking details {
 }
 
 body.suppressed-chat .thinking {
-  padding-left: 40px;
   margin-bottom: 0;
 }
 
 body.suppressed-chat .suppressed-live-line,
 body.suppressed-chat .suppressed-history-line {
   display: flex;
-  padding-left: 40px;
   margin-bottom: var(--space-4);
 }
 
@@ -2539,7 +2506,7 @@ body.suppressed-chat .suppressed-summary {
 
 .composer-wrap {
   width: 100%;
-  max-width: var(--thread-max);
+  max-width: var(--column-max);
   margin: 0 auto;
 }
 
@@ -4186,14 +4153,6 @@ body.is-empty .home {
     max-width: 85%;
   }
 
-  .msg-assistant {
-    gap: var(--space-3);
-  }
-
-  .thinking {
-    padding-left: 36px;
-  }
-
   .role {
     padding: 3px 8px;
   }
@@ -4252,10 +4211,6 @@ body.is-empty .home {
 }
 
 @media (max-width: 420px) {
-  .msg-assistant {
-    gap: 10px;
-  }
-
   .composer-chips {
     overflow: hidden;
   }
@@ -4272,27 +4227,6 @@ body.is-empty .home {
 
   .composer-chip .icon {
     flex: 0 0 auto;
-  }
-
-  .msg-avatar {
-    width: 20px;
-    height: 20px;
-    flex-basis: 20px;
-  }
-
-  .msg-avatar .icon {
-    width: 13px;
-    height: 13px;
-  }
-
-  .thinking {
-    padding-left: 30px;
-  }
-
-  body.suppressed-chat .suppressed-live-line,
-  body.suppressed-chat .suppressed-history-line,
-  .suppressed-summary {
-    padding-left: 30px;
   }
 
   .composer-chip {

@@ -24,6 +24,8 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
 ### Changed
 
+- `web`: the desktop composer shares the transcript's 900px column cap (`--column-max`), so their edges line up at every desktop width; mobile keeps its existing gutters.
+- `web`: assistant replies no longer show the round atom avatar; assistant prose, the copy/stats row, thinking blocks, and suppressed-chat lines all align to the transcript column's left edge.
 - `docs`: `config`, `tools`, `commands`, and `cli` document the `shell` and `formatter` sections, edit match normalization, tool input repair, the formatter-after-edit flow, and the built-in `/init` and `/review` commands.
 - `context`: the `goal` tool stays advertised for the whole session, so creating or clearing a goal does not rewrite the leading tool declaration; calling it without a goal returns `GOAL_NOT_SET`. `question` remains gated on the interactive question bridge.
 - `context`: foreground, background, and native compaction requests reuse the last real request's prefix, tools, session affinity, variant, and request options; background precompute is skipped after a model switch and when the cache lifetime has likely expired.
