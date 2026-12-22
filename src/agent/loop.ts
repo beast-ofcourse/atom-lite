@@ -55,6 +55,7 @@ import {
   DEFAULT_SYSTEM_PROMPT,
   withRuntimeEnvironment,
 } from "./system-prompt.js";
+import { defaultShell, shellDisplayName } from "../security/process.js";
 import { BackgroundTaskManager } from "../runtime/background-tasks.js";
 import { formatSubagentCompletionNotice } from "../runtime/subagent-envelope.js";
 import { TodoStore } from "../runtime/todos.js";
@@ -546,6 +547,8 @@ export class AgentRuntime {
   private approvals: AgentRuntimeOptions["approvals"];
   private questions: AgentRuntimeOptions["questions"];
   private web: AgentRuntimeOptions["web"];
+  private shell: AgentRuntimeOptions["shell"];
+  private readonly promptShell: string;
   private mode: "plan" | "yolo";
   private maxTokensPerSession: number | null;
   private maxTokensPerTurn: number | null;
@@ -628,6 +631,10 @@ export class AgentRuntime {
     this.approvals = options.approvals;
     this.questions = options.questions;
     this.web = options.web;
+    this.shell = options.shell;
+    this.promptShell = options.shell?.shellPath
+      ? shellDisplayName(options.shell)
+      : defaultShell();
     this.codeModeOptionsValue = options.codeMode;
     this.mode = options.mode ?? "yolo";
     this.maxTokensPerSession = options.maxTokensPerSession ?? null;
@@ -669,6 +676,7 @@ export class AgentRuntime {
     this.baseSystemPrompt = withRuntimeEnvironment(
       this.rawSystemPrompt,
       this.workspace,
+      this.promptShell,
     );
     this.contextManager.setSystemPrompt(this.baseSystemPrompt);
     this.persona = options.persona;
@@ -774,6 +782,7 @@ export class AgentRuntime {
     this.baseSystemPrompt = withRuntimeEnvironment(
       this.rawSystemPrompt,
       workspace,
+      this.promptShell,
     );
     this.contextManager.setSystemPrompt(
       composePersonaSystemPrompt(this.baseSystemPrompt, this.persona),
@@ -2942,6 +2951,7 @@ export class AgentRuntime {
           workspace: this.workspace,
           mode: this.mode,
           web: this.web,
+          shell: this.shell,
           supportsVision: this.supportsVision,
           backgroundTasks: this.backgroundTasks,
           todos: this.todoStore,
@@ -2969,6 +2979,7 @@ export class AgentRuntime {
                   mode: this.mode,
                   limits: { ...this.limits },
                   web: this.web,
+                  shell: this.shell,
                   systemPrompt: this.rawSystemPrompt,
                   instructions: [
                     ...this.contextManager.getInstructionTexts(this.workspace),

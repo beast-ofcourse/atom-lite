@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { userConfigDir } from "../config/paths.js";
-import { terminateProcessTree } from "../security/process.js";
+import { terminateProcessTree, type ShellConfig } from "../security/process.js";
 import {
   isSupervisedProcessRunning,
   readSupervised,
@@ -210,10 +210,13 @@ const MAX_FINISHED = 32;
 export interface BackgroundTaskManagerOptions {
   /** Wall-clock job limit. Defaults to DEFAULT_JOB_TIMEOUT_MS. */
   jobTimeoutMs?: number;
+  /** Shell settings applied to shell jobs started without an explicit config. */
+  shell?: ShellConfig;
 }
 
 export class BackgroundTaskManager {
   readonly jobTimeoutMs: number;
+  private readonly shellConfig?: ShellConfig;
   private tasks = new Map<string, InternalTask>();
   private counter = 0;
   private completedQueue: string[] = [];
@@ -226,6 +229,7 @@ export class BackgroundTaskManager {
 
   constructor(options: BackgroundTaskManagerOptions = {}) {
     this.jobTimeoutMs = options.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
+    this.shellConfig = options.shell;
   }
 
   setOnComplete(callback: (task: BackgroundTask) => void): void {
@@ -462,7 +466,12 @@ export class BackgroundTaskManager {
     }
   }
 
-  start(command: string, cwd: string, env: NodeJS.ProcessEnv): BackgroundTask {
+  start(
+    command: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    shellConfig?: ShellConfig,
+  ): BackgroundTask {
     this.assertCapacity();
     const id = `bg-${++this.counter}`;
     const descriptor = spawnSupervised(
@@ -470,6 +479,7 @@ export class BackgroundTaskManager {
       cwd,
       env,
       join(tmpdir(), "atom-lite-supervised"),
+      shellConfig ?? this.shellConfig,
     );
     const task: InternalTask = {
       id,

@@ -393,6 +393,13 @@ export const SubagentsConfigSchema = z
   })
   .strict();
 
+export const ShellConfigSchema = z
+  .object({
+    shellPath: z.string().min(1).optional(),
+    shellCommandPrefix: z.string().optional(),
+  })
+  .strict();
+
 export const ConfigSchema = z
   .object({
     defaultProvider: z.string().default("openai-compatible"),
@@ -432,6 +439,7 @@ export const ConfigSchema = z
     ui: UiConfigSchema.prefault({}),
     keybindings: KeybindingsConfigSchema.prefault({}),
     mcpServers: McpServersConfigSchema,
+    shell: ShellConfigSchema.prefault({}),
     extensions: ExtensionsConfigSchema.prefault({}),
     subagents: SubagentsConfigSchema.prefault({}),
   })

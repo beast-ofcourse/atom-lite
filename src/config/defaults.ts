@@ -95,6 +95,7 @@ export const DEFAULT_CONFIG = {
     inputHistoryDown: "down",
   },
   mcpServers: {} as Record<string, unknown>,
+  shell: {} as { shellPath?: string; shellCommandPrefix?: string },
   extensions: {
     trustedProjects: [] as string[],
     deniedProjects: [] as string[],

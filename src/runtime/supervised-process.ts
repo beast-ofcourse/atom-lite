@@ -13,6 +13,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import {
+  applyShellCommandPrefix,
+  resolveShellPath,
+  type ShellConfig,
+} from "../security/process.js";
 
 export interface SupervisedProcess {
   pid: number;
@@ -34,6 +39,7 @@ export function spawnSupervised(
   cwd: string,
   env: NodeJS.ProcessEnv,
   dir: string,
+  shellConfig?: ShellConfig,
 ): SupervisedProcess {
   mkdirSync(dir, { recursive: true });
   const token = randomUUID();
@@ -42,10 +48,18 @@ export function spawnSupervised(
   writeFileSync(outputPath, "");
   const out = openSync(outputPath, "a");
   const win32 = process.platform === "win32";
-  const shell = win32 ? "cmd.exe" : "/bin/sh";
+  const shell = shellConfig?.shellPath
+    ? resolveShellPath(shellConfig.shellPath)
+    : win32
+      ? "cmd.exe"
+      : "/bin/sh";
+  const executed = applyShellCommandPrefix(
+    shellConfig?.shellCommandPrefix,
+    command,
+  );
   const wrapped = win32
-    ? `(${command}) & echo !ERRORLEVEL! > "${statusPath}"`
-    : `(${command}); __atom_code=$?; printf '%s' "$__atom_code" > '${statusPath}'; exit $__atom_code # atom:${token}`;
+    ? `(${executed}) & echo !ERRORLEVEL! > "${statusPath}"`
+    : `(${executed}); __atom_code=$?; printf '%s' "$__atom_code" > '${statusPath}'; exit $__atom_code # atom:${token}`;
   const args = win32 ? ["/v:on", "/d", "/s", "/c", wrapped] : ["-c", wrapped];
   const child = spawn(shell, args, {
     cwd,

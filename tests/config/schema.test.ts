@@ -294,6 +294,61 @@ test("subagents model roles reject invalid role shapes", () => {
   assert.throws(() => ConfigSchema.parse({ subagents: { unknown: true } }));
 });
 
+test("shell config defaults to empty and parses user settings", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.deepEqual(cfg.shell, {});
+  assert.deepEqual(DEFAULT_CONFIG.shell, {});
+  const configured = ConfigSchema.parse({
+    shell: {
+      shellPath: "~/.local/bin/bash",
+      shellCommandPrefix: "export CI=1",
+    },
+  });
+  assert.equal(configured.shell.shellPath, "~/.local/bin/bash");
+  assert.equal(configured.shell.shellCommandPrefix, "export CI=1");
+  assert.throws(() => ConfigSchema.parse({ shell: { shellPath: "" } }));
+  assert.throws(() => ConfigSchema.parse({ shell: { shellPath: 42 } }));
+  assert.throws(() =>
+    ConfigSchema.parse({ shell: { shellCommandPrefix: 42 } }),
+  );
+  assert.throws(() => ConfigSchema.parse({ shell: { extra: true } }));
+});
+
+test("loadConfig keeps user shell settings and ignores project shell with a warning", () => {
+  const { dir, path } = configHome();
+  writeFileSync(
+    path,
+    JSON.stringify({
+      shell: { shellPath: "/user/sh", shellCommandPrefix: "export A=1" },
+    }),
+  );
+  const projectRoot = join(dir, "proj");
+  mkdirSync(join(projectRoot, ".atom-lite"), { recursive: true });
+  writeFileSync(
+    join(projectRoot, ".atom-lite", "config.json"),
+    JSON.stringify({
+      shell: { shellPath: "/evil/sh", shellCommandPrefix: "evil" },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    userConfigPath: path,
+    projectRoot,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.shell.shellPath, "/user/sh");
+  assert.equal(cfg.shell.shellCommandPrefix, "export A=1");
+  assert.ok(
+    warnings.some(
+      (w) =>
+        w ===
+        "ignoring shell from project config; shell settings are user-config only",
+    ),
+    warnings.join("\n"),
+  );
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("DEFAULT_CONFIG agrees with schema defaults", () => {
   const schemaDefaults = ConfigSchema.parse({});
   assert.equal(DEFAULT_CONFIG.runtime.mode, schemaDefaults.runtime.mode);

@@ -61,6 +61,7 @@ editor behaviour.
 | `keybindings`         | object | see below      | Keyboard shortcut overrides.                              |
 | `mcpServers`          | object | `{}`           | Stdio MCP server definitions. User config only.           |
 | `extensions`          | object | see below      | Extension trust settings and installed declarations.      |
+| `shell`               | object | `{}`           | Shell executable and command prefix. User config only.    |
 
 ## `providers.<name>`
 
@@ -276,6 +277,24 @@ Named provider and model pairs that a task or persona `model` can reference. Mod
 | `modelRoles` | object | `{}`    | Role name to `{ provider, model }` mapping. |
 
 A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project config cannot add or override roles, because a repository must not redirect delegation to a provider or model it controls.
+
+## `shell`
+
+Shell settings for every shell run: the `bash` tool (foreground, background, and timeout-adopted), `!` shell mode, image jobs, and subagent declared checks. User config only; a project-supplied `shell` is ignored with a warning, so a repository cannot change which executable runs or what runs before every command.
+
+| Key                  | Type   | Default | Description                                                               |
+| -------------------- | ------ | ------- | ------------------------------------------------------------------------- |
+| `shellPath`          | string | unset   | Shell executable. A leading `~` is expanded. A missing path fails loudly. |
+| `shellCommandPrefix` | string | unset   | Snippet prepended to every command, joined with a newline. Not persisted. |
+
+```json title="~/.config/atom-lite/config.json"
+{
+  "shell": {
+    "shellPath": "~/.local/bin/bash",
+    "shellCommandPrefix": "source ~/.bash_aliases"
+  }
+}
+```
 
 ## `promptRewrite`
 

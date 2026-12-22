@@ -4,10 +4,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
+  applyShellCommandPrefix,
   defaultShell,
+  resolveShellPath,
   shellInvocation,
   terminateProcessTree,
 } from "../../dist/security/process.js";
+import { mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { tmpdir, homedir } from "node:os";
+import { join } from "node:path";
 
 test("defaultShell prefers the user's SHELL on POSIX", () => {
   if (process.platform === "win32") return;
@@ -27,6 +32,59 @@ test("shellInvocation passes the command through unmodified", () => {
     assert.deepEqual(invocation.args, ["-c", command]);
     assert.equal(invocation.options.windowsVerbatimArguments, false);
   }
+});
+
+test("resolveShellPath returns the default shell when unconfigured", () => {
+  assert.equal(resolveShellPath(), defaultShell());
+  assert.equal(resolveShellPath(undefined), defaultShell());
+});
+
+test("resolveShellPath returns a configured existing shell", () => {
+  if (process.platform === "win32") return;
+  assert.equal(resolveShellPath("/bin/sh"), "/bin/sh");
+});
+
+test("resolveShellPath expands a leading ~", () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "shell-home-"));
+  writeFileSync(join(dir, "myshell"), "#!/bin/sh\n");
+  chmodSync(join(dir, "myshell"), 0o755);
+  const prev = process.env.HOME;
+  process.env.HOME = dir;
+  try {
+    assert.equal(resolveShellPath("~/myshell"), join(dir, "myshell"));
+  } finally {
+    if (prev === undefined) delete process.env.HOME;
+    else process.env.HOME = prev;
+  }
+  assert.equal(homedir(), prev ?? homedir());
+});
+
+test("resolveShellPath throws naming a missing configured path", () => {
+  if (process.platform === "win32") return;
+  assert.throws(
+    () => resolveShellPath("/nonexistent/atom-shell-xyz"),
+    /Custom shell path not found: \/nonexistent\/atom-shell-xyz/,
+  );
+});
+
+test("applyShellCommandPrefix joins prefix and command with a newline", () => {
+  assert.equal(applyShellCommandPrefix(undefined, "echo hi"), "echo hi");
+  assert.equal(applyShellCommandPrefix("", "echo hi"), "echo hi");
+  assert.equal(
+    applyShellCommandPrefix("export FOO=bar", "echo $FOO"),
+    "export FOO=bar\necho $FOO",
+  );
+});
+
+test("shellInvocation uses the configured shell and prefix", () => {
+  if (process.platform === "win32") return;
+  const invocation = shellInvocation("echo $FOO", {
+    shellPath: "/bin/sh",
+    shellCommandPrefix: "export FOO=bar",
+  });
+  assert.equal(invocation.shell, "/bin/sh");
+  assert.deepEqual(invocation.args, ["-c", "export FOO=bar\necho $FOO"]);
 });
 
 test("terminateProcessTree stops a detached child and its descendants", async () => {
