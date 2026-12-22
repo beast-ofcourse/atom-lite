@@ -24,6 +24,7 @@ test("empty config yields documented defaults", () => {
   assert.equal(cfg.runtime.maxToolOutputBytes, 30000);
   assert.equal(cfg.runtime.maxBashTimeMs, 120000);
   assert.equal(cfg.runtime.mode, "yolo");
+  assert.equal(cfg.runtime.toolSearch.enabled, true);
   assert.equal(cfg.context.reserveOutputTokens, 4096);
   assert.equal(cfg.context.compactAtPercent, 85);
   assert.equal(cfg.context.compactionStrategy, "auto");
@@ -448,5 +449,9 @@ test("DEFAULT_CONFIG agrees with schema defaults", () => {
   assert.equal(
     DEFAULT_CONFIG.sessions.enabled,
     schemaDefaults.sessions.enabled,
+  );
+  assert.equal(
+    DEFAULT_CONFIG.runtime.toolSearch.enabled,
+    schemaDefaults.runtime.toolSearch.enabled,
   );
 });

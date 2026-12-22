@@ -156,6 +156,21 @@ function normalizeMcpDisable(raw: unknown): unknown {
   return servers;
 }
 
+function warnMcpExposureConflicts(raw: unknown, warn: Warning): void {
+  if (!isObject(raw)) return;
+  for (const [name, value] of Object.entries(raw)) {
+    if (!isObject(value)) continue;
+    const { exposure, codemode } = value;
+    if (typeof exposure !== "string" || typeof codemode !== "boolean") continue;
+    const implied = codemode ? "codemode" : "direct";
+    if (exposure !== implied) {
+      warn(
+        `mcpServers.${name}: both codemode and exposure are set; using exposure "${exposure}"`,
+      );
+    }
+  }
+}
+
 function sanitizeProviders(
   raw: unknown,
   warn: Warning,
@@ -282,6 +297,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   const projectWebFetch = (projectWeb.fetch ?? {}) as Record<string, unknown>;
   const projectWebSearch = (projectWeb.search ?? {}) as Record<string, unknown>;
   const userSubagents = isObject(userRaw.subagents) ? userRaw.subagents : {};
+
+  warnMcpExposureConflicts(userRaw.mcpServers, warn);
 
   if (
     projectRaw.mcpServers &&

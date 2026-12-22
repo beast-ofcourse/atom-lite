@@ -11,6 +11,8 @@ export {
   McpManager,
   namespacedToolName,
   sanitizeNameSegment,
+  resolveServerExposure,
+  resolveToolExposure,
 } from "./manager.js";
 export { McpTool, createMcpTools, summariseMcpResult } from "./tools.js";
 export { formatMcpStatus, formatMcpDoctor } from "./format.js";

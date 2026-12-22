@@ -25,6 +25,7 @@ export interface Tool {
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
   annotations?: Record<string, unknown>;
   exposure?: string;
+  mcpServer?: { name: string; description?: string; exposure?: string };
 }
 
 export interface ToolContext {

@@ -123,6 +123,12 @@ export const RuntimeConfigSchema = z
         maxOutputBytes: z.number().int().positive().default(100000),
       })
       .prefault({}),
+    toolSearch: z
+      .object({
+        enabled: z.boolean().default(true),
+      })
+      .strict()
+      .prefault({}),
     /**
      * Accepted for backward compatibility but ignored. Automatic checkpoints
      * were removed entirely (ADR 0018); this schema is `.strict()`, so the key
@@ -311,6 +317,15 @@ export const KeybindingsConfigSchema = z
   })
   .strict();
 
+export const MCP_EXPOSURES = [
+  "direct",
+  "codemode",
+  "deferred",
+  "hidden",
+] as const;
+
+export type McpExposure = (typeof MCP_EXPOSURES)[number];
+
 export const McpServerConfigSchema = z
   .object({
     command: z.string().min(1),
@@ -325,6 +340,9 @@ export const McpServerConfigSchema = z
     startupTimeoutMs: z.number().int().positive().default(10_000),
     callTimeoutMs: z.number().int().positive().default(60_000),
     codemode: z.boolean().default(true),
+    exposure: z.enum(MCP_EXPOSURES).optional(),
+    toolExposure: z.record(z.string(), z.enum(MCP_EXPOSURES)).default({}),
+    description: z.string().optional(),
   })
   .strict();
 

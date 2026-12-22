@@ -1,6 +1,6 @@
-import type { McpServerConfig } from "../config/schema.js";
+import type { McpExposure, McpServerConfig } from "../config/schema.js";
 
-export type { McpServerConfig };
+export type { McpExposure, McpServerConfig };
 
 export type JsonRpcId = number | string;
 
@@ -76,7 +76,8 @@ export interface McpToolState {
   annotations?: Record<string, unknown>;
   requiresApproval: boolean;
   callTimeoutMs: number;
-  codemode: boolean;
+  exposure: McpExposure;
+  serverDescription?: string;
 }
 
 export type McpServerState =
