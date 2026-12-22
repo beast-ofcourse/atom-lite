@@ -85,7 +85,7 @@
     "@betteroffice/fonts": "0.4.0",
     "@betteroffice/pptx": "0.2.0",
     "@betteroffice/xlsx": "0.3.0",
-    "@earendil-works/pi-tui": "^1.6.0",
+    "@earendil-works/pi-tui": "^1.11.0",
     "@opencode-ai/models": "0.0.150",
     "acorn": "^8.15.0",
     "effect": "^4.1.5",

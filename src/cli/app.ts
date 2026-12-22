@@ -4835,13 +4835,9 @@ export async function run(args: string[]): Promise<void> {
     if (screenY < 0 || screenY >= outputHeight) return false;
 
     const children = content.children as any[];
-    const layout = (content as any).childLines ?? (content as any).mouseLayout;
-    const heights: number[] =
-      layout?.width === width && layout.children.length === children.length
-        ? layout.parts
-          ? layout.parts.map((part: string[]) => part.length)
-          : layout.children.map((entry: { height: number }) => entry.height)
-        : children.map((component) => component.render(width).length);
+    const heights: number[] = children.map(
+      (component) => component.render(width).length,
+    );
     const contentBlocks: { id: string; height: number }[] = heights.map(
       (height, index) => ({ id: `content:${index}`, height }),
     );
@@ -4855,8 +4851,6 @@ export async function run(args: string[]): Promise<void> {
     const child = children[Number(inner.id.slice("content:".length))];
     if (!(child instanceof ToolBox)) return false;
     child.toggleExpanded();
-    (content as any).childLines = undefined;
-    (content as any).mouseLayout = undefined;
     return true;
   }
 

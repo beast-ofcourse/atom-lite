@@ -11,10 +11,14 @@ export const TRANSCRIPT_PRUNE_COUNT = 25;
  */
 export const TRANSCRIPT_MAX_LINES = 6000;
 
+type ChildEntry =
+  | { kind: "lines"; lines: readonly string[] }
+  | { kind: "nested"; childLines: { height: number } };
+
 interface ChildLines {
   width: number;
   children: readonly Component[];
-  parts: readonly (readonly string[])[];
+  entries: readonly ChildEntry[];
 }
 
 class TranscriptBody extends Container {
@@ -26,7 +30,7 @@ class TranscriptBody extends Container {
     this.owner.beforeRender(width);
     let lines = super.render(width) as string[];
     const layout = (this as unknown as { childLines?: ChildLines }).childLines;
-    if (layout && this.owner.afterRender(layout.children, layout.parts)) {
+    if (layout && this.owner.afterRender(layout.children, layout.entries)) {
       lines = super.render(width) as string[];
     }
     return lines;
@@ -153,11 +157,13 @@ export class Transcript {
    */
   afterRender(
     children: readonly Component[],
-    parts: readonly (readonly string[])[],
+    entries: readonly ChildEntry[],
   ): boolean {
     let total = 0;
     for (let index = 0; index < children.length; index++) {
-      const height = parts[index].length;
+      const entry = entries[index];
+      const height =
+        entry.kind === "lines" ? entry.lines.length : entry.childLines.height;
       this.heights.set(children[index], height);
       total += height;
     }
