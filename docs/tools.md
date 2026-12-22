@@ -171,7 +171,7 @@ Before a tool runs, the runtime repairs the model's arguments against the tool's
 
 - stringified numbers and booleans are coerced (`"20"` -> `20`, `"true"` -> `true`);
 - stringified JSON objects and arrays are parsed, recursively;
-- optional `null` and `{}` placeholders are dropped only for plain, non-nullable, non-object properties;
+- optional `null` and `{}` placeholders are dropped only for properties with an explicit non-null, non-object type (nullable, union, composed, enum, constant, referenced, and untyped schemas keep them);
 - undeclared keys are dropped only when the schema sets `additionalProperties: false`;
 - local `$ref`s, type arrays, single-candidate `anyOf`/`oneOf`, tuples, arrays, and dictionaries are repaired recursively, up to depth 6.
 
