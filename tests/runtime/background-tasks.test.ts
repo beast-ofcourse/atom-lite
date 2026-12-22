@@ -6,6 +6,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   readFileSync,
   unlinkSync,
@@ -263,6 +264,22 @@ test("spawnSupervised runs through a configured shell path and prefix", async ()
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("spawnSupervised with a missing shell path throws before creating output files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-bad-shell-"));
+  try {
+    assert.throws(
+      () =>
+        spawnSupervised("echo hi", dir, process.env, dir, {
+          shellPath: "/nonexistent/atom-shell-xyz",
+        }),
+      /Custom shell path not found: \/nonexistent\/atom-shell-xyz/,
+    );
+    assert.deepEqual(readdirSync(dir), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
