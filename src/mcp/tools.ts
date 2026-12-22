@@ -17,6 +17,7 @@ export class McpTool implements Tool {
   readonly definition: Tool["definition"];
   readonly annotations?: Record<string, unknown>;
   readonly exposure: string;
+  readonly mcpServer: { name: string; description?: string; exposure?: string };
 
   constructor(
     private readonly manager: McpManager,
@@ -28,7 +29,14 @@ export class McpTool implements Tool {
       parameters: tool.inputSchema,
     };
     this.annotations = tool.annotations;
-    this.exposure = tool.codemode === false ? "direct" : "codemode";
+    this.exposure = tool.exposure;
+    this.mcpServer = {
+      name: tool.server,
+      ...(tool.serverDescription !== undefined
+        ? { description: tool.serverDescription }
+        : {}),
+      exposure: tool.exposure,
+    };
   }
 
   async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {

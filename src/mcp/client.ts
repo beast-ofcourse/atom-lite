@@ -64,6 +64,7 @@ export interface McpClientConnectResult {
   protocolVersion: string;
   serverInfo?: unknown;
   capabilities?: unknown;
+  instructions?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -119,6 +120,7 @@ export class McpClient {
   private protocolVersion?: string;
   private serverInfo?: unknown;
   private capabilities?: unknown;
+  private instructions?: string;
   private lastTransportError?: Error;
 
   constructor(transport: McpTransport, options: McpClientOptions = {}) {
@@ -143,6 +145,10 @@ export class McpClient {
 
   get capabilitiesValue(): JsonValue | undefined {
     return this.capabilities as JsonValue | undefined;
+  }
+
+  get instructionsValue(): string | undefined {
+    return this.instructions;
   }
 
   get lastError(): Error | undefined {
@@ -211,6 +217,8 @@ export class McpClient {
     this.protocolVersion = protocolVersion;
     this.serverInfo = result.serverInfo;
     this.capabilities = result.capabilities;
+    this.instructions =
+      typeof result.instructions === "string" ? result.instructions : undefined;
     this.transport.send({
       jsonrpc: "2.0",
       method: "notifications/initialized",
@@ -220,6 +228,7 @@ export class McpClient {
       protocolVersion,
       serverInfo: this.serverInfo,
       capabilities: this.capabilities,
+      instructions: this.instructions,
     };
   }
 
