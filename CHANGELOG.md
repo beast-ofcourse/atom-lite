@@ -6,10 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
-## Unreleased
+## v1.1.0 — 2026-12-22
 
 ### Added
 
+- `subagents`: `task` delegates bounded work to `mode: subagent` personas. Mutating workers run in isolated git worktrees by default (`worktree`, `readonly`, or `shared`), submit through a hidden `submit_result` tool, and produce a runtime-captured envelope with summary, validated `outputSchema` data, declared checks, evidence, changed files, worktree state, usage, and child session. `task apply`/`discard` land or drop pending worktree patches; child sessions stay durable, parent-linked, and hidden from top-level lists. `subagents.modelRoles` and a persona `model` select child models.
 - `tools`: `tool_search` (model-only, constant definition) discovers undeclared `deferred` and `codemode` tools with Okapi BM25 over names, descriptions, parameter names/descriptions, and namespace/server text. `limit` defaults to 8; exact tool names rank first and more matched query terms outrank a higher single-term score. It returns `No matching tools found.` or `Loaded N tool(s). They are available from your next call:` plus one `- <name>: <first line>` line per tool, with `{ loaded }` details, rejects empty queries with `TOOL_ARGUMENT_INVALID: query must not be empty` and invalid limits with `TOOL_ARGUMENT_INVALID: limit must be a positive integer`, and skips tools with invalid provider parameter names with a warning.
 - `codemode`: complete `exposure` semantics across `direct`, `hybrid`, and `execute` surfaces: `direct`, `model-only` (declared in every surface, never script-callable), `deferred` (declared only after `tool_search` loads it; catalogued in `hybrid`/`execute` until loaded), `codemode` (declared only after loading, always script-callable), and `hidden` (never declared, catalogued, script-callable, or searchable).
 - `sessions`: `tool_loaded` bookkeeping event records branch-local `tool_search` activations without adding a conversation message; the loaded set is rebuilt from `tool_loaded` events on the active path so it survives resume and `/tree` navigation, and forks inherit activations only on their copied path.
@@ -24,11 +25,14 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 - `tools`: `write` and `edit` results and diffs reflect post-format content and report `Formatted with <name>.` (or a formatter failure note); formatter availability is cached per process and cleared on `/reload`.
 - `tools`: `edit` matches `old_string` in three tiers — exact, Unicode-normalized (curly quotes, dashes, special spaces, CRLF/LF), then line-wise ignoring trailing whitespace and CRLF — while preserving the file's line endings and untouched bytes. Ambiguity still returns `EDIT_AMBIGUOUS_MATCH`; `EDIT_NOT_FOUND` appends a hint when `new_string` already appears in the file.
 - `commands`: built-in `/init [focus]` and `/review [target]` commands under `General`. `/init` creates or improves `AGENTS.md`; `/review` reviews uncommitted changes by default, or a commit, branch, or GitHub PR via `gh`, with extra text appended as focus. Both run through `runTurn` (or steer the active turn), are slash-only, and win name collisions over prompt templates and skills.
+- `cli`: `/undo` removes the undone turn's transcript rows and restores its user prompt to the composer; `/redo` re-inserts those rows and clears the composer when it still holds the restored prompt.
 - `web`: fenced and block-level HTML and SVG in assistant messages render inline in a sandboxed, network-free frame with a **Source** toggle; fenced and block-level XML renders as a collapsible element tree with a **Source** toggle and a highlighted-source fallback for malformed XML; a small allowlist of formatting tags (`details`, `kbd`, `mark`, and similar) renders inline in prose with all attributes stripped. Workbench file previews are unchanged.
 - `providers`: layered prompt-cache profiles with per-model `providers.<name>.models.<model>.cache` overrides and built-in host/model defaults - OpenAI hosts (`prompt_cache_key`), Anthropic's OpenAI-compatible endpoint (`anthropic` markers), OpenRouter (`X-Session-Id` and `prompt_cache_key`, with `anthropic/*`, `qwen/*`/`alibaba/qwen*`, and default marker rules), Moonshot, Fireworks, Azure OpenAI, DigitalOcean, Cerebras, DeepInfra, Meta, Mistral, and the audited catalog hosts (`api.abliteration.ai`, `aihubmix.com`, `api.anyapi.ai`, `api.auriko.ai`, `api.edenai.run`, `api.jalapeno-cloud.ai`, `api.llama.com`, `api.morphllm.com`, `api.lkeap.cloud.tencent.com`, `api.upstage.ai`, `api.venice.ai`) (`prompt_cache_key`), Snowflake Cortex (`prompt_cache_key`, plus `anthropic` markers for Claude models), xAI (`x-grok-conv-id`), Vercel AI Gateway (`x-session-affinity`), and Databricks Claude models (`anthropic` markers). Local and unknown hosts receive nothing automatically.
 - `providers`: `markers: "alibaba"` skips tool markers and marks the leading system boundary and conversation tail; `markers: "none"` disables automatic inline markers without disabling implicit caching; markers dropped beyond the four-breakpoint cap emit a warning.
 - `context`: provider and model `cache.warming` override `context.warming`; warming re-anchors to each real request (including compaction summaries), never overlaps a real request, stops only on a real cache miss (`cacheRead < cacheWrite`, or `cacheRead === 0` when only `cacheRead` is reported), retries after a failed ping, runs only for top-level sessions, and derives `interval: "auto"` from the resolved cache lifetime (90%, or four minutes). Warming stays off when the resolved cache lifetime is at least `duration`, regardless of interval mode.
 - `context`: usage-ledger records gain the resolved `cacheProfile` summary and a `cacheMiss` attribution naming the first changed segment (`first-request`, `model-switch`, `options-changed`, `tools-changed`, `system-changed`, `compaction`, `history-rewritten`, `idle-ttl`, `provider-eviction`), backed by a per-runtime fingerprint over model, cache-relevant request options and variant, tools, system prompt, and provider-bound messages. `cacheProfile` reports `sessionHeader`/`sessionKey` only when a non-empty session id was sent, Gemini reports only the fields it applies, and a response with no cache counters records `cacheProfile` without `cacheMiss` or fingerprint hashing.
+- `eval`: SWE-bench Lite pipeline on GitHub Actions: plan instances from the Lite dataset sharded across 20 jobs, run Atom-lite per instance, grade with the official `swebench` harness, and aggregate resolved rate with a Wilson interval and failure attribution.
+- `eval`: subagent isolation, structured-result, and read-only regression tasks plus an in-process versus spawned subagent fan-out benchmark.
 
 ### Changed
 
@@ -41,7 +45,19 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 - `providers`: session affinity is trimmed and clamped to 64 Unicode code points, and every model call of a conversation (turns, summaries, native compaction, warming) sends the same root session affinity through the OpenAI-compatible adapter; Gemini and Ollama never send it.
 - `providers`: OpenAI-compatible usage parsing also reads DeepSeek's `prompt_cache_hit_tokens` (with OpenCode's precedence: `prompt_tokens_details.cached_tokens`, `prompt_cache_hit_tokens`, `cached_tokens`, `cache_read_input_tokens`) and keeps input exclusive.
 - `providers`: a configured `ttl` rides placed inline markers; when no marker is placed, only OpenAI hosts get the request-level fallback (`prompt_cache_retention` for `24h`, `prompt_cache_options.ttl` otherwise).
+- `cli`: aborting a running turn in the TUI requires a double `Escape`; a single `Escape` shows a hint.
+- `telemetry`: `/init` and `/review` are included in the built-in command taxonomy and the telemetry docs.
 - `docs`: config, providers, sessions, and tools describe the automatic host defaults, per-model overrides, marker formats, TTL behavior, warming lifecycle, stable tool declaration, compaction shape reuse, and cache-share formulas.
+
+### Fixed
+
+- `tui`: the transcript stays attached across `/new` and `/sessions` resume instead of rendering invisibly.
+
+### Breaking
+
+- `extensions`: `exposure` semantics are now enforced: `deferred` tools are not declared until `tool_search` loads them, `model-only` tools are declared in every surface but are no longer callable from Code Mode scripts, and `hidden` tools are never reachable.
+- `cli`: `--tools` is an exact allowlist; the synthetic `execute` tool is included only when `execute` is named (for example `--tools read,execute`). A filter such as `--tools read` no longer adds `execute` implicitly.
+- `commands`: the built-in `/init` and `/review` commands shadow same-named prompt templates and skills; a shadowed prompt template logs a warning at startup.
 
 ## v1.0.10 — 2026-12-21
 
