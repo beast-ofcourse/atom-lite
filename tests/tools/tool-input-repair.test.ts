@@ -106,6 +106,8 @@ test("drops optional placeholders only for plain non-nullable non-object propert
       emptyObjectString: { type: "string" },
       nullInt: { type: "integer" },
       nullable: { type: ["string", "null"] },
+      nullableFlag: { type: "string", nullable: true },
+      untyped: {},
       enumValue: { type: "string", enum: ["a", "b"] },
       refValue: { $ref: "#/$defs/MaybeString" },
       requiredValue: { type: "string" },
@@ -123,6 +125,8 @@ test("drops optional placeholders only for plain non-nullable non-object propert
     emptyObjectString: {},
     nullInt: null,
     nullable: null,
+    nullableFlag: null,
+    untyped: null,
     enumValue: null,
     refValue: null,
     requiredValue: null,
@@ -131,6 +135,8 @@ test("drops optional placeholders only for plain non-nullable non-object propert
   assert.deepEqual(repairToolInput(input, schema), {
     keep: "v",
     nullable: null,
+    nullableFlag: null,
+    untyped: null,
     enumValue: null,
     refValue: null,
     requiredValue: null,
@@ -301,6 +307,54 @@ test("repairs tuples, arrays, and typed dictionaries", () => {
     ),
     { pair: [1, true, "keep"], scores: { a: 2, b: 3 } },
   );
+});
+
+test("repairs nullable unions, both compositions, and scalar-to-array values", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      nullableUnion: { anyOf: [{ type: "integer" }, { type: "null" }] },
+      nullableOneOf: { oneOf: [{ type: "boolean" }, { type: "null" }] },
+      bothCompositions: {
+        anyOf: [{ type: "integer" }],
+        oneOf: [{ type: "integer" }],
+      },
+      tags: { type: "array", items: { type: "string" } },
+      counts: { type: "array", items: { type: "integer" } },
+      objects: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { count: { type: "integer" } },
+          additionalProperties: false,
+        },
+      },
+    },
+  };
+  assert.deepEqual(
+    repairToolInput(
+      {
+        nullableUnion: "5",
+        nullableOneOf: "true",
+        bothCompositions: "6",
+        tags: "one",
+        counts: "42",
+        objects: '{"count":"2","drop":true}',
+      },
+      schema,
+    ),
+    {
+      nullableUnion: 5,
+      nullableOneOf: true,
+      bothCompositions: "6",
+      tags: ["one"],
+      counts: [42],
+      objects: [{ count: 2 }],
+    },
+  );
+  assert.deepEqual(repairToolInput({ nullableUnion: null }, schema), {
+    nullableUnion: null,
+  });
 });
 
 test("stops at the depth cap and never throws on malformed input", () => {

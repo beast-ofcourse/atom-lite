@@ -108,6 +108,62 @@ interface ReplacedLine {
   ending: string;
 }
 
+function alignLines(
+  replaced: ReplacedLine[],
+  newLines: string[],
+): Map<number, number> {
+  const aligned = new Map<number, number>();
+  let prefix = 0;
+  while (
+    prefix < replaced.length &&
+    prefix < newLines.length &&
+    replaced[prefix].content === newLines[prefix]
+  ) {
+    aligned.set(prefix, prefix);
+    prefix++;
+  }
+  let oldEnd = replaced.length;
+  let newEnd = newLines.length;
+  while (
+    oldEnd > prefix &&
+    newEnd > prefix &&
+    replaced[oldEnd - 1].content === newLines[newEnd - 1]
+  ) {
+    oldEnd--;
+    newEnd--;
+    aligned.set(newEnd, oldEnd);
+  }
+  const oldLen = oldEnd - prefix;
+  const newLen = newEnd - prefix;
+  if (oldLen === 0 || newLen === 0 || oldLen * newLen > 1_000_000) {
+    return aligned;
+  }
+  const cols = newLen + 1;
+  const dp = new Uint32Array((oldLen + 1) * cols);
+  for (let i = oldLen - 1; i >= 0; i--) {
+    for (let j = newLen - 1; j >= 0; j--) {
+      dp[i * cols + j] =
+        replaced[prefix + i].content === newLines[prefix + j]
+          ? dp[(i + 1) * cols + j + 1] + 1
+          : Math.max(dp[(i + 1) * cols + j], dp[i * cols + j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < oldLen && j < newLen) {
+    if (replaced[prefix + i].content === newLines[prefix + j]) {
+      aligned.set(prefix + j, prefix + i);
+      i++;
+      j++;
+    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return aligned;
+}
+
 function parseReplacement(text: string): {
   lines: string[];
   trailingBreak: boolean;
@@ -149,23 +205,7 @@ function buildReplacement(
     });
   }
 
-  const aligned = new Map<number, number>();
-  let prefix = 0;
-  while (
-    prefix < replaced.length &&
-    prefix < newLines.length &&
-    replaced[prefix].content === newLines[prefix]
-  ) {
-    aligned.set(prefix, prefix);
-    prefix++;
-  }
-  let r = replaced.length - 1;
-  let n = newLines.length - 1;
-  while (r >= prefix && n >= prefix && replaced[r].content === newLines[n]) {
-    aligned.set(n, r);
-    r--;
-    n--;
-  }
+  const aligned = alignLines(replaced, newLines);
 
   const regionEnding = dominantEnding(
     replaced.map((l) => l.ending),

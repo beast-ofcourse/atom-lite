@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { delimiter, extname, join, resolve } from "node:path";
@@ -30,32 +30,53 @@ export interface FormatterRunResult {
   error?: string;
 }
 
+export interface FormatterProbeSpec {
+  command: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+}
+
+export interface FormatterProbeResult {
+  code: number | null;
+  stdout?: string;
+}
+
 export interface FormatterDeps {
   which?: (name: string) => boolean;
   exists?: (path: string) => boolean;
   readFile?: (path: string) => string | undefined;
   run?: (spec: FormatterRunSpec) => Promise<FormatterRunResult>;
+  probe?: (spec: FormatterProbeSpec) => FormatterProbeResult;
   warn?: (message: string) => void;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
 }
 
 export type FormatFileResult =
-  | { status: "formatted"; name: string }
+  | { status: "formatted"; name: string; command: string[] }
   | { status: "failed"; name: string; message: string }
   | { status: "skipped" };
+
+interface BuiltinContext {
+  workspace: string;
+  deps: FormatterDeps;
+  env: Record<string, string | undefined>;
+  exists: (path: string) => boolean;
+  command: string[];
+}
 
 interface BuiltinDef {
   name: string;
   extensions: string[];
-  command: string[];
+  args: string[];
   binary: string;
   localBin?: string;
   venvBin?: string;
-  packageDeps?: string[];
+  environment?: Record<string, string>;
+  available?: (context: BuiltinContext) => boolean;
 }
 
-const JS_EXTS = [
+const WEB_EXTENSIONS = [
   ".js",
   ".jsx",
   ".mjs",
@@ -64,210 +85,225 @@ const JS_EXTS = [
   ".tsx",
   ".mts",
   ".cts",
-  ".json",
-  ".jsonc",
-  ".css",
-  ".scss",
-  ".less",
   ".html",
   ".htm",
+  ".css",
+  ".scss",
+  ".sass",
+  ".less",
   ".vue",
+  ".svelte",
+  ".json",
+  ".jsonc",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".xml",
+  ".md",
+  ".mdx",
+  ".graphql",
+  ".gql",
 ];
+
+const JS_TS_EXTENSIONS = [
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+];
+
+const BUN_ENVIRONMENT = { BUN_BE_BUN: "1" };
 
 const BUILTINS: BuiltinDef[] = [
   {
     name: "gofmt",
     extensions: [".go"],
-    command: ["gofmt", "-w", "$FILE"],
+    args: ["-w", "$FILE"],
     binary: "gofmt",
   },
   {
     name: "mix",
-    extensions: [".ex", ".exs"],
-    command: ["mix", "format", "$FILE"],
+    extensions: [".ex", ".exs", ".eex", ".heex", ".leex", ".neex", ".sface"],
+    args: ["format", "$FILE"],
     binary: "mix",
   },
   {
     name: "oxfmt",
-    extensions: JS_EXTS,
-    command: ["oxfmt", "$FILE"],
+    extensions: JS_TS_EXTENSIONS,
+    args: ["$FILE"],
     binary: "oxfmt",
     localBin: "node_modules/.bin/oxfmt",
-    packageDeps: ["oxfmt"],
+    environment: BUN_ENVIRONMENT,
+    available: oxfmtAvailable,
   },
   {
     name: "prettier",
-    extensions: [
-      ...JS_EXTS,
-      ".md",
-      ".mdx",
-      ".yaml",
-      ".yml",
-      ".graphql",
-      ".gql",
-    ],
-    command: ["prettier", "--write", "$FILE"],
+    extensions: WEB_EXTENSIONS,
+    args: ["--write", "$FILE"],
     binary: "prettier",
     localBin: "node_modules/.bin/prettier",
-    packageDeps: ["prettier"],
+    environment: BUN_ENVIRONMENT,
+    available: prettierAvailable,
   },
   {
     name: "biome",
-    extensions: [
-      ".js",
-      ".jsx",
-      ".mjs",
-      ".cjs",
-      ".ts",
-      ".tsx",
-      ".mts",
-      ".cts",
-      ".json",
-      ".jsonc",
-      ".css",
-      ".scss",
-      ".html",
-    ],
-    command: ["biome", "format", "--write", "$FILE"],
+    extensions: WEB_EXTENSIONS,
+    args: ["format", "--write", "$FILE"],
     binary: "biome",
     localBin: "node_modules/.bin/biome",
-    packageDeps: ["@biomejs/biome"],
+    environment: BUN_ENVIRONMENT,
+    available: biomeAvailable,
   },
   {
     name: "zig",
-    extensions: [".zig"],
-    command: ["zig", "fmt", "$FILE"],
+    extensions: [".zig", ".zon"],
+    args: ["fmt", "$FILE"],
     binary: "zig",
   },
   {
     name: "clang-format",
     extensions: [
       ".c",
-      ".h",
-      ".cpp",
-      ".hpp",
       ".cc",
+      ".cpp",
       ".cxx",
+      ".c++",
+      ".h",
       ".hh",
+      ".hpp",
       ".hxx",
-      ".cs",
+      ".h++",
+      ".ino",
+      ".C",
+      ".H",
     ],
-    command: ["clang-format", "-i", "$FILE"],
+    args: ["-i", "$FILE"],
     binary: "clang-format",
+    available: clangFormatAvailable,
   },
   {
     name: "ktlint",
     extensions: [".kt", ".kts"],
-    command: ["ktlint", "-F", "$FILE"],
+    args: ["-F", "$FILE"],
     binary: "ktlint",
   },
   {
     name: "ruff",
-    extensions: [".py"],
-    command: ["ruff", "format", "$FILE"],
+    extensions: [".py", ".pyi"],
+    args: ["format", "$FILE"],
     binary: "ruff",
     venvBin: ".venv/bin/ruff",
+    available: ruffAvailable,
   },
   {
     name: "air",
-    extensions: [".r", ".R"],
-    command: ["air", "format", "$FILE"],
+    extensions: [".R"],
+    args: ["format", "$FILE"],
     binary: "air",
+    available: airAvailable,
   },
   {
     name: "uv",
-    extensions: [".py"],
-    command: ["uv", "run", "ruff", "format", "$FILE"],
+    extensions: [".py", ".pyi"],
+    args: ["format", "--", "$FILE"],
     binary: "uv",
+    available: uvAvailable,
   },
   {
     name: "rubocop",
-    extensions: [".rb"],
-    command: ["rubocop", "-a", "$FILE"],
+    extensions: [".rb", ".rake", ".gemspec", ".ru"],
+    args: ["--autocorrect", "$FILE"],
     binary: "rubocop",
   },
   {
     name: "standardrb",
-    extensions: [".rb"],
-    command: ["standardrb", "--fix", "$FILE"],
+    extensions: [".rb", ".rake", ".gemspec", ".ru"],
+    args: ["--fix", "$FILE"],
     binary: "standardrb",
   },
   {
     name: "htmlbeautifier",
-    extensions: [".erb", ".html", ".htm"],
-    command: ["htmlbeautifier", "$FILE"],
+    extensions: [".erb", ".html.erb"],
+    args: ["$FILE"],
     binary: "htmlbeautifier",
   },
   {
     name: "dart",
     extensions: [".dart"],
-    command: ["dart", "format", "$FILE"],
+    args: ["format", "$FILE"],
     binary: "dart",
   },
   {
     name: "ocamlformat",
     extensions: [".ml", ".mli"],
-    command: ["ocamlformat", "--inplace", "$FILE"],
+    args: ["-i", "$FILE"],
     binary: "ocamlformat",
+    available: ocamlformatAvailable,
   },
   {
     name: "terraform",
     extensions: [".tf", ".tfvars"],
-    command: ["terraform", "fmt", "$FILE"],
+    args: ["fmt", "$FILE"],
     binary: "terraform",
   },
   {
     name: "latexindent",
     extensions: [".tex"],
-    command: ["latexindent", "-w", "$FILE"],
+    args: ["-w", "-s", "$FILE"],
     binary: "latexindent",
   },
   {
     name: "gleam",
     extensions: [".gleam"],
-    command: ["gleam", "format", "$FILE"],
+    args: ["format", "$FILE"],
     binary: "gleam",
   },
   {
     name: "shfmt",
-    extensions: [".sh", ".bash", ".zsh"],
-    command: ["shfmt", "-w", "$FILE"],
+    extensions: [".sh", ".bash"],
+    args: ["-w", "$FILE"],
     binary: "shfmt",
   },
   {
     name: "nixfmt",
     extensions: [".nix"],
-    command: ["nixfmt", "$FILE"],
+    args: ["$FILE"],
     binary: "nixfmt",
   },
   {
     name: "rustfmt",
     extensions: [".rs"],
-    command: ["rustfmt", "$FILE"],
+    args: ["$FILE"],
     binary: "rustfmt",
   },
   {
     name: "pint",
     extensions: [".php"],
-    command: ["pint", "$FILE"],
+    args: ["$FILE"],
     binary: "pint",
+    localBin: "vendor/bin/pint",
+    available: pintAvailable,
   },
   {
     name: "ormolu",
     extensions: [".hs"],
-    command: ["ormolu", "--mode", "inplace", "$FILE"],
+    args: ["-i", "$FILE"],
     binary: "ormolu",
   },
   {
     name: "cljfmt",
     extensions: [".clj", ".cljs", ".cljc", ".edn"],
-    command: ["cljfmt", "fix", "$FILE"],
+    args: ["fix", "--quiet", "$FILE"],
     binary: "cljfmt",
   },
   {
     name: "dfmt",
     extensions: [".d"],
-    command: ["dfmt", "-i", "$FILE"],
+    args: ["-i", "$FILE"],
     binary: "dfmt",
   },
 ];
@@ -306,31 +342,48 @@ function defaultWhich(
     );
 }
 
+function readWorkspaceFile(
+  workspace: string,
+  name: string,
+  deps: FormatterDeps,
+): string | undefined {
+  const read = deps.readFile ?? defaultReadFile;
+  return read(join(workspace, name));
+}
+
+function parseJsonFile(
+  workspace: string,
+  name: string,
+  deps: FormatterDeps,
+): Record<string, unknown> | undefined {
+  const text = readWorkspaceFile(workspace, name, deps);
+  if (!text) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasRecordKey(input: unknown, field: string, key: string): boolean {
+  if (!isRecord(input)) return false;
+  const entries = input[field];
+  return isRecord(entries) && key in entries;
+}
+
 function hasPackageDep(
   workspace: string,
   deps: FormatterDeps,
   names: string[],
 ): boolean {
-  const read = deps.readFile ?? defaultReadFile;
-  const text = read(join(workspace, "package.json"));
-  if (!text) return false;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (!isRecord(parsed)) return false;
-    for (const section of [
-      "dependencies",
-      "devDependencies",
-      "peerDependencies",
-      "optionalDependencies",
-    ]) {
-      const entries = parsed[section];
-      if (isRecord(entries) && names.some((name) => name in entries))
-        return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
+  const pkg = parseJsonFile(workspace, "package.json", deps);
+  if (!pkg) return false;
+  return names.some(
+    (name) =>
+      hasRecordKey(pkg, "dependencies", name) ||
+      hasRecordKey(pkg, "devDependencies", name),
+  );
 }
 
 function defaultReadFile(path: string): string | undefined {
@@ -341,19 +394,190 @@ function defaultReadFile(path: string): string | undefined {
   }
 }
 
+function defaultProbe(spec: FormatterProbeSpec): FormatterProbeResult {
+  const result = spawnSync(spec.command[0], spec.command.slice(1), {
+    cwd: spec.cwd,
+    env: spec.env,
+    encoding: "utf8",
+    timeout: 5000,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return { code: result.status, stdout: result.stdout ?? "" };
+}
+
 function commandAvailable(
   argv0: string,
   workspace: string,
   deps: FormatterDeps,
   env: Record<string, string | undefined>,
 ): boolean {
-  const which = deps.which;
   if (argv0.includes("/") || argv0.includes("\\")) {
-    return deps.exists
-      ? deps.exists(resolve(workspace, argv0))
-      : existsSync(resolve(workspace, argv0));
+    const exists = deps.exists ?? existsSync;
+    return exists(resolve(workspace, argv0));
   }
-  return which ? which(argv0) : defaultWhich(argv0, env);
+  return deps.which ? deps.which(argv0) : defaultWhich(argv0, env);
+}
+
+function packageBinaryAvailable(
+  binary: string,
+  localBin: string,
+  workspace: string,
+  deps: FormatterDeps,
+  env: Record<string, string | undefined>,
+): boolean {
+  const exists = deps.exists ?? existsSync;
+  if (exists(join(workspace, localBin))) return true;
+  return deps.which ? deps.which(binary) : defaultWhich(binary, env);
+}
+
+function workspaceFileExists(
+  workspace: string,
+  name: string,
+  deps: FormatterDeps,
+): boolean {
+  const exists = deps.exists ?? existsSync;
+  return exists(join(workspace, name));
+}
+
+function prettierAvailable(context: BuiltinContext): boolean {
+  return (
+    hasPackageDep(context.workspace, context.deps, ["prettier"]) &&
+    packageBinaryAvailable(
+      "prettier",
+      "node_modules/.bin/prettier",
+      context.workspace,
+      context.deps,
+      context.env,
+    )
+  );
+}
+
+function oxfmtAvailable(context: BuiltinContext): boolean {
+  return (
+    hasPackageDep(context.workspace, context.deps, ["oxfmt"]) &&
+    packageBinaryAvailable(
+      "oxfmt",
+      "node_modules/.bin/oxfmt",
+      context.workspace,
+      context.deps,
+      context.env,
+    )
+  );
+}
+
+function biomeAvailable(context: BuiltinContext): boolean {
+  const configPresent =
+    workspaceFileExists(context.workspace, "biome.json", context.deps) ||
+    workspaceFileExists(context.workspace, "biome.jsonc", context.deps);
+  return (
+    configPresent &&
+    packageBinaryAvailable(
+      "biome",
+      "node_modules/.bin/biome",
+      context.workspace,
+      context.deps,
+      context.env,
+    )
+  );
+}
+
+function clangFormatAvailable(context: BuiltinContext): boolean {
+  return (
+    workspaceFileExists(context.workspace, ".clang-format", context.deps) &&
+    commandAvailable(
+      "clang-format",
+      context.workspace,
+      context.deps,
+      context.env,
+    )
+  );
+}
+
+function ocamlformatAvailable(context: BuiltinContext): boolean {
+  return (
+    workspaceFileExists(context.workspace, ".ocamlformat", context.deps) &&
+    commandAvailable(
+      "ocamlformat",
+      context.workspace,
+      context.deps,
+      context.env,
+    )
+  );
+}
+
+function ruffAvailable(context: BuiltinContext): boolean {
+  const { workspace, deps } = context;
+  if (
+    !packageBinaryAvailable(
+      "ruff",
+      ".venv/bin/ruff",
+      workspace,
+      deps,
+      context.env,
+    )
+  ) {
+    return false;
+  }
+  for (const config of ["pyproject.toml", "ruff.toml", ".ruff.toml"]) {
+    if (!workspaceFileExists(workspace, config, deps)) continue;
+    const text = readWorkspaceFile(workspace, config, deps) ?? "";
+    if (config !== "pyproject.toml" || text.includes("[tool.ruff]")) {
+      return true;
+    }
+  }
+  for (const dependency of ["requirements.txt", "pyproject.toml", "Pipfile"]) {
+    if (
+      workspaceFileExists(workspace, dependency, deps) &&
+      (readWorkspaceFile(workspace, dependency, deps) ?? "").includes("ruff")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function airAvailable(context: BuiltinContext): boolean {
+  if (!commandAvailable("air", context.workspace, context.deps, context.env)) {
+    return false;
+  }
+  const probe = context.deps.probe ?? defaultProbe;
+  const result = probe({
+    command: [context.command[0] ?? "air", "--help"],
+    cwd: context.workspace,
+    env: context.env,
+  });
+  if (result.code !== 0) return false;
+  const first = (result.stdout ?? "").split("\n")[0] ?? "";
+  return first.includes("R language") && first.includes("formatter");
+}
+
+function uvAvailable(context: BuiltinContext): boolean {
+  if (!commandAvailable("uv", context.workspace, context.deps, context.env)) {
+    return false;
+  }
+  const probe = context.deps.probe ?? defaultProbe;
+  const result = probe({
+    command: [context.command[0] ?? "uv", "format", "--help"],
+    cwd: context.workspace,
+    env: context.env,
+  });
+  return result.code === 0;
+}
+
+function pintAvailable(context: BuiltinContext): boolean {
+  const composer = parseJsonFile(
+    context.workspace,
+    "composer.json",
+    context.deps,
+  );
+  if (!composer) return false;
+  const declared =
+    hasRecordKey(composer, "require", "laravel/pint") ||
+    hasRecordKey(composer, "require-dev", "laravel/pint");
+  return (
+    declared &&
+    workspaceFileExists(context.workspace, "vendor/bin/pint", context.deps)
+  );
 }
 
 function builtinCommand(
@@ -364,9 +588,9 @@ function builtinCommand(
   for (const local of [def.localBin, def.venvBin]) {
     if (!local) continue;
     const path = join(workspace, local);
-    if (exists(path)) return [path, ...def.command.slice(1)];
+    if (exists(path)) return [path, ...def.args];
   }
-  return [...def.command];
+  return [def.binary, ...def.args];
 }
 
 function makeEnabled(
@@ -394,7 +618,7 @@ export function resolveFormatters(
   if (config === undefined || config === false) return [];
   const env = deps.env ?? process.env;
   const exists = deps.exists ?? existsSync;
-  const useCache = !deps.which && !deps.exists && !deps.readFile;
+  const useCache = !deps.which && !deps.exists && !deps.readFile && !deps.probe;
   const ws = resolve(workspace);
 
   const infos: FormatterInfo[] = [];
@@ -456,24 +680,26 @@ function builtinInfo(
   const command = entry.command
     ? [...entry.command]
     : builtinCommand(def, workspace, exists);
+  const environment = {
+    ...(def.environment ?? {}),
+    ...(entry.environment ?? {}),
+  };
   return {
     name: def.name,
     extensions: entry.extensions ? [...entry.extensions] : [...def.extensions],
     command,
-    ...(entry.environment ? { environment: { ...entry.environment } } : {}),
+    ...(Object.keys(environment).length > 0 ? { environment } : {}),
     builtIn: true,
     enabled: makeEnabled(
       `${workspace}\0${def.name}\0${command[0]}`,
       () => {
-        if (overridden)
+        if (overridden) {
           return commandAvailable(command[0], workspace, deps, env);
-        if (def.localBin && exists(join(workspace, def.localBin))) return true;
-        if (def.venvBin && exists(join(workspace, def.venvBin))) return true;
-        if (def.packageDeps && hasPackageDep(workspace, deps, def.packageDeps))
-          return true;
-        return deps.which
-          ? deps.which(def.binary)
-          : defaultWhich(def.binary, env);
+        }
+        if (def.available) {
+          return def.available({ workspace, deps, env, exists, command });
+        }
+        return commandAvailable(def.binary, workspace, deps, env);
       },
       useCache,
     ),
@@ -570,7 +796,16 @@ export async function formatFileDetailed(
           error: err instanceof Error ? err.message : String(err),
         };
       }
-      if (result.code === 0) return { status: "formatted", name: info.name };
+      if (result.code === 0) {
+        warn(
+          `formatter "${info.name}" formatted ${absolute} (${argv.join(" ")})`,
+        );
+        return {
+          status: "formatted",
+          name: info.name,
+          command: argv,
+        };
+      }
       const reason = result.timedOut
         ? `timed out after ${timeoutMs}ms`
         : (result.error ?? `exit code ${result.code}`);

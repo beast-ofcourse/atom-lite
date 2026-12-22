@@ -72,6 +72,7 @@ function isDroppablePlaceholder(
   if (required) return false;
   if (!(value === null || (isRecord(value) && Object.keys(value).length === 0)))
     return false;
+  if (schema.nullable !== undefined && schema.nullable !== false) return false;
   if (
     "$ref" in schema ||
     "enum" in schema ||
@@ -84,15 +85,8 @@ function isDroppablePlaceholder(
     return false;
   }
   const types = typeList(schema);
+  if (types.length === 0) return false;
   if (types.includes("null") || types.includes("object")) return false;
-  if (
-    types.length === 0 &&
-    (isRecord(schema.properties) ||
-      isRecord(schema.additionalProperties) ||
-      isRecord(schema.patternProperties))
-  ) {
-    return false;
-  }
   return true;
 }
 
@@ -239,13 +233,19 @@ function repair(
   }
 
   if ("allOf" in schema || "not" in schema) return value;
+  if ("anyOf" in schema && "oneOf" in schema) return value;
   for (const composition of ["anyOf", "oneOf"] as const) {
     if (!(composition in schema)) continue;
     const candidates = schema[composition];
-    if (!Array.isArray(candidates) || candidates.length !== 1) return value;
-    if (!isRecord(candidates[0])) return value;
+    if (!Array.isArray(candidates)) return value;
+    const nonNull = candidates.filter((candidate) => {
+      if (!isRecord(candidate)) return true;
+      const types = typeList(candidate);
+      return !(types.length === 1 && types[0] === "null");
+    });
+    if (nonNull.length !== 1 || !isRecord(nonNull[0])) return value;
     const effective: Schema = {
-      ...candidates[0],
+      ...nonNull[0],
       ...withoutKeys(schema, ["anyOf", "oneOf"]),
     };
     return repair(value, effective, root, depth, refChain);
@@ -307,10 +307,45 @@ function repair(
   if (wantsObject && isRecord(value)) {
     return repairObject(value, schema, root, depth);
   }
-  if (wantsArray && Array.isArray(value)) {
-    return repairArray(value, schema, root, depth);
+  if (wantsArray) {
+    if (Array.isArray(value)) {
+      return repairArray(value, schema, root, depth);
+    }
+    const itemsSchema = isRecord(schema.items)
+      ? schema.items
+      : Array.isArray(schema.prefixItems) && isRecord(schema.prefixItems[0])
+        ? schema.prefixItems[0]
+        : undefined;
+    if (itemsSchema) {
+      const repaired = repair(
+        value,
+        itemsSchema,
+        root,
+        depth + 1,
+        new Set<string>(),
+      );
+      if (
+        repaired !== value ||
+        typesMatchValue(repaired, itemsSchema)
+      ) {
+        return [repaired];
+      }
+    }
   }
   return value;
+}
+
+function typesMatchValue(value: unknown, schema: Schema): boolean {
+  const types = typeList(schema);
+  if (types.length > 0) return types.some((type) => matchesType(value, type));
+  if (
+    isRecord(schema.properties) ||
+    isRecord(schema.additionalProperties) ||
+    isRecord(schema.patternProperties)
+  ) {
+    return isRecord(value);
+  }
+  return false;
 }
 
 export function repairToolInput(

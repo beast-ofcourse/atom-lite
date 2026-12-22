@@ -37,7 +37,11 @@ import {
   statSync,
 } from "node:fs";
 import { execSync, spawn } from "node:child_process";
-import { shellInvocation, terminateProcessTree } from "../security/process.js";
+import {
+  createLiveShellConfig,
+  shellInvocation,
+  terminateProcessTree,
+} from "../security/process.js";
 import {
   BackgroundTaskManager,
   createTaskStore,
@@ -383,6 +387,26 @@ export async function run(args: string[]): Promise<void> {
   let config = loadConfig({
     onWarning: (message) => configWarnings.push(message),
   });
+  config.shell = createLiveShellConfig(
+    config.shell,
+    () => {
+      const paths = [
+        defaultUserConfigPath(),
+        join(process.cwd(), ".atom-lite", "config.json"),
+      ];
+      return paths
+        .map((path) => {
+          try {
+            const stat = statSync(path);
+            return `${stat.mtimeMs}:${stat.size}`;
+          } catch {
+            return "-";
+          }
+        })
+        .join("|");
+    },
+    () => loadConfig({ onWarning: () => {} }).shell,
+  );
   if (noSession) config.sessions.enabled = false;
   if (
     thinkingOverride &&

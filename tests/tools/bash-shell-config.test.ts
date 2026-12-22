@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bashTool, createBashTool } from "../../dist/tools/index.js";
+import { createLiveShellConfig } from "../../dist/security/process.js";
 import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
@@ -56,6 +57,73 @@ test("bash tool runs through a configured custom shell", async () => {
   assert.ok(!r.isError, r.content);
   assert.match(r.content, /hello/);
   assert.ok(existsSync(marker));
+});
+
+test("live shell config applies prefix changes on the next command", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  let stamp = "1";
+  let settings = { shellCommandPrefix: "export FOO=first" };
+  const tool = createBashTool(
+    createLiveShellConfig(
+      settings,
+      () => stamp,
+      () => settings,
+    ),
+  );
+  const first = await tool.execute(
+    { id: "1", name: "bash", arguments: { command: "echo $FOO" } },
+    ctx(dir),
+  );
+  assert.match(first.content, /first/);
+  settings = { shellCommandPrefix: "export FOO=second" };
+  stamp = "2";
+  const second = await tool.execute(
+    { id: "2", name: "bash", arguments: { command: "echo $FOO" } },
+    ctx(dir),
+  );
+  assert.match(second.content, /second/);
+});
+
+test("runtime applies live shell config changes on the next command", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  let stamp = "1";
+  let settings = { shellCommandPrefix: "export FOO=first" };
+  const live = createLiveShellConfig(
+    settings,
+    () => stamp,
+    () => settings,
+  );
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        { id: "b1", name: "bash", arguments: { command: "echo $FOO" } },
+      ],
+    },
+    { text: "done" },
+    {
+      toolCalls: [
+        { id: "b2", name: "bash", arguments: { command: "echo $FOO" } },
+      ],
+    },
+    { text: "done again" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [bashTool],
+    shell: live,
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+  const firstTool = session.messages.find((m) => m.role === "tool");
+  assert.match(JSON.stringify(firstTool), /first/);
+  settings = { shellCommandPrefix: "export FOO=second" };
+  stamp = "2";
+  await runtime.runAgentTurn("go again", session, new AbortController().signal);
+  const toolMessages = session.messages.filter((m) => m.role === "tool");
+  assert.match(JSON.stringify(toolMessages[1]), /second/);
 });
 
 test("bash tool description names the configured shell", () => {

@@ -124,6 +124,13 @@ test("mixed endings keep untouched and unchanged lines byte-identical", () => {
   assert.ok(out.endsWith("c\r\nd\n"));
 });
 
+test("mixed endings keep unchanged middle lines aligned by LCS", () => {
+  const source = "a\r\nb\nc\r\n";
+  const result = matchAndReplace(source, "a\nb\nc", "x\nb\ny");
+  assert.equal(result.tier, 2);
+  assert.equal(result.apply(), "x\r\nb\ny\r\n");
+});
+
 test("ambiguous normalized matches are reported, not guessed", async () => {
   const source = "\u201Cx\u201D\n\u201Cx\u201D\n";
   const result = matchAndReplace(source, '"x"', "y");

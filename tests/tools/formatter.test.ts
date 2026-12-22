@@ -297,11 +297,12 @@ test("first failing formatter falls through, first success stops", async () => {
     second: { command: ["fb", "$FILE"], extensions: [".txt"] },
   };
   const seen: string[] = [];
+  const warnings: string[] = [];
   const makeDeps = (codes: Record<string, number>) => ({
     which: () => true,
     exists: () => false,
     readFile: () => undefined,
-    warn: () => {},
+    warn: (message: string) => warnings.push(message),
     run: async (spec: any) => {
       seen.push(spec.command[0]);
       return { code: codes[spec.command[0]] };
@@ -317,7 +318,13 @@ test("first failing formatter falls through, first success stops", async () => {
     { name: "second" },
   );
   assert.deepEqual(seen, ["fa", "fb"]);
+  assert.ok(
+    warnings.some((w) =>
+      w.includes(`formatter "second" formatted ${target} (fb ${target})`),
+    ),
+  );
   seen.length = 0;
+  warnings.length = 0;
   assert.deepEqual(
     await formatFile(target, {
       workspace: dir,
@@ -327,6 +334,11 @@ test("first failing formatter falls through, first success stops", async () => {
     { name: "first" },
   );
   assert.deepEqual(seen, ["fa"]);
+  assert.ok(
+    warnings.some((w) =>
+      w.includes(`formatter "first" formatted ${target} (fa ${target})`),
+    ),
+  );
 });
 
 test("formatter timeout is a failure, not a hang", async () => {
@@ -355,16 +367,120 @@ test("formatter timeout is a failure, not a hang", async () => {
 
 test("built-in detection honors injected which and package.json dependencies", () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const packageJson = JSON.stringify({ devDependencies: { prettier: "^3" } });
   const resolved = resolveFormatters(true, dir, {
-    which: (name) => name === "gofmt",
+    which: (name) => name === "gofmt" || name === "prettier",
     exists: () => false,
-    readFile: () => JSON.stringify({ devDependencies: { prettier: "^3" } }),
+    readFile: () => packageJson,
     warn: () => {},
   });
   assert.equal(resolved.find((f) => f.name === "gofmt")?.enabled(), true);
   assert.equal(resolved.find((f) => f.name === "prettier")?.enabled(), true);
   assert.equal(resolved.find((f) => f.name === "biome")?.enabled(), false);
   assert.equal(resolved.find((f) => f.name === "rustfmt")?.enabled(), false);
+
+  const withoutBinary = resolveFormatters(true, dir, {
+    which: (name) => name === "gofmt",
+    exists: () => false,
+    readFile: () => packageJson,
+    warn: () => {},
+  });
+  assert.equal(
+    withoutBinary.find((f) => f.name === "prettier")?.enabled(),
+    false,
+  );
+});
+
+test("built-in detection mirrors OpenCode config, dependency, and probe requirements", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const files: Record<string, string> = {
+    "biome.json": "{}",
+    "package.json": JSON.stringify({
+      dependencies: { oxfmt: "^1", prettier: "^3" },
+    }),
+    "pyproject.toml": "[tool.ruff]\n",
+    "requirements.txt": "ruff==0.1\n",
+    ".clang-format": "{}\n",
+    ".ocamlformat": "version = 0.26.0\n",
+  };
+  const binaries = new Set([
+    "prettier",
+    "oxfmt",
+    "biome",
+    "ruff",
+    "clang-format",
+    "ocamlformat",
+    "air",
+    "uv",
+  ]);
+  const probes: string[][] = [];
+  const resolved = resolveFormatters(true, dir, {
+    which: (name) => binaries.has(name),
+    exists: (path) => {
+      const rel = path.startsWith(dir + "/")
+        ? path.slice(dir.length + 1)
+        : path;
+      return rel in files;
+    },
+    readFile: (path) => files[path.slice(dir.length + 1)],
+    probe: (spec) => {
+      probes.push(spec.command);
+      return {
+        code: 0,
+        stdout:
+          spec.command[0] === "air" ? "air: R language formatter\n" : "usage\n",
+      };
+    },
+    warn: () => {},
+  });
+  const ready = (name: string) =>
+    resolved.find((f) => f.name === name)?.enabled() === true;
+  for (const name of [
+    "oxfmt",
+    "prettier",
+    "biome",
+    "ruff",
+    "clang-format",
+    "ocamlformat",
+    "air",
+    "uv",
+  ]) {
+    assert.equal(ready(name), true, name);
+  }
+  for (const name of ["gofmt", "pint", "shfmt", "rustfmt"]) {
+    assert.equal(ready(name), false, name);
+  }
+  assert.deepEqual(probes, [
+    ["air", "--help"],
+    ["uv", "format", "--help"],
+  ]);
+  assert.deepEqual(resolved.find((f) => f.name === "uv")?.command, [
+    "uv",
+    "format",
+    "--",
+    "$FILE",
+  ]);
+  assert.ok(
+    resolved.find((f) => f.name === "prettier")?.extensions.includes(".svelte"),
+  );
+  assert.ok(
+    resolved.find((f) => f.name === "prettier")?.extensions.includes(".toml"),
+  );
+  assert.ok(
+    resolved.find((f) => f.name === "prettier")?.extensions.includes(".xml"),
+  );
+  assert.ok(
+    !resolved.find((f) => f.name === "oxfmt")?.extensions.includes(".vue"),
+  );
+  assert.ok(
+    resolved.find((f) => f.name === "zig")?.extensions.includes(".zon"),
+  );
+  assert.ok(
+    resolved.find((f) => f.name === "mix")?.extensions.includes(".heex"),
+  );
+  assert.ok(
+    !resolved.find((f) => f.name === "shfmt")?.extensions.includes(".zsh"),
+  );
 });
 
 test("fake prettier on PATH with a package.json dependency formats via writeTool", async () => {
@@ -397,6 +513,10 @@ test("project-local prettier binary is discovered without PATH", async () => {
   const localBin = join(dir, "node_modules", ".bin");
   mkdirSync(localBin, { recursive: true });
   fakePrettier(localBin);
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ devDependencies: { prettier: "^3" } }),
+  );
   clearFormatterCache();
   try {
     const w = await writeTool.execute(

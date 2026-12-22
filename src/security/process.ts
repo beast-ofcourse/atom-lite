@@ -54,6 +54,40 @@ export function applyShellCommandPrefix(
   return prefix ? `${prefix}\n${command}` : command;
 }
 
+export function createLiveShellConfig(
+  initial: ShellConfig,
+  currentStamp: () => string,
+  load: () => ShellConfig,
+): ShellConfig {
+  let current = initial;
+  let stamp = currentStamp();
+  const refresh = (): void => {
+    let next: string;
+    try {
+      next = currentStamp();
+    } catch {
+      return;
+    }
+    if (next === stamp) return;
+    stamp = next;
+    try {
+      current = load();
+    } catch {
+      // Keep the last known-good shell settings.
+    }
+  };
+  return {
+    get shellPath() {
+      refresh();
+      return current.shellPath;
+    },
+    get shellCommandPrefix() {
+      refresh();
+      return current.shellCommandPrefix;
+    },
+  };
+}
+
 export function shellDisplayName(config?: ShellConfig): string {
   const path = config?.shellPath
     ? expandLeadingTilde(config.shellPath)

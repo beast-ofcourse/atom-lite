@@ -6,7 +6,7 @@ Atom-lite ships built-in tools. The model chooses which to call; the runtime val
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `read`      | Inspect files, directories, images, and PDFs, with ranges.                                                                          |
 | `write`     | Create or replace a file. Run the configured formatter after the write.                                                             |
-| `edit`      | Find-and-replace edit; exact match first, then Unicode- and line-wise fallbacks.                                                    |
+| `edit`      | Find-and-replace edit; exact match first, then Unicode- and line-wise fallbacks; preserves the file's line endings.                 |
 | `bash`      | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here. |
 | `grep`      | Search file contents with ripgrep, with a JavaScript fallback.                                                                      |
 | `glob`      | Find files matching a glob pattern.                                                                                                 |

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
   applyShellCommandPrefix,
+  createLiveShellConfig,
   defaultShell,
   resolveShellPath,
   shellInvocation,
@@ -75,6 +76,30 @@ test("applyShellCommandPrefix joins prefix and command with a newline", () => {
     applyShellCommandPrefix("export FOO=bar", "echo $FOO"),
     "export FOO=bar\necho $FOO",
   );
+});
+
+test("createLiveShellConfig refreshes only when the stamp changes", () => {
+  let stamp = "1";
+  let settings = { shellCommandPrefix: "export FOO=one" };
+  const live = createLiveShellConfig(
+    settings,
+    () => stamp,
+    () => settings,
+  );
+  assert.equal(live.shellCommandPrefix, "export FOO=one");
+  settings = { shellCommandPrefix: "export FOO=two" };
+  assert.equal(live.shellCommandPrefix, "export FOO=one");
+  stamp = "2";
+  assert.equal(live.shellCommandPrefix, "export FOO=two");
+
+  const failing = createLiveShellConfig(
+    { shellCommandPrefix: "keep" },
+    () => "changed",
+    () => {
+      throw new Error("bad config");
+    },
+  );
+  assert.equal(failing.shellCommandPrefix, "keep");
 });
 
 test("shellInvocation uses the configured shell and prefix", () => {
