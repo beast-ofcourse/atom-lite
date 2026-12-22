@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import { DEFAULT_CACHE_TTL_MS, resolveCacheTtlMs } from "../providers/cache.js";
+import {
+  DEFAULT_CACHE_TTL_MS,
+  parseCacheTtlMs,
+  resolveCacheTtlMs,
+} from "../providers/cache.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import type {
   CacheMarkerFormat,
@@ -12,6 +16,7 @@ import {
   CONTEXT_SUMMARY_PREFIX,
   PROVIDER_CHECKPOINT_PREFIX,
 } from "./checkpoint.js";
+import { estimateMessageTokens } from "./budget.js";
 
 export type CacheMissReason =
   | "first-request"
@@ -37,12 +42,30 @@ export interface CacheProfileSummary {
   ttlMs?: number;
 }
 
+type CacheProfileProvider = Pick<
+  ProviderAdapter,
+  "cacheProfile" | "cacheTtlMs" | "cacheProfileFor"
+>;
+
+function effectiveCacheTtlMs(
+  provider: CacheProfileProvider,
+  model: string | undefined,
+): number | undefined {
+  if (model !== undefined && provider.cacheProfileFor) {
+    return parseCacheTtlMs(provider.cacheProfileFor(model)?.ttl);
+  }
+  return resolveCacheTtlMs(provider);
+}
+
 export function summarizeCacheProfile(
-  provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">,
+  provider: CacheProfileProvider,
   sessionId?: string,
+  model?: string,
 ): CacheProfileSummary {
-  const profile = provider.cacheProfile;
-  const ttlMs = resolveCacheTtlMs(provider);
+  const profile =
+    (model !== undefined ? provider.cacheProfileFor?.(model) : undefined) ??
+    provider.cacheProfile;
+  const ttlMs = effectiveCacheTtlMs(provider, model);
   const sessionSent =
     typeof sessionId === "string" && sessionId.trim().length > 0;
   return {
@@ -60,13 +83,15 @@ export function summarizeCacheProfile(
 
 export interface CacheFingerprintInput {
   sessionKey?: string;
-  provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">;
+  provider: CacheProfileProvider;
   model: string;
   options?: Record<string, unknown>;
   variant?: ModelVariant;
   tools?: ToolDefinition[];
   messages: Message[];
   usage?: TokenUsage;
+  /** Timestamp when the request started, before the provider response. */
+  startedAt?: number;
 }
 
 interface ToolStamp {
@@ -82,7 +107,8 @@ interface CacheState {
   tools: ToolStamp[];
   leadingSystem: string[];
   conversation: string[];
-  promptTokens: number;
+  conversationSummaries: boolean[];
+  prefixTokens: number;
 }
 
 const MAX_TRACKED_SESSIONS = 256;
@@ -148,12 +174,10 @@ function messageText(message: Message): string {
   );
 }
 
-function hasCompactionSummary(messages: Message[]): boolean {
-  return messages.some((message) => {
-    if (message.role !== "assistant") return false;
-    const text = messageText(message).trimStart();
-    return COMPACTION_PREFIXES.some((marker) => text.startsWith(marker));
-  });
+function isCompactionSummary(message: Message): boolean {
+  if (message.role !== "assistant") return false;
+  const text = messageText(message).trimStart();
+  return COMPACTION_PREFIXES.some((marker) => text.startsWith(marker));
 }
 
 function firstDiffIndex(
@@ -245,9 +269,19 @@ function changedTools(
   return names.slice(0, MAX_DETAIL_NAMES);
 }
 
-function promptTokens(usage: TokenUsage | undefined): number {
-  if (!usage) return 0;
-  return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+function reusableTokens(
+  input: CacheFingerprintInput,
+  prefix: { leadingSystem: Message[]; conversation: Message[] },
+): number {
+  let tokens = 0;
+  for (const tool of input.tools ?? []) tokens += estimateMessageTokens(tool);
+  for (const message of prefix.leadingSystem) {
+    tokens += estimateMessageTokens(message);
+  }
+  for (const message of prefix.conversation) {
+    tokens += estimateMessageTokens(message);
+  }
+  return tokens;
 }
 
 function buildState(
@@ -266,7 +300,8 @@ function buildState(
     })),
     leadingSystem: prefix.leadingSystem.map((message) => hashValue(message)),
     conversation: prefix.conversation.map((message) => hashValue(message)),
-    promptTokens: promptTokens(input.usage),
+    conversationSummaries: prefix.conversation.map(isCompactionSummary),
+    prefixTokens: reusableTokens(input, prefix),
   };
 }
 
@@ -281,7 +316,7 @@ export class CacheFingerprintTracker {
   attribute(input: CacheFingerprintInput): CacheMiss | undefined {
     const key = input.sessionKey || "(anonymous)";
     const previous = this.states.get(key);
-    const at = Date.now();
+    const at = input.startedAt ?? Date.now();
     const prefix = splitCachedPrefix(input.messages);
     const current = buildState(input, prefix, at);
     this.remember(key, current);
@@ -329,14 +364,8 @@ export class CacheFingerprintTracker {
 
     if (!isPrefix(previous.conversation, current.conversation)) {
       const index = firstDiffIndex(previous.conversation, current.conversation);
-      if (hasCompactionSummary(prefix.conversation)) {
+      if (current.conversationSummaries[index] === true) {
         return { reason: "compaction", detail: "compaction summary present" };
-      }
-      if (current.conversation.length < previous.conversation.length) {
-        return {
-          reason: "compaction",
-          detail: `history shrank at conversation[${index}]`,
-        };
       }
       return {
         reason: "history-rewritten",
@@ -344,11 +373,13 @@ export class CacheFingerprintTracker {
       };
     }
 
-    if (input.usage?.cacheRead !== undefined && previous.promptTokens > 0) {
-      const drop = previous.promptTokens - input.usage.cacheRead;
+    if (input.usage?.cacheRead !== undefined && previous.prefixTokens > 0) {
+      const drop = previous.prefixTokens - input.usage.cacheRead;
       if (drop > CACHE_DROP_THRESHOLD) {
         const elapsed = at - previous.at;
-        const ttlMs = resolveCacheTtlMs(input.provider) ?? DEFAULT_CACHE_TTL_MS;
+        const ttlMs =
+          effectiveCacheTtlMs(input.provider, input.model) ??
+          DEFAULT_CACHE_TTL_MS;
         if (elapsed > ttlMs) {
           return {
             reason: "idle-ttl",
@@ -357,7 +388,7 @@ export class CacheFingerprintTracker {
         }
         return {
           reason: "provider-eviction",
-          detail: `cacheRead ${input.usage.cacheRead} of ${previous.promptTokens} prompt tokens`,
+          detail: `cacheRead ${input.usage.cacheRead} of ${previous.prefixTokens} reusable tokens`,
         };
       }
     }

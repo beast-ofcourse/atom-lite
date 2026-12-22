@@ -93,6 +93,15 @@ import type { AtomEvent } from "../extensions/types.js";
 /** The minimal session surface the runtime needs to append state events. */
 type EventSession = Pick<AgentSession, "appendEvent">;
 
+/** Cache-relevant settings captured when a real request is dispatched. */
+interface RequestSettingsSnapshot {
+  sessionId?: string;
+  model: string;
+  tools: ToolDefinition[];
+  variant?: ModelVariant;
+  options: Record<string, unknown>;
+}
+
 /** Optional handler probe a dispatch function may carry so callers can skip
  * wrapping entirely when no extension handles an event. */
 export interface ExtensionDispatchProbe {
@@ -589,6 +598,7 @@ export class AgentRuntime {
   private todoStoreInjected: boolean;
   private goalStoreInjected: boolean;
   private warmer: CacheWarmer | null = null;
+  private lastRequestSettings: RequestSettingsSnapshot | null = null;
   private readonly cacheTracker = new CacheFingerprintTracker();
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
@@ -730,7 +740,9 @@ export class AgentRuntime {
       });
       this.contextManager.setModelRequestObserver({
         onStart: (request) => this.warmer?.beginRequest(request),
-        onEnd: () => void this.warmer?.endRequest(),
+        onEnd: () => {
+          void this.warmer?.endRequest();
+        },
       });
     }
   }
@@ -877,34 +889,65 @@ export class AgentRuntime {
     });
   }
 
-  /** Cache-relevant shape of the real request the next build/summary follows. */
-  private summaryRequestShape(
+  private currentRequestSettings(
     session: { id?: string; parentSession?: string },
     tools: ToolDefinition[],
-  ): SummaryRequestShape {
+  ): RequestSettingsSnapshot {
     return {
       sessionId: sessionAffinityId(session),
+      model: this.model,
       tools,
       variant: this.currentVariant(),
       options: this.currentRequestOptions(),
     };
   }
 
-  private updateSummaryShape(
+  private summaryShapeFrom(
+    settings: RequestSettingsSnapshot,
+  ): SummaryRequestShape {
+    return {
+      sessionId: settings.sessionId,
+      tools: settings.tools,
+      variant: settings.variant,
+      options: settings.options,
+    };
+  }
+
+  /** Snapshot the cache-relevant settings of the real request being dispatched. */
+  private captureRequestSettings(
     session: { id?: string; parentSession?: string },
     tools: ToolDefinition[],
   ): void {
-    this.contextManager.setSummaryShape(
-      this.summaryRequestShape(session, tools),
-    );
+    const snapshot = this.currentRequestSettings(session, tools);
+    this.lastRequestSettings = snapshot;
+    this.contextManager.setSummaryShape(this.summaryShapeFrom(snapshot));
   }
 
-  private beginWarming(
+  /**
+   * Summary shape reuses the last real request's snapshot only while it matches
+   * this session and model; otherwise it falls back to current settings.
+   */
+  private summaryRequestShape(
+    session: { id?: string; parentSession?: string },
+    tools: ToolDefinition[],
+  ): SummaryRequestShape {
+    const snapshot = this.lastRequestSettings;
+    if (
+      snapshot &&
+      snapshot.sessionId === sessionAffinityId(session) &&
+      snapshot.model === this.model
+    ) {
+      return this.summaryShapeFrom(snapshot);
+    }
+    return this.summaryShapeFrom(this.currentRequestSettings(session, tools));
+  }
+
+  private async beginWarming(
     messages: Message[],
     tools: ToolDefinition[],
     session: { id?: string; parentSession?: string },
-  ): void {
-    this.warmer?.beginRequest({
+  ): Promise<void> {
+    await this.warmer?.beginRequest({
       model: this.model,
       messages,
       tools,
@@ -1266,9 +1309,11 @@ export class AgentRuntime {
   ): Promise<string | null> {
     this.restoreContextMemory(session);
     this.syncStaticContext(false, this.activeFiles(session));
-    this.updateSummaryShape(
-      session,
-      this.providerTools().map((tool) => tool.definition),
+    this.contextManager.setSummaryShape(
+      this.summaryRequestShape(
+        session,
+        this.providerTools().map((tool) => tool.definition),
+      ),
     );
     const summary = await this.contextManager.compactHistory(
       this.workspace,
@@ -2350,7 +2395,7 @@ export class AgentRuntime {
             preflightMs = firstBuildStartedAt - turnStartedAt;
           }
         }
-        this.updateSummaryShape(
+        this.captureRequestSettings(
           session,
           this.providerTools().map((tool) => tool.definition),
         );
@@ -2447,7 +2492,7 @@ export class AgentRuntime {
           firstTokenMs: null,
         };
         steps.push(step);
-        this.beginWarming(messages, providerToolDefinitions, session);
+        await this.beginWarming(messages, providerToolDefinitions, session);
         try {
           for await (const ev of runModelTurn({
             provider: this.provider,
@@ -3255,7 +3300,7 @@ export class AgentRuntime {
     const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
       (tool) => tool.definition,
     );
-    this.updateSummaryShape(session, toolDefs);
+    this.captureRequestSettings(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];
     const history: Message[] = [
@@ -3273,7 +3318,7 @@ export class AgentRuntime {
     let response: {
       message?: { content?: Array<{ type: string; text?: string }> };
     } | null = null;
-    this.beginWarming(messages, toolDefs, session);
+    await this.beginWarming(messages, toolDefs, session);
     try {
       for await (const ev of runModelTurn({
         provider: this.provider,

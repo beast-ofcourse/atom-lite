@@ -28,6 +28,8 @@ function harness(options: HarnessOptions = {}) {
   let nextHandle = 1;
   const requests: any[] = [];
   const responses = [...(options.responses ?? [])];
+  let active = 0;
+  let overlaps = 0;
   const provider = {
     id: "test",
     model: "m",
@@ -38,18 +40,24 @@ function harness(options: HarnessOptions = {}) {
       ? { cacheProfile: options.cacheProfile }
       : {}),
     generate: async (request: any) => {
-      requests.push(request);
-      const next =
-        typeof options.respond === "function"
-          ? await options.respond(request, requests.length - 1)
-          : responses.shift();
-      if (next instanceof Error) throw next;
-      return {
-        message: { role: "assistant", content: [{ type: "text", text: "" }] },
-        toolCalls: [],
-        finishReason: "stop",
-        usage: next ?? {},
-      };
+      if (active > 0) overlaps += 1;
+      active += 1;
+      try {
+        requests.push(request);
+        const next =
+          typeof options.respond === "function"
+            ? await options.respond(request, requests.length - 1)
+            : responses.shift();
+        if (next instanceof Error) throw next;
+        return {
+          message: { role: "assistant", content: [{ type: "text", text: "" }] },
+          toolCalls: [],
+          finishReason: "stop",
+          usage: next ?? {},
+        };
+      } finally {
+        active -= 1;
+      }
     },
   };
   const warmer = new CacheWarmer({
@@ -71,12 +79,15 @@ function harness(options: HarnessOptions = {}) {
     requests,
     timers,
     provider,
+    get overlaps() {
+      return overlaps;
+    },
     advance: (ms: number) => {
       clock += ms;
     },
     /** Run a simulated non-warming request: anchor, then complete it. */
     async request(overrides: Record<string, unknown> = {}) {
-      warmer.beginRequest(requestShape(overrides));
+      await warmer.beginRequest(requestShape(overrides));
       await warmer.endRequest();
     },
     /** Fire the first pending timer as if its delay had elapsed. */
@@ -295,7 +306,7 @@ test("a warming ping reuses the last request's full shape and appends a transien
   ]);
   assert.deepEqual(ping.tools, tools);
   assert.deepEqual(ping.variant, variant);
-  assert.deepEqual(ping.options, options);
+  assert.deepEqual(ping.options, { ...options, max_tokens: 1 });
   assert.equal(ping.sessionId, "sess-42");
   // The stored messages are never mutated by a ping.
   assert.equal(originalMessages.length, 1);
@@ -398,6 +409,127 @@ test("a failed ping leaves the session untouched and retries at the next interva
   assert.equal(h.requests.length, 2);
   assert.equal(h.warmer.active, true);
   assert.equal(h.timers[0].ms, 1_000);
+});
+
+test("a warming ping caps completion at one token and keeps stored options", async () => {
+  const withOptions = harness({
+    warming: { interval: 1_000, duration: 10_000 },
+    responses: [{ cacheRead: 10 }],
+  });
+  await withOptions.request({ options: { effort: "high", temperature: 0.2 } });
+  await withOptions.warmer.tick();
+  assert.deepEqual(withOptions.requests[0].options, {
+    effort: "high",
+    temperature: 0.2,
+    max_tokens: 1,
+  });
+
+  const withoutOptions = harness({
+    warming: { interval: 1_000, duration: 10_000 },
+    responses: [{ cacheRead: 10 }],
+  });
+  await withoutOptions.request();
+  await withoutOptions.warmer.tick();
+  assert.deepEqual(withoutOptions.requests[0].options, { max_tokens: 1 });
+});
+
+test("tick and a failed-ping retry stop once the cache TTL has elapsed", async () => {
+  const overdueTick = harness({
+    warming: { interval: 1_000, duration: 10_000 },
+    cacheTtlMs: 1_500,
+    responses: [{ cacheRead: 10 }],
+  });
+  await overdueTick.request();
+  overdueTick.advance(1_500);
+  await overdueTick.warmer.tick();
+  assert.equal(overdueTick.requests.length, 0);
+  assert.equal(overdueTick.warmer.active, false);
+  assert.equal(overdueTick.timers.length, 0);
+
+  const failedRetry = harness({
+    warming: { interval: 1_000, duration: 10_000 },
+    cacheTtlMs: 1_500,
+    responses: [new Error("network down"), { cacheRead: 10 }],
+  });
+  await failedRetry.request();
+  failedRetry.advance(1_000);
+  await failedRetry.warmer.tick();
+  assert.equal(failedRetry.requests.length, 1);
+  assert.equal(failedRetry.warmer.active, true);
+  failedRetry.advance(600);
+  await failedRetry.warmer.tick();
+  assert.equal(failedRetry.requests.length, 1);
+  assert.equal(failedRetry.warmer.active, false);
+  assert.equal(failedRetry.timers.length, 0);
+});
+
+test("reset aborts the active ping request's signal", async () => {
+  let pingSignal: AbortSignal | undefined;
+  let aborted = false;
+  const h = harness({
+    warming: { interval: 1_000, duration: 10_000 },
+    respond: (request) =>
+      new Promise((resolve) => {
+        pingSignal = request.signal;
+        request.signal?.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            resolve({ cacheRead: 1 });
+          },
+          { once: true },
+        );
+      }),
+  });
+  await h.request();
+  const tick = h.warmer.tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(pingSignal, "ping request carried an abort signal");
+  assert.equal(aborted, false);
+  h.warmer.reset();
+  await tick;
+  assert.equal(pingSignal.aborted, true);
+  assert.equal(aborted, true);
+  assert.equal(h.requests.length, 1);
+});
+
+test("a real request waits for an in-flight ping to settle", async () => {
+  let markStarted!: () => void;
+  const pingStarted = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let releasePing!: () => void;
+  const h = harness({
+    warming: { interval: 1_000, duration: 60_000 },
+    cacheTtlMs: 30_000,
+    respond: async () => {
+      markStarted();
+      await new Promise<void>((resolve) => {
+        releasePing = resolve;
+      });
+      return { cacheRead: 10 };
+    },
+  });
+  await h.request();
+  h.advance(1_000);
+  const tick = h.warmer.tick();
+  await pingStarted;
+  let begun = false;
+  const begin = h.warmer
+    .beginRequest(
+      requestShape({ messages: [{ role: "system", content: "next" }] }),
+    )
+    .then(() => {
+      begun = true;
+    });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(begun, false, "the real request waited for the ping");
+  assert.equal(h.requests.length, 1);
+  releasePing();
+  await tick;
+  await begin;
+  assert.equal(begun, true);
+  assert.equal(h.overlaps, 0);
 });
 
 test("a ping is deferred while a real request is in flight and sent right after when the cache is still alive", async () => {

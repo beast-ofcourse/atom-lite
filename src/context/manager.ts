@@ -103,7 +103,7 @@ export interface ContextManagerOptions {
 
 /** Start and end hooks around a model call issued by the context manager. */
 export interface ModelRequestObserver {
-  onStart(request: ModelRequest): void;
+  onStart(request: ModelRequest): void | Promise<void>;
   onEnd(): void;
 }
 
@@ -973,7 +973,7 @@ export class ContextManager {
         tools: reusingPrefix ? (shape.tools ?? []) : [],
         signal: this.summarizerSignal(signal),
       };
-      this.modelRequestObserver?.onStart(summaryReq);
+      await this.modelRequestObserver?.onStart(summaryReq);
       let resp;
       try {
         resp = await this.opts.provider.generate(summaryReq);
@@ -998,6 +998,7 @@ export class ContextManager {
           cacheProfile: summarizeCacheProfile(
             this.opts.provider,
             shape.sessionId,
+            model,
           ),
         },
         resp.usage,
@@ -1147,7 +1148,7 @@ export class ContextManager {
           messages,
           ...cacheShapeFields(shape),
         };
-        this.modelRequestObserver?.onStart(compactRequest);
+        await this.modelRequestObserver?.onStart(compactRequest);
         let response;
         try {
           response = await compact({

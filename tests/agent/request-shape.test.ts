@@ -123,6 +123,180 @@ test("a foreground compaction summary reuses the preceding request's shape", asy
   assert.deepEqual(summary.options, preceding.options);
 });
 
+async function captureSummary(
+  provider: FakeProvider,
+  runtime: AgentRuntime,
+  session: InMemorySession,
+): Promise<{
+  requests: ModelRequest[];
+  summary: ModelRequest;
+}> {
+  const requests: ModelRequest[] = [];
+  const original = provider.generate.bind(provider);
+  provider.generate = async (request: ModelRequest) => {
+    requests.push(request);
+    return original(request);
+  };
+  await runtime.compactSession(
+    session,
+    undefined,
+    new AbortController().signal,
+  );
+  const summary = requests.find(isSummaryRequest);
+  assert.ok(summary, "compaction issued a summary request");
+  return { requests, summary };
+}
+
+function seededSession(
+  id: string,
+  dir: string,
+  parentSession: string | null = "root-session",
+): InMemorySession {
+  const session = new InMemorySession(id, dir, "fake", {
+    ...(parentSession ? { parentSession } : {}),
+  });
+  for (let i = 0; i < 12; i++) {
+    session.messages.push({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: [{ type: "text", text: `message ${i} ${"x".repeat(300)}` }],
+    });
+  }
+  return session;
+}
+
+function shapeRuntime(dir: string, provider: FakeProvider): AgentRuntime {
+  const contextManager = new ContextManager({
+    systemPrompt: "STABLE SYSTEM PROMPT",
+    maxInputTokens: null,
+    reserveOutputTokens: 10,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider,
+    model: "model-x",
+    keepTokens: 1,
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  return new AgentRuntime({
+    provider,
+    model: "model-x",
+    workspace: dir,
+    tools: [readTool, goalTool],
+    contextManager,
+    variants: VARIANTS,
+    variant: "default",
+    effort: "low",
+    reasoning: "low",
+  });
+}
+
+test("manual compaction reuses the last real request's settings after runtime settings change", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "req-shape-snapshot-"));
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider([], {
+    respond: (request) => {
+      requests.push(request);
+      return { text: isSummaryRequest(request) ? SUMMARY_TEXT : "answer" };
+    },
+  });
+  const runtime = shapeRuntime(dir, provider);
+  const session = seededSession("snapshot-session", dir);
+
+  await runtime.runAgentTurn(
+    "first question",
+    session,
+    new AbortController().signal,
+  );
+  const preceding = requests[0];
+  runtime.setEffort("high");
+  runtime.setReasoning("high");
+  runtime.setVariant("high");
+  runtime.setTools([goalTool]);
+
+  const { summary } = await captureSummary(provider, runtime, session);
+
+  assert.equal(summary.sessionId, preceding.sessionId);
+  assert.deepEqual(summary.variant, preceding.variant);
+  assert.deepEqual(summary.options, preceding.options);
+  assert.deepEqual(summary.tools, preceding.tools);
+  assert.equal(summary.options?.effort, "low");
+  assert.equal(summary.variant?.id, "default");
+});
+
+test("manual compaction uses the snapshot from the latest real request", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "req-shape-snapshot-latest-"));
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider([], {
+    respond: (request) => {
+      requests.push(request);
+      return { text: isSummaryRequest(request) ? SUMMARY_TEXT : "answer" };
+    },
+  });
+  const runtime = shapeRuntime(dir, provider);
+  const session = seededSession("snapshot-latest-session", dir);
+
+  await runtime.runAgentTurn(
+    "first question",
+    session,
+    new AbortController().signal,
+  );
+  runtime.setEffort("high");
+  runtime.setReasoning("high");
+  runtime.setVariant("high");
+  await runtime.runAgentTurn(
+    "second question",
+    session,
+    new AbortController().signal,
+  );
+  const secondReal = requests.filter(
+    (request) => !isSummaryRequest(request),
+  )[1];
+  runtime.setEffort("medium");
+  runtime.setReasoning("medium");
+  runtime.setVariant("default");
+
+  const { summary } = await captureSummary(provider, runtime, session);
+
+  assert.deepEqual(summary.options, secondReal.options);
+  assert.deepEqual(summary.variant, secondReal.variant);
+  assert.deepEqual(summary.tools, secondReal.tools);
+  assert.equal(summary.options?.effort, "high");
+  assert.equal(summary.variant?.id, "high");
+});
+
+test("manual compaction falls back to current settings on a session or model mismatch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "req-shape-snapshot-fallback-"));
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider([], {
+    respond: (request) => {
+      requests.push(request);
+      return { text: isSummaryRequest(request) ? SUMMARY_TEXT : "answer" };
+    },
+  });
+  const runtime = shapeRuntime(dir, provider);
+  const session = seededSession("snapshot-source-session", dir);
+
+  await runtime.runAgentTurn(
+    "first question",
+    session,
+    new AbortController().signal,
+  );
+  runtime.setEffort("high");
+  runtime.setReasoning("high");
+  runtime.setVariant("high");
+
+  const otherSession = seededSession("snapshot-other-session", dir, null);
+  const bySession = await captureSummary(provider, runtime, otherSession);
+  assert.equal(bySession.summary.sessionId, "snapshot-other-session");
+  assert.equal(bySession.summary.options?.effort, "high");
+  assert.equal(bySession.summary.variant?.id, "high");
+
+  runtime.switchModel(provider, "model-y");
+  const byModel = await captureSummary(provider, runtime, session);
+  assert.equal(byModel.summary.model, "model-y");
+  assert.equal(byModel.summary.options?.effort, "high");
+  assert.equal(byModel.summary.variant?.id, "high");
+});
+
 test("a background precomputed summary reuses the turn request's shape", async () => {
   const dir = mkdtempSync(join(tmpdir(), "req-shape-bg-"));
   const requests: ModelRequest[] = [];

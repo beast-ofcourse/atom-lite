@@ -387,11 +387,12 @@ Each `prices` entry is keyed by model id and accepts these rates:
 | `cacheWrite` | number >= 0 | `0`     | Price per million cache-write tokens.  |
 
 Usage records contain counts and attribution, never prompt or tool text.
-Each record includes the resolved prompt-cache profile (`cacheProfile`:
+Each record includes the resolved prompt-cache profile summary (`cacheProfile`):
 `markers`, `sessionHeader`, `sessionKey`, `ttl`, and `ttlMs`, omitting unset
-fields). `sessionHeader` and `sessionKey` appear only when a non-empty session
-affinity value was actually sent; Gemini's profile reports only the
-`cachedContent`, `ttl`, and `warming` fields it applies. Model-call records also
+fields. `cachedContent` and `warming` are not recorded in the ledger.
+`sessionHeader` and `sessionKey` appear only when a non-empty session
+affinity value was actually sent. Gemini's adapter profile applies only
+`cachedContent`, `ttl`, and `warming`. Model-call records also
 carry a `cacheMiss` reason with detail when the prefix changed: `first-request`,
 `model-switch`, `options-changed`, `tools-changed`, `system-changed`,
 `compaction`, `history-rewritten`, `idle-ttl`, or `provider-eviction`.

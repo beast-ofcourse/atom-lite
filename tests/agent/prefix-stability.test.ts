@@ -32,12 +32,12 @@ test("a scripted multi-step tool turn keeps the prefix stable and the cache shar
       if (requests.length === 1) {
         return {
           toolCalls: [{ id: "call-1", name: "noop", arguments: {} }],
-          usage: { input: 0, cacheRead: 0, cacheWrite: 200, output: 5 },
+          usage: { input: 0, cacheRead: 0, cacheWrite: 1000, output: 5 },
         };
       }
       return {
         text: "done",
-        usage: { input: 0, cacheRead: 200, cacheWrite: 0, output: 7 },
+        usage: { input: 0, cacheRead: 1000, cacheWrite: 0, output: 7 },
       };
     },
   });
