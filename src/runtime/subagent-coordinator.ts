@@ -674,6 +674,7 @@ export class SubagentCoordinator {
           limits: ctx.limits,
           web: ctx.web,
           shell: ctx.shell,
+          formatter: ctx.formatter,
           supportsVision: ctx.supportsVision,
           systemPrompt: ctx.systemPrompt,
           maxTokensPerTurn: ctx.maxTokensPerTurn,

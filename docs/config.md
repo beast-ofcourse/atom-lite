@@ -43,25 +43,26 @@ editor behaviour.
 
 ## Top level
 
-| Key                   | Type   | Default        | Description                                               |
-| --------------------- | ------ | -------------- | --------------------------------------------------------- |
-| `defaultProvider`     | string | `"kilo"`       | Profile used when `--provider` is omitted.                |
-| `providers`           | object | `kilo` profile | Named provider profiles.                                  |
-| `modelOverrides`      | object | `{}`           | Per-model capability overrides keyed by `provider/model`. |
-| `modelVariants`       | object | `{}`           | Default variant per `provider/model`.                     |
-| `modelThinkingLevels` | object | `{}`           | Legacy thinking levels, migrated to `modelVariants`.      |
-| `subagents`           | object | `{}`           | Subagent model roles. User config only.                   |
-| `runtime`             | object | see below      | Loop, scheduler, and execution limits.                    |
-| `context`             | object | see below      | Context budget and compaction.                            |
-| `web`                 | object | see below      | Web search and fetch settings.                            |
-| `sessions`            | object | see below      | Session persistence.                                      |
-| `usage`               | object | see below      | Per-call usage ledger and prices.                         |
-| `lsp`                 | object | see below      | Optional language server integration.                     |
-| `ui`                  | object | see below      | Theme and editor preferences. User config only.           |
-| `keybindings`         | object | see below      | Keyboard shortcut overrides.                              |
-| `mcpServers`          | object | `{}`           | Stdio MCP server definitions. User config only.           |
-| `extensions`          | object | see below      | Extension trust settings and installed declarations.      |
-| `shell`               | object | `{}`           | Shell executable and command prefix. User config only.    |
+| Key                   | Type              | Default        | Description                                                         |
+| --------------------- | ----------------- | -------------- | ------------------------------------------------------------------- |
+| `defaultProvider`     | string            | `"kilo"`       | Profile used when `--provider` is omitted.                          |
+| `providers`           | object            | `kilo` profile | Named provider profiles.                                            |
+| `modelOverrides`      | object            | `{}`           | Per-model capability overrides keyed by `provider/model`.           |
+| `modelVariants`       | object            | `{}`           | Default variant per `provider/model`.                               |
+| `modelThinkingLevels` | object            | `{}`           | Legacy thinking levels, migrated to `modelVariants`.                |
+| `subagents`           | object            | `{}`           | Subagent model roles. User config only.                             |
+| `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                              |
+| `context`             | object            | see below      | Context budget and compaction.                                      |
+| `web`                 | object            | see below      | Web search and fetch settings.                                      |
+| `sessions`            | object            | see below      | Session persistence.                                                |
+| `usage`               | object            | see below      | Per-call usage ledger and prices.                                   |
+| `lsp`                 | object            | see below      | Optional language server integration.                               |
+| `ui`                  | object            | see below      | Theme and editor preferences. User config only.                     |
+| `keybindings`         | object            | see below      | Keyboard shortcut overrides.                                        |
+| `mcpServers`          | object            | `{}`           | Stdio MCP server definitions. User config only.                     |
+| `extensions`          | object            | see below      | Extension trust settings and installed declarations.                |
+| `shell`               | object            | `{}`           | Shell executable and command prefix. User config only.              |
+| `formatter`           | boolean \| object | `false`        | Formatters run after `write`/`edit`. Project config requires trust. |
 
 ## `providers.<name>`
 
@@ -292,6 +293,27 @@ Shell settings for every shell run: the `bash` tool (foreground, background, and
   "shell": {
     "shellPath": "~/.local/bin/bash",
     "shellCommandPrefix": "source ~/.bash_aliases"
+  }
+}
+```
+
+## `formatter`
+
+Formatters run after `write` and `edit` commit a file inside the workspace. Off by default (`false`); `true` enables the built-in formatters (gofmt, prettier, biome, ruff, rustfmt, shfmt, and others), each only when its executable or project-local dependency is present. A matching formatter runs with the workspace as cwd, `$FILE` replaced by the file's absolute path as a single argument, a 30-second timeout, and no shell. The first formatter that exits 0 wins; failures never fail the tool call. Project-level `formatter` config applies only for trusted projects; an untrusted project's setting is ignored with a warning.
+
+| Key           | Type              | Default             | Description                                                                     |
+| ------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------- |
+| `formatter`   | boolean \| object | `false`             | `true` enables built-ins; an object overrides named built-ins and adds customs. |
+| `disabled`    | boolean           | unset               | Per-formatter `disabled: true` removes it; `false` re-enables it.               |
+| `command`     | string array      | built-in command    | Per-formatter argv to run; `$FILE` is replaced by the absolute path.            |
+| `extensions`  | string array      | built-in extensions | Per-formatter final extensions (case-sensitive) handled.                        |
+| `environment` | object of strings | unset               | Per-formatter extra environment, merged by key over the parent env.             |
+
+```json title=".atom-lite/config.json"
+{
+  "formatter": {
+    "prettier": { "disabled": true },
+    "md": { "command": ["deno", "fmt", "$FILE"], "extensions": [".md"] }
   }
 }
 ```

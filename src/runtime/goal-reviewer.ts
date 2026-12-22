@@ -4,7 +4,7 @@ import type {
   AgentPermissionPolicy,
   AgentPersona,
 } from "../agents/registry.js";
-import type { WebConfig } from "../config/schema.js";
+import type { FormatterConfig, WebConfig } from "../config/schema.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import { InMemorySession } from "../sessions/store.js";
 import type { Tool } from "../tools/types.js";
@@ -142,6 +142,7 @@ export interface GoalReviewerSpawnerDeps {
   supportsVision?: boolean;
   limits?: Partial<AgentLimits>;
   web?: WebConfig;
+  formatter?: FormatterConfig;
 }
 
 export function createGoalReviewerSpawner(
@@ -188,6 +189,7 @@ export function createGoalReviewerSpawner(
             supportsVision: deps.supportsVision,
             limits: deps.limits,
             web: deps.web,
+            formatter: deps.formatter,
           });
           const childSession = new InMemorySession(
             randomUUID(),
