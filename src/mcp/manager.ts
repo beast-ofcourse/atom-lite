@@ -221,6 +221,7 @@ export class McpManager {
     for (const record of this.records.values()) {
       if (!record.config.enabled) continue;
       if (record.state === "idle") pending.push(this.connect(record.name));
+      else if (record.connectPromise) pending.push(record.connectPromise);
     }
     await Promise.all(pending);
     return this.tools();

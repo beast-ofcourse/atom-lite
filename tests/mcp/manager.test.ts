@@ -133,6 +133,75 @@ test("lazy connect and namespaced tools", async () => {
   assert.equal(manager.status()[0].toolCount, 1);
 });
 
+test("syncTools awaits a connection already in flight", async () => {
+  let handlers: any;
+  let releaseToolsList!: () => void;
+  const toolsListGate = new Promise<void>((resolve) => {
+    releaseToolsList = resolve;
+  });
+  const transport = {
+    setHandlers(h: any) {
+      handlers = h;
+    },
+    async start() {},
+    send(msg: any) {
+      if (msg.method === "initialize") {
+        queueMicrotask(() =>
+          handlers.onMessage({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              serverInfo: { name: "srv" },
+            },
+          }),
+        );
+      } else if (msg.method === "tools/list") {
+        void toolsListGate.then(() =>
+          handlers.onMessage({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { tools: [{ name: "t" }] },
+          }),
+        );
+      }
+    },
+    async close() {},
+    stderrText() {
+      return "";
+    },
+  };
+  const manager = new McpManager({
+    servers: {
+      srv: {
+        command: "fake",
+        enabled: true,
+        args: [],
+        env: {},
+        startupTimeoutMs: 1000,
+        callTimeoutMs: 1000,
+      },
+    },
+    transportFactory: () => transport,
+  });
+
+  const first = manager.syncTools();
+  const second = manager.syncTools();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  releaseToolsList();
+  const [firstTools, secondTools] = await Promise.all([first, second]);
+  assert.deepEqual(
+    firstTools.map((tool) => tool.name),
+    ["mcp__srv__t"],
+  );
+  assert.deepEqual(
+    secondTools.map((tool) => tool.name),
+    ["mcp__srv__t"],
+  );
+  assert.equal(manager.status()[0].state, "ready");
+});
+
 test("disabled server never connects", async () => {
   const state = { servers: { srv: { tools: [] } } };
   const manager = new McpManager({
