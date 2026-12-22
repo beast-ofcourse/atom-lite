@@ -186,6 +186,7 @@ import {
   lspDefinitionTool,
   lspReferencesTool,
   lspSymbolsTool,
+  clearFormatterCache,
 } from "../tools/index.js";
 import type { McpManager } from "../mcp/index.js";
 import { createProvider } from "../providers/factory.js";
@@ -4650,6 +4651,7 @@ export async function run(args: string[]): Promise<void> {
         }
       }
     }
+    clearFormatterCache();
     refreshCommandRegistry(true);
     refreshStartupSummary();
     appendLine(
