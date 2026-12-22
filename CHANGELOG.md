@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.1.1 — 2026-12-22
+
+### Changed
+
+- `deps`: `@earendil-works/pi-tui` is now `^1.11.0`; the previous `^1.6.0` range could resolve 1.11, which removed the internal child-line layout the transcript read.
+
+### Fixed
+
+- `tui`: the transcript no longer crashes with `TypeError: Cannot read properties of undefined (reading '0')` when installed with `@earendil-works/pi-tui` 1.11. Child heights are read from the current `entries` layout, and tool-box click hit-testing measures rendered children directly.
+
 ## v1.1.0 — 2026-12-22
 
 ### Added
