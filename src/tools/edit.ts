@@ -193,7 +193,7 @@ export const editTool: Tool = {
         ? { details: { matchTier: tier, matchCount: count } }
         : {}),
       diff:
-        count > 1
+        count > 1 || finalText !== newText
           ? renderDiff(text, finalText)
           : renderRegionDiff(
               text,

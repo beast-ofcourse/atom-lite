@@ -410,6 +410,44 @@ test("project-local prettier binary is discovered without PATH", async () => {
   }
 });
 
+test("edit diff reflects formatter changes before the replaced region", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  await writeTool.execute(
+    {
+      id: "1",
+      name: "write",
+      arguments: { path: "a.txt", content: "one\ntwo\nthree\n" },
+    },
+    ctx(dir),
+  );
+  const script = join(dir, "prepend.cjs");
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");\nconst f = process.argv[2];\nfs.writeFileSync(f, "// header\\n" + fs.readFileSync(f, "utf8").toUpperCase());\n`,
+  );
+  const config: FormatterConfig = {
+    prepend: {
+      command: [process.execPath, script, "$FILE"],
+      extensions: [".txt"],
+    },
+  };
+  const e = await editTool.execute(
+    {
+      id: "2",
+      name: "edit",
+      arguments: { path: "a.txt", old_string: "three", new_string: "three!" },
+    },
+    ctx(dir, config),
+  );
+  assert.equal(
+    readFileSync(join(dir, "a.txt"), "utf8"),
+    "// header\nONE\nTWO\nTHREE!\n",
+  );
+  const diff = (e.diff ?? []).join("\n");
+  assert.ok(diff.includes("+ // header"), diff);
+  assert.ok(diff.includes("+ THREE!"), diff);
+});
+
 test("availability is cached until clearFormatterCache", () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const bin = join(dir, "bin");
