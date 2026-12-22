@@ -1,7 +1,8 @@
 import type { ToolDefinition, ToolCall, ImagePart } from "../types.js";
 import type { WebConfig } from "../config/schema.js";
+import type { ToolExposure } from "./exposure.js";
 export type { ImagePart };
-export type { ToolDefinition, ToolCall };
+export type { ToolDefinition, ToolCall, ToolExposure };
 
 export interface ToolResult {
   toolCallId: string;
@@ -20,11 +21,37 @@ export interface ToolResult {
   usage?: unknown;
 }
 
+export interface ToolSearchLoaded {
+  name: string;
+  description: string;
+}
+
+export interface ToolSearchSkipped {
+  name: string;
+  parameter: string;
+}
+
+export interface ToolSearchOutcome {
+  loaded: ToolSearchLoaded[];
+  skipped: ToolSearchSkipped[];
+}
+
+export type ToolSearch = (
+  query: string,
+  limit: number,
+) => ToolSearchOutcome | Promise<ToolSearchOutcome>;
+
+export interface McpServerMetadata {
+  name: string;
+  description?: string;
+}
+
 export interface Tool {
   definition: ToolDefinition;
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
   annotations?: Record<string, unknown>;
-  exposure?: string;
+  exposure?: ToolExposure;
+  mcpServer?: McpServerMetadata;
 }
 
 export interface ToolContext {
@@ -53,6 +80,7 @@ export interface ToolContext {
   todos?: import("../runtime/todos.js").TodoStore;
   /** Session goal, if available. */
   goal?: import("../runtime/goal.js").GoalStore;
+  toolSearch?: ToolSearch;
   /** True when an independent goal reviewer is configured for this runtime. */
   goalReviewConfigured?: boolean;
   /** Called after a successful read so nearby project instructions can be discovered. */

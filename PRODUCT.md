@@ -38,7 +38,7 @@ telemetry, or control plane, and without the harness becoming the product.
 The mechanism a neighboring coding agent could not truthfully copy: **a
 deliberately tiny core that gains surface area through Pi-compatible
 extensions.** Atom-lite ships one agent loop, one conversation, one registry,
-and ten built-in tools, then extends through unmodified Pi extensions (tools,
+and thirteen built-in tools, then extends through unmodified Pi extensions (tools,
 commands, events), MCP servers, and skills. Providers are interchangeable
 adapters (OpenAI-compatible, Ollama, Gemini), so the model is a choice rather
 than a lock-in.
@@ -67,9 +67,9 @@ than a lock-in.
 
 ## Capabilities and Constraints
 
-- **Ten built-in tools:** `read`, `write`, `edit`, `bash`, `grep`, `glob`,
-  `webfetch`, `websearch`, `task`, and `todo`. Everything else (tests, git,
-  builds, package managers) runs through `bash`.
+- **Thirteen built-in tools:** `read`, `write`, `edit`, `bash`, `grep`, `glob`,
+  `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, and `tool_search`.
+  Everything else (tests, git, builds, package managers) runs through `bash`.
 - **One agent loop, no core sub-agents.** Parallelism lives inside a tool-call
   batch; the scheduler applies per-file read/write locks and a global `bash`
   barrier.

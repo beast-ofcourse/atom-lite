@@ -16,13 +16,30 @@ import type {
 } from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
 import { isRetryableStreamError } from "../providers/retry.js";
-import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
+import type {
+  Tool,
+  ToolContext,
+  ToolResult,
+  ToolSearchOutcome,
+} from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
 import {
   normalizeCodeModeSurface,
   selectProviderTools,
   type CodeModeSurface,
 } from "../codemode/selection.js";
+import {
+  rankEntries,
+  searchWords,
+  splitWords,
+  type RankEntry,
+} from "../codemode/ranking.js";
+import { effectiveExposure, isLoadableExposure } from "../tools/exposure.js";
+import {
+  firstInvalidParameterName,
+  toolParameterEntries,
+  type ToolParameterEntry,
+} from "../tools/tool-parameters.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
@@ -596,7 +613,7 @@ export class AgentRuntime {
   private backgroundTasks: BackgroundTaskManager | undefined;
   private currentSession?: Pick<
     AgentSession,
-    "appendMessage" | "id" | "parentSession"
+    "appendMessage" | "appendEvent" | "id" | "parentSession"
   >;
   private todoStore: TodoStore;
   private goalStore: GoalStore;
@@ -609,6 +626,8 @@ export class AgentRuntime {
   private warmer: CacheWarmer | null = null;
   private lastRequestSettings: RequestSettingsSnapshot | null = null;
   private readonly cacheTracker = new CacheFingerprintTracker();
+  private loadedToolNames = new Set<string>();
+  private pendingToolChangeDetail: string | undefined;
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
   private providerToolsCache: {
@@ -722,6 +741,7 @@ export class AgentRuntime {
         this,
         baseTools,
         options.codeMode,
+        this.loadedToolNames,
       );
       this.tools = [...baseTools, codeModeTool];
       this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
@@ -1028,6 +1048,149 @@ export class AgentRuntime {
     this.contextManager.setPromptSuffix(text);
   }
 
+  getLoadedTools(): ReadonlySet<string> {
+    return this.loadedToolNames;
+  }
+
+  activateTools(names: readonly string[]): string[] {
+    const added: string[] = [];
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (this.loadedToolNames.has(name)) continue;
+      const tool = this.toolMap.get(name);
+      if (!tool) continue;
+      if (!isLoadableExposure(effectiveExposure(tool))) continue;
+      added.push(name);
+    }
+    if (added.length === 0) return [];
+    for (const name of added) this.loadedToolNames.add(name);
+    this.currentSession?.appendEvent?.({
+      type: "tool_loaded",
+      names: [...added],
+    });
+    this.pendingToolChangeDetail = "tool_search";
+    // setTools rebuilds the Code Mode tool against the new loaded set and
+    // bumps toolsetVersion, invalidating the provider and dispatch caches.
+    this.setTools(this.tools);
+    return added;
+  }
+
+  searchAndActivateTools(query: string, limit: number): ToolSearchOutcome {
+    const providerToolNames = new Set(
+      this.providerTools().map((tool) => tool.definition.name),
+    );
+    const candidates = this.tools.filter((tool) => {
+      if (!isLoadableExposure(effectiveExposure(tool))) return false;
+      return !providerToolNames.has(tool.definition.name);
+    });
+    const entries = candidates.map((tool, position) => {
+      const name = tool.definition.name;
+      const segments = name
+        .split(/\.|__/)
+        .filter((segment) => segment.length > 0);
+      const localName = segments.at(-1) ?? name;
+      const parameterEntries = toolParameterEntries(tool);
+      const entry: RankEntry & {
+        tool: Tool;
+        parameterEntries: ToolParameterEntry[];
+      } = {
+        key: name,
+        name: localName,
+        position,
+        nameLength: splitWords(localName).length,
+        tool,
+        parameterEntries,
+        text: () => ({
+          namespace: segments.slice(0, -1),
+          name: [localName],
+          description: [tool.definition.description],
+          parameters: parameterEntries.flatMap((parameter) =>
+            parameter.description === undefined
+              ? [parameter.name]
+              : [parameter.name, parameter.description],
+          ),
+          namespaceDescription: tool.mcpServer?.description
+            ? [tool.mcpServer.description]
+            : [],
+        }),
+      };
+      return entry;
+    });
+    const trimmedQuery = query.trim();
+    const hasTerms = searchWords(trimmedQuery).length > 0;
+    let ranked: typeof entries;
+    if (hasTerms) {
+      ranked = rankEntries(entries, trimmedQuery, entries);
+    } else {
+      const normalized = trimmedQuery.toLowerCase();
+      ranked = entries
+        .filter(
+          (entry) =>
+            entry.name.toLowerCase() === normalized ||
+            entry.key.toLowerCase() === normalized,
+        )
+        .sort((left, right) =>
+          left.key < right.key ? -1 : left.key > right.key ? 1 : 0,
+        );
+    }
+    if (ranked.length === 0) return { loaded: [], skipped: [] };
+    const skipped: ToolSearchOutcome["skipped"] = [];
+    const selected: Array<{ name: string; description: string }> = [];
+    for (const entry of ranked) {
+      if (selected.length >= limit) break;
+      const invalidParameter = firstInvalidParameterName(
+        entry.parameterEntries,
+      );
+      if (invalidParameter !== undefined) {
+        skipped.push({ name: entry.key, parameter: invalidParameter });
+        continue;
+      }
+      selected.push({
+        name: entry.key,
+        description: entry.tool.definition.description,
+      });
+    }
+    const added = new Set(
+      this.activateTools(selected.map((entry) => entry.name)),
+    );
+    const loaded = selected
+      .filter((entry) => added.has(entry.name))
+      .map((entry) => ({
+        name: entry.name,
+        description: entry.description,
+      }));
+    return { loaded, skipped };
+  }
+
+  /**
+   * Rebuild the loaded-tool set from `tool_loaded` events on the active path.
+   * Sessions without an active-path projection keep the current set.
+   */
+  restoreLoadedTools(session: unknown): void {
+    const events = activeSessionEvents(session);
+    if (!events) return;
+    const next = new Set<string>();
+    for (const event of events) {
+      if (event?.type !== "tool_loaded") continue;
+      const names = (event as { names?: unknown }).names;
+      if (!Array.isArray(names)) continue;
+      for (const name of names) {
+        if (typeof name === "string" && name) next.add(name);
+      }
+    }
+    if (
+      next.size === this.loadedToolNames.size &&
+      [...next].every((name) => this.loadedToolNames.has(name))
+    ) {
+      return;
+    }
+    this.loadedToolNames.clear();
+    for (const name of next) this.loadedToolNames.add(name);
+    this.setTools(this.tools);
+  }
+
   /** Tools offered to the model directly; hidden tools stay callable from Code Mode scripts. */
   providerTools(): AgentRuntimeOptions["tools"] {
     const surface = this.codeModeSurface();
@@ -1042,9 +1205,11 @@ export class AgentRuntime {
     ) {
       return cache.tools;
     }
-    const tools = selectProviderTools(this.tools, surface).filter((tool) =>
-      this.toolAvailable(tool.definition.name),
-    );
+    const tools = selectProviderTools(
+      this.tools,
+      surface,
+      this.loadedToolNames,
+    ).filter((tool) => this.toolAvailable(tool.definition.name));
     this.providerToolsCache = {
       version: this.toolsetVersion,
       surface,
@@ -1147,6 +1312,23 @@ export class AgentRuntime {
       map: wrapped,
     };
     return wrapped;
+  }
+
+  private directCallToolMap(): Map<
+    string,
+    AgentRuntimeOptions["tools"][number]
+  > {
+    const wrapped = this.dispatchToolMap();
+    const visible = new Map<string, AgentRuntimeOptions["tools"][number]>();
+    for (const [name, tool] of wrapped) {
+      const exposure = effectiveExposure(tool);
+      if (exposure === "hidden") continue;
+      if (isLoadableExposure(exposure) && !this.loadedToolNames.has(name)) {
+        continue;
+      }
+      visible.set(name, tool);
+    }
+    return visible;
   }
 
   codeModeSurface(): CodeModeSurface {
@@ -1438,6 +1620,7 @@ export class AgentRuntime {
         this,
         baseTools,
         this.codeModeOptionsValue,
+        this.loadedToolNames,
       );
       this.tools = [...baseTools, codeModeTool];
       this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
@@ -1911,6 +2094,7 @@ export class AgentRuntime {
       }
     }
     this.restoreContextMemory(session);
+    this.restoreLoadedTools(session);
     this.restoreUsageTotals(session);
     if (activeSessionEvents(session)) {
       const stored = latestEvent(session, "instruction_baseline");
@@ -2052,8 +2236,53 @@ export class AgentRuntime {
       ledger: this.todoStore.renderForPrompt({ completionCheck }),
       files,
       time: this.renderTimeBudget(),
+      mcpServers: this.renderMcpServerList(),
       continuation: this.continuationInput(),
     });
+  }
+
+  /**
+   * MCP servers not fully direct, with the mechanism that reaches their tools.
+   * Direct surface only: hybrid/execute cover hidden tools in the Code Mode catalog.
+   */
+  private renderMcpServerList(): string | null {
+    if (this.codeModeSurface() !== "direct") return null;
+    const servers = new Map<
+      string,
+      { description?: string; deferred: boolean; codemode: boolean }
+    >();
+    for (const tool of this.tools) {
+      const metadata = tool.mcpServer;
+      if (!metadata) continue;
+      const exposure = effectiveExposure(tool);
+      const server = servers.get(metadata.name) ?? {
+        deferred: false,
+        codemode: false,
+      };
+      if (server.description === undefined && metadata.description) {
+        server.description = metadata.description;
+      }
+      if (exposure === "deferred") server.deferred = true;
+      else if (exposure === "codemode") server.codemode = true;
+      servers.set(metadata.name, server);
+    }
+    const lines: string[] = [];
+    const ordered = [...servers.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    for (const [name, server] of ordered) {
+      const mechanisms: string[] = [];
+      if (server.deferred) mechanisms.push("tool_search");
+      if (server.codemode) mechanisms.push("codemode");
+      if (mechanisms.length === 0) continue;
+      const stripped = (server.description ?? "")
+        .trim()
+        .replace(/\.+$/, "")
+        .trim();
+      const description = stripped || `MCP server ${name}`;
+      lines.push(`- mcp__${name} (${mechanisms.join(", ")}): ${description}.`);
+    }
+    return lines.length > 0 ? `MCP servers:\n${lines.join("\n")}` : null;
   }
 
   private armTimeBudget(): void {
@@ -2259,6 +2488,7 @@ export class AgentRuntime {
     // is recomputed against the active path, so navigating to a branch
     // without (or with) a checkpoint neither loses nor inherits coverage.
     this.restoreContextMemory(session);
+    this.restoreLoadedTools(session);
     this.restoreTodos(session);
     this.restoreGoal(session);
     const repaired = repairDanglingToolCalls(session.messages);
@@ -2534,6 +2764,7 @@ export class AgentRuntime {
         steps.push(step);
         await this.beginWarming(messages, providerToolDefinitions, session);
         try {
+          const toolChangeDetail = this.pendingToolChangeDetail;
           for await (const ev of runModelTurn({
             provider: this.provider,
             model: this.model,
@@ -2547,6 +2778,7 @@ export class AgentRuntime {
             requestId,
             usageLedger: this.usageLedger,
             cacheTracker: this.cacheTracker,
+            toolChangeDetail,
             sessionId: sessionAffinityId(session),
             usageSessionId: this.usageSessionId,
             usageAttribution: this.usageAttribution,
@@ -2665,6 +2897,7 @@ export class AgentRuntime {
           }
           throw modelError;
         }
+        this.pendingToolChangeDetail = undefined;
 
         if (response) {
           response.thinkingLevel = this.reasoning;
@@ -2966,6 +3199,8 @@ export class AgentRuntime {
           onReadPath: (readPath: string) => this.noteReadPath(readPath),
           approvals: this.approvals,
           questions: this.questions,
+          toolSearch: (query: string, limit: number) =>
+            this.searchAndActivateTools(query, limit),
           agentPermissions: this.persona?.permissions,
           captureProducerContext: this.subagentStartContext
             ? () =>
@@ -3026,7 +3261,7 @@ export class AgentRuntime {
         };
         this.codeModeContext = ctx;
 
-        const wrappedToolMap = this.dispatchToolMap();
+        const wrappedToolMap = this.directCallToolMap();
 
         const blockedResults = new Map<string, any>();
         for (const call of toolCalls) {
@@ -3328,6 +3563,7 @@ export class AgentRuntime {
     options?: { tools?: Tool[]; requestId?: string },
   ): Promise<string> {
     this.restoreContextMemory(session);
+    this.restoreLoadedTools(session);
     this.restoreTodos(session);
     this.restoreGoal(session);
 
@@ -3341,9 +3577,11 @@ export class AgentRuntime {
     this.syncStaticContext(false, this.activeFiles(session));
 
     const tools = options?.tools ?? [];
-    const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
-      (tool) => tool.definition,
-    );
+    const toolDefs = selectProviderTools(
+      tools,
+      this.codeModeSurface(),
+      this.loadedToolNames,
+    ).map((tool) => tool.definition);
     this.captureRequestSettings(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];
@@ -3364,6 +3602,7 @@ export class AgentRuntime {
     } | null = null;
     await this.beginWarming(messages, toolDefs, session);
     try {
+      const toolChangeDetail = this.pendingToolChangeDetail;
       for await (const ev of runModelTurn({
         provider: this.provider,
         model: this.model,
@@ -3377,6 +3616,7 @@ export class AgentRuntime {
         requestId,
         usageLedger: this.usageLedger,
         cacheTracker: this.cacheTracker,
+        toolChangeDetail,
         sessionId: sessionAffinityId(session),
         usageSessionId: this.usageSessionId,
         usageAttribution: this.usageAttribution,
@@ -3395,6 +3635,7 @@ export class AgentRuntime {
     } finally {
       void this.warmer?.endRequest();
     }
+    this.pendingToolChangeDetail = undefined;
     if (response?.message?.content) {
       const text = response.message.content
         .map((part) => (part.type === "text" ? (part.text ?? "") : ""))

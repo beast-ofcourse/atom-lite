@@ -261,7 +261,7 @@ export interface AgentRuntimeOptions {
   /** Code Mode execution limits. */
   codeMode?: {
     enabled?: boolean;
-    /** Surface: `direct` keeps all tools listed; `hybrid` keeps edit/write/bash direct; `execute` is catalog-first. Default `direct`. */
+    /** Surface: `direct` lists direct, model-only, and loaded tools; `hybrid` keeps edit/write/bash direct; `execute` is catalog-first. Default `direct`. */
     mode?: CodeModeSurface;
     timeoutMs?: number;
     maxToolCalls?: number;

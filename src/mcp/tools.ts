@@ -1,4 +1,9 @@
-import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
+import type {
+  Tool,
+  ToolContext,
+  ToolExposure,
+  ToolResult,
+} from "../tools/types.js";
 import type { ToolCall } from "../types.js";
 import { checkApproval } from "../runtime/approvals.js";
 import type { McpManager } from "./manager.js";
@@ -16,7 +21,8 @@ export const MCP_APPROVAL_PREFIX = "mcp";
 export class McpTool implements Tool {
   readonly definition: Tool["definition"];
   readonly annotations?: Record<string, unknown>;
-  readonly exposure: string;
+  readonly exposure: ToolExposure;
+  readonly mcpServer: NonNullable<Tool["mcpServer"]>;
 
   constructor(
     private readonly manager: McpManager,
@@ -28,7 +34,13 @@ export class McpTool implements Tool {
       parameters: tool.inputSchema,
     };
     this.annotations = tool.annotations;
-    this.exposure = tool.codemode === false ? "direct" : "codemode";
+    this.exposure = tool.exposure;
+    this.mcpServer = {
+      name: tool.server,
+      ...(tool.serverDescription !== undefined
+        ? { description: tool.serverDescription }
+        : {}),
+    };
   }
 
   async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {

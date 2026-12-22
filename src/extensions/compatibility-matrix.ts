@@ -52,12 +52,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerCommand",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":1814}],
+    consumers: [{"file":"src/cli/app.ts","line":1824}],
   },
   {
     method: "unregisterCommand",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":1814}],
+    consumers: [{"file":"src/cli/app.ts","line":1824}],
   },
   {
     method: "on",
@@ -227,12 +227,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerProvider",
     status: "reduced",
-    consumers: [{"file":"src/cli/app.ts","line":865}],
+    consumers: [{"file":"src/cli/app.ts","line":869}],
   },
   {
     method: "unregisterProvider",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":865}],
+    consumers: [{"file":"src/cli/app.ts","line":869}],
   },
   {
     method: "registerModel",

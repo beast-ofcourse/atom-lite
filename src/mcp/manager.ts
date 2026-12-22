@@ -4,6 +4,7 @@ import { StdioTransport } from "./stdio-transport.js";
 import type {
   McpCallResult,
   McpEvent,
+  McpExposure,
   McpRemoteTool,
   McpServerConfig,
   McpServerState,
@@ -44,6 +45,47 @@ export function namespacedToolName(server: string, tool: string): string {
   );
 }
 
+export function resolveServerExposure(config: McpServerConfig): McpExposure {
+  if (config.exposure !== undefined) return config.exposure;
+  return config.codemode === false ? "direct" : "codemode";
+}
+
+function matchesWildcard(pattern: string, value: string): boolean {
+  const source = pattern
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${source}$`).test(value);
+}
+
+export function resolveToolExposure(
+  config: McpServerConfig,
+  remoteName: string,
+): McpExposure {
+  const overrides = config.toolExposure ?? {};
+  if (Object.prototype.hasOwnProperty.call(overrides, remoteName)) {
+    const exact = overrides[remoteName];
+    if (exact !== undefined) return exact;
+  }
+  for (const [pattern, exposure] of Object.entries(overrides)) {
+    if (pattern.includes("*") && matchesWildcard(pattern, remoteName)) {
+      return exposure;
+    }
+  }
+  return resolveServerExposure(config);
+}
+
+function resolveServerDescription(
+  config: McpServerConfig,
+  instructions?: string,
+): string | undefined {
+  const configured = config.description?.trim();
+  if (configured) return configured;
+  if (instructions === undefined) return undefined;
+  const firstLine = instructions.split(/\r?\n/, 1)[0]?.trim();
+  return firstLine ? firstLine : undefined;
+}
+
 export interface McpManagerOptions {
   servers?: Record<string, McpServerConfig>;
   transportFactory?: McpTransportFactory;
@@ -57,6 +99,7 @@ interface ServerRecord {
   client?: McpClient;
   transport?: McpTransport;
   remoteTools: McpRemoteTool[];
+  instructions?: string;
   lastError?: string;
   failedReported: boolean;
   connectPromise?: Promise<void>;
@@ -141,6 +184,10 @@ export class McpManager {
     const used = new Set<string>();
     for (const record of this.records.values()) {
       if (record.state !== "ready") continue;
+      const serverDescription = resolveServerDescription(
+        record.config,
+        record.instructions,
+      );
       for (const remote of record.remoteTools) {
         const name = this.uniqueName(record.name, remote.name, used);
         tools.push({
@@ -156,7 +203,8 @@ export class McpManager {
           ...(remote.annotations ? { annotations: remote.annotations } : {}),
           requiresApproval: record.config.requiresApproval,
           callTimeoutMs: record.config.callTimeoutMs,
-          codemode: record.config.codemode !== false,
+          exposure: resolveToolExposure(record.config, remote.name),
+          ...(serverDescription !== undefined ? { serverDescription } : {}),
         });
       }
     }
@@ -173,6 +221,7 @@ export class McpManager {
     for (const record of this.records.values()) {
       if (!record.config.enabled) continue;
       if (record.state === "idle") pending.push(this.connect(record.name));
+      else if (record.connectPromise) pending.push(record.connectPromise);
     }
     await Promise.all(pending);
     return this.tools();
@@ -255,6 +304,7 @@ export class McpManager {
         const client = record.client;
         record.client = undefined;
         record.transport = undefined;
+        record.instructions = undefined;
         await client?.close().catch(() => {});
         return undefined;
       }),
@@ -282,9 +332,10 @@ export class McpManager {
       });
 
       try {
-        await client.connect({
+        const connectResult = await client.connect({
           startupTimeoutMs: record.config.startupTimeoutMs,
         });
+        record.instructions = connectResult.instructions;
         const remoteTools = await client.listTools({
           timeoutMs: record.config.callTimeoutMs,
         });
@@ -377,6 +428,7 @@ export class McpManager {
   ): void {
     record.state = "failed";
     record.remoteTools = [];
+    record.instructions = undefined;
     const stderr = transport?.stderrText?.();
     const message = errorMessage(error);
     record.lastError =
@@ -402,6 +454,7 @@ export class McpManager {
     record.refreshPromise = undefined;
     await client?.close().catch(() => {});
     record.remoteTools = [];
+    record.instructions = undefined;
     record.lastError = undefined;
     record.failedReported = false;
     record.state = record.config.enabled ? "idle" : "disabled";

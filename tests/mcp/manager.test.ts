@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpManager } from "../../dist/mcp/manager.js";
 import { formatMcpStatus } from "../../dist/mcp/format.js";
+import type { McpTransportHandlers } from "../../dist/mcp/types.js";
 
 class FakeTransport {
   name: string;
@@ -131,6 +132,83 @@ test("lazy connect and namespaced tools", async () => {
   assert.equal(tools[0].name, "mcp__srv__echo");
   assert.equal(manager.status()[0].state, "ready");
   assert.equal(manager.status()[0].toolCount, 1);
+});
+
+// Contract: a second syncTools() call joins an in-flight connect instead of
+// returning an empty tool list.
+test("syncTools awaits a connection already in flight", async () => {
+  let handlers: McpTransportHandlers | undefined;
+  let releaseToolsList!: () => void;
+  let toolsListRequested!: () => void;
+  const toolsListGate = new Promise<void>((resolve) => {
+    releaseToolsList = resolve;
+  });
+  const toolsListSeen = new Promise<void>((resolve) => {
+    toolsListRequested = resolve;
+  });
+  const transport = {
+    setHandlers(h: McpTransportHandlers) {
+      handlers = h;
+    },
+    async start() {},
+    send(raw: unknown) {
+      const msg = raw as { id?: number | string; method?: string };
+      if (msg.method === "initialize") {
+        queueMicrotask(() =>
+          handlers?.onMessage({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              serverInfo: { name: "srv" },
+            },
+          }),
+        );
+      } else if (msg.method === "tools/list") {
+        toolsListRequested();
+        void toolsListGate.then(() =>
+          handlers?.onMessage({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { tools: [{ name: "t" }] },
+          }),
+        );
+      }
+    },
+    async close() {},
+    stderrText() {
+      return "";
+    },
+  };
+  const manager = new McpManager({
+    servers: {
+      srv: {
+        command: "fake",
+        enabled: true,
+        args: [],
+        env: {},
+        startupTimeoutMs: 1000,
+        callTimeoutMs: 1000,
+      },
+    },
+    transportFactory: () => transport,
+  });
+
+  const first = manager.syncTools();
+  const second = manager.syncTools();
+  await toolsListSeen;
+  releaseToolsList();
+  const [firstTools, secondTools] = await Promise.all([first, second]);
+  assert.deepEqual(
+    firstTools.map((tool) => tool.name),
+    ["mcp__srv__t"],
+  );
+  assert.deepEqual(
+    secondTools.map((tool) => tool.name),
+    ["mcp__srv__t"],
+  );
+  assert.equal(manager.status()[0].state, "ready");
 });
 
 test("disabled server never connects", async () => {

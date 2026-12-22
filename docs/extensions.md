@@ -365,12 +365,21 @@ keeps its definition, annotations, and exposure.
 
 ### Exposure
 
-`exposure` on a registered tool controls where it is visible:
+`exposure` on a registered tool controls where it is visible. `registerTool` accepts `direct`, `model-only`, `deferred`, `codemode`, and `hidden`; omitting it defaults to `direct`.
 
-- `direct` — visible to the model directly and callable from a script. The `hybrid` and `execute` Code Mode surfaces override this and catalog the tool for scripts instead.
-- `codemode` — never in the direct tool list; callable only from a script, where it appears in the catalog.
-- `hidden` — in neither the direct list nor the catalog; still reachable by commands and other tools.
-- `model-only` and `deferred` — keep today's direct behaviour.
+| Exposure     | Direct surface (`direct` mode) | `hybrid` mode                                                                                                            | `execute` mode                        | Callable from Code Mode scripts | Searchable by `tool_search`        |
+| ------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------- | ------------------------------- | ---------------------------------- |
+| `direct`     | Declared                       | Declared only if in `HYBRID_DIRECT_TOOLS` (`edit`, `write`, `bash`, `question`, `task`, `todo`, `goal`), else catalogued | Catalogued                            | Yes                             | No (already visible or catalogued) |
+| `model-only` | Declared                       | Declared                                                                                                                 | Declared                              | No                              | No                                 |
+| `deferred`   | Not declared until loaded      | Not declared until loaded; catalogued                                                                                    | Not declared until loaded; catalogued | Yes                             | Yes                                |
+| `codemode`   | Not declared until loaded      | Not declared until loaded; catalogued                                                                                    | Not declared until loaded; catalogued | Yes                             | Yes                                |
+| `hidden`     | Never                          | Never                                                                                                                    | Never                                 | No                              | No                                 |
+
+In the `execute` mode, the session tools (`question`, `task`, `todo`, `goal`) stay directly declared; every other `direct` tool is catalogued. `model-only` tools are declared in every surface but are never callable from Code Mode scripts.
+
+`deferred` and `codemode` tools are not declared to the model until `tool_search` loads them. Activation is recorded as a branch-local `tool_loaded` session event (`{ type: "tool_loaded", names: string[] }`) with no conversation content. The loaded set is rebuilt from `tool_loaded` events on the active path, so it survives session resume, follows `/tree` navigation, and is inherited by forks that include the activation event; reactivating a loaded name is a no-op with no duplicate event.
+
+In the catalog modes (`hybrid` and `execute`), `deferred` and `codemode` tools stay in the system prompt catalog until they are loaded, then leave the catalog and are declared directly. A loaded tool remains callable from Code Mode scripts. `hidden` tools are never declared, catalogued, script-callable, or searchable, though commands and other tools can still reach them. `direct` tools are never searchable by `tool_search`. See [Tool search](./tools.md#tool-search) for the tool contract.
 
 Blocking an inner call applies to every exposure.
 

@@ -2,21 +2,22 @@
 
 Atom-lite ships built-in tools. The model chooses which to call; the runtime validates arguments, applies permissions, and schedules execution.
 
-| Tool        | Behavior                                                                                                                            |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `read`      | Inspect files, directories, images, and PDFs, with ranges.                                                                          |
-| `write`     | Create or replace a file. Run the configured formatter after the write.                                                             |
-| `edit`      | Find-and-replace edit; exact match first, then Unicode- and line-wise fallbacks; preserves the file's line endings.                 |
-| `bash`      | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here. |
-| `grep`      | Search file contents with ripgrep, with a JavaScript fallback.                                                                      |
-| `glob`      | Find files matching a glob pattern.                                                                                                 |
-| `webfetch`  | Fetch a URL and convert HTML to markdown.                                                                                           |
-| `websearch` | Search the web and return ranked results.                                                                                           |
-| `task`      | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                  |
-| `todo`      | Maintain the session task ledger.                                                                                                   |
-| `question`  | Ask you to choose an option or type an answer mid-turn.                                                                             |
+| Tool          | Behavior                                                                                                                            |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | Inspect files, directories, images, and PDFs, with ranges.                                                                          |
+| `write`       | Create or replace a file. Run the configured formatter after the write.                                                             |
+| `edit`        | Find-and-replace edit; exact match first, then Unicode- and line-wise fallbacks; preserves the file's line endings.                 |
+| `bash`        | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here. |
+| `grep`        | Search file contents with ripgrep, with a JavaScript fallback.                                                                      |
+| `glob`        | Find files matching a glob pattern.                                                                                                 |
+| `webfetch`    | Fetch a URL and convert HTML to markdown.                                                                                           |
+| `websearch`   | Search the web and return ranked results.                                                                                           |
+| `task`        | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                  |
+| `todo`        | Maintain the session task ledger.                                                                                                   |
+| `question`    | Ask you to choose an option or type an answer mid-turn.                                                                             |
+| `tool_search` | Search deferred and Code Mode tools with BM25 and load matches for the next call.                                                   |
 
-`goal` stays advertised for the whole session, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change) are explicit cache boundaries and appear in cache-miss diagnostics.
+`goal` stays advertised for the whole session, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change, a `tool_search` activation) are explicit cache boundaries and appear in cache-miss diagnostics.
 
 ## Reading large files
 
@@ -84,7 +85,7 @@ In plan mode `execute` is admitted, but every inner tool call is still gated by 
 
 ### Surface mode
 
-`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) lists every tool and `execute`. `"hybrid"` keeps `execute`, `edit`, `write`, `bash`, and the session tools direct; bulk read tools are callable only from a script. `"execute"` is catalog-first: the model is offered `execute` plus `question`, `task`, `todo`, and `goal`; every other tool is callable only from a script. In the catalog modes (`"hybrid"` and `"execute"`) the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each hidden tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
+`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) offers `direct` and `model-only` tools plus `execute`; `hidden` tools are never offered, and `deferred`/`codemode` tools are declared only after `tool_search` loads them. `"hybrid"` keeps `execute`, `edit`, `write`, `bash`, and the session tools direct, plus `model-only` tools and any `tool_search`-loaded tools; every other tool is callable only from a script. `"execute"` is catalog-first: the model is offered `execute`, `question`, `task`, `todo`, `goal`, `model-only` tools, and `tool_search`-loaded tools; every other tool is callable only from a script. In the catalog modes (`"hybrid"` and `"execute"`) the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each catalogued tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
 
 ### Tool paths
 
@@ -100,7 +101,9 @@ Scripts have a `fetch(url, init?)` global for HTTP requests. It accepts an optio
 
 ### Discovery
 
-In execute mode the catalog lists each hidden tool's signature grouped by namespace. An overflowing namespace reports how many tools are hidden and points at `search`. Use `search('query')` or `tools.search({ query })` to find an unlisted tool; copy a returned path verbatim and do not build a path from a computed value. An unknown path still suggests a real one from the current inventory.
+In execute mode the catalog lists each catalogued tool's signature grouped by namespace. An overflowing namespace reports how many tools are hidden and points at `search`. Use `search('query')` or `tools.search({ query })` to find an unlisted tool; copy a returned path verbatim and do not build a path from a computed value. An unknown path still suggests a real one from the current inventory.
+
+Script `search()` and `tool_search` share the same Okapi BM25 ranker: an exact tool-name query ranks that tool first, tools matching more distinct query terms rank above tools matching fewer, and tokenization splits camelCase, stems plurals, and segments non-ASCII text with `Intl.Segmenter`. `model-only` and `hidden` tools are absent from the script `tools` object and `search()`, so `tool_search` itself is not callable from a script. `tool_search` complements the catalog in `hybrid` and `execute`: it searches only undeclared `deferred` and `codemode` tools and activates matches for direct calls. See [Tool search](#tool-search).
 
 ## Scheduling
 
@@ -211,6 +214,32 @@ The `todo` tool stores open and completed items as session state. It supports `r
 - Dismissing stops the turn. The model does not receive a fabricated answer.
 - Without an interactive terminal or browser, the tool returns an error and the model continues without asking.
 
+## Tool search
+
+`tool_search` discovers tools that are not currently declared to the model and activates them for the next call. It is `model-only` and declared in every surface mode: Code Mode scripts cannot call it, while `wrapTool` middleware can wrap it like any other tool. Subagent child runtimes do not receive it. It is registered at startup even when no deferred or codemode tool exists, and its definition is constant regardless of the registered tool inventory, so connecting or disconnecting MCP servers does not change it. `runtime.toolSearch.enabled` (default `true`) registers it; `--tools tool_search` can name it in an allowlist and `--no-tools` removes it.
+
+The input is `{ query, limit? }`. `query` must be a string that is non-empty after trimming and `limit` must be a positive integer, otherwise the tool fails with `TOOL_ARGUMENT_INVALID: query must not be empty` or `TOOL_ARGUMENT_INVALID: limit must be a positive integer`. `limit` defaults to 8.
+
+The searchable pool is every registered tool that is not currently declared to the model and whose exposure is `deferred` or `codemode`. `direct` tools are never searchable (they are already visible or catalogued), `model-only` tools are never searchable, and `hidden` tools are never reachable; a tool an extension marked inactive with `setActiveTools` stays excluded until activated explicitly. In the catalog modes (`hybrid` and `execute`) a `deferred` or `codemode` tool is catalogued and searchable until it is loaded, then leaves the catalog and is declared directly. See [Exposure](./extensions.md#exposure) for the exposure table.
+
+Matching uses Okapi BM25 over the tool name, description, parameter names and parameter descriptions, and namespace text, including the MCP server description. The ranker is the same one used by the script `search()` function (see [Code Mode](#code-mode)): an exact local or full tool name ranks that tool first (for example `thread_read` finds `mcp__app__thread_read`), tools matching more distinct query terms rank above tools matching fewer, and tokenization splits camelCase, stems plurals, and segments non-ASCII text. Ordering is deterministic for a given query and tool inventory.
+
+A search with no matches returns `No matching tools found.` with details `{ loaded: [] }`. Otherwise the result is:
+
+```text
+Loaded 2 tool(s). They are available from your next call:
+- mcp__app__thread_read: Read one thread.
+- take_screenshot: Capture the screen.
+```
+
+The header is `Loaded N tool(s). They are available from your next call:` followed by `- <name>: <first line of description>` for each loaded tool. Structured details are `{ loaded: string[] }`. Activation is recorded as a `tool_loaded` event on the current session branch, not as a conversation message, and the loaded tools are declared on the next model call. The loaded set survives session resume, follows `/tree` branch navigation, and is inherited by forks that include the activation event; loading an already-loaded name is a no-op with no duplicate event.
+
+A match whose parameter name is not a valid provider parameter name (letters, digits, `_`, `.`, `-` only) is skipped instead of loaded, so activating it cannot break the next request. The result adds `Warning: skipped <name>: parameter "<parameter>" is not a valid provider parameter name.` and the skipped tool does not consume the `limit`. When every match is skipped, the result still reports `Loaded 0 tool(s). They are available from your next call:` followed by the warning.
+
+Activation changes the provider tool list, so the next request is a prompt-cache boundary: prompt-cache diagnostics report a `tools-changed` cache miss with detail `tool_search`.
+
 ## Extension tools
 
 MCP and Pi-compatible extension tools join the same registry. Their names appear as `mcp__<server>__<tool>` for MCP. Tools from untrusted project extensions are not loaded. See [Extensions](./extensions.md) and [Safety](./safety.md).
+
+In the `direct` surface, MCP servers with at least one `deferred` or `codemode` tool are listed at the tail of the request as a system message, so changes do not rewrite the leading system prompt. Each line has the form `- mcp__<server> (tool_search): <description>.`: the mechanism is `tool_search` for deferred tools and `codemode` for codemode tools, and a server with both lists `tool_search, codemode`. The description is the server's configured `description` or the first line of its MCP `initialize` instructions, falling back to `MCP server <server>`. All-direct, hidden-only, and direct-plus-hidden servers are omitted (hidden tools have no reach mechanism), and `hybrid` and `execute` omit the list because the catalog covers script-only tools.

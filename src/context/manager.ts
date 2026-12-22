@@ -117,6 +117,8 @@ export interface ContextStaticState {
   files?: string | null;
   /** Rendered time-budget reminder for the current turn. */
   time?: string | null;
+  /** Rendered MCP server list for the direct surface; kept at the tail to preserve the cached prefix. */
+  mcpServers?: string | null;
   /** Structured source for the one-shot post-compaction instruction. */
   continuation?: {
     statement: string;
@@ -635,6 +637,12 @@ export class ContextManager {
     }
     if (this.staticContext?.time) {
       messages.push({ role: "system", content: this.staticContext.time });
+    }
+    if (this.staticContext?.mcpServers) {
+      messages.push({
+        role: "system",
+        content: this.staticContext.mcpServers,
+      });
     }
     return messages;
   }

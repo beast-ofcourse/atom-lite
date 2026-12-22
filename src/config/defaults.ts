@@ -24,6 +24,9 @@ export const DEFAULT_CONFIG = {
       maxToolCalls: 100,
       maxOutputBytes: 100000,
     },
+    toolSearch: {
+      enabled: true,
+    },
   },
   promptRewrite: {
     provider: "kilo",

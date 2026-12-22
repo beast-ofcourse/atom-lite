@@ -5,6 +5,12 @@ export { bashTool, createBashTool } from "./bash.js";
 export { todoTool } from "./todo.js";
 export { goalTool } from "./goal.js";
 export { questionTool } from "./question.js";
+export {
+  toolSearchTool,
+  TOOL_SEARCH_NAME,
+  DEFAULT_TOOL_SEARCH_LIMIT,
+  TOOL_SEARCH_DESCRIPTION,
+} from "./tool-search.js";
 export { taskTool } from "./task.js";
 export { webfetchTool } from "./webfetch.js";
 export { websearchTool } from "./websearch.js";
@@ -31,4 +37,13 @@ export type {
   FormatFileResult,
 } from "./formatter.js";
 export { InMemoryToolRegistry } from "./registry.js";
-export type { Tool, ToolRegistry, ToolContext, ToolResult } from "./types.js";
+export type {
+  Tool,
+  ToolRegistry,
+  ToolContext,
+  ToolResult,
+  ToolSearch,
+  ToolSearchLoaded,
+  ToolSearchSkipped,
+  ToolSearchOutcome,
+} from "./types.js";

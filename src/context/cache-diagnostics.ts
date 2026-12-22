@@ -88,6 +88,7 @@ export interface CacheFingerprintInput {
   options?: Record<string, unknown>;
   variant?: ModelVariant;
   tools?: ToolDefinition[];
+  toolChangeDetail?: string;
   messages: Message[];
   usage?: TokenUsage;
   /** Timestamp when the request started, before the provider response. */
@@ -347,7 +348,9 @@ export class CacheFingerprintTracker {
     if (!toolsEqual(previous.tools, current.tools)) {
       return {
         reason: "tools-changed",
-        detail: changedTools(previous.tools, current.tools).join(" "),
+        detail:
+          input.toolChangeDetail ??
+          changedTools(previous.tools, current.tools).join(" "),
       };
     }
 

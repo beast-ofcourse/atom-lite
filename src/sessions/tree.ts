@@ -379,6 +379,7 @@ const BOOKKEEPING_ENTRY_TYPES = new Set([
   "custom",
   "config_change",
   "skill_loaded",
+  "tool_loaded",
   "goal_updated",
   "todos_updated",
   "instruction_baseline",

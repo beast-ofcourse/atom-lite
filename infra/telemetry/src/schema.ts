@@ -81,6 +81,7 @@ export const TOOLS = [
   "todo",
   "goal",
   "question",
+  "tool_search",
   "lsp_diagnostics",
   "lsp_definition",
   "lsp_references",
