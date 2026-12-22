@@ -286,12 +286,14 @@ and the resizer is hidden.
 
 ### Markdown and code
 
-markdown-it with `html: false`; links open in a new tab with
+File previews use markdown-it with `html: false`. Chat assistant text uses a
+second instance with `html: true` whose HTML rules never pass markup through
+raw (see inline previews below). Links open in a new tab with
 `rel="noreferrer noopener"` and use the blue link colour with a 2px underline
 offset. Tables scroll inside themselves with hairline borders.
 
-The file tab's Markdown preview uses the same renderer with HTML disabled and
-safe link targets; its `Source` control shows the raw text.
+The file tab's Markdown preview uses the `html: false` renderer with safe
+link targets; its `Source` control shows the raw text.
 
 Fenced code is a `.code-block`: 16px radius, 1px hairline, header bar
 (`--code-head`) with the language label and a functional `Copy` button, then a
@@ -308,6 +310,32 @@ diagram loads, then Mermaid 11 renders a themed SVG above it. The official
 bundle is loaded lazily on first use, uses `securityLevel: "strict"`, and is
 re-rendered on theme changes. If parsing or loading fails, the original source
 and Copy button remain usable with a quiet "preview unavailable" note.
+
+Inline HTML and SVG previews: a fenced `html`/`xhtml`/`svg` block, or a
+standalone block of raw HTML in the message, becomes an `.html-preview-block`
+card reusing the code-head chrome with a Preview/Source toggle and Copy. The
+source stays in the card's hidden `pre`; mounting reads it back, so the source
+never travels in a data attribute. The preview mounts lazily near the viewport
+in a `srcdoc` iframe with `sandbox="allow-scripts"` only. The opaque origin
+cannot read the run token, cookies, storage, or the host DOM. The document
+carries a deny-by-default CSP meta first in `head` (`default-src 'none'`,
+inline script and style allowed, `connect-src 'none'`) and
+`referrer no-referrer`. A shell script reports the content height, clamped to
+120–720px and validated in the parent by frame source, and accepts theme-token
+updates so a theme change does not reload the preview. A second `load` event
+means the frame navigated itself; the card tears the frame down and falls back
+to Source. Inline prose tags (`b`, `strong`, `em`, `i`, `u`, `s`, `small`,
+`sub`, `sup`, `mark`, `kbd`, `details`, `summary`, `span`, `code`, `br`)
+render in flow with every attribute stripped. All other raw tags stay escaped
+text. Nothing model-authored executes in the host page.
+
+Inline XML previews: a fenced `xml` block, or a standalone well-formed XML
+block whose root is not an HTML element, becomes an `.xml-block` card with a
+Tree/Source toggle. A small parser in `web/inline-preview.js` builds the tree;
+the card renders it with DOM APIs only, so XML text can never become markup.
+Element children nest in `<details>`; attributes and leaf text render as text.
+Malformed, oversized, or too-deep XML falls back to highlighted source with a
+quiet note in the card head.
 
 ### Thinking
 
@@ -551,9 +579,9 @@ vendored highlighter; images and SVG render as `<img>` through the guarded
 native controls with metadata preloading and byte-range seeking through the
 guarded `/media` endpoint, and video adds a fullscreen control and double-click
 entry. `Ctrl/Cmd+Shift+F` fullscreens the active preview and Escape leaves
-fullscreen before it closes the dock. Markdown reuses the transcript renderer
-with HTML disabled, safe links, highlighted fences, and Mermaid diagrams, with
-a `Source` toggle. HTML renders in a sandboxed `srcdoc` frame with scripts
+fullscreen before it closes the dock. Markdown reuses the shared code-block,
+link, and image rules with HTML disabled, highlighted fences, and Mermaid
+diagrams, with a `Source` toggle. HTML renders in a sandboxed `srcdoc` frame with scripts
 enabled; workspace-local stylesheets are inlined and images and media rewritten
 to the guarded routes, while an injected CSP blocks external subresources,
 connections, and forms. `Source` shows the highlighted markup, and HTML has no
@@ -668,7 +696,9 @@ chat opens a replacement before the old log is removed.
   (`vendor/LICENSE.pdf.js.txt`), loaded lazily only when a PDF tab opens
 
 All three are served by the local server with the same per-run token as every
-other asset. There is no build step. Model text is never trusted as HTML. Icons are
+other asset. There is no build step. Model text never executes in the host page:
+chat HTML renders in an opaque sandboxed frame or as attribute-stripped
+allowlist tags, and file previews keep HTML disabled. Icons are
 authored inline SVG (24×24 viewBox, 1.75 stroke) in the page's sprite.
 
 Office viewers use pinned `@betteroffice/docx`, `@betteroffice/xlsx`,

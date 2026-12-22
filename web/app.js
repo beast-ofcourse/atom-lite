@@ -28,6 +28,19 @@
 import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
 import { createPacedText, firstChangedBlock } from "./stream-text.js";
+import {
+  PREVIEW_MAX_CHARS,
+  PREVIEW_MESSAGE_SOURCE,
+  THEME_TOKENS,
+  buildPreviewDocument,
+  canonicalInlineTag,
+  classifyFenceLanguage,
+  classifyFragment,
+  clampPreviewHeight,
+  isPreviewMessage,
+  parseXml,
+  sanitizeThemeTokens,
+} from "./inline-preview.js";
 import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 // The workbench bundle (workbench, files, office/pdf/review/terminal panes)
@@ -180,6 +193,16 @@ const markdown = window.markdownit
       breaks: true,
     })
   : null;
+// Chat assistant text gets its own instance: raw HTML tokens reach the
+// preview rules below instead of being escaped, while file previews keep
+// the html:false instance above.
+const chatMarkdown = window.markdownit
+  ? window.markdownit({
+      html: true,
+      linkify: true,
+      breaks: true,
+    })
+  : null;
 
 const mobileQuery = window.matchMedia("(max-width: 768px)");
 
@@ -245,6 +268,7 @@ let turnSuppressedOwners = [];
 let clusterStartedAt = null;
 let historySuppressedOwners = [];
 const markdownCache = new Map();
+const chatMarkdownCache = new Map();
 let historyEvents = [];
 let historyLimit = HISTORY_PAGE_EVENTS;
 let contextUsed;
@@ -319,6 +343,7 @@ function applyTheme(mode, persist = true) {
     item.setAttribute("aria-checked", String(item.dataset.themeMode === mode));
   }
   resetMermaidBlocks();
+  updateInlinePreviewTheme();
 }
 
 function applySuppressedChat(on, persist = true) {
@@ -408,10 +433,19 @@ function highlightCode(code, language) {
   }
 }
 
-function renderFence(tokens, idx, options, env) {
+function renderFence(tokens, idx, options, env, chat = false) {
   const token = tokens[idx];
   const info = (token.info ?? "").trim().split(/\s+/)[0] ?? "";
   const language = info || "text";
+  const previewKind = chat ? classifyFenceLanguage(info) : null;
+  if (
+    previewKind &&
+    !env?.streamTail &&
+    token.content.trim() &&
+    token.content.length <= PREVIEW_MAX_CHARS
+  ) {
+    return previewCardHtml(previewKind, token.content);
+  }
   if (info.toLowerCase() === "mermaid") {
     const source = escapeHtml(token.content);
     return (
@@ -441,21 +475,22 @@ function renderFence(tokens, idx, options, env) {
   );
 }
 
-if (markdown) {
+function configureMarkdown(md, chat) {
+  if (!md) return;
   const renderToken =
-    markdown.renderer.rules.link_open ??
+    md.renderer.rules.link_open ??
     ((tokens, idx, options, env, self) =>
       self.renderToken(tokens, idx, options));
-  markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
     tokens[idx].attrSet("target", "_blank");
     tokens[idx].attrSet("rel", "noreferrer noopener");
     return renderToken(tokens, idx, options, env, self);
   };
   const renderImage =
-    markdown.renderer.rules.image ??
+    md.renderer.rules.image ??
     ((tokens, idx, options, env, self) =>
       self.renderToken(tokens, idx, options));
-  markdown.renderer.rules.image = (tokens, idx, options, env, self) => {
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
     const src = token.attrGet("src") ?? "";
     if (src && !/^(https?:\/\/|data:|blob:)/i.test(src)) {
@@ -469,25 +504,41 @@ if (markdown) {
     token.attrSet("class", "md-image");
     return renderImage(tokens, idx, options, env, self);
   };
-  markdown.renderer.rules.fence = renderFence;
+  md.renderer.rules.fence = (tokens, idx, options, env) =>
+    renderFence(tokens, idx, options, env, chat);
+  if (chat) {
+    md.renderer.rules.html_block = (tokens, idx, options, env) =>
+      renderChatHtmlBlock(tokens[idx].content, env);
+    md.renderer.rules.html_inline = (tokens, idx) => {
+      const allowed = canonicalInlineTag(tokens[idx].content);
+      return allowed ?? escapeHtml(tokens[idx].content);
+    };
+  }
+}
+
+configureMarkdown(markdown, false);
+configureMarkdown(chatMarkdown, true);
+
+function renderWithCache(text, md, cache) {
+  if (text.length > MARKDOWN_CACHE_MAX_CHARS) {
+    return md ? md.render(text) : escapeHtml(text).replaceAll("\n", "<br>");
+  }
+  const cached = cache.get(text);
+  if (cached !== undefined) return cached;
+  const html = md ? md.render(text) : escapeHtml(text).replaceAll("\n", "<br>");
+  if (cache.size >= MARKDOWN_CACHE_LIMIT) {
+    cache.delete(cache.keys().next().value);
+  }
+  cache.set(text, html);
+  return html;
 }
 
 function renderMarkdown(text) {
-  if (text.length > MARKDOWN_CACHE_MAX_CHARS) {
-    return markdown
-      ? markdown.render(text)
-      : escapeHtml(text).replaceAll("\n", "<br>");
-  }
-  const cached = markdownCache.get(text);
-  if (cached !== undefined) return cached;
-  const html = markdown
-    ? markdown.render(text)
-    : escapeHtml(text).replaceAll("\n", "<br>");
-  if (markdownCache.size >= MARKDOWN_CACHE_LIMIT) {
-    markdownCache.delete(markdownCache.keys().next().value);
-  }
-  markdownCache.set(text, html);
-  return html;
+  return renderWithCache(text, markdown, markdownCache);
+}
+
+function renderChatMarkdown(text) {
+  return renderWithCache(text, chatMarkdown ?? markdown, chatMarkdownCache);
 }
 
 const STREAM_PAINT_MS = 80;
@@ -509,10 +560,11 @@ const STREAM_VOID_TAGS = new Set([
  * Top-level Markdown blocks as HTML. A stream parses the whole answer each
  * tick, but finished blocks compare equal and stay in the DOM untouched.
  */
-function markdownBlocks(text) {
-  if (!markdown) return [escapeHtml(text).replaceAll("\n", "<br>")];
+function markdownBlocks(text, final = false) {
+  const md = chatMarkdown ?? markdown;
+  if (!md) return [escapeHtml(text).replaceAll("\n", "<br>")];
   const env = {};
-  const tokens = markdown.parse(text, env);
+  const tokens = md.parse(text, env);
   const blocks = [];
   let depth = 0;
   let start = 0;
@@ -521,13 +573,9 @@ function markdownBlocks(text) {
     if (depth === 0) start = index;
     depth += token.nesting;
     if (depth === 0) {
-      env.streamTail = index === tokens.length - 1;
+      env.streamTail = !final && index === tokens.length - 1;
       blocks.push(
-        markdown.renderer.render(
-          tokens.slice(start, index + 1),
-          markdown.options,
-          env,
-        ),
+        md.renderer.render(tokens.slice(start, index + 1), md.options, env),
       );
     }
   }
@@ -569,9 +617,9 @@ function createMarkdownPainter(body) {
     }
   }
 
-  function paint(source) {
+  function paint(source, final = false) {
     lastPaint = performance.now();
-    const next = markdownBlocks(source);
+    const next = markdownBlocks(source, final);
     const from = firstChangedBlock(blocks, next);
     if (from === blocks.length && next.length === blocks.length) return;
     for (let index = from; index < nodes.length; index += 1) {
@@ -620,7 +668,7 @@ function createMarkdownPainter(body) {
         clearTimeout(timer);
         timer = null;
       }
-      paint(pendingSource);
+      paint(pendingSource, true);
       caret.remove();
     },
     cancel() {
@@ -748,6 +796,301 @@ function resetMermaidBlocks() {
     block.classList.remove("rendered", "failed");
   }
   renderMermaidBlocks();
+}
+
+/* ---------------- inline HTML/XML/SVG previews ---------------- */
+
+let inlinePreviewObserver = null;
+const inlinePreviewFrames = new Map();
+let inlinePreviewListenerBound = false;
+
+function previewCardHtml(kind, source) {
+  const isXml = kind === "xml";
+  const primaryLabel = isXml ? "Tree" : "Preview";
+  const primary = isXml
+    ? '<div class="xml-tree" data-preview-tree></div>'
+    : '<div class="html-preview-stage" data-preview-stage></div>';
+  return (
+    `<div class="${isXml ? "xml-block" : "html-preview-block"} inline-preview-block" data-preview-kind="${kind}">` +
+    '<div class="code-head">' +
+    `<span class="code-lang">${kind}</span>` +
+    `<span class="preview-toggle" role="group" aria-label="${isXml ? "XML view" : "Preview view"}">` +
+    `<button type="button" data-preview-toggle="primary" aria-pressed="true">${primaryLabel}</button>` +
+    '<button type="button" data-preview-toggle="source" aria-pressed="false">Source</button>' +
+    "</span>" +
+    '<button class="code-copy" type="button" data-code-copy>Copy</button>' +
+    "</div>" +
+    primary +
+    `<pre class="inline-source" hidden><code>${escapeHtml(source)}</code></pre>` +
+    "</div>"
+  );
+}
+
+function renderChatHtmlBlock(content, env) {
+  if (env?.streamTail || content.length > PREVIEW_MAX_CHARS) {
+    return escapeHtml(content).replaceAll("\n", "<br>");
+  }
+  return previewCardHtml(classifyFragment(content), content);
+}
+
+function previewSourceOf(block) {
+  return block.querySelector(".inline-source code")?.textContent ?? "";
+}
+
+function currentThemeTokens() {
+  const styles = getComputedStyle(document.documentElement);
+  const tokens = {};
+  for (const name of THEME_TOKENS) {
+    tokens[name] = styles.getPropertyValue(name).trim();
+  }
+  return sanitizeThemeTokens(tokens);
+}
+
+function updateInlinePreviewTheme() {
+  const tokens = currentThemeTokens();
+  for (const frame of transcriptEl.querySelectorAll(
+    "iframe[data-inline-preview]",
+  )) {
+    try {
+      frame.contentWindow?.postMessage(
+        { source: PREVIEW_MESSAGE_SOURCE, type: "theme", tokens },
+        "*",
+      );
+    } catch {
+      /* detached frame */
+    }
+  }
+}
+
+function ensureInlinePreviewListener() {
+  if (inlinePreviewListenerBound) return;
+  inlinePreviewListenerBound = true;
+  window.addEventListener("message", (event) => {
+    if (!isPreviewMessage(event.data)) return;
+    const block = inlinePreviewFrames.get(event.source);
+    if (!block) return;
+    if (!block.isConnected) {
+      inlinePreviewFrames.delete(event.source);
+      return;
+    }
+    if (event.data.type === "error") {
+      failInlinePreview(block, "The preview failed to render.");
+      return;
+    }
+    const height = clampPreviewHeight(event.data.height);
+    const frame = block.querySelector("iframe[data-inline-preview]");
+    if (height !== null && frame && event.source === frame.contentWindow) {
+      frame.style.height = `${height}px`;
+    }
+  });
+}
+
+function activatePreviewMode(block, mode) {
+  const primary = block.querySelector(
+    "[data-preview-stage], [data-preview-tree]",
+  );
+  const source = block.querySelector(".inline-source");
+  if (!primary || !source) return;
+  primary.hidden = mode === "source";
+  source.hidden = mode !== "source";
+  for (const button of block.querySelectorAll("[data-preview-toggle]")) {
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.previewToggle === mode),
+    );
+  }
+}
+
+function failInlinePreview(block, message) {
+  const frame = block.querySelector("iframe[data-inline-preview]");
+  if (frame?.contentWindow) inlinePreviewFrames.delete(frame.contentWindow);
+  frame?.remove();
+  if (!block.querySelector(".preview-fallback")) {
+    const row = document.createElement("div");
+    row.className = "preview-fallback";
+    row.textContent = message;
+    block.querySelector("[data-preview-stage]")?.append(row);
+  }
+  block.classList.add("preview-failed");
+  activatePreviewMode(block, "source");
+}
+
+function mountHtmlPreview(block) {
+  const stage = block.querySelector("[data-preview-stage]");
+  const source = previewSourceOf(block);
+  if (!stage || !source.trim()) return;
+  ensureInlinePreviewListener();
+  const frame = document.createElement("iframe");
+  frame.className = "html-preview-frame";
+  frame.dataset.inlinePreview = "1";
+  frame.title =
+    block.dataset.previewKind === "svg" ? "SVG preview" : "HTML preview";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.referrerPolicy = "no-referrer";
+  let loads = 0;
+  frame.addEventListener("load", () => {
+    loads += 1;
+    if (loads > 1 && block.isConnected) {
+      failInlinePreview(
+        block,
+        "The preview navigated and was stopped. Use Source to view the markup.",
+      );
+    }
+  });
+  frame.srcdoc = buildPreviewDocument(source, currentThemeTokens());
+  stage.replaceChildren(frame);
+  if (frame.contentWindow) inlinePreviewFrames.set(frame.contentWindow, block);
+}
+
+function xmlSpan(className, text, title) {
+  const span = document.createElement("span");
+  span.className = className;
+  span.textContent = text;
+  if (title) span.title = title;
+  return span;
+}
+
+function truncateXmlText(text, limit = 500) {
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+function appendXmlAttrs(row, node) {
+  for (const [name, value] of node.attrs) {
+    row.append(xmlSpan("xml-attr", ` ${name}=`));
+    row.append(
+      xmlSpan(
+        "xml-attr-value",
+        JSON.stringify(truncateXmlText(value, 200)),
+        value.length > 200 ? value : undefined,
+      ),
+    );
+  }
+}
+
+function xmlRow(className, depth) {
+  const row = document.createElement("div");
+  row.className = className;
+  row.style.setProperty("--xml-depth", String(depth));
+  return row;
+}
+
+function buildXmlNodes(nodes, depth) {
+  const fragment = document.createDocumentFragment();
+  for (const node of nodes) {
+    if (node.kind === "text") {
+      const text = node.text.replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const row = xmlRow("xml-line xml-text", depth);
+      row.textContent = truncateXmlText(text);
+      if (text.length > 500) row.title = text;
+      fragment.append(row);
+      continue;
+    }
+    if (node.kind === "cdata") {
+      const row = xmlRow("xml-line xml-meta", depth);
+      row.textContent = `<![CDATA[${truncateXmlText(node.text.trim(), 200)}]]>`;
+      fragment.append(row);
+      continue;
+    }
+    if (node.kind === "comment") {
+      const row = xmlRow("xml-line xml-meta", depth);
+      row.textContent = `<!-- ${truncateXmlText(node.text.trim(), 200)} -->`;
+      fragment.append(row);
+      continue;
+    }
+    if (node.kind === "pi") {
+      if (node.target.toLowerCase() === "xml") continue;
+      const row = xmlRow("xml-line xml-meta", depth);
+      row.textContent = `<?${node.target}${node.text ? ` ${truncateXmlText(node.text, 200)}` : ""}?>`;
+      fragment.append(row);
+      continue;
+    }
+    const structural = node.children.some((child) => child.kind !== "text");
+    if (!structural) {
+      const text = node.children
+        .map((child) => child.text)
+        .join("")
+        .replace(/\s+/g, " ")
+        .trim();
+      const row = xmlRow("xml-line", depth);
+      row.append(xmlSpan("xml-tag", `<${node.name}`));
+      appendXmlAttrs(row, node);
+      row.append(xmlSpan("xml-tag", ">"));
+      if (text) {
+        row.append(document.createTextNode(truncateXmlText(text)));
+        if (text.length > 500) row.title = text;
+      }
+      row.append(xmlSpan("xml-tag", `</${node.name}>`));
+      fragment.append(row);
+      continue;
+    }
+    const details = document.createElement("details");
+    details.className = "xml-details";
+    details.open = true;
+    const summary = document.createElement("summary");
+    summary.className = "xml-line xml-summary";
+    summary.style.setProperty("--xml-depth", String(depth));
+    summary.append(xmlSpan("xml-tag", `<${node.name}`));
+    appendXmlAttrs(summary, node);
+    summary.append(xmlSpan("xml-tag", ">"));
+    details.append(summary, buildXmlNodes(node.children, depth + 1));
+    const close = xmlRow("xml-line", depth);
+    close.append(xmlSpan("xml-tag", `</${node.name}>`));
+    details.append(close);
+    fragment.append(details);
+  }
+  return fragment;
+}
+
+function mountXmlPreview(block) {
+  const tree = block.querySelector("[data-preview-tree]");
+  if (!tree) return;
+  const parsed = parseXml(previewSourceOf(block));
+  if (!parsed.ok) {
+    block.classList.add("preview-failed");
+    const note = document.createElement("span");
+    note.className = "preview-note";
+    note.textContent = "not well-formed XML";
+    block.querySelector(".code-head")?.append(note);
+    activatePreviewMode(block, "source");
+    return;
+  }
+  tree.replaceChildren(buildXmlNodes(parsed.nodes, 0));
+}
+
+function mountInlinePreview(block) {
+  if (!block || block.dataset.previewMounted === "1" || !block.isConnected) {
+    return;
+  }
+  block.dataset.previewMounted = "1";
+  if (block.dataset.previewKind === "xml") mountXmlPreview(block);
+  else mountHtmlPreview(block);
+}
+
+function renderInlinePreviews() {
+  const blocks = [
+    ...transcriptEl.querySelectorAll(
+      ".inline-preview-block:not([data-preview-mounted])",
+    ),
+  ];
+  if (blocks.length === 0) return;
+  if (!("IntersectionObserver" in window)) {
+    for (const block of blocks) mountInlinePreview(block);
+    return;
+  }
+  if (!inlinePreviewObserver) {
+    inlinePreviewObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          inlinePreviewObserver.unobserve(entry.target);
+          mountInlinePreview(entry.target);
+        }
+      },
+      { root: transcriptEl, rootMargin: "600px 0px" },
+    );
+  }
+  for (const block of blocks) inlinePreviewObserver.observe(block);
 }
 
 /* ---------------- clipboard ---------------- */
@@ -893,6 +1236,9 @@ function beginTranscriptView() {
   }
   mermaidObserver?.disconnect();
   mermaidObserver = null;
+  inlinePreviewObserver?.disconnect();
+  inlinePreviewObserver = null;
+  inlinePreviewFrames.clear();
   if (scrollFrame) {
     cancelAnimationFrame(scrollFrame);
     scrollFrame = null;
@@ -1254,6 +1600,7 @@ function assistantBlock() {
           body.removeAttribute("aria-busy");
           wrap.classList.remove("live");
           renderMermaidBlocks();
+          renderInlinePreviews();
           scrollToEnd();
         },
         onCancel: () => painter.cancel(),
@@ -1879,7 +2226,7 @@ function appendHistoryEvents(events, closeTail = false) {
         const body = assistantBlock();
         streamSinks.get(body)?.cancel();
         body.dataset.raw = text;
-        body.innerHTML = renderMarkdown(text);
+        body.innerHTML = renderChatMarkdown(text);
         body.classList.remove("streaming");
         body.removeAttribute("aria-busy");
         body.closest(".msg-assistant")?.classList.remove("live");
@@ -1927,6 +2274,7 @@ function loadEarlierHistory() {
   stickToBottom = false;
   syncJumpLatest();
   renderMermaidBlocks();
+  renderInlinePreviews();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       transcriptEl.scrollTop = oldTop + (transcriptEl.scrollHeight - oldHeight);
@@ -1958,6 +2306,7 @@ function renderHistoryPage() {
   endThinkingBlock();
   setHome(!transcriptEl.querySelector(".msg, .tool, .thinking"));
   renderMermaidBlocks();
+  renderInlinePreviews();
   scrollToEnd(true);
 }
 
@@ -4231,6 +4580,7 @@ function handleMessage(message) {
       if (pendingQuestion) closeQuestion();
       clearQueued();
       renderMermaidBlocks();
+      renderInlinePreviews();
       setTurnActive(false);
       clearCompactionNotice();
       clearGoalReviewNotice();
@@ -4781,9 +5131,19 @@ transcriptEl.addEventListener("click", async (event) => {
     }, 1200);
     return;
   }
+  const previewToggle = target.closest("[data-preview-toggle]");
+  if (previewToggle) {
+    const previewBlock = previewToggle.closest(".inline-preview-block");
+    if (previewBlock) {
+      activatePreviewMode(previewBlock, previewToggle.dataset.previewToggle);
+    }
+    return;
+  }
   const copy = target.closest("[data-code-copy]");
   if (!copy) return;
-  const block = copy.closest(".code-block");
+  const block = copy.closest(
+    ".code-block, .mermaid-block, .inline-preview-block",
+  );
   const code = block?.querySelector("pre code")?.textContent ?? "";
   if (!code) return;
   const ok = await copyText(code);
