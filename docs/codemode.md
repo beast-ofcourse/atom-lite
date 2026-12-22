@@ -35,7 +35,7 @@ return reads.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
 
 `runtime.codeMode.mode` selects the surface:
 
-- `direct` (default) — every non-hidden tool is offered directly, plus `execute`; `deferred` and `codemode` tools are declared only after `tool_search` loads them.
+- `direct` (default) — `direct` and `model-only` tools are offered directly, plus `execute`; `hidden` tools are never offered, and `deferred`/`codemode` tools are declared only after `tool_search` loads them.
 - `hybrid` — `execute`, `edit`, `write`, `bash`, and the session tools stay direct, plus `model-only` tools and any `tool_search`-loaded tools; every other script-callable tool is listed in the system prompt catalog.
 - `execute` — catalog-first: the model is offered `execute`, `question`, `task`, `todo`, `goal`, `model-only` tools, and `tool_search`-loaded tools; every other script-callable tool is listed in the system prompt catalog.
 

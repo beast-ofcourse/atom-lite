@@ -35,7 +35,6 @@ export interface ModelTurnRequest {
   usageLedger?: UsageLedger;
   /** Per-runtime cache fingerprint history for miss attribution. */
   cacheTracker?: CacheFingerprintTracker;
-  /** Detail to attribute a tool-list cache miss to, when known. */
   toolChangeDetail?: string;
   /** Session id recorded alongside the call, when known. */
   sessionId?: string;

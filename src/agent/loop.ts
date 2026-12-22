@@ -30,10 +30,16 @@ import {
 } from "../codemode/selection.js";
 import {
   rankEntries,
+  searchWords,
   splitWords,
   type RankEntry,
 } from "../codemode/ranking.js";
-import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
+import { effectiveExposure, isLoadableExposure } from "../tools/exposure.js";
+import {
+  firstInvalidParameterName,
+  toolParameterEntries,
+  type ToolParameterEntry,
+} from "../tools/tool-parameters.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
@@ -550,54 +556,6 @@ export function sessionSelectionForSession(session: unknown): SessionSelection {
   return sessionSelectionFromEvents(events);
 }
 
-interface ToolParameterEntry {
-  name: string;
-  description?: string;
-}
-
-const PROVIDER_PARAMETER_NAME = /^[A-Za-z0-9_.-]+$/;
-
-function toolParameterEntries(tool: Tool): ToolParameterEntry[] {
-  const parameters = tool.definition.parameters;
-  if (
-    !parameters ||
-    typeof parameters !== "object" ||
-    Array.isArray(parameters)
-  ) {
-    return [];
-  }
-  const properties = (parameters as { properties?: unknown }).properties;
-  if (
-    !properties ||
-    typeof properties !== "object" ||
-    Array.isArray(properties)
-  ) {
-    return [];
-  }
-  const entries: ToolParameterEntry[] = [];
-  for (const [name, schema] of Object.entries(
-    properties as Record<string, unknown>,
-  )) {
-    if (name === TOOL_HASH_PARAM) continue;
-    const description =
-      schema &&
-      typeof schema === "object" &&
-      !Array.isArray(schema) &&
-      typeof (schema as { description?: unknown }).description === "string"
-        ? (schema as { description: string }).description
-        : undefined;
-    entries.push(description === undefined ? { name } : { name, description });
-  }
-  return entries;
-}
-
-function firstInvalidParameterName(
-  entries: readonly ToolParameterEntry[],
-): string | undefined {
-  return entries.find((entry) => !PROVIDER_PARAMETER_NAME.test(entry.name))
-    ?.name;
-}
-
 export class AgentRuntime {
   private provider: AgentRuntimeOptions["provider"];
   private model: string;
@@ -1090,26 +1048,20 @@ export class AgentRuntime {
     this.contextManager.setPromptSuffix(text);
   }
 
-  /** Tool names activated for the current branch via `tool_loaded` events. */
   getLoadedTools(): ReadonlySet<string> {
     return this.loadedToolNames;
   }
 
-  /**
-   * Activate deferred/codemode tools for the next model call and record one
-   * `tool_loaded` event on the current session branch.
-   */
   activateTools(names: readonly string[]): string[] {
     const added: string[] = [];
     const seen = new Set<string>();
     for (const name of names) {
-      if (typeof name !== "string" || seen.has(name)) continue;
+      if (seen.has(name)) continue;
       seen.add(name);
       if (this.loadedToolNames.has(name)) continue;
       const tool = this.toolMap.get(name);
       if (!tool) continue;
-      const exposure = tool.exposure ?? "direct";
-      if (exposure !== "deferred" && exposure !== "codemode") continue;
+      if (!isLoadableExposure(effectiveExposure(tool))) continue;
       added.push(name);
     }
     if (added.length === 0) return [];
@@ -1125,17 +1077,12 @@ export class AgentRuntime {
     return added;
   }
 
-  /**
-   * Rank undeclared deferred/Code Mode tools for `query`, activate the best
-   * matches, and report what was loaded or skipped.
-   */
   searchAndActivateTools(query: string, limit: number): ToolSearchOutcome {
     const providerToolNames = new Set(
       this.providerTools().map((tool) => tool.definition.name),
     );
     const candidates = this.tools.filter((tool) => {
-      const exposure = tool.exposure ?? "direct";
-      if (exposure !== "deferred" && exposure !== "codemode") return false;
+      if (!isLoadableExposure(effectiveExposure(tool))) return false;
       return !providerToolNames.has(tool.definition.name);
     });
     const entries = candidates.map((tool, position) => {
@@ -1171,7 +1118,24 @@ export class AgentRuntime {
       };
       return entry;
     });
-    const ranked = rankEntries(entries, query, entries);
+    const trimmedQuery = query.trim();
+    const hasTerms = searchWords(trimmedQuery).length > 0;
+    let ranked: typeof entries;
+    if (hasTerms) {
+      ranked = rankEntries(entries, trimmedQuery, entries);
+    } else {
+      const normalized = trimmedQuery.toLowerCase();
+      ranked = entries
+        .filter(
+          (entry) =>
+            entry.name.toLowerCase() === normalized ||
+            entry.key.toLowerCase() === normalized,
+        )
+        .sort((left, right) =>
+          left.key < right.key ? -1 : left.key > right.key ? 1 : 0,
+        );
+    }
+    if (ranked.length === 0) return { loaded: [], skipped: [] };
     const skipped: ToolSearchOutcome["skipped"] = [];
     const selected: Array<{ name: string; description: string }> = [];
     for (const entry of ranked) {
@@ -1185,24 +1149,19 @@ export class AgentRuntime {
       }
       selected.push({
         name: entry.key,
-        description: entry.tool.definition.description ?? "",
+        description: entry.tool.definition.description,
       });
     }
-    const added = this.activateTools(selected.map((entry) => entry.name));
-    const selectedByName = new Map(
-      selected.map((entry) => [entry.name, entry]),
+    const added = new Set(
+      this.activateTools(selected.map((entry) => entry.name)),
     );
-    const loaded = added.map((name) => ({
-      name,
-      description: selectedByName.get(name)?.description ?? "",
-    }));
+    const loaded = selected
+      .filter((entry) => added.has(entry.name))
+      .map((entry) => ({
+        name: entry.name,
+        description: entry.description,
+      }));
     return { loaded, skipped };
-  }
-
-  private consumeToolChangeDetail(): string | undefined {
-    const detail = this.pendingToolChangeDetail;
-    this.pendingToolChangeDetail = undefined;
-    return detail;
   }
 
   /**
@@ -1355,7 +1314,6 @@ export class AgentRuntime {
     return wrapped;
   }
 
-  /** Direct-call map: exposes only tools the model may call directly. */
   private directCallToolMap(): Map<
     string,
     AgentRuntimeOptions["tools"][number]
@@ -1363,12 +1321,9 @@ export class AgentRuntime {
     const wrapped = this.dispatchToolMap();
     const visible = new Map<string, AgentRuntimeOptions["tools"][number]>();
     for (const [name, tool] of wrapped) {
-      const exposure = tool.exposure ?? "direct";
+      const exposure = effectiveExposure(tool);
       if (exposure === "hidden") continue;
-      if (
-        (exposure === "deferred" || exposure === "codemode") &&
-        !this.loadedToolNames.has(name)
-      ) {
+      if (isLoadableExposure(exposure) && !this.loadedToolNames.has(name)) {
         continue;
       }
       visible.set(name, tool);
@@ -2296,10 +2251,10 @@ export class AgentRuntime {
       string,
       { description?: string; deferred: boolean; codemode: boolean }
     >();
-    for (const tool of this.tools ?? []) {
+    for (const tool of this.tools) {
       const metadata = tool.mcpServer;
       if (!metadata) continue;
-      const exposure = tool.exposure ?? metadata.exposure ?? "direct";
+      const exposure = effectiveExposure(tool);
       const server = servers.get(metadata.name) ?? {
         deferred: false,
         codemode: false,
@@ -2809,7 +2764,7 @@ export class AgentRuntime {
         steps.push(step);
         await this.beginWarming(messages, providerToolDefinitions, session);
         try {
-          const toolChangeDetail = this.consumeToolChangeDetail();
+          const toolChangeDetail = this.pendingToolChangeDetail;
           for await (const ev of runModelTurn({
             provider: this.provider,
             model: this.model,
@@ -2942,6 +2897,7 @@ export class AgentRuntime {
           }
           throw modelError;
         }
+        this.pendingToolChangeDetail = undefined;
 
         if (response) {
           response.thinkingLevel = this.reasoning;
@@ -3646,7 +3602,7 @@ export class AgentRuntime {
     } | null = null;
     await this.beginWarming(messages, toolDefs, session);
     try {
-      const toolChangeDetail = this.consumeToolChangeDetail();
+      const toolChangeDetail = this.pendingToolChangeDetail;
       for await (const ev of runModelTurn({
         provider: this.provider,
         model: this.model,
@@ -3679,6 +3635,7 @@ export class AgentRuntime {
     } finally {
       void this.warmer?.endRequest();
     }
+    this.pendingToolChangeDetail = undefined;
     if (response?.message?.content) {
       const text = response.message.content
         .map((part) => (part.type === "text" ? (part.text ?? "") : ""))

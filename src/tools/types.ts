@@ -1,7 +1,8 @@
 import type { ToolDefinition, ToolCall, ImagePart } from "../types.js";
 import type { WebConfig } from "../config/schema.js";
+import type { ToolExposure } from "./exposure.js";
 export type { ImagePart };
-export type { ToolDefinition, ToolCall };
+export type { ToolDefinition, ToolCall, ToolExposure };
 
 export interface ToolResult {
   toolCallId: string;
@@ -40,12 +41,17 @@ export type ToolSearch = (
   limit: number,
 ) => ToolSearchOutcome | Promise<ToolSearchOutcome>;
 
+export interface McpServerMetadata {
+  name: string;
+  description?: string;
+}
+
 export interface Tool {
   definition: ToolDefinition;
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
   annotations?: Record<string, unknown>;
-  exposure?: string;
-  mcpServer?: { name: string; description?: string; exposure?: string };
+  exposure?: ToolExposure;
+  mcpServer?: McpServerMetadata;
 }
 
 export interface ToolContext {
@@ -74,7 +80,6 @@ export interface ToolContext {
   todos?: import("../runtime/todos.js").TodoStore;
   /** Session goal, if available. */
   goal?: import("../runtime/goal.js").GoalStore;
-  /** Searches deferred/Code Mode tools and activates matches for the next call. */
   toolSearch?: ToolSearch;
   /** True when an independent goal reviewer is configured for this runtime. */
   goalReviewConfigured?: boolean;

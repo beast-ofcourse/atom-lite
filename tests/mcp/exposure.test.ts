@@ -1,9 +1,13 @@
+// Contract: MCP server/tool exposure configuration resolves to effective
+// exposures, descriptions, and McpTool metadata, and runtime.toolSearch is
+// validated with its documented default.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpClient } from "../../dist/mcp/client.js";
+import type { McpTransportHandlers } from "../../dist/mcp/types.js";
 import {
   McpManager,
   resolveServerExposure,
@@ -27,22 +31,28 @@ function serverConfig(overrides: Record<string, unknown> = {}) {
   });
 }
 
-function makeFactory(state: any) {
+interface FakeServerState {
+  instructions?: unknown;
+  tools?: Array<{ name: string }>;
+}
+
+function makeFactory(state: { servers: Record<string, FakeServerState> }) {
   class FakeTransport {
     name: string;
-    handlers: any;
+    handlers: McpTransportHandlers | undefined;
     constructor(name: string) {
       this.name = name;
     }
-    setHandlers(h: any) {
-      this.handlers = h;
+    setHandlers(handlers: McpTransportHandlers) {
+      this.handlers = handlers;
     }
     async start() {}
-    send(msg: any) {
+    send(raw: unknown) {
+      const msg = raw as { id?: number | string; method?: string };
       const s = state.servers[this.name];
       if (msg.method === "initialize") {
         queueMicrotask(() =>
-          this.handlers.onMessage({
+          this.handlers?.onMessage({
             jsonrpc: "2.0",
             id: msg.id,
             result: {
@@ -57,7 +67,7 @@ function makeFactory(state: any) {
         );
       } else if (msg.method === "tools/list") {
         queueMicrotask(() =>
-          this.handlers.onMessage({
+          this.handlers?.onMessage({
             jsonrpc: "2.0",
             id: msg.id,
             result: { tools: s?.tools ?? [] },
@@ -75,7 +85,7 @@ function makeFactory(state: any) {
 
 async function connectServer(
   configOverrides: Record<string, unknown>,
-  serverState: Record<string, unknown>,
+  serverState: FakeServerState,
 ) {
   const state = { servers: { srv: serverState } };
   const manager = new McpManager({
@@ -399,7 +409,6 @@ test("McpTool exposes resolved exposure and server metadata", async () => {
   assert.deepEqual(pub.mcpServer, {
     name: "srv",
     description: "Service tools",
-    exposure: "direct",
   });
 
   const priv = mcpTools.find(
@@ -409,7 +418,6 @@ test("McpTool exposes resolved exposure and server metadata", async () => {
   assert.deepEqual(priv.mcpServer, {
     name: "srv",
     description: "Service tools",
-    exposure: "deferred",
   });
 });
 
@@ -418,7 +426,6 @@ test("McpTool omits server description when neither config nor instructions prov
   assert.equal(mcpTools[0].exposure, "codemode");
   assert.deepEqual(mcpTools[0].mcpServer, {
     name: "srv",
-    exposure: "codemode",
   });
   assert.equal("description" in mcpTools[0].mcpServer!, false);
 });

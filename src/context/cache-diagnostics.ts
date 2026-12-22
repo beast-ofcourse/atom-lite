@@ -88,7 +88,6 @@ export interface CacheFingerprintInput {
   options?: Record<string, unknown>;
   variant?: ModelVariant;
   tools?: ToolDefinition[];
-  /** Detail to attribute a tools-changed miss to, overriding the changed names. */
   toolChangeDetail?: string;
   messages: Message[];
   usage?: TokenUsage;

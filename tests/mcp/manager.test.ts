@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpManager } from "../../dist/mcp/manager.js";
 import { formatMcpStatus } from "../../dist/mcp/format.js";
+import type { McpTransportHandlers } from "../../dist/mcp/types.js";
 
 class FakeTransport {
   name: string;
@@ -133,21 +134,28 @@ test("lazy connect and namespaced tools", async () => {
   assert.equal(manager.status()[0].toolCount, 1);
 });
 
+// Contract: a second syncTools() call joins an in-flight connect instead of
+// returning an empty tool list.
 test("syncTools awaits a connection already in flight", async () => {
-  let handlers: any;
+  let handlers: McpTransportHandlers | undefined;
   let releaseToolsList!: () => void;
+  let toolsListRequested!: () => void;
   const toolsListGate = new Promise<void>((resolve) => {
     releaseToolsList = resolve;
   });
+  const toolsListSeen = new Promise<void>((resolve) => {
+    toolsListRequested = resolve;
+  });
   const transport = {
-    setHandlers(h: any) {
+    setHandlers(h: McpTransportHandlers) {
       handlers = h;
     },
     async start() {},
-    send(msg: any) {
+    send(raw: unknown) {
+      const msg = raw as { id?: number | string; method?: string };
       if (msg.method === "initialize") {
         queueMicrotask(() =>
-          handlers.onMessage({
+          handlers?.onMessage({
             jsonrpc: "2.0",
             id: msg.id,
             result: {
@@ -158,8 +166,9 @@ test("syncTools awaits a connection already in flight", async () => {
           }),
         );
       } else if (msg.method === "tools/list") {
+        toolsListRequested();
         void toolsListGate.then(() =>
-          handlers.onMessage({
+          handlers?.onMessage({
             jsonrpc: "2.0",
             id: msg.id,
             result: { tools: [{ name: "t" }] },
@@ -188,7 +197,7 @@ test("syncTools awaits a connection already in flight", async () => {
 
   const first = manager.syncTools();
   const second = manager.syncTools();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await toolsListSeen;
   releaseToolsList();
   const [firstTools, secondTools] = await Promise.all([first, second]);
   assert.deepEqual(

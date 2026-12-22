@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
-import { FakeProvider } from "../../dist/providers/fake.js";
+import { FakeProvider, type FakeResponse } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 import { hasCloneablePath } from "../../dist/sessions/tree.js";
 import {
@@ -15,13 +15,13 @@ import {
   selectProviderTools,
 } from "../../dist/codemode/selection.js";
 import type { Tool, ToolCall, ToolResult } from "../../dist/tools/types.js";
-import type { ModelRequest } from "../../dist/types.js";
+import type { Message, ModelRequest } from "../../dist/types.js";
 
 type TestTool = Tool & { runs: number };
 
 function makeTool(
   name: string,
-  exposure?: string,
+  exposure?: Tool["exposure"],
   body = `ran:${name}`,
 ): TestTool {
   const tool: TestTool = {
@@ -47,12 +47,12 @@ interface Captured {
 
 function capturingProvider(
   captured: Captured[],
-  responses: any[] = [{ text: "done" }],
+  responses: FakeResponse[] = [{ text: "done" }],
 ): FakeProvider {
   return new FakeProvider(responses, {
     respond: (request: ModelRequest) => {
       captured.push({
-        tools: (request.tools ?? []).map((tool: any) => tool.name),
+        tools: (request.tools ?? []).map((tool) => tool.name),
         system: String(request.messages?.[0]?.content ?? ""),
       });
       return undefined;
@@ -722,8 +722,11 @@ test("direct calls reject hidden and unloaded deferred/codemode tools; loaded on
     const resultById = () =>
       new Map(
         session.messages
-          .filter((message) => message.role === "tool")
-          .map((message: any) => [message.toolCallId, message]),
+          .filter(
+            (message): message is Extract<Message, { role: "tool" }> =>
+              message.role === "tool",
+          )
+          .map((message) => [message.toolCallId, message]),
       );
     const first = resultById();
     for (const [id, name] of [

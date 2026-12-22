@@ -58,7 +58,12 @@ test("tool_search definition is model-only, read-only, and constant", () => {
   assert.match(TOOL_SEARCH_DESCRIPTION, /Code Mode/);
   assert.match(TOOL_SEARCH_DESCRIPTION, /next call/);
 
-  const parameters = toolSearchTool.definition.parameters as any;
+  const parameters = toolSearchTool.definition.parameters as {
+    type?: string;
+    required?: string[];
+    additionalProperties?: boolean;
+    properties: Record<string, { type?: string; minimum?: number }>;
+  };
   assert.equal(parameters.type, "object");
   assert.deepEqual(parameters.required, ["query"]);
   assert.equal(parameters.additionalProperties, false);

@@ -1,3 +1,6 @@
+// Contract: the shared BM25 tool ranker pins exact-name-first ordering,
+// term-coverage ordering, field weights, tokenization (camelCase, plurals,
+// stop words, Unicode), and deterministic tie-breaking.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -6,13 +9,11 @@ import {
   fieldWeights,
   k1,
   prefixWeight,
-  rankDocuments,
   rankEntries,
   searchFields,
   searchWords,
   splitWords,
   stem,
-  tokenize,
   type RankEntry,
 } from "../../dist/codemode/ranking.js";
 
@@ -85,14 +86,14 @@ test("splitWords splits camelCase, punctuation, and underscores", () => {
   assert.deepEqual(splitWords(""), []);
 });
 
-test("searchWords drops English stop words and applies stemming; tokenize aliases it", () => {
+test("searchWords drops English stop words and applies stemming", () => {
   assert.deepEqual(searchWords("The list of user groups"), [
     "list",
     "user",
     "group",
   ]);
   assert.deepEqual(searchWords("issues"), ["issue"]);
-  assert.deepEqual(tokenize("searches"), ["search"]);
+  assert.deepEqual(searchWords("searches"), ["search"]);
   assert.deepEqual(searchWords("the of and"), []);
 });
 
@@ -257,7 +258,7 @@ test("empty or stop-word-only queries return entries sorted by key", () => {
   assert.deepEqual(rank(specs, "the of and"), ["a", "b", "c"]);
 });
 
-test("ranking is deterministic and rankDocuments aliases rankEntries", () => {
+test("ranking is deterministic", () => {
   const specs = [
     { key: "beta_read", description: "Read a file" },
     { key: "alpha_read", description: "Read a file" },
@@ -266,9 +267,6 @@ test("ranking is deterministic and rankDocuments aliases rankEntries", () => {
   const forward = rank(specs, "read");
   assert.deepEqual(forward, ["alpha_read", "beta_read"]);
   assert.deepEqual(rank([...specs].reverse(), "read"), forward);
-  assert.equal(rankDocuments, rankEntries);
-  const entries = makeEntries(specs);
-  assert.deepEqual(keys(rankDocuments(entries, "read")), forward);
 });
 
 test("caller-side limit slicing preserves deterministic rank order", () => {
@@ -337,4 +335,12 @@ test("rankEntries ranks a subset against the full index", () => {
     "github.list_issues",
   ]);
   assert.deepEqual(rankEntries(github, "message", entries), []);
+});
+
+test("an exact stop-word tool name still ranks first", () => {
+  const specs = [
+    { key: "can", name: "can", description: "Check permissions" },
+    { key: "alpha", description: "Alpha tool" },
+  ];
+  assert.deepEqual(rank(specs, "can"), ["can", "alpha"]);
 });

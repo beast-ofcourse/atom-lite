@@ -20,11 +20,6 @@ function failure(call: ToolCall, content: string): ToolResult {
   };
 }
 
-function firstLine(description: string | undefined): string {
-  if (typeof description !== "string") return "";
-  return (description.split(/\r?\n/, 1)[0] ?? "").trim();
-}
-
 export const toolSearchTool: Tool = {
   exposure: "model-only",
   annotations: { readOnlyHint: true },
@@ -50,7 +45,7 @@ export const toolSearchTool: Tool = {
     },
   },
   async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
-    const args = (call.arguments ?? {}) as Record<string, unknown>;
+    const args = call.arguments;
     if (typeof args.query !== "string" || args.query.trim() === "") {
       return failure(call, INVALID_QUERY);
     }
@@ -66,7 +61,7 @@ export const toolSearchTool: Tool = {
     }
     const outcome = await ctx.toolSearch(
       args.query.trim(),
-      (limit as number | undefined) ?? DEFAULT_TOOL_SEARCH_LIMIT,
+      limit ?? DEFAULT_TOOL_SEARCH_LIMIT,
     );
     const { loaded, skipped } = outcome;
     if (loaded.length === 0 && skipped.length === 0) {
@@ -81,7 +76,8 @@ export const toolSearchTool: Tool = {
       `Loaded ${loaded.length} tool(s). They are available from your next call:`,
     ];
     for (const tool of loaded) {
-      lines.push(`- ${tool.name}: ${firstLine(tool.description)}`);
+      const firstLine = (tool.description.split(/\r?\n/, 1)[0] ?? "").trim();
+      lines.push(`- ${tool.name}: ${firstLine}`);
     }
     for (const item of skipped) {
       lines.push(

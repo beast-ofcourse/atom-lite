@@ -17,13 +17,14 @@ import {
   normalizeCodeModeSurface,
   type CodeModeSurface,
 } from "../codemode/selection.js";
+import { effectiveExposure, isScriptCallableExposure } from "./exposure.js";
 import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
 
 export interface CodeModeLimits {
   timeoutMs?: number;
   maxToolCalls?: number;
   maxOutputBytes?: number;
-  /** Surface: `direct` lists every tool; `hybrid` keeps edit/write/bash direct; `execute` is catalog-first (`execute` + session tools). Default `direct`. */
+  /** Surface: `direct` lists direct, model-only, and loaded tools; `hybrid` keeps edit/write/bash direct; `execute` is catalog-first. Default `direct`. */
   mode?: CodeModeSurface;
 }
 
@@ -280,10 +281,9 @@ export function createCodeModeTool(
   const allBaseTools = baseTools.filter(
     (tool) => tool.definition.name !== "execute",
   );
-  const atomTools = allBaseTools.filter((tool) => {
-    const exposure = tool.exposure ?? "direct";
-    return exposure !== "hidden" && exposure !== "model-only";
-  });
+  const atomTools = allBaseTools.filter((tool) =>
+    isScriptCallableExposure(effectiveExposure(tool)),
+  );
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
   const mode: CodeModeSurface = normalizeCodeModeSurface(limits.mode);
   // `timeoutMs` is the foreground wait budget; it never kills a script.
@@ -489,8 +489,8 @@ export function createCodeModeTool(
     }
     const intro =
       mode === "hybrid"
-        ? "Hybrid Code Mode is active: only `execute`, `edit`, `write`, `bash`, `question`, `task`, `todo`, and `goal` are offered directly; every tool below is callable only from a Code Mode script."
-        : "Catalog-first Code Mode is active: only `execute`, `question`, `task`, `todo`, and `goal` are offered directly; every tool below is callable only from a Code Mode script.";
+        ? "Hybrid Code Mode is active: `execute`, `edit`, `write`, `bash`, `question`, `task`, `todo`, `goal`, `model-only` tools, and tools loaded by `tool_search` are offered directly; every tool below is callable only from a Code Mode script."
+        : "Catalog-first Code Mode is active: `execute`, `question`, `task`, `todo`, `goal`, `model-only` tools, and tools loaded by `tool_search` are offered directly; every tool below is callable only from a Code Mode script.";
     runtime.setCodeModeCatalog(`${intro}\n\n${catalogMemo.text}`);
   }
   applyCatalog();

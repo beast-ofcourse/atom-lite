@@ -7,7 +7,7 @@
 [![license](https://img.shields.io/github/license/beast-ofcourse/atom-lite?color=2c806b)](./LICENSE)
 [![node](https://img.shields.io/node/v/atom-lite?color=2c806b&logo=node.js)](https://nodejs.org)
 
-A local-first, model-agnostic coding agent for the terminal. One agent loop, twelve built-in tools, subagents, Code Mode, durable JSONL sessions, and explicit safety boundaries. No cloud account or control plane is needed; usage telemetry is on by default, opt-out, and content-free.
+A local-first, model-agnostic coding agent for the terminal. One agent loop, thirteen built-in tools, subagents, Code Mode, durable JSONL sessions, and explicit safety boundaries. No cloud account or control plane is needed; usage telemetry is on by default, opt-out, and content-free.
 
 > **Note:** Atom-lite is not a fork of the Pi coding agent. Its agent harness is built from scratch and is unrelated to Pi.
 
@@ -53,7 +53,7 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 ## Features
 
 - **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch.
-- **Twelve built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, plus Code Mode `execute` and optional LSP tools.
+- **Thirteen built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools.
 - **Subagents.** Delegate one bounded job to a `mode: subagent` persona through the `task` tool. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
 - **Agent personas and skills.** Named personas set role instructions, temperature, and tool permissions. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
 - **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call; choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.

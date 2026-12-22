@@ -1,3 +1,5 @@
+import { effectiveExposure, isLoadableExposure } from "../tools/exposure.js";
+
 /** Code Mode surface modes. */
 export type CodeModeSurface = "direct" | "hybrid" | "execute";
 
@@ -29,10 +31,6 @@ export interface SelectableTool {
   readonly exposure?: string;
 }
 
-function exposureOf(tool: SelectableTool): string {
-  return tool.exposure ?? "direct";
-}
-
 function isLoaded(
   tool: SelectableTool,
   loaded: ReadonlySet<string> | undefined,
@@ -55,12 +53,10 @@ export function selectProviderTools<T extends SelectableTool>(
   mode = normalizeCodeModeSurface(mode);
   const allowlist = mode === "direct" ? null : directAllowlist(mode);
   return tools.filter((tool) => {
-    const exposure = exposureOf(tool);
+    const exposure = effectiveExposure(tool);
     if (exposure === "hidden") return false;
-    if (exposure === "deferred" || exposure === "codemode") {
-      return isLoaded(tool, loaded);
-    }
     if (exposure === "model-only") return true;
+    if (isLoadableExposure(exposure)) return isLoaded(tool, loaded);
     if (allowlist === null) return true;
     return (
       tool.definition.name === EXECUTE_TOOL_NAME ||
@@ -80,11 +76,9 @@ export function hiddenTools<T extends SelectableTool>(
   const allowlist = directAllowlist(mode);
   return tools.filter((tool) => {
     if (tool.definition.name === EXECUTE_TOOL_NAME) return false;
-    const exposure = exposureOf(tool);
+    const exposure = effectiveExposure(tool);
     if (exposure === "hidden" || exposure === "model-only") return false;
-    if (exposure === "deferred" || exposure === "codemode") {
-      return !isLoaded(tool, loaded);
-    }
+    if (isLoadableExposure(exposure)) return !isLoaded(tool, loaded);
     return !allowlist.has(tool.definition.name);
   });
 }

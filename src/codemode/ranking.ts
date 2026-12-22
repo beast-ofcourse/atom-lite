@@ -4,19 +4,12 @@ export type SearchField =
 export type SearchFields = Readonly<Record<SearchField, ReadonlyArray<string>>>;
 
 export type RankEntry = {
-  /** Stable identifier, used for exact-name matching and deterministic tie-breaking. */
   readonly key: string;
-  /** The tool's short name; an exact query equal to it ranks the tool first. */
   readonly name: string;
-  /** Position in the full search index, for scoring through the word index. */
   readonly position: number;
-  /** The tool's searchable text by field, read when the word index is built. */
   readonly text: () => SearchFields;
-  /** Words in the tool's own name. */
   readonly nameLength: number;
 };
-
-export type SearchEntry = RankEntry;
 
 /** Standard field-weighted BM25 (k1 1.2, b 0.75) plus a preference for short names. */
 export const fieldWeights: Readonly<Record<SearchField, number>> = {
@@ -173,8 +166,6 @@ export const searchWords = (text: string): Array<string> =>
     )
     .filter((word) => !stopWords.has(word))
     .map(stem);
-
-export const tokenize = searchWords;
 
 const fieldWords = (
   text: string,
@@ -371,8 +362,24 @@ export const rankEntries = <E extends RankEntry>(
   index: ReadonlyArray<E> = entries,
 ): Array<E> => {
   const terms = [...new Set(searchWords(query))];
-  if (terms.length === 0)
-    return [...entries].sort((left, right) => compareText(left.key, right.key));
+  const exactQuery = query.trim().toLowerCase();
+  const exact =
+    exactQuery === ""
+      ? []
+      : entries
+          .filter(
+            (entry) =>
+              entry.name.toLowerCase() === exactQuery ||
+              entry.key.toLowerCase() === exactQuery,
+          )
+          .sort((left, right) => compareText(left.key, right.key));
+  const exactPositions = new Set(exact.map((entry) => entry.position));
+  if (terms.length === 0) {
+    const rest = entries
+      .filter((entry) => !exactPositions.has(entry.position))
+      .sort((left, right) => compareText(left.key, right.key));
+    return [...exact, ...rest];
+  }
   const words = wordIndexFor(index);
   const allowed =
     entries === index
@@ -407,18 +414,6 @@ export const rankEntries = <E extends RankEntry>(
       coverage.set(position, (coverage.get(position) ?? 0) + 1);
     }
   }
-  const exactQuery = query.trim().toLowerCase();
-  const exact =
-    exactQuery === ""
-      ? []
-      : entries
-          .filter(
-            (entry) =>
-              entry.name.toLowerCase() === exactQuery ||
-              entry.key.toLowerCase() === exactQuery,
-          )
-          .sort((left, right) => compareText(left.key, right.key));
-  const exactPositions = new Set(exact.map((entry) => entry.position));
   const ranked = [...scores]
     .filter(([position]) => !exactPositions.has(position))
     .map(([position, score]) => ({
@@ -431,5 +426,3 @@ export const rankEntries = <E extends RankEntry>(
     .map(({ entry }) => entry);
   return [...exact, ...ranked];
 };
-
-export const rankDocuments = rankEntries;

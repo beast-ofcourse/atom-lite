@@ -116,7 +116,7 @@ export const RuntimeConfigSchema = z
     codeMode: z
       .object({
         enabled: z.boolean().default(true),
-        /** Surface: `direct` lists every tool; `hybrid` keeps edit/write/bash direct and routes bulk read tools through `execute`; `execute` offers only `execute` plus session tools, full tool catalog in the prompt. Default `direct`. */
+        /** Surface: `direct` lists direct, model-only, and loaded tools; `hybrid` keeps edit/write/bash direct and routes bulk read tools through `execute`; `execute` is catalog-first. Default `direct`. */
         mode: z.enum(["direct", "hybrid", "execute"]).default("direct"),
         timeoutMs: z.number().int().positive().default(120000),
         maxToolCalls: z.number().int().nonnegative().default(500),

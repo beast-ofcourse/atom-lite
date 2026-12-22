@@ -120,7 +120,7 @@ Instructions and the skill index are placed ahead of the conversation history so
 
 #### Stable prefix and tool declaration
 
-The leading tool declaration is stable for the session. `goal` stays advertised even before a goal exists, so creating or clearing a goal mid-session does not rewrite the tool list; calling it without a goal returns `GOAL_NOT_SET`. `question` is advertised only when the interactive question bridge exists, which is constant for a process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change) are explicit cache boundaries and are attributed in cache-miss diagnostics. Top-level request options (`effort`, `reasoning`, `temperature`) and the selected variant change only on an explicit model, effort, variant, or persona switch.
+The leading tool declaration is stable for the session. `goal` stays advertised even before a goal exists, so creating or clearing a goal mid-session does not rewrite the tool list; calling it without a goal returns `GOAL_NOT_SET`. `question` is advertised only when the interactive question bridge exists, which is constant for a process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change, a `tool_search` activation) are explicit cache boundaries and are attributed in cache-miss diagnostics. Top-level request options (`effort`, `reasoning`, `temperature`) and the selected variant change only on an explicit model, effort, variant, or persona switch.
 
 #### Summary, background, and native compaction shape reuse
 

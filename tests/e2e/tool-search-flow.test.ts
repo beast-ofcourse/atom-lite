@@ -501,6 +501,17 @@ test("--tools tool_search filters the request to tool_search", async () => {
   assert.deepEqual(toolNames(request), ["tool_search"]);
 });
 
+test("--tools read filters exactly to read without the synthetic execute tool", async () => {
+  const request = await runSingleRequest({}, [
+    "--json",
+    "--no-session",
+    "--tools",
+    "read",
+    "say ok",
+  ]);
+  assert.deepEqual(toolNames(request), ["read"]);
+});
+
 test("--no-tools sends no tool definitions", async () => {
   const request = await runSingleRequest({}, [
     "--json",

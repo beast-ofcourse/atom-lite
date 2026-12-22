@@ -2,11 +2,13 @@
 // exposure filtering, ranking, constant definition, cache diagnostics, and resume.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
-import { FakeProvider } from "../../dist/providers/fake.js";
+import { ExtensionLoader } from "../../dist/extensions/loader.js";
+import { resolveModelTools } from "../../dist/extensions/tool-adapter.js";
+import { FakeProvider, type FakeResponse } from "../../dist/providers/fake.js";
 import {
   InMemorySession,
   JsonlSessionStore,
@@ -24,7 +26,7 @@ type TestTool = Tool & { runs: number };
 function makeTool(
   name: string,
   options: {
-    exposure?: string;
+    exposure?: Tool["exposure"];
     description?: string;
     parameters?: Record<string, unknown>;
     mcpServer?: Tool["mcpServer"];
@@ -54,11 +56,11 @@ function makeTool(
 
 function capturingProvider(
   captured: string[][],
-  responses: any[],
+  responses: FakeResponse[],
 ): FakeProvider {
   return new FakeProvider(responses, {
     respond: (request: ModelRequest) => {
-      captured.push((request.tools ?? []).map((tool: any) => tool.name));
+      captured.push((request.tools ?? []).map((tool) => tool.name));
       return undefined;
     },
   });
@@ -681,7 +683,7 @@ test("generate attributes a pending tool_search activation to tools-changed", as
     const records: UsageRecord[] = [];
     const provider = new FakeProvider([], {
       respond: (request) => {
-        captured.push((request.tools ?? []).map((tool: any) => tool.name));
+        captured.push((request.tools ?? []).map((tool) => tool.name));
         return {
           text: "answer",
           usage: { input: 0, cacheRead: 0, cacheWrite: 50, output: 2 },
@@ -850,6 +852,269 @@ test("tree navigation before the tool_loaded event removes the tool from the nex
     assert.equal(runtime.getLoadedTools().has("deferred_tool"), true);
     await runtime.runAgentTurn("back", session, new AbortController().signal);
     assert.ok(captured[requestAfterActivation + 1]!.includes("deferred_tool"));
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a stop-word-only query does not activate any tool", async () => {
+  const workspace = tempWorkspace("tool-search-stopwords-");
+  try {
+    const deferred = makeTool("deferred_tool", {
+      exposure: "deferred",
+      description: "Deferred capability",
+    });
+    const captured: string[][] = [];
+    const provider = capturingProvider(captured, [
+      {
+        toolCalls: [
+          {
+            id: "s1",
+            name: "tool_search",
+            arguments: { query: "the of and" },
+          },
+        ],
+      },
+      { text: "done" },
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace,
+      tools: [deferred, toolSearchTool],
+      codeMode: { mode: "direct" },
+      backgroundTasks: null,
+    });
+    const session = new InMemorySession("stopword-session", workspace);
+    await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+    const searchResult = session.messages.find(
+      (message) => message.role === "tool" && message.name === "tool_search",
+    );
+    assert.equal(searchResult?.content, "No matching tools found.");
+    assert.equal(
+      session.getEntries().filter((entry) => entry.type === "tool_loaded")
+        .length,
+      0,
+    );
+    assert.ok(!captured[1]!.includes("deferred_tool"));
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+for (const mode of ["direct", "hybrid", "execute"] as const) {
+  test(`tool_search is declared and loads a deferred tool in ${mode} mode`, async () => {
+    const workspace = tempWorkspace("tool-search-surface-");
+    try {
+      const deferred = makeTool("deferred_tool", {
+        exposure: "deferred",
+        description: "Deferred capability",
+      });
+      const captured: string[][] = [];
+      const provider = capturingProvider(captured, [
+        {
+          toolCalls: [
+            {
+              id: "s1",
+              name: "tool_search",
+              arguments: { query: "deferred" },
+            },
+          ],
+        },
+        { text: "done" },
+      ]);
+      const runtime = new AgentRuntime({
+        provider,
+        workspace,
+        tools: [deferred, toolSearchTool],
+        codeMode: { mode },
+        backgroundTasks: null,
+      });
+      const session = new InMemorySession(`surface-${mode}`, workspace);
+      await runtime.runAgentTurn(
+        "find it",
+        session,
+        new AbortController().signal,
+      );
+      assert.ok(captured[0]!.includes("tool_search"), captured[0]!.join(","));
+      assert.ok(!captured[0]!.includes("deferred_tool"));
+      assert.ok(captured[1]!.includes("deferred_tool"), captured[1]!.join(","));
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+}
+
+test("a deferred tool marked inactive by setActiveTools is excluded from tool_search", async () => {
+  const dir = tempWorkspace("tool-search-inactive-");
+  try {
+    writeFileSync(
+      join(dir, "inactive.js"),
+      [
+        "export default (api) => {",
+        '  api.registerTool({ name: "active_deferred", label: "a", description: "Active deferred", exposure: "deferred", execute: async () => "active" });',
+        '  api.registerTool({ name: "offline_worker", label: "b", description: "Offline worker", exposure: "deferred", execute: async () => "offline" });',
+        '  api.setActiveTools(["active_deferred"]);',
+        "};",
+        "",
+      ].join("\n"),
+    );
+    const loader = new ExtensionLoader({
+      userDir: dir,
+      agentDir: join(dir, "agent"),
+    });
+    await loader.loadAll();
+    const modelTools = resolveModelTools({
+      builtInTools: [],
+      loader,
+      useTools: true,
+    });
+    const names = modelTools.map((tool) => tool.definition.name);
+    assert.deepEqual(names, ["active_deferred"]);
+
+    const captured: string[][] = [];
+    const provider = capturingProvider(captured, [
+      {
+        toolCalls: [
+          {
+            id: "s1",
+            name: "tool_search",
+            arguments: { query: "offline_worker" },
+          },
+        ],
+      },
+      { text: "done" },
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [...modelTools, toolSearchTool],
+      codeMode: { mode: "direct" },
+      backgroundTasks: null,
+    });
+    const session = new InMemorySession("inactive-session", dir);
+    await runtime.runAgentTurn(
+      "find inactive",
+      session,
+      new AbortController().signal,
+    );
+    const searchResult = session.messages.find(
+      (message) => message.role === "tool" && message.name === "tool_search",
+    );
+    assert.equal(searchResult?.content, "No matching tools found.");
+    assert.ok(!runtime.getLoadedTools().has("offline_worker"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tool_search cache detail survives a retryable provider error", async () => {
+  const workspace = tempWorkspace("tool-search-retry-");
+  try {
+    const deferred = makeTool("deferred_tool", {
+      exposure: "deferred",
+      description: "Deferred capability",
+    });
+    const records: UsageRecord[] = [];
+    const ledger = { record: (record: UsageRecord) => records.push(record) };
+    const usage = {
+      input: 10,
+      output: 1,
+      total: 11,
+      cacheRead: 0,
+    };
+    class RetryProvider extends FakeProvider {
+      calls = 0;
+      override async generate(request: ModelRequest) {
+        this.calls += 1;
+        if (this.calls === 2) throw new Error("ECONNRESET");
+        return super.generate(request);
+      }
+    }
+    const provider = new RetryProvider([
+      {
+        toolCalls: [
+          {
+            id: "s1",
+            name: "tool_search",
+            arguments: { query: "deferred" },
+          },
+        ],
+        usage,
+      },
+      { text: "done", usage },
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      model: "retry-model",
+      workspace,
+      tools: [deferred, toolSearchTool],
+      codeMode: { mode: "direct" },
+      backgroundTasks: null,
+      usageLedger: ledger,
+    });
+    const session = new InMemorySession("retry-session", workspace);
+    const answer = await runtime.runAgentTurn(
+      "go",
+      session,
+      new AbortController().signal,
+    );
+    assert.equal(answer, "done");
+    assert.equal(provider.calls, 3);
+    assert.equal(records.length, 2);
+    assert.deepEqual(records[1]!.cacheMiss, {
+      reason: "tools-changed",
+      detail: "tool_search",
+    });
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("undo truncation before tool_loaded removes the loaded tool from the next request", async () => {
+  const workspace = tempWorkspace("tool-search-undo-");
+  try {
+    const deferred = makeTool("deferred_tool", {
+      exposure: "deferred",
+      description: "Deferred capability",
+    });
+    const captured: string[][] = [];
+    const provider = capturingProvider(captured, [
+      {
+        toolCalls: [
+          {
+            id: "s1",
+            name: "tool_search",
+            arguments: { query: "deferred" },
+          },
+        ],
+      },
+      { text: "loaded" },
+      { text: "after undo" },
+    ]);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace,
+      tools: [deferred, toolSearchTool],
+      codeMode: { mode: "direct" },
+      backgroundTasks: null,
+    });
+    const session = new InMemorySession("undo-session", workspace);
+    await runtime.runAgentTurn(
+      "load it",
+      session,
+      new AbortController().signal,
+    );
+    assert.equal(runtime.getLoadedTools().has("deferred_tool"), true);
+    await session.truncateToMessageCount(1);
+    runtime.restoreSessionState(session);
+    assert.equal(runtime.getLoadedTools().has("deferred_tool"), false);
+    await runtime.runAgentTurn(
+      "after undo",
+      session,
+      new AbortController().signal,
+    );
+    assert.ok(!captured[captured.length - 1]!.includes("deferred_tool"));
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

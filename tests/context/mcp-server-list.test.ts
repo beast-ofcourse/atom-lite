@@ -13,6 +13,7 @@ import { ContextManager } from "../../dist/context/manager.js";
 import { McpServerConfigSchema } from "../../dist/config/schema.js";
 import { McpManager } from "../../dist/mcp/manager.js";
 import { createMcpTools } from "../../dist/mcp/tools.js";
+import type { McpTransportHandlers } from "../../dist/mcp/types.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 import type { Tool, ToolCall, ToolResult } from "../../dist/tools/types.js";
@@ -22,8 +23,7 @@ function mcpTool(
   server: string,
   name: string,
   options: {
-    exposure?: string;
-    serverExposure?: string;
+    exposure?: Tool["exposure"];
     description?: string;
   } = {},
 ): Tool {
@@ -38,9 +38,6 @@ function mcpTool(
       name: server,
       ...(options.description !== undefined
         ? { description: options.description }
-        : {}),
-      ...(options.serverExposure !== undefined
-        ? { exposure: options.serverExposure }
         : {}),
     },
     async execute(call: ToolCall): Promise<ToolResult> {
@@ -74,7 +71,9 @@ function textOf(message: { content?: unknown }): string {
   if (typeof message.content === "string") return message.content;
   if (!Array.isArray(message.content)) return "";
   return message.content
-    .map((part: any) => (part?.type === "text" ? part.text : ""))
+    .map((part: { type?: string; text?: string }) =>
+      part?.type === "text" ? (part.text ?? "") : "",
+    )
     .join("");
 }
 
@@ -171,10 +170,9 @@ test("deferred+codemode lists both mechanisms, normalizes descriptions, and fall
       description: "  Combo tools...  ",
     }),
     mcpTool("combo", "b", { exposure: "codemode" }),
-    mcpTool("bare", "a", { serverExposure: "deferred" }),
+    mcpTool("bare", "a", { exposure: "deferred" }),
     mcpTool("override", "a", {
       exposure: "direct",
-      serverExposure: "deferred",
       description: "Overridden to direct",
     }),
   ]);
@@ -250,22 +248,28 @@ test("setTools updates the trailing list on the next request without rewriting t
   assert.deepEqual(requests[2]!.messages[0], leading);
 });
 
-function fakeTransportFactory(state: any) {
+function fakeTransportFactory(state: {
+  servers: Record<
+    string,
+    { tools?: Array<{ name: string }>; instructions?: string }
+  >;
+}) {
   class FakeTransport {
     name: string;
-    handlers: any;
+    handlers: McpTransportHandlers | undefined;
     constructor(name: string) {
       this.name = name;
     }
-    setHandlers(handlers: any) {
+    setHandlers(handlers: McpTransportHandlers) {
       this.handlers = handlers;
     }
     async start() {}
-    send(message: any) {
+    send(raw: unknown) {
+      const message = raw as { id?: number | string; method?: string };
       const server = state.servers[this.name];
       if (message.method === "initialize") {
         queueMicrotask(() =>
-          this.handlers.onMessage({
+          this.handlers?.onMessage({
             jsonrpc: "2.0",
             id: message.id,
             result: {
@@ -280,7 +284,7 @@ function fakeTransportFactory(state: any) {
         );
       } else if (message.method === "tools/list") {
         queueMicrotask(() =>
-          this.handlers.onMessage({
+          this.handlers?.onMessage({
             jsonrpc: "2.0",
             id: message.id,
             result: { tools: server?.tools ?? [] },

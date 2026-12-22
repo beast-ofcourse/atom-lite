@@ -28,7 +28,6 @@ import {
   taskTool,
   todoTool,
   goalTool,
-  toolSearchTool,
 } from "../tools/index.js";
 import {
   discoverTasks,
@@ -82,7 +81,6 @@ const BUILTIN_TOOLS = [
   taskTool,
   todoTool,
   goalTool,
-  toolSearchTool,
 ];
 
 function gitStamp(): { gitCommit: string | null; gitDirty: boolean | null } {
