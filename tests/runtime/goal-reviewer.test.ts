@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveToolPermission } from "../../dist/agents/permissions.js";
@@ -151,6 +158,48 @@ test("spawner runs a scripted reviewer turn and leaves workspace unchanged", asy
 
     assert.match(output, /PROMISE-DONE/);
     assert.equal(readFileSync(join(workspace, "a.txt"), "utf8"), "hello");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("spawner passes shell config to the reviewer runtime", async () => {
+  if (process.platform === "win32") return;
+  const workspace = mkdtempSync(join(tmpdir(), "goal-reviewer-shell-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: workspace });
+    const marker = join(workspace, "marker.txt");
+    const shell = join(workspace, "myshell");
+    writeFileSync(
+      shell,
+      `#!/bin/sh\necho custom >> ${JSON.stringify(marker)}\nexec /bin/sh "$@"\n`,
+    );
+    chmodSync(shell, 0o755);
+    const provider = new FakeProvider([
+      {
+        toolCalls: [
+          { id: "b1", name: "bash", arguments: { command: "git status" } },
+        ],
+      },
+      {
+        text: JSON.stringify({
+          verdict: "PROMISE-DONE",
+          criteria: [],
+          findings: [],
+          summary: "ok",
+        }),
+      },
+    ]);
+    const spawner = createGoalReviewerSpawner({
+      provider,
+      workspace,
+      tools: [bashTool],
+      backgroundTasks: new BackgroundTaskManager(),
+      shell: { shellPath: shell },
+    });
+    const output = await spawner(packet(), new AbortController().signal);
+    assert.match(output, /PROMISE-DONE/);
+    assert.match(readFileSync(marker, "utf8"), /custom/);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

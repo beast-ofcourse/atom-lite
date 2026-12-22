@@ -2,6 +2,8 @@ import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import { renderDiff, renderRegionDiff } from "./diff.js";
+import { matchAndReplace, normalizeForMatch } from "./edit-match.js";
+import { formatCommittedFile } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -123,40 +125,39 @@ export const editTool: Tool = {
       };
     }
     const text = buf.toString("utf8");
-    // Single pass: locate the unique match and count occurrences together
-    // instead of scanning the whole text twice.
-    const matchLines: number[] = [];
-    let matchIndex = -1;
-    let count = 0;
-    let idx = text.indexOf(old_string);
-    while (idx !== -1) {
-      if (matchIndex === -1) matchIndex = idx;
-      count++;
-      if (matchLines.length < 5) matchLines.push(lineAt(text, idx));
-      if (!replaceAll && count > 1) break;
-      idx = text.indexOf(old_string, idx + old_string.length);
-    }
-    if (count === 0) {
+    const matched = matchAndReplace(text, old_string, new_string);
+    const { matches, tier } = matched;
+    if (matches.length === 0) {
+      let content = notFoundDiagnostic(text, old_string);
+      const trimmedNew = new_string.trim();
+      if (
+        trimmedNew.length >= 20 &&
+        normalizeForMatch(text).includes(normalizeForMatch(trimmedNew))
+      ) {
+        content +=
+          "\nnew_string is already in the file, so this edit may already be applied.";
+      }
       return {
         toolCallId: call.id,
         name: "edit",
-        content: notFoundDiagnostic(text, old_string),
+        content,
         isError: true,
       };
     }
-    if (count > 1 && !replaceAll) {
+    if (matches.length > 1 && !replaceAll) {
+      const matchLines = matches
+        .slice(0, 5)
+        .map((match) => lineAt(text, match.start));
       return {
         toolCallId: call.id,
         name: "edit",
-        content: `EDIT_AMBIGUOUS_MATCH: ${count} matches${count > 5 ? " (first 5)" : ""} at lines ${matchLines.join(", ")}. Include surrounding lines to make old_string unique, or set replaceAll:true to replace every match.`,
+        content: `EDIT_AMBIGUOUS_MATCH: ${matches.length} matches${matches.length > 5 ? " (first 5)" : ""} at lines ${matchLines.join(", ")}. Include surrounding lines to make old_string unique, or set replaceAll:true to replace every match.`,
         isError: true,
       };
     }
-    const newText = replaceAll
-      ? text.split(old_string).join(new_string)
-      : text.slice(0, matchIndex) +
-        new_string +
-        text.slice(matchIndex + old_string.length);
+    const first = matches[0];
+    const count = matches.length;
+    const newText = matched.text;
     const newBuf = Buffer.from(newText, "utf8");
     const tmp = full + ".tmp-" + process.pid;
     await writeFile(tmp, newBuf);
@@ -166,19 +167,31 @@ export const editTool: Tool = {
       await unlink(tmp).catch(() => {});
       throw err;
     }
+    const formatted = await formatCommittedFile(full, {
+      workspace: ctx.workspace,
+      config: ctx.formatter ?? false,
+      failureNote: (name) =>
+        ` Formatter ${name} failed; keeping the unformatted edit.`,
+    });
+    const finalText = formatted.content
+      ? formatted.content.toString("utf8")
+      : newText;
     return {
       toolCallId: call.id,
       name: "edit",
-      content: `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.`,
+      content: `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.${formatted.note}`,
+      ...(tier !== null && tier > 1
+        ? { details: { matchTier: tier, matchCount: count } }
+        : {}),
       diff:
-        count > 1
-          ? renderDiff(text, newText)
+        count > 1 || finalText !== newText
+          ? renderDiff(text, finalText)
           : renderRegionDiff(
               text,
-              newText,
-              matchIndex,
-              old_string.length,
-              new_string.length,
+              finalText,
+              first.start,
+              first.end - first.start,
+              finalText.length - text.length + (first.end - first.start),
             ),
     };
   },

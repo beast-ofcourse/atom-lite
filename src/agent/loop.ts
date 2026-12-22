@@ -26,6 +26,11 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
+import {
+  repairToolInput,
+  resolveToolAlias,
+  withToolRepairNote,
+} from "../runtime/tool-input-repair.js";
 import { LockManager } from "../runtime/locks.js";
 import {
   touchFile as touchLspFile,
@@ -50,6 +55,7 @@ import {
   DEFAULT_SYSTEM_PROMPT,
   withRuntimeEnvironment,
 } from "./system-prompt.js";
+import { defaultShell, shellDisplayName } from "../security/process.js";
 import { BackgroundTaskManager } from "../runtime/background-tasks.js";
 import { formatSubagentCompletionNotice } from "../runtime/subagent-envelope.js";
 import { TodoStore } from "../runtime/todos.js";
@@ -541,6 +547,9 @@ export class AgentRuntime {
   private approvals: AgentRuntimeOptions["approvals"];
   private questions: AgentRuntimeOptions["questions"];
   private web: AgentRuntimeOptions["web"];
+  private shell: AgentRuntimeOptions["shell"];
+  private formatter: AgentRuntimeOptions["formatter"];
+  private readonly promptShell: string;
   private mode: "plan" | "yolo";
   private maxTokensPerSession: number | null;
   private maxTokensPerTurn: number | null;
@@ -623,6 +632,11 @@ export class AgentRuntime {
     this.approvals = options.approvals;
     this.questions = options.questions;
     this.web = options.web;
+    this.shell = options.shell;
+    this.formatter = options.formatter;
+    this.promptShell = options.shell?.shellPath
+      ? shellDisplayName(options.shell)
+      : defaultShell();
     this.codeModeOptionsValue = options.codeMode;
     this.mode = options.mode ?? "yolo";
     this.maxTokensPerSession = options.maxTokensPerSession ?? null;
@@ -664,6 +678,7 @@ export class AgentRuntime {
     this.baseSystemPrompt = withRuntimeEnvironment(
       this.rawSystemPrompt,
       this.workspace,
+      this.promptShell,
     );
     this.contextManager.setSystemPrompt(this.baseSystemPrompt);
     this.persona = options.persona;
@@ -769,6 +784,7 @@ export class AgentRuntime {
     this.baseSystemPrompt = withRuntimeEnvironment(
       this.rawSystemPrompt,
       workspace,
+      this.promptShell,
     );
     this.contextManager.setSystemPrompt(
       composePersonaSystemPrompt(this.baseSystemPrompt, this.persona),
@@ -1164,9 +1180,17 @@ export class AgentRuntime {
     atomContext: ToolContext,
     parentCallId?: string,
   ): Promise<unknown> {
-    const tool = this.toolMap.get(name);
+    let tool = this.toolMap.get(name);
+    let resolvedName = name;
+    let aliasedFrom: string | undefined;
     if (!tool) {
-      throw new Error(`TOOL_NOT_FOUND: ${name}`);
+      const alias = resolveToolAlias(name, this.toolMap);
+      if (!alias) {
+        throw new Error(`TOOL_NOT_FOUND: ${name}`);
+      }
+      tool = alias.tool;
+      resolvedName = alias.name;
+      aliasedFrom = name;
     }
     // Inner ids namespaced under the parent `execute` call; can never
     // collide with direct-call ids.
@@ -1175,7 +1199,7 @@ export class AgentRuntime {
       : _cmContext.key;
     const call = {
       id: innerId,
-      name,
+      name: resolvedName,
       arguments: (input ?? {}) as Record<string, unknown>,
     };
     // Arguments exactly as the model supplied them (before any rewriting).
@@ -1246,10 +1270,21 @@ export class AgentRuntime {
       await emitInnerEnd({ content: blockReason, isError: true }, true);
       throw new Error(blockReason);
     }
+    const repairedArgs = repairToolInput(
+      call.arguments,
+      tool.definition.parameters,
+    );
+    if (
+      repairedArgs !== null &&
+      typeof repairedArgs === "object" &&
+      !Array.isArray(repairedArgs)
+    ) {
+      call.arguments = repairedArgs as Record<string, unknown>;
+    }
     const innerStartedAt = Date.now();
     const results = await executeToolBatch(
       [call],
-      new Map([[name, tool]]),
+      new Map([[resolvedName, tool]]),
       atomContext,
       1,
       atomContext.signal,
@@ -1257,6 +1292,11 @@ export class AgentRuntime {
       this.bashConcurrency,
     );
     const result = results[0];
+    if (aliasedFrom) {
+      result.content = withToolRepairNote(result.content, aliasedFrom, {
+        codeMode: true,
+      });
+    }
     this.reportToolRun(
       result.name,
       result.isError,
@@ -2913,6 +2953,8 @@ export class AgentRuntime {
           workspace: this.workspace,
           mode: this.mode,
           web: this.web,
+          shell: this.shell,
+          formatter: this.formatter,
           supportsVision: this.supportsVision,
           backgroundTasks: this.backgroundTasks,
           todos: this.todoStore,
@@ -2940,6 +2982,8 @@ export class AgentRuntime {
                   mode: this.mode,
                   limits: { ...this.limits },
                   web: this.web,
+                  shell: this.shell,
+                  formatter: this.formatter,
                   systemPrompt: this.rawSystemPrompt,
                   instructions: [
                     ...this.contextManager.getInstructionTexts(this.workspace),

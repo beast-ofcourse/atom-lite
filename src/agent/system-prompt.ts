@@ -96,6 +96,7 @@ export function selfReferencePrompt(workspace: string = process.cwd()): string {
 export function withRuntimeEnvironment(
   prompt: string,
   workspace: string = process.cwd(),
+  shell: string = defaultShell(),
 ): string {
-  return `${prompt.trimEnd()}\n\n${runtimeEnvironmentPrompt()}\n\n${selfReferencePrompt(workspace)}`;
+  return `${prompt.trimEnd()}\n\n${runtimeEnvironmentPrompt(process.platform, shell)}\n\n${selfReferencePrompt(workspace)}`;
 }

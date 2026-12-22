@@ -110,6 +110,7 @@ interface HarnessOptions {
   provider?: FakeProvider;
   telemetry?: TelemetryEmitter;
   jobTimeoutMs?: number;
+  shell?: SubagentStartContext["shell"];
 }
 
 function harness(options: HarnessOptions) {
@@ -150,6 +151,7 @@ function harness(options: HarnessOptions) {
     providerExists: options.providerExists ?? (() => true),
     providerFactory: () => provider,
     supportsVision: false,
+    ...(options.shell ? { shell: options.shell } : {}),
   };
   const start = (
     params: Record<string, unknown>,
@@ -1068,6 +1070,29 @@ test("cancel stops a running check process tree", async () => {
     assert.equal(envelope.error?.code, "USER_CANCELLED");
     await new Promise((resolve) => setTimeout(resolve, 2000));
     assert.equal(existsSync(late), false, "check process tree was stopped");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("declared checks run with the parent shell prefix", async () => {
+  if (process.platform === "win32") return;
+  const workspace = mkdtempSync(join(tmpdir(), "coord-check-shell-"));
+  try {
+    const { mgr, start } = harness({
+      workspace,
+      shell: { shellCommandPrefix: "export ATOM_CHECK_FOO=from-prefix" },
+      responses: [submit()],
+    });
+    const task = start({
+      prompt: "run a check",
+      isolation: "shared",
+      checks: [{ command: "echo $ATOM_CHECK_FOO" }],
+    });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed", done?.error);
+    assert.equal(done?.envelope?.verified, true);
+    assert.match(done?.envelope?.checks[0]?.output ?? "", /from-prefix/);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

@@ -39,28 +39,31 @@ Deliberate exceptions:
 `runtime.agent`, the whole `ui` section, and the `subagents` section are read
 only from user config or the environment**, so a repository cannot silently
 relax safety settings, select an agent persona, or change your colours and
-editor behaviour.
+editor behaviour. The `shell` section is also user config only, and project
+`formatter` settings apply only when the project is trusted.
 
 ## Top level
 
-| Key                   | Type   | Default        | Description                                               |
-| --------------------- | ------ | -------------- | --------------------------------------------------------- |
-| `defaultProvider`     | string | `"kilo"`       | Profile used when `--provider` is omitted.                |
-| `providers`           | object | `kilo` profile | Named provider profiles.                                  |
-| `modelOverrides`      | object | `{}`           | Per-model capability overrides keyed by `provider/model`. |
-| `modelVariants`       | object | `{}`           | Default variant per `provider/model`.                     |
-| `modelThinkingLevels` | object | `{}`           | Legacy thinking levels, migrated to `modelVariants`.      |
-| `subagents`           | object | `{}`           | Subagent model roles. User config only.                   |
-| `runtime`             | object | see below      | Loop, scheduler, and execution limits.                    |
-| `context`             | object | see below      | Context budget and compaction.                            |
-| `web`                 | object | see below      | Web search and fetch settings.                            |
-| `sessions`            | object | see below      | Session persistence.                                      |
-| `usage`               | object | see below      | Per-call usage ledger and prices.                         |
-| `lsp`                 | object | see below      | Optional language server integration.                     |
-| `ui`                  | object | see below      | Theme and editor preferences. User config only.           |
-| `keybindings`         | object | see below      | Keyboard shortcut overrides.                              |
-| `mcpServers`          | object | `{}`           | Stdio MCP server definitions. User config only.           |
-| `extensions`          | object | see below      | Extension trust settings and installed declarations.      |
+| Key                   | Type              | Default        | Description                                                         |
+| --------------------- | ----------------- | -------------- | ------------------------------------------------------------------- |
+| `defaultProvider`     | string            | `"kilo"`       | Profile used when `--provider` is omitted.                          |
+| `providers`           | object            | `kilo` profile | Named provider profiles.                                            |
+| `modelOverrides`      | object            | `{}`           | Per-model capability overrides keyed by `provider/model`.           |
+| `modelVariants`       | object            | `{}`           | Default variant per `provider/model`.                               |
+| `modelThinkingLevels` | object            | `{}`           | Legacy thinking levels, migrated to `modelVariants`.                |
+| `subagents`           | object            | `{}`           | Subagent model roles. User config only.                             |
+| `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                              |
+| `context`             | object            | see below      | Context budget and compaction.                                      |
+| `web`                 | object            | see below      | Web search and fetch settings.                                      |
+| `sessions`            | object            | see below      | Session persistence.                                                |
+| `usage`               | object            | see below      | Per-call usage ledger and prices.                                   |
+| `lsp`                 | object            | see below      | Optional language server integration.                               |
+| `ui`                  | object            | see below      | Theme and editor preferences. User config only.                     |
+| `keybindings`         | object            | see below      | Keyboard shortcut overrides.                                        |
+| `mcpServers`          | object            | `{}`           | Stdio MCP server definitions. User config only.                     |
+| `extensions`          | object            | see below      | Extension trust settings and installed declarations.                |
+| `shell`               | object            | `{}`           | Shell executable and command prefix. User config only.              |
+| `formatter`           | boolean \| object | `false`        | Formatters run after `write`/`edit`. Project config requires trust. |
 
 ## `providers.<name>`
 
@@ -276,6 +279,95 @@ Named provider and model pairs that a task or persona `model` can reference. Mod
 | `modelRoles` | object | `{}`    | Role name to `{ provider, model }` mapping. |
 
 A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project config cannot add or override roles, because a repository must not redirect delegation to a provider or model it controls.
+
+## `shell`
+
+Shell settings for every shell run: the `bash` tool (foreground, background, and timeout-adopted), `!` shell mode, image jobs (`task start kind:"image"`), and subagent declared checks. User config only; a project-supplied `shell` is ignored with a warning (`ignoring shell from project config; shell settings are user-config only`), so a repository cannot change which executable runs or what runs before every command.
+
+| Key                  | Type   | Default          | Description                                                                                                                                                                                                                                                                       |
+| -------------------- | ------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shellPath`          | string | platform default | Shell executable. A leading `~` is expanded and a bare name is looked up on `PATH`. A missing path fails loudly with `Custom shell path not found: <path>` (the `bash` tool returns `COMMAND_FAILED: Custom shell path not found: <path>`); it never falls back to another shell. |
+| `shellCommandPrefix` | string | unset            | Snippet prepended to every command, joined with a newline (`<prefix>\n<command>`). Applied per command, never persisted in a shell session; changes take effect on the next command.                                                                                              |
+
+Without `shellPath`, the `bash` tool, `!` shell mode, and image jobs use the platform default shell (`$SHELL` on POSIX, `ComSpec` on Windows); background supervised jobs default to `/bin/sh` on POSIX (or `cmd.exe` on Windows), matching their pre-existing behavior. Edits to the user config file are picked up on the next command, without restarting or running `/reload`. The prefix applies only to the executed command string: the model-visible command, the recorded `task.command`, and repeated-call detection still use the command as written. The resolved shell name is shown in the `bash` tool description and the runtime environment note.
+
+```json title="~/.config/atom-lite/config.json"
+{
+  "shell": {
+    "shellPath": "~/.local/bin/bash",
+    "shellCommandPrefix": "shopt -s expand_aliases\nsource ~/.bash_aliases"
+  }
+}
+```
+
+## `formatter`
+
+Formatters run after `write` and `edit` commit a file inside the workspace. Off by default (`false`). Project-level `formatter` settings apply only when the project is trusted; an untrusted project's setting is ignored with a warning (`ignoring formatter from project config; formatter settings require a trusted project`).
+
+| Key           | Type              | Default             | Description                                                                                                                           |
+| ------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `formatter`   | boolean \| object | `false`             | `false` disables everything; `true` enables all built-in formatters; an object enables built-ins and overrides/adds named formatters. |
+| `disabled`    | boolean           | unset               | Per-formatter: `true` removes the formatter, `false` re-enables it.                                                                   |
+| `command`     | string array      | built-in command    | Per-formatter argv to run. Every `$FILE` is replaced by the file's absolute path as one argument (no shell interpolation).            |
+| `extensions`  | string array      | built-in extensions | Per-formatter final extensions handled, matched case-sensitively with `path.extname` (`.part.match` matches on `.match` only).        |
+| `environment` | object of strings | unset               | Per-formatter extra environment, merged by key over the parent environment.                                                           |
+
+Layering (defaults -> user -> trusted project): a boolean resets everything before it (`true` means all built-ins, `false` disables everything); an object merges each named formatter's supplied fields over that formatter from earlier layers and merges `environment` by key. Built-ins come first in the order below, then custom formatters in config order. A custom formatter that is not a built-in name needs both `command` and `extensions`, otherwise it is ignored with a warning.
+
+For a matching file, each formatter in order runs with the workspace as cwd, `stdio: "ignore"`, and a 30-second timeout (killed on timeout). The first formatter whose executable is available and that exits 0 wins and stops the chain. A non-zero exit, timeout, or spawn error logs a warning to stderr and tries the next matching formatter. Failures never fail or roll back the write/edit. Availability is checked lazily and cached per process per workspace and formatter name; `/reload` clears the cache.
+
+The tool result notes when a formatter ran (`Formatted with <name>.`) and when all attempted formatters failed (`Formatter <name> failed; ...`), and the tool's diff and reported file content (plus `write`'s byte count) reflect the post-format file on disk. Formatting only applies to files inside the workspace and never runs for `bash` output.
+
+Built-in formatters mirror OpenCode's `builtins.ts` matrix and detection rules. Each is used only when its executable and required project config/dependency are present:
+
+| Name             | Extensions                                                                                                                                                                                                                  | Command                       | Enabled when                                                                                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gofmt`          | `.go`                                                                                                                                                                                                                       | `gofmt -w $FILE`              | `gofmt` on `PATH`                                                                                                                                                                   |
+| `mix`            | `.ex`, `.exs`, `.eex`, `.heex`, `.leex`, `.neex`, `.sface`                                                                                                                                                                  | `mix format $FILE`            | `mix` on `PATH`                                                                                                                                                                     |
+| `oxfmt`          | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`                                                                                                                                                                | `oxfmt $FILE`                 | `oxfmt` in `package.json` and executable available (`node_modules/.bin/oxfmt` or `PATH`)                                                                                            |
+| `prettier`       | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.vue`, `.svelte`, `.json`, `.jsonc`, `.yaml`, `.yml`, `.toml`, `.xml`, `.md`, `.mdx`, `.graphql`, `.gql` | `prettier --write $FILE`      | `prettier` in `package.json` and executable available (`node_modules/.bin/prettier` or `PATH`)                                                                                      |
+| `biome`          | Same extensions as `prettier`                                                                                                                                                                                               | `biome format --write $FILE`  | `biome.json` or `biome.jsonc` and executable available (`node_modules/.bin/biome` or `PATH`)                                                                                        |
+| `zig`            | `.zig`, `.zon`                                                                                                                                                                                                              | `zig fmt $FILE`               | `zig` on `PATH`                                                                                                                                                                     |
+| `clang-format`   | `.c`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.ino`, `.C`, `.H`                                                                                                                                | `clang-format -i $FILE`       | `.clang-format` present and `clang-format` on `PATH`                                                                                                                                |
+| `ktlint`         | `.kt`, `.kts`                                                                                                                                                                                                               | `ktlint -F $FILE`             | `ktlint` on `PATH`                                                                                                                                                                  |
+| `ruff`           | `.py`, `.pyi`                                                                                                                                                                                                               | `ruff format $FILE`           | Executable (`.venv/bin/ruff` or `PATH`) and Ruff config (`pyproject.toml` with `[tool.ruff]`, `ruff.toml`, `.ruff.toml`) or `ruff` in `requirements.txt`/`pyproject.toml`/`Pipfile` |
+| `air`            | `.R`                                                                                                                                                                                                                        | `air format $FILE`            | `air` on `PATH` and `air --help` exits 0 with `R language` and `formatter` in its first line                                                                                        |
+| `uv`             | `.py`, `.pyi`                                                                                                                                                                                                               | `uv format -- $FILE`          | `uv` on `PATH` and `uv format --help` exits 0                                                                                                                                       |
+| `rubocop`        | `.rb`, `.rake`, `.gemspec`, `.ru`                                                                                                                                                                                           | `rubocop --autocorrect $FILE` | `rubocop` on `PATH`                                                                                                                                                                 |
+| `standardrb`     | `.rb`, `.rake`, `.gemspec`, `.ru`                                                                                                                                                                                           | `standardrb --fix $FILE`      | `standardrb` on `PATH`                                                                                                                                                              |
+| `htmlbeautifier` | `.erb`, `.html.erb`                                                                                                                                                                                                         | `htmlbeautifier $FILE`        | `htmlbeautifier` on `PATH`                                                                                                                                                          |
+| `dart`           | `.dart`                                                                                                                                                                                                                     | `dart format $FILE`           | `dart` on `PATH`                                                                                                                                                                    |
+| `ocamlformat`    | `.ml`, `.mli`                                                                                                                                                                                                               | `ocamlformat -i $FILE`        | `.ocamlformat` present and `ocamlformat` on `PATH`                                                                                                                                  |
+| `terraform`      | `.tf`, `.tfvars`                                                                                                                                                                                                            | `terraform fmt $FILE`         | `terraform` on `PATH`                                                                                                                                                               |
+| `latexindent`    | `.tex`                                                                                                                                                                                                                      | `latexindent -w -s $FILE`     | `latexindent` on `PATH`                                                                                                                                                             |
+| `gleam`          | `.gleam`                                                                                                                                                                                                                    | `gleam format $FILE`          | `gleam` on `PATH`                                                                                                                                                                   |
+| `shfmt`          | `.sh`, `.bash`                                                                                                                                                                                                              | `shfmt -w $FILE`              | `shfmt` on `PATH`                                                                                                                                                                   |
+| `nixfmt`         | `.nix`                                                                                                                                                                                                                      | `nixfmt $FILE`                | `nixfmt` on `PATH`                                                                                                                                                                  |
+| `rustfmt`        | `.rs`                                                                                                                                                                                                                       | `rustfmt $FILE`               | `rustfmt` on `PATH`                                                                                                                                                                 |
+| `pint`           | `.php`                                                                                                                                                                                                                      | `./vendor/bin/pint $FILE`     | `laravel/pint` in `composer.json` (`require` or `require-dev`) and `vendor/bin/pint` present                                                                                        |
+| `ormolu`         | `.hs`                                                                                                                                                                                                                       | `ormolu -i $FILE`             | `ormolu` on `PATH`                                                                                                                                                                  |
+| `cljfmt`         | `.clj`, `.cljs`, `.cljc`, `.edn`                                                                                                                                                                                            | `cljfmt fix --quiet $FILE`    | `cljfmt` on `PATH`                                                                                                                                                                  |
+| `dfmt`           | `.d`                                                                                                                                                                                                                        | `dfmt -i $FILE`               | `dfmt` on `PATH`                                                                                                                                                                    |
+
+`prettier`, `oxfmt`, and `biome` run with `BUN_BE_BUN=1` in their environment. A custom formatter's executable is resolved relative to the workspace when it contains a path separator, otherwise on `PATH`. A successful formatter logs its command to stderr (`atom-lite: formatter "<name>" formatted <path> (<command>)`) in addition to the tool result note.
+
+Examples:
+
+```json title="~/.config/atom-lite/config.json"
+{
+  "formatter": true
+}
+```
+
+```json title=".atom-lite/config.json"
+{
+  "formatter": {
+    "prettier": { "disabled": true },
+    "md": { "command": ["deno", "fmt", "$FILE"], "extensions": [".md"] },
+    "ruff": { "environment": { "RUFF_CACHE_DIR": ".cache/ruff" } }
+  }
+}
+```
 
 ## `promptRewrite`
 

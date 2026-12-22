@@ -90,6 +90,8 @@ export const TOOLS = [
 
 export const COMMANDS = [
   "help",
+  "init",
+  "review",
   "model",
   "provider",
   "variants",

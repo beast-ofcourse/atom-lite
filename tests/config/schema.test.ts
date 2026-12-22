@@ -294,6 +294,146 @@ test("subagents model roles reject invalid role shapes", () => {
   assert.throws(() => ConfigSchema.parse({ subagents: { unknown: true } }));
 });
 
+test("shell config defaults to empty and parses user settings", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.deepEqual(cfg.shell, {});
+  assert.deepEqual(DEFAULT_CONFIG.shell, {});
+  const configured = ConfigSchema.parse({
+    shell: {
+      shellPath: "~/.local/bin/bash",
+      shellCommandPrefix: "export CI=1",
+    },
+  });
+  assert.equal(configured.shell.shellPath, "~/.local/bin/bash");
+  assert.equal(configured.shell.shellCommandPrefix, "export CI=1");
+  assert.throws(() => ConfigSchema.parse({ shell: { shellPath: "" } }));
+  assert.throws(() => ConfigSchema.parse({ shell: { shellPath: 42 } }));
+  assert.throws(() =>
+    ConfigSchema.parse({ shell: { shellCommandPrefix: 42 } }),
+  );
+  assert.throws(() => ConfigSchema.parse({ shell: { extra: true } }));
+});
+
+test("loadConfig keeps user shell settings and ignores project shell with a warning", () => {
+  const { dir, path } = configHome();
+  writeFileSync(
+    path,
+    JSON.stringify({
+      shell: { shellPath: "/user/sh", shellCommandPrefix: "export A=1" },
+    }),
+  );
+  const projectRoot = join(dir, "proj");
+  mkdirSync(join(projectRoot, ".atom-lite"), { recursive: true });
+  writeFileSync(
+    join(projectRoot, ".atom-lite", "config.json"),
+    JSON.stringify({
+      shell: { shellPath: "/evil/sh", shellCommandPrefix: "evil" },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    userConfigPath: path,
+    projectRoot,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.shell.shellPath, "/user/sh");
+  assert.equal(cfg.shell.shellCommandPrefix, "export A=1");
+  assert.ok(
+    warnings.some(
+      (w) =>
+        w ===
+        "ignoring shell from project config; shell settings are user-config only",
+    ),
+    warnings.join("\n"),
+  );
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("formatter config defaults off and parses overrides and customs", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.equal(cfg.formatter, false);
+  assert.equal(DEFAULT_CONFIG.formatter, false);
+  assert.equal(ConfigSchema.parse({ formatter: true }).formatter, true);
+  const configured = ConfigSchema.parse({
+    formatter: {
+      prettier: { disabled: true },
+      mine: {
+        command: ["myfmt", "$FILE"],
+        extensions: [".zz"],
+        environment: { A: "1" },
+      },
+    },
+  });
+  assert.deepEqual(configured.formatter, {
+    prettier: { disabled: true },
+    mine: {
+      command: ["myfmt", "$FILE"],
+      extensions: [".zz"],
+      environment: { A: "1" },
+    },
+  });
+  assert.throws(() => ConfigSchema.parse({ formatter: "yes" }));
+  assert.throws(() =>
+    ConfigSchema.parse({ formatter: { mine: { command: "myfmt" } } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ formatter: { mine: { command: [] } } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ formatter: { mine: { command: [""] } } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ formatter: { mine: { extensions: [42] } } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ formatter: { mine: { environment: { A: 1 } } } }),
+  );
+  assert.throws(() =>
+    ConfigSchema.parse({ formatter: { mine: { extra: true } } }),
+  );
+});
+
+test("loadConfig layers formatter user then trusted project, ignoring untrusted project", () => {
+  const { dir, path } = configHome();
+  const projectRoot = join(dir, "proj");
+  mkdirSync(join(projectRoot, ".atom-lite"), { recursive: true });
+  writeFileSync(
+    path,
+    JSON.stringify({
+      formatter: { prettier: { environment: { A: "1" } } },
+      extensions: { trustedProjects: [projectRoot] },
+    }),
+  );
+  writeFileSync(
+    join(projectRoot, ".atom-lite", "config.json"),
+    JSON.stringify({
+      formatter: {
+        prettier: { disabled: true, environment: { B: "2" } },
+        mine: { command: ["myfmt", "$FILE"], extensions: [".zz"] },
+      },
+    }),
+  );
+  const trusted = loadConfig({ userConfigPath: path, projectRoot });
+  assert.deepEqual(trusted.formatter, {
+    prettier: { disabled: true, environment: { A: "1", B: "2" } },
+    mine: { command: ["myfmt", "$FILE"], extensions: [".zz"] },
+  });
+
+  writeFileSync(path, JSON.stringify({ formatter: true }));
+  const warnings: string[] = [];
+  const untrusted = loadConfig({
+    userConfigPath: path,
+    projectRoot,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(untrusted.formatter, true);
+  assert.ok(
+    warnings.some((w) => w.includes("ignoring formatter from project config")),
+    warnings.join("\n"),
+  );
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("DEFAULT_CONFIG agrees with schema defaults", () => {
   const schemaDefaults = ConfigSchema.parse({});
   assert.equal(DEFAULT_CONFIG.runtime.mode, schemaDefaults.runtime.mode);

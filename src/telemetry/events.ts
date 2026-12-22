@@ -112,6 +112,8 @@ export const BUILT_IN_TOOLS = [
 // (aliases excluded: dispatch reports the canonical definition name).
 export const BUILT_IN_COMMANDS = [
   "help",
+  "init",
+  "review",
   "model",
   "provider",
   "variants",

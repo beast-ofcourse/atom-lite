@@ -1,6 +1,12 @@
 // Contract: manifest runtime mode/persona/approvals reach the agent runtime.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -98,6 +104,34 @@ test("persona permissions deny write", async () => {
   };
   const report = await runWith(persona, "hello.txt", writeProvider());
   assert.equal(report.summary.passed, 0);
+});
+
+test("formatter option reaches the trial runtime", async () => {
+  const markerDir = mkdtempSync(join(tmpdir(), "fmtmark-"));
+  const marker = join(markerDir, "ran.txt");
+  const script = join(markerDir, "fmt.cjs");
+  writeFileSync(
+    script,
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "yes");\n`,
+  );
+  const tasksDir = setupTask({}, "hello.txt");
+  try {
+    const report = await runEval({
+      provider: writeProvider(),
+      tasksDir,
+      formatter: {
+        mark: {
+          command: [process.execPath, script, "$FILE"],
+          extensions: [".txt"],
+        },
+      },
+    });
+    assert.equal(report.summary.passed, 1);
+    assert.equal(existsSync(marker), true);
+  } finally {
+    rmSync(tasksDir, { recursive: true, force: true });
+    rmSync(markerDir, { recursive: true, force: true });
+  }
 });
 
 test("invalid runtime declarations fail naming the task", async () => {

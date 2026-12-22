@@ -102,6 +102,7 @@ const report = await runEval({
   systemPrompt,
   promptName: values["prompt-name"],
   codeModeMode,
+  formatter: config.formatter,
   onProgress: (m) => console.error(m),
 });
 

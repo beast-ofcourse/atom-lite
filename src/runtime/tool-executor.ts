@@ -3,12 +3,21 @@ import type { Tool, ToolContext } from "../tools/types.js";
 import type { ToolResult } from "../tools/types.js";
 import { resolve } from "node:path";
 import { LockManager, type Release } from "./locks.js";
+import {
+  repairToolInput,
+  resolveToolAlias,
+  withToolRepairNote,
+} from "./tool-input-repair.js";
 import { isPlanToolAllowedForCall, planModeBlockMessage } from "./modes.js";
 import { checkApproval } from "./approvals.js";
 import {
   permissionInvocation,
   resolveToolPermission,
 } from "../agents/permissions.js";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function resourceKey(call: ToolCall, workspace: string): string {
   const args = call.arguments ?? {};
@@ -194,12 +203,18 @@ export class ToolExecutor {
 
     const tasks = calls.map((call, i) => {
       return (async () => {
+        const alias = resolveToolAlias(call.name, toolMap);
+        const aliasedFrom = alias ? call.name : undefined;
+        const targetCall: ToolCall = alias
+          ? { ...call, name: alias.name }
+          : call;
+        const tool = alias?.tool ?? toolMap.get(call.name);
         if (
           (ctx.mode as "plan" | "yolo" | undefined) === "plan" &&
           !isPlanToolAllowedForCall(
-            call.name,
-            call.arguments,
-            toolMap.get(call.name)?.annotations?.readOnlyHint === true,
+            targetCall.name,
+            targetCall.arguments,
+            tool?.annotations?.readOnlyHint === true,
           )
         ) {
           // Plan mode blocks the mutating built-ins. MCP and extension tools
@@ -208,7 +223,7 @@ export class ToolExecutor {
           results[i] = {
             toolCallId: call.id,
             name: call.name,
-            content: planModeBlockMessage(call.name),
+            content: planModeBlockMessage(targetCall.name),
             isError: true,
           };
           return;
@@ -236,7 +251,7 @@ export class ToolExecutor {
         }
         try {
           const permissionResult = await personaPermissionResult(
-            call,
+            targetCall,
             ctx,
             signal,
           );
@@ -244,7 +259,7 @@ export class ToolExecutor {
             results[i] = permissionResult;
             return;
           }
-          release = await acquire(call);
+          release = await acquire(targetCall);
           if (signal.aborted) {
             results[i] = {
               toolCallId: call.id,
@@ -254,7 +269,6 @@ export class ToolExecutor {
             };
             return;
           }
-          const tool = toolMap.get(call.name);
           if (!tool) {
             results[i] = {
               toolCallId: call.id,
@@ -263,8 +277,19 @@ export class ToolExecutor {
               isError: true,
             };
           } else {
-            const r = await tool.execute(call, ctx);
-            results[i] = r;
+            const repaired = repairToolInput(
+              targetCall.arguments,
+              tool.definition.parameters,
+            );
+            const args = isRecord(repaired) ? repaired : targetCall.arguments;
+            const deliveryCall: ToolCall =
+              aliasedFrom !== undefined || args !== targetCall.arguments
+                ? { ...targetCall, arguments: args }
+                : targetCall;
+            const r = await tool.execute(deliveryCall, ctx);
+            results[i] = aliasedFrom
+              ? { ...r, content: withToolRepairNote(r.content, aliasedFrom) }
+              : r;
           }
         } catch (err) {
           results[i] = {

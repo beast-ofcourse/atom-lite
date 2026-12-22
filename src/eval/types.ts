@@ -1,3 +1,4 @@
+import type { FormatterConfig } from "../config/schema.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import type { GraderResult } from "./graders.js";
 import type { EvalMetrics } from "./metrics.js";
@@ -89,5 +90,7 @@ export interface RunEvalOptions {
   promptName?: string;
   /** Code Mode surface override for every trial (`direct` when unset). */
   codeModeMode?: "direct" | "hybrid" | "execute";
+  /** Formatter settings passed to every trial runtime. Off when unset. */
+  formatter?: FormatterConfig;
   onProgress?: (msg: string) => void;
 }

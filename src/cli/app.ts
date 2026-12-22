@@ -37,7 +37,11 @@ import {
   statSync,
 } from "node:fs";
 import { execSync, spawn } from "node:child_process";
-import { shellInvocation, terminateProcessTree } from "../security/process.js";
+import {
+  createLiveShellConfig,
+  shellInvocation,
+  terminateProcessTree,
+} from "../security/process.js";
 import {
   BackgroundTaskManager,
   createTaskStore,
@@ -80,6 +84,7 @@ import {
   bareCommandName,
   createCommandRegistry,
   discoverPromptTemplates,
+  shadowedBuiltinTemplates,
   type CommandContext,
 } from "./commands.js";
 import {
@@ -172,7 +177,7 @@ import {
   readTool,
   writeTool,
   editTool,
-  bashTool,
+  createBashTool,
   webfetchTool,
   websearchTool,
   grepTool,
@@ -185,6 +190,7 @@ import {
   lspDefinitionTool,
   lspReferencesTool,
   lspSymbolsTool,
+  clearFormatterCache,
 } from "../tools/index.js";
 import type { McpManager } from "../mcp/index.js";
 import { createProvider } from "../providers/factory.js";
@@ -381,6 +387,26 @@ export async function run(args: string[]): Promise<void> {
   let config = loadConfig({
     onWarning: (message) => configWarnings.push(message),
   });
+  config.shell = createLiveShellConfig(
+    config.shell,
+    () => {
+      const paths = [
+        defaultUserConfigPath(),
+        join(process.cwd(), ".atom-lite", "config.json"),
+      ];
+      return paths
+        .map((path) => {
+          try {
+            const stat = statSync(path);
+            return `${stat.mtimeMs}:${stat.size}`;
+          } catch {
+            return "-";
+          }
+        })
+        .join("|");
+    },
+    () => loadConfig({ onWarning: () => {} }).shell,
+  );
   if (noSession) config.sessions.enabled = false;
   if (
     thinkingOverride &&
@@ -454,7 +480,7 @@ export async function run(args: string[]): Promise<void> {
         readTool,
         writeTool,
         editTool,
-        bashTool,
+        createBashTool(config.shell),
         webfetchTool,
         websearchTool,
         grepTool,
@@ -1007,7 +1033,9 @@ export async function run(args: string[]): Promise<void> {
     nonInteractive: !interactive,
   };
 
-  const backgroundTasks = new BackgroundTaskManager();
+  const backgroundTasks = new BackgroundTaskManager({
+    shell: config.shell,
+  });
   const undoManager = new UndoManager();
 
   // Surface determines only the reported label; consent resolution is
@@ -1056,6 +1084,8 @@ export async function run(args: string[]): Promise<void> {
       persona: agentReg.get("reviewer"),
       backgroundTasks,
       web: config.web,
+      shell: config.shell,
+      formatter: config.formatter,
       supportsVision: currentModelCapabilities?.supportsVision,
       limits: {
         maxParallelToolCalls: config.runtime.maxParallelToolCalls,
@@ -1077,6 +1107,8 @@ export async function run(args: string[]): Promise<void> {
     goalReviewer,
     mode: config.runtime.mode,
     web: config.web,
+    shell: config.shell,
+    formatter: config.formatter,
     maxTokensPerSession: config.runtime.maxTokensPerSession,
     maxTokensPerTurn: config.runtime.maxTokensPerTurn,
     timeBudgetSec: timeBudgetSec ?? null,
@@ -1137,7 +1169,7 @@ export async function run(args: string[]): Promise<void> {
     const command = String(params.command ?? "");
     if (!command) throw new Error("image job needs params.command");
     await new Promise<void>((resolve, reject) => {
-      const { shell, args, options } = shellInvocation(command);
+      const { shell, args, options } = shellInvocation(command, config.shell);
       const child = spawn(shell, args, {
         cwd: process.cwd(),
         env: process.env,
@@ -1874,18 +1906,20 @@ export async function run(args: string[]): Promise<void> {
   function refreshCommandRegistry(force = false): void {
     const sig = skillCacheSignature(process.cwd());
     if (!force && sig === registrySkillSignature) return;
+    const refreshedTemplates = discoverPromptTemplates(
+      join(defaultAgentDir(), "prompts"),
+      [
+        join(process.cwd(), ".atom-lite", "prompts"),
+        join(process.cwd(), ".pi", "prompts"),
+      ],
+      isProjectTrusted(process.cwd()),
+    );
     commandRegistry = createCommandRegistry({
       skills: cachedSkillRegistry().list(),
       extensionCommands: collectExtensionCommands(),
-      promptTemplates: discoverPromptTemplates(
-        join(defaultAgentDir(), "prompts"),
-        [
-          join(process.cwd(), ".atom-lite", "prompts"),
-          join(process.cwd(), ".pi", "prompts"),
-        ],
-        isProjectTrusted(process.cwd()),
-      ),
+      promptTemplates: refreshedTemplates,
     });
+    reportShadowedBuiltinTemplates(refreshedTemplates);
     registrySkillSignature = sig;
     input.setAutocompleteProvider(
       new CombinedAutocompleteProvider(
@@ -2017,6 +2051,19 @@ export async function run(args: string[]): Promise<void> {
     transcript.add(new Text(style(text)));
     tui.requestRender();
   }
+
+  function reportShadowedBuiltinTemplates(
+    templates: readonly { name: string }[],
+  ): void {
+    for (const name of shadowedBuiltinTemplates(templates)) {
+      appendLine(
+        `warning: prompt template "${name}" is shadowed by the built-in /${name} command`,
+        theme.tokens.warning,
+      );
+    }
+  }
+
+  reportShadowedBuiltinTemplates(promptTemplates);
 
   function appendDelta(delta: string): void {
     streamText.append(delta);
@@ -2536,7 +2583,6 @@ export async function run(args: string[]): Promise<void> {
 
   /** Run a shell command directly (shell mode / `!` prefix). */
   async function runShellCommand(command: string): Promise<void> {
-    const { shell, args, options } = shellInvocation(command);
     const start = Date.now();
     thinkingText?.end();
     thinkingText = null;
@@ -2580,6 +2626,7 @@ export async function run(args: string[]): Promise<void> {
       }
     };
     try {
+      const { shell, args, options } = shellInvocation(command, config.shell);
       const child = spawn(shell, args, {
         cwd: process.cwd(),
         env: process.env,
@@ -4637,6 +4684,7 @@ export async function run(args: string[]): Promise<void> {
         }
       }
     }
+    clearFormatterCache();
     refreshCommandRegistry(true);
     refreshStartupSummary();
     appendLine(

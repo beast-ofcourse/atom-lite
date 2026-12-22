@@ -1,5 +1,6 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { mergeFormatterConfig } from "./formatter-merge.js";
 import {
   ConfigSchema,
   InstalledExtensionSchema,
@@ -27,6 +28,17 @@ function defaultWarning(message: string): void {
   } catch {
     // Diagnostics must never break startup.
   }
+}
+
+export function isTrustedProjectPath(
+  trustedProjects: unknown,
+  projectRoot: string,
+): boolean {
+  if (!Array.isArray(trustedProjects)) return false;
+  const resolved = resolve(projectRoot);
+  return trustedProjects.some(
+    (entry) => typeof entry === "string" && resolve(entry) === resolved,
+  );
 }
 
 function formatIssues(error: {
@@ -317,6 +329,28 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     );
   }
 
+  if (projectRaw.shell !== undefined) {
+    warn(
+      "ignoring shell from project config; shell settings are user-config only",
+    );
+  }
+
+  const projectPathResolved = resolve(options.projectRoot ?? process.cwd());
+  const trustedProjectsRaw = (
+    userRaw.extensions as Record<string, unknown> | undefined
+  )?.trustedProjects;
+  const projectTrusted = isTrustedProjectPath(
+    trustedProjectsRaw,
+    projectPathResolved,
+  );
+  let projectFormatter = projectRaw.formatter;
+  if (projectFormatter !== undefined && !projectTrusted) {
+    warn(
+      "ignoring formatter from project config; formatter settings require a trusted project",
+    );
+    projectFormatter = undefined;
+  }
+
   // Precedence (low -> high): defaults, user, project (allowed non-secret),
   // env, overrides. Security-critical user settings (approvalMode) are not
   // overridden by project config.
@@ -436,6 +470,14 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       modelRoles:
         userSubagents.modelRoles === undefined ? {} : userSubagents.modelRoles,
     },
+    shell: {
+      ...DEFAULT_CONFIG.shell,
+      ...((userRaw.shell as object) ?? {}),
+    },
+    formatter: mergeFormatterConfig(
+      mergeFormatterConfig(DEFAULT_CONFIG.formatter, userRaw.formatter),
+      projectFormatter,
+    ),
     modelVariants: normalizeModelVariants(
       userRaw.modelVariants,
       thinkingLevels,
