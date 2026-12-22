@@ -12,17 +12,18 @@ import { StringDecoder } from "node:string_decoder";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import {
-  defaultShell,
+  shellDisplayName,
   shellInvocation,
   terminateProcessTree,
+  type ShellConfig,
 } from "../security/process.js";
 import { writeOutputFile } from "../runtime/background-tasks.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
-const SHELL_NAME =
-  defaultShell().split(/[\\/]/).filter(Boolean).pop() ?? "the system shell";
+const bashDescription = (shellName: string) =>
+  `Execute a shell command in the workspace (or the optional cwd) and return its output. Commands run in ${shellName}; use that shell's syntax rather than assuming bash. Set background:true to run asynchronously and return immediately; completion notifies the session automatically, so do not poll, and do not background with '&'. Commands run in the workspace root unless cwd is provided; a previous cd does not persist between calls.`;
 
 const ArgsSchema = z
   .object({
@@ -82,10 +83,22 @@ async function shellApprovalAllowed(
   return decision.allowed;
 }
 
+export function createBashTool(config?: ShellConfig): Tool {
+  return {
+    definition: {
+      name: "bash",
+      description: bashDescription(shellDisplayName(config)),
+      parameters: bashTool.definition.parameters,
+    },
+    execute: (call, ctx) =>
+      bashTool.execute(call, { ...ctx, shell: ctx.shell ?? config }),
+  };
+}
+
 export const bashTool: Tool = {
   definition: {
     name: "bash",
-    description: `Execute a shell command in the workspace (or the optional cwd) and return its output. Commands run in ${SHELL_NAME}; use that shell's syntax rather than assuming bash. Set background:true to run asynchronously and return immediately; completion notifies the session automatically, so do not poll, and do not background with '&'. Commands run in the workspace root unless cwd is provided; a previous cd does not persist between calls.`,
+    description: bashDescription(shellDisplayName()),
     parameters: {
       type: "object",
       properties: {
@@ -157,7 +170,12 @@ export const bashTool: Tool = {
         };
       }
       try {
-        const task = ctx.backgroundTasks.start(command, workdir, process.env);
+        const task = ctx.backgroundTasks.start(
+          command,
+          workdir,
+          process.env,
+          ctx.shell,
+        );
         return {
           toolCallId: call.id,
           name: "bash",
@@ -204,7 +222,18 @@ export const bashTool: Tool = {
         };
       }
     }
-    const { shell, args, options } = shellInvocation(command);
+    let invocation: ReturnType<typeof shellInvocation>;
+    try {
+      invocation = shellInvocation(command, ctx.shell);
+    } catch (err) {
+      return {
+        toolCallId: call.id,
+        name: "bash",
+        content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        isError: true,
+      };
+    }
+    const { shell, args, options } = invocation;
     const start = Date.now();
     return new Promise<ToolResult>((resolvePromise) => {
       let settled = false;

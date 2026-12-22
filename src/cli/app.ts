@@ -172,7 +172,7 @@ import {
   readTool,
   writeTool,
   editTool,
-  bashTool,
+  createBashTool,
   webfetchTool,
   websearchTool,
   grepTool,
@@ -454,7 +454,7 @@ export async function run(args: string[]): Promise<void> {
         readTool,
         writeTool,
         editTool,
-        bashTool,
+        createBashTool(config.shell),
         webfetchTool,
         websearchTool,
         grepTool,
@@ -1007,7 +1007,9 @@ export async function run(args: string[]): Promise<void> {
     nonInteractive: !interactive,
   };
 
-  const backgroundTasks = new BackgroundTaskManager();
+  const backgroundTasks = new BackgroundTaskManager({
+    shell: config.shell,
+  });
   const undoManager = new UndoManager();
 
   // Surface determines only the reported label; consent resolution is
@@ -1077,6 +1079,7 @@ export async function run(args: string[]): Promise<void> {
     goalReviewer,
     mode: config.runtime.mode,
     web: config.web,
+    shell: config.shell,
     maxTokensPerSession: config.runtime.maxTokensPerSession,
     maxTokensPerTurn: config.runtime.maxTokensPerTurn,
     timeBudgetSec: timeBudgetSec ?? null,
@@ -1137,7 +1140,7 @@ export async function run(args: string[]): Promise<void> {
     const command = String(params.command ?? "");
     if (!command) throw new Error("image job needs params.command");
     await new Promise<void>((resolve, reject) => {
-      const { shell, args, options } = shellInvocation(command);
+      const { shell, args, options } = shellInvocation(command, config.shell);
       const child = spawn(shell, args, {
         cwd: process.cwd(),
         env: process.env,
@@ -2536,7 +2539,6 @@ export async function run(args: string[]): Promise<void> {
 
   /** Run a shell command directly (shell mode / `!` prefix). */
   async function runShellCommand(command: string): Promise<void> {
-    const { shell, args, options } = shellInvocation(command);
     const start = Date.now();
     thinkingText?.end();
     thinkingText = null;
@@ -2580,6 +2582,7 @@ export async function run(args: string[]): Promise<void> {
       }
     };
     try {
+      const { shell, args, options } = shellInvocation(command, config.shell);
       const child = spawn(shell, args, {
         cwd: process.cwd(),
         env: process.env,

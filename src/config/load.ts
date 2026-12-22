@@ -317,6 +317,12 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     );
   }
 
+  if (projectRaw.shell !== undefined) {
+    warn(
+      "ignoring shell from project config; shell settings are user-config only",
+    );
+  }
+
   // Precedence (low -> high): defaults, user, project (allowed non-secret),
   // env, overrides. Security-critical user settings (approvalMode) are not
   // overridden by project config.
@@ -435,6 +441,10 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       ...userSubagents,
       modelRoles:
         userSubagents.modelRoles === undefined ? {} : userSubagents.modelRoles,
+    },
+    shell: {
+      ...DEFAULT_CONFIG.shell,
+      ...((userRaw.shell as object) ?? {}),
     },
     modelVariants: normalizeModelVariants(
       userRaw.modelVariants,

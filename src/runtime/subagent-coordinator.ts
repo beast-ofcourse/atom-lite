@@ -14,7 +14,11 @@ import {
   JsonlSessionStore,
   type Session,
 } from "../sessions/store.js";
-import { shellInvocation, terminateProcessTree } from "../security/process.js";
+import {
+  shellInvocation,
+  terminateProcessTree,
+  type ShellConfig,
+} from "../security/process.js";
 import { errorCode, errorDetails, errorMessage } from "./error-info.js";
 import { subagentTelemetryEmitter } from "../telemetry/client.js";
 import type { TelemetryEmitter } from "../telemetry/client.js";
@@ -669,6 +673,7 @@ export class SubagentCoordinator {
           ) as any,
           limits: ctx.limits,
           web: ctx.web,
+          shell: ctx.shell,
           supportsVision: ctx.supportsVision,
           systemPrompt: ctx.systemPrompt,
           maxTokensPerTurn: ctx.maxTokensPerTurn,
@@ -736,6 +741,7 @@ export class SubagentCoordinator {
           deadline,
           maxBashTimeMs: this.limits(ctx).maxBashTimeMs,
           extensionDispatch: ctx.extensionDispatch,
+          shell: ctx.shell,
         });
         if (checks.length === 0) {
           verified = false;
@@ -790,6 +796,7 @@ export class SubagentCoordinator {
             deadline,
             maxBashTimeMs: this.limits(ctx).maxBashTimeMs,
             extensionDispatch: ctx.extensionDispatch,
+            shell: ctx.shell,
           });
           if (!checks.every((check) => check.passed)) {
             if (isolation === "worktree" && candidateTreeId) {
@@ -1041,6 +1048,7 @@ export class SubagentCoordinator {
       deadline: number;
       maxBashTimeMs: number;
       extensionDispatch?: ExtensionDispatch;
+      shell?: ShellConfig;
     },
   ): Promise<SubagentCheckResult[]> {
     const results: SubagentCheckResult[] = [];
@@ -1116,6 +1124,7 @@ export class SubagentCoordinator {
         cwd: input.taskRoot,
         signal: input.signal,
         timeoutMs: Math.min(remaining, input.maxBashTimeMs),
+        shell: input.shell,
       });
       if (input.signal.aborted) {
         throw Object.assign(new Error("USER_CANCELLED"), {
@@ -1306,7 +1315,12 @@ function failureOf(
 
 async function runCheckCommand(
   command: string,
-  options: { cwd: string; signal: AbortSignal; timeoutMs: number },
+  options: {
+    cwd: string;
+    signal: AbortSignal;
+    timeoutMs: number;
+    shell?: ShellConfig;
+  },
 ): Promise<{
   exitCode: number | null;
   durationMs: number;
@@ -1315,7 +1329,11 @@ async function runCheckCommand(
 }> {
   const startedAt = Date.now();
   return new Promise((resolvePromise) => {
-    const { shell, args, options: spawnOptions } = shellInvocation(command);
+    const {
+      shell,
+      args,
+      options: spawnOptions,
+    } = shellInvocation(command, options.shell);
     const child = spawn(shell, args, {
       cwd: options.cwd,
       env: process.env,
