@@ -15,33 +15,33 @@ atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disabl
 
 ## Flags
 
-| Flag                              | Behavior                                                              |
-| --------------------------------- | --------------------------------------------------------------------- |
-| `task`                            | One-shot task; the agent runs it and exits.                           |
-| `--provider NAME`                 | Select a provider profile.                                            |
-| `--model MODEL`                   | Override the model for this run.                                      |
-| `--continue`                      | Resume the most recent session in this workspace.                     |
-| `--session ID`                    | Resume a specific session.                                            |
-| `--list-sessions`                 | Print the session index and exit.                                     |
-| `--search-sessions QUERY`         | Print matching sessions with snippets and exit.                       |
-| `--no-tools`                      | Disable all tools; model-only chat.                                   |
-| `--json`                          | Non-interactive JSON output as one object.                            |
-| `--mode json`                     | Non-interactive NDJSON event stream, then a `result` record.          |
-| `-p`                              | Print mode marker; forces non-interactive behavior.                   |
-| `--no-session`                    | Use an ephemeral session and write no session log.                    |
-| `--thinking LEVEL`                | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
-| `--tools NAMES`                   | Comma-separated allowlist of model-visible tool names.                |
-| `--append-system-prompt FILE`     | Append a file to the base system prompt. Repeatable.                  |
-| `--time-budget SECONDS`           | Wall-clock budget; the agent is reminded of the time left each turn.  |
-| `--theme NAME`                    | `auto`, `dark`, `light`, or `ansi` for this run.                      |
-| `--no-color`                      | Force the no-colour theme.                                            |
-| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable.     |
-| `--serve [PORT]`                  | Serve the browser UI on localhost.                                    |
-| `--share`                         | With `--serve`, bind the UI on the LAN and print a QR code.           |
-| `--no-qr`                         | With `--share`, print the URL without a QR code.                      |
-| `--no-browser`                    | With `--serve`, print the URL without opening a browser.              |
-| `--version`                       | Print the version.                                                    |
-| `--help`                          | Print usage.                                                          |
+| Flag                              | Behavior                                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `task`                            | One-shot task; the agent runs it and exits.                                                                               |
+| `--provider NAME`                 | Select a provider profile.                                                                                                |
+| `--model MODEL`                   | Override the model for this run.                                                                                          |
+| `--continue`                      | Resume the most recent session in this workspace.                                                                         |
+| `--session ID`                    | Resume a specific session.                                                                                                |
+| `--list-sessions`                 | Print the session index and exit.                                                                                         |
+| `--search-sessions QUERY`         | Print matching sessions with snippets and exit.                                                                           |
+| `--no-tools`                      | Disable all tools; model-only chat.                                                                                       |
+| `--json`                          | Non-interactive JSON output as one object.                                                                                |
+| `--mode json`                     | Non-interactive NDJSON event stream, then a `result` record.                                                              |
+| `-p`                              | Print mode marker; forces non-interactive behavior.                                                                       |
+| `--no-session`                    | Use an ephemeral session and write no session log.                                                                        |
+| `--thinking LEVEL`                | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.                                                     |
+| `--tools NAMES`                   | Comma-separated allowlist of model-visible tool names; `tool_search` is a valid name and `--no-tools` removes every tool. |
+| `--append-system-prompt FILE`     | Append a file to the base system prompt. Repeatable.                                                                      |
+| `--time-budget SECONDS`           | Wall-clock budget; the agent is reminded of the time left each turn.                                                      |
+| `--theme NAME`                    | `auto`, `dark`, `light`, or `ansi` for this run.                                                                          |
+| `--no-color`                      | Force the no-colour theme.                                                                                                |
+| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable.                                                         |
+| `--serve [PORT]`                  | Serve the browser UI on localhost.                                                                                        |
+| `--share`                         | With `--serve`, bind the UI on the LAN and print a QR code.                                                               |
+| `--no-qr`                         | With `--share`, print the URL without a QR code.                                                                          |
+| `--no-browser`                    | With `--serve`, print the URL without opening a browser.                                                                  |
+| `--version`                       | Print the version.                                                                                                        |
+| `--help`                          | Print usage.                                                                                                              |
 
 > **Note:** The implicit `default` variant is available through `/variants`,
 > not through `--thinking`. An unsupported level exits with an error.
