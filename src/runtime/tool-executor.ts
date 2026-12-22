@@ -3,12 +3,21 @@ import type { Tool, ToolContext } from "../tools/types.js";
 import type { ToolResult } from "../tools/types.js";
 import { resolve } from "node:path";
 import { LockManager, type Release } from "./locks.js";
+import {
+  repairToolInput,
+  resolveToolAlias,
+  withToolRepairNote,
+} from "./tool-input-repair.js";
 import { isPlanToolAllowedForCall, planModeBlockMessage } from "./modes.js";
 import { checkApproval } from "./approvals.js";
 import {
   permissionInvocation,
   resolveToolPermission,
 } from "../agents/permissions.js";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function resourceKey(call: ToolCall, workspace: string): string {
   const args = call.arguments ?? {};
@@ -254,7 +263,17 @@ export class ToolExecutor {
             };
             return;
           }
-          const tool = toolMap.get(call.name);
+          let tool = toolMap.get(call.name);
+          let aliasedFrom: string | undefined;
+          let aliasTarget: string | undefined;
+          if (!tool) {
+            const alias = resolveToolAlias(call.name, toolMap);
+            if (alias) {
+              tool = alias.tool;
+              aliasedFrom = call.name;
+              aliasTarget = alias.name;
+            }
+          }
           if (!tool) {
             results[i] = {
               toolCallId: call.id,
@@ -263,8 +282,23 @@ export class ToolExecutor {
               isError: true,
             };
           } else {
-            const r = await tool.execute(call, ctx);
-            results[i] = r;
+            const repaired = repairToolInput(
+              call.arguments,
+              tool.definition.parameters,
+            );
+            const args = isRecord(repaired) ? repaired : call.arguments;
+            const deliveryCall: ToolCall =
+              aliasedFrom !== undefined || args !== call.arguments
+                ? {
+                    ...call,
+                    name: aliasTarget ?? call.name,
+                    arguments: args,
+                  }
+                : call;
+            const r = await tool.execute(deliveryCall, ctx);
+            results[i] = aliasedFrom
+              ? { ...r, content: withToolRepairNote(r.content, aliasedFrom) }
+              : r;
           }
         } catch (err) {
           results[i] = {
