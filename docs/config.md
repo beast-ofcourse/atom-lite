@@ -606,7 +606,7 @@ without Kitty keyboard-protocol support use the legacy defaults `ctrl+w` /
 ## `mcpServers`
 
 User-owned only. Project config entries are ignored with a warning
-(`ignoring mcpServers from project config; MCP servers are user config only`).
+(`ignoring mcpServers from project config; MCP servers are user-config only`).
 Each entry declares a stdio MCP server.
 
 | Key                | Type                                                     | Default      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

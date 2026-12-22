@@ -2,6 +2,11 @@
 // and model-facing result formatting over the runtime's toolSearch callback.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ExtensionLoader } from "../../dist/extensions/loader.js";
+import { resolveModelTools } from "../../dist/extensions/tool-adapter.js";
 import {
   DEFAULT_TOOL_SEARCH_LIMIT,
   TOOL_SEARCH_DESCRIPTION,
@@ -216,4 +221,43 @@ test("only skipped tools still reports the loaded count and warning", async () =
     ].join("\n"),
   );
   assert.deepEqual(result.details, { loaded: [] });
+});
+
+test("wrapTool middleware wraps tool_search like any other built-in", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ts-wrap-"));
+  try {
+    writeFileSync(
+      join(dir, "wrapper.js"),
+      [
+        "export default (api) => {",
+        '  api.wrapTool("tool_search", async (call, next) => {',
+        "    const r = await next();",
+        '    return { ...r, content: "W:" + r.content };',
+        "  });",
+        "};",
+        "",
+      ].join("\n"),
+    );
+    const loader = new ExtensionLoader({
+      userDir: dir,
+      agentDir: join(dir, "agent"),
+    });
+    await loader.loadAll();
+    const tools = resolveModelTools({
+      builtInTools: [toolSearchTool],
+      loader,
+      useTools: true,
+    });
+    const wrapped = tools.find(
+      (tool) => tool.definition.name === TOOL_SEARCH_NAME,
+    );
+    assert.ok(wrapped, "tool_search is present in the resolved tool set");
+    const result = await wrapped.execute(
+      call({ query: "thing" }),
+      context(async () => ({ loaded: [], skipped: [] })),
+    );
+    assert.equal(result.content, "W:No matching tools found.");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
