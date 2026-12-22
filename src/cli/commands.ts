@@ -2,6 +2,7 @@ import type { SlashCommand } from "@earendil-works/pi-tui";
 import type { Skill } from "../skills/registry.js";
 import type { AgentPersona } from "../agents/registry.js";
 import { formatGoalReviewLine } from "../runtime/goal.js";
+import { INIT_PROMPT, REVIEW_PROMPT } from "./builtin-prompts.js";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -113,6 +114,33 @@ export interface CommandContext {
 /** Pi-style `$@` / `$ARGUMENTS` substitution for a prompt template body. */
 export function expandPromptTemplate(content: string, args: string): string {
   return content.replace(/\$@|\$ARGUMENTS/g, () => args.trim());
+}
+
+export const BUILTIN_PROMPT_COMMAND_NAMES = ["init", "review"] as const;
+
+/** Template names that the built-in /init and /review commands shadow. */
+export function shadowedBuiltinTemplates(
+  templates: readonly Pick<PromptTemplate, "name">[],
+): string[] {
+  const builtins = new Set<string>(BUILTIN_PROMPT_COMMAND_NAMES);
+  return templates
+    .filter((template) => builtins.has(template.name))
+    .map((template) => template.name);
+}
+
+async function runBuiltinPrompt(
+  ctx: CommandContext,
+  prompt: string,
+  args: string,
+): Promise<void> {
+  const text =
+    prompt.includes("$ARGUMENTS") || prompt.includes("$@")
+      ? expandPromptTemplate(prompt, args)
+      : args.trim()
+        ? `${prompt}\n\n${args.trim()}`
+        : prompt;
+  if (ctx.isTurnActive?.()) await ctx.steer(text);
+  else await ctx.runTurn(text);
 }
 
 /**
@@ -350,6 +378,26 @@ export function createCommandRegistry(
     category: "General",
     run(ctx) {
       ctx.appendLine(registry.helpText());
+    },
+  });
+
+  registry.register({
+    name: "init",
+    description: "guided AGENTS.md setup",
+    category: "General",
+    argumentHint: "[focus]",
+    async run(ctx, args) {
+      await runBuiltinPrompt(ctx, INIT_PROMPT, args);
+    },
+  });
+
+  registry.register({
+    name: "review",
+    description: "review changes [commit|branch|pr], defaults to uncommitted",
+    category: "General",
+    argumentHint: "[target]",
+    async run(ctx, args) {
+      await runBuiltinPrompt(ctx, REVIEW_PROMPT, args);
     },
   });
 

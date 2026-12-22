@@ -34,9 +34,9 @@ const AGENTS = [
 
 const SKILLS = [
   {
-    name: "review",
+    name: "code-review",
     description: "review code",
-    path: "/tmp/review/SKILL.md",
+    path: "/tmp/code-review/SKILL.md",
     scope: "global" as const,
   },
   {
@@ -144,7 +144,9 @@ test("registry lists every built-in command plus skills", () => {
     "skill",
     "steer",
     "exit",
+    "init",
     "review",
+    "code-review",
     "triage",
   ]) {
     assert.ok(names.includes(name), `missing ${name}`);
@@ -161,7 +163,12 @@ test("help output is grouped by category and derived from the registry", () => {
   assert.match(help, /Appearance/);
   assert.match(help, /\/theme \[auto\|dark\|light\|ansi\]/);
   assert.match(help, /Skills/);
-  assert.match(help, /\/review \[prompt\]\s+review code/);
+  assert.match(help, /\/init \[focus\]\s+guided AGENTS\.md setup/);
+  assert.match(
+    help,
+    /\/review \[target\]\s+review changes \[commit\|branch\|pr\], defaults to uncommitted/,
+  );
+  assert.match(help, /\/code-review \[prompt\]\s+review code/);
   assert.match(help, /\/exit \(aliases: \/quit, \/q\)\s+exit atom-lite/);
 });
 
@@ -238,10 +245,13 @@ test("skills dispatch through the registry with no separate handler", async () =
   const registry = createCommandRegistry({ skills: SKILLS });
   const { ctx, calls } = fakeContext();
 
-  await registry.dispatch("/review please look", ctx);
+  await registry.dispatch("/code-review please look", ctx);
   await registry.dispatch("/skill triage now", ctx);
 
-  assert.deepEqual(calls, ["skill:review:please look", "skill:triage:now"]);
+  assert.deepEqual(calls, [
+    "skill:code-review:please look",
+    "skill:triage:now",
+  ]);
 });
 
 test("/agents lists primary agents and marks the active one", async () => {
@@ -274,9 +284,13 @@ test("/agent switches to a primary agent and rejects bad names", async () => {
   assert.match(lines[1] ?? "", /agent helper is not a primary agent/);
 });
 
-test("bare skill names still route through the registry, but other prompts do not", () => {
+test("bare skill names still route through the registry, but built-in /review is slash-only", () => {
   const registry = createCommandRegistry({ skills: SKILLS });
-  assert.equal(bareCommandName(registry, "review please look"), "review");
+  assert.equal(
+    bareCommandName(registry, "code-review please look"),
+    "code-review",
+  );
+  assert.equal(bareCommandName(registry, "review please look"), undefined);
   assert.equal(bareCommandName(registry, "/review please look"), undefined);
   assert.equal(bareCommandName(registry, "fix the bug"), undefined);
   assert.equal(bareCommandName(registry, "help"), undefined);
