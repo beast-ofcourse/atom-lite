@@ -114,7 +114,10 @@ export interface OpenAICompatibleConfig {
   headers?: Record<string, string>;
   contextWindow?: number;
   supportsVision?: boolean;
+  /** Per-provider cache layer. */
   cache?: ProviderCacheConfig;
+  /** Per-model cache layer, overriding `cache` field by field. */
+  modelCache?: ProviderCacheConfig;
 }
 
 const MAX_CACHE_AFFINITY_LENGTH = 64;
@@ -193,30 +196,49 @@ function lastCacheableMessage(
   return -1;
 }
 
-function applyCacheMarkers(
+export interface CacheMarkerPlacement {
+  placed: number;
+  dropped: number;
+}
+
+function warnDroppedMarkers(dropped: number, cap: number): void {
+  if (dropped <= 0) return;
+  process.emitWarning(
+    `Dropped ${dropped} prompt-cache marker(s): the request exceeded the ${cap}-breakpoint cap.`,
+  );
+}
+
+export function applyCacheMarkers(
   body: Record<string, unknown>,
   format: "anthropic" | "alibaba",
   ttl: string | undefined,
-): number {
+  cap: number = CACHE_MARKER_CAP,
+): CacheMarkerPlacement {
   const hint = markerHint(ttl);
-  let budget = CACHE_MARKER_CAP;
+  let budget = cap;
   let placed = 0;
+  let dropped = 0;
   if (format !== "alibaba") {
     // toWireTools hands back its cached array; never write markers into it.
-    const tools =
-      body.tools === undefined
-        ? undefined
-        : [...(body.tools as Array<Record<string, unknown>>)];
-    if (tools?.length && budget > 0) {
-      const last = tools.length - 1;
-      tools[last] = { ...tools[last], cache_control: hint };
-      budget -= 1;
-      placed += 1;
-      body.tools = tools;
+    const tools = body.tools as Array<Record<string, unknown>> | undefined;
+    if (tools?.length) {
+      if (budget > 0) {
+        const markedTools = [...tools];
+        const last = markedTools.length - 1;
+        markedTools[last] = { ...markedTools[last], cache_control: hint };
+        body.tools = markedTools;
+        budget -= 1;
+        placed += 1;
+      } else {
+        dropped += 1;
+      }
     }
   }
   const messages = body.messages as OpenAIWireMessage[] | undefined;
-  if (!messages?.length) return placed;
+  if (!messages?.length) {
+    warnDroppedMarkers(dropped, cap);
+    return { placed, dropped };
+  }
   // The leading run of system messages is the stable head (system prompt,
   // instructions, skills). Later system messages are volatile state placed at
   // the tail on purpose, so marking the last one would cache changing bytes.
@@ -232,18 +254,31 @@ function applyCacheMarkers(
   if (tail >= 0) targets.push(tail);
   const marked = messages.slice();
   for (const index of targets) {
-    if (budget <= 0) break;
+    if (budget <= 0) {
+      dropped += 1;
+      continue;
+    }
     const message = marked[index];
-    if (message === undefined || !("content" in message)) continue;
-    if (message.content === null) continue;
+    if (message === undefined || !("content" in message)) {
+      dropped += 1;
+      continue;
+    }
+    if (message.content === null) {
+      dropped += 1;
+      continue;
+    }
     const content = markContent(message.content as OpenAIWireContent, hint);
-    if (content === message.content) continue;
+    if (content === message.content) {
+      dropped += 1;
+      continue;
+    }
     marked[index] = { ...message, content } as OpenAIWireMessage;
     budget -= 1;
     placed += 1;
   }
   body.messages = marked;
-  return placed;
+  warnDroppedMarkers(dropped, cap);
+  return { placed, dropped };
 }
 
 /** OpenAI's request-level lifetime, only where the endpoint documents it. */
@@ -286,6 +321,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       baseUrl: this.baseUrl,
       model: this.model,
       provider: config.cache,
+      modelConfig: config.modelCache,
     });
     this.cacheTtlMs = parseCacheTtlMs(this.cacheProfile.ttl);
     this.contextWindowOverride = config.contextWindow;
@@ -295,11 +331,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   /** Inline markers when the provider declares them, else the request-level lifetime. */
   private applyCacheControls(body: Record<string, unknown>): void {
     const format = this.cacheProfile.markers;
-    const placed =
+    const placement =
       format === "anthropic" || format === "alibaba"
         ? applyCacheMarkers(body, format, this.cacheProfile.ttl)
-        : 0;
-    if (placed === 0 && this.cacheProfile.ttl && isOpenAIHost(this.host)) {
+        : { placed: 0, dropped: 0 };
+    if (
+      placement.placed === 0 &&
+      this.cacheProfile.ttl &&
+      isOpenAIHost(this.host)
+    ) {
       Object.assign(body, requestCacheLifetime(this.cacheProfile.ttl));
     }
   }

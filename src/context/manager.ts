@@ -39,6 +39,7 @@ import {
   type AttributionCategory,
 } from "./attribution.js";
 import { summarizeCacheProfile } from "./cache-diagnostics.js";
+import { DEFAULT_CACHE_TTL_MS, resolveCacheTtlMs } from "../providers/cache.js";
 import { resolveCompactionPolicy } from "./compaction-policy.js";
 import {
   renderedInstructionTexts,
@@ -47,8 +48,10 @@ import {
 import {
   buildSummaryPrompt,
   CHECKPOINT_SCHEMA_VERSION,
+  CONTEXT_SUMMARY_PREFIX,
   hasAllSummaryHeadings,
   isOverflowError,
+  PROVIDER_CHECKPOINT_PREFIX,
   resolveReserve,
   SHRINK_STEPS,
   splitRecentTail,
@@ -124,15 +127,20 @@ export interface ContextStaticState {
 }
 
 /** Cache-relevant shape of the last real request, replayed by summarizer calls. */
-export interface SummaryRequestShape {
-  /** Provider cache affinity id for the conversation's requests. */
-  sessionId?: string;
-  /** Tool definitions advertised to the model. */
-  tools?: ToolDefinition[];
-  /** Selected model variant. */
-  variant?: ModelVariant;
-  /** Provider request options (effort, reasoning, temperature). */
-  options?: Record<string, unknown>;
+export type SummaryRequestShape = Pick<
+  ModelRequest,
+  "sessionId" | "tools" | "variant" | "options"
+>;
+
+function cacheShapeFields(
+  shape: SummaryRequestShape,
+): Pick<ModelRequest, "sessionId" | "tools" | "variant" | "options"> {
+  return {
+    ...(shape.sessionId !== undefined ? { sessionId: shape.sessionId } : {}),
+    ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
+    ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
+    ...(shape.options !== undefined ? { options: shape.options } : {}),
+  };
 }
 
 /** Build the one-shot instruction that follows a compaction. */
@@ -790,10 +798,8 @@ export class ContextManager {
   }
 
   private cacheLikelyWarm(previousRequestAt: number | null): boolean {
-    const ttl = this.opts.provider.cacheTtlMs;
-    if (typeof ttl !== "number" || ttl <= 0 || previousRequestAt === null) {
-      return true;
-    }
+    if (previousRequestAt === null) return true;
+    const ttl = resolveCacheTtlMs(this.opts.provider) ?? DEFAULT_CACHE_TTL_MS;
     return Date.now() - previousRequestAt < ttl;
   }
 
@@ -963,12 +969,8 @@ export class ContextManager {
                 content: [{ type: "text" as const, text: body }],
               },
             ],
+        ...cacheShapeFields(shape),
         tools: reusingPrefix ? (shape.tools ?? []) : [],
-        ...(shape.sessionId !== undefined
-          ? { sessionId: shape.sessionId }
-          : {}),
-        ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
-        ...(shape.options !== undefined ? { options: shape.options } : {}),
         signal: this.summarizerSignal(signal),
       };
       this.modelRequestObserver?.onStart(summaryReq);
@@ -993,7 +995,10 @@ export class ContextManager {
           model,
           attribution: attributeSummaryMessages(summaryReq.messages),
           compacted: true,
-          cacheProfile: summarizeCacheProfile(this.opts.provider),
+          cacheProfile: summarizeCacheProfile(
+            this.opts.provider,
+            shape.sessionId,
+          ),
         },
         resp.usage,
       );
@@ -1140,12 +1145,7 @@ export class ContextManager {
         const compactRequest: ModelRequest = {
           model: this.opts.model,
           messages,
-          ...(shape.sessionId !== undefined
-            ? { sessionId: shape.sessionId }
-            : {}),
-          ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
-          ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
-          ...(shape.options !== undefined ? { options: shape.options } : {}),
+          ...cacheShapeFields(shape),
         };
         this.modelRequestObserver?.onStart(compactRequest);
         let response;
@@ -1158,12 +1158,7 @@ export class ContextManager {
             ),
             keepTokens: Math.max(1, Math.floor(keepTokens * step)),
             signal: this.summarizerSignal(signal),
-            ...(shape.sessionId !== undefined
-              ? { sessionId: shape.sessionId }
-              : {}),
-            ...(shape.tools !== undefined ? { tools: shape.tools } : {}),
-            ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
-            ...(shape.options !== undefined ? { options: shape.options } : {}),
+            ...cacheShapeFields(shape),
           });
         } finally {
           this.modelRequestObserver?.onEnd();
@@ -1431,8 +1426,8 @@ export class ContextManager {
                 text:
                   this.checkpoint?.strategy === "native" &&
                   this.checkpoint.native
-                    ? `Provider checkpoint: ${this.checkpoint.native.payload}`
-                    : `Context summary from previous compaction:\n${this.sessionMemory}`,
+                    ? `${PROVIDER_CHECKPOINT_PREFIX}: ${this.checkpoint.native.payload}`
+                    : `${CONTEXT_SUMMARY_PREFIX} from previous compaction:\n${this.sessionMemory}`,
               },
             ],
           },
@@ -1791,8 +1786,8 @@ export class ContextManager {
     this.pendingContinuation = continuation;
     const checkpointText =
       checkpoint.strategy === "native"
-        ? `Provider checkpoint: ${checkpoint.native?.payload ?? ""}`
-        : `Context summary: ${summary}`;
+        ? `${PROVIDER_CHECKPOINT_PREFIX}: ${checkpoint.native?.payload ?? ""}`
+        : `${CONTEXT_SUMMARY_PREFIX}: ${summary}`;
     const compactedMemory: Message[] = [
       {
         role: "assistant",

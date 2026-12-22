@@ -3,6 +3,11 @@ import { estimateMessageTokens } from "./budget.js";
 
 export const CHECKPOINT_SCHEMA_VERSION = 1;
 
+/** Leading text of the summary message stored after compaction. */
+export const CONTEXT_SUMMARY_PREFIX = "Context summary";
+/** Leading text of the native provider checkpoint message. */
+export const PROVIDER_CHECKPOINT_PREFIX = "Provider checkpoint";
+
 /** Headings the compaction summarizer must return. */
 export const SUMMARY_HEADINGS = [
   "## Objective",

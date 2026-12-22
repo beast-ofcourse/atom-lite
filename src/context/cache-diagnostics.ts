@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { parseCacheTtlMs } from "../providers/cache.js";
+import { DEFAULT_CACHE_TTL_MS, resolveCacheTtlMs } from "../providers/cache.js";
 import type { ProviderAdapter } from "../providers/types.js";
 import type {
   CacheMarkerFormat,
@@ -8,6 +8,10 @@ import type {
   TokenUsage,
   ToolDefinition,
 } from "../types.js";
+import {
+  CONTEXT_SUMMARY_PREFIX,
+  PROVIDER_CHECKPOINT_PREFIX,
+} from "./checkpoint.js";
 
 export type CacheMissReason =
   | "first-request"
@@ -35,13 +39,20 @@ export interface CacheProfileSummary {
 
 export function summarizeCacheProfile(
   provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">,
+  sessionId?: string,
 ): CacheProfileSummary {
   const profile = provider.cacheProfile;
-  const ttlMs = provider.cacheTtlMs ?? parseCacheTtlMs(profile?.ttl);
+  const ttlMs = resolveCacheTtlMs(provider);
+  const sessionSent =
+    typeof sessionId === "string" && sessionId.trim().length > 0;
   return {
     ...(profile?.markers !== undefined ? { markers: profile.markers } : {}),
-    ...(profile?.sessionHeader ? { sessionHeader: profile.sessionHeader } : {}),
-    ...(profile?.sessionKey ? { sessionKey: profile.sessionKey } : {}),
+    ...(sessionSent && profile?.sessionHeader
+      ? { sessionHeader: profile.sessionHeader }
+      : {}),
+    ...(sessionSent && profile?.sessionKey
+      ? { sessionKey: profile.sessionKey }
+      : {}),
     ...(profile?.ttl ? { ttl: profile.ttl } : {}),
     ...(ttlMs !== undefined ? { ttlMs } : {}),
   };
@@ -74,15 +85,12 @@ interface CacheState {
   promptTokens: number;
 }
 
-const fingerprints = new Map<string, CacheState>();
 const MAX_TRACKED_SESSIONS = 256;
-const DEFAULT_CACHE_TTL_MS = 300_000;
 const CACHE_DROP_THRESHOLD = 1024;
 const MAX_DETAIL_NAMES = 5;
 const COMPACTION_PREFIXES = [
-  "Context summary",
-  "Provider checkpoint",
-  "<conversation-checkpoint>",
+  CONTEXT_SUMMARY_PREFIX,
+  PROVIDER_CHECKPOINT_PREFIX,
 ];
 
 function serializeValue(value: unknown): string {
@@ -242,16 +250,6 @@ function promptTokens(usage: TokenUsage | undefined): number {
   return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
 }
 
-function effectiveCacheTtlMs(
-  provider: Pick<ProviderAdapter, "cacheProfile" | "cacheTtlMs">,
-): number {
-  return (
-    provider.cacheTtlMs ??
-    parseCacheTtlMs(provider.cacheProfile?.ttl) ??
-    DEFAULT_CACHE_TTL_MS
-  );
-}
-
 function buildState(
   input: CacheFingerprintInput,
   prefix: { leadingSystem: Message[]; conversation: Message[] },
@@ -272,95 +270,108 @@ function buildState(
   };
 }
 
-function rememberState(key: string, state: CacheState): void {
-  fingerprints.delete(key);
-  fingerprints.set(key, state);
-  while (fingerprints.size > MAX_TRACKED_SESSIONS) {
-    const oldest = fingerprints.keys().next().value;
-    if (oldest === undefined) break;
-    fingerprints.delete(oldest);
-  }
-}
+/** Per-runtime cache-prefix history, bounded to the most recent sessions. */
+export class CacheFingerprintTracker {
+  private readonly states = new Map<string, CacheState>();
 
-export function attributeCacheMiss(
-  input: CacheFingerprintInput,
-): CacheMiss | undefined {
-  const key = input.sessionKey || "(anonymous)";
-  const previous = fingerprints.get(key);
-  const at = Date.now();
-  const prefix = splitCachedPrefix(input.messages);
-  const current = buildState(input, prefix, at);
-  rememberState(key, current);
-
-  if (!previous) return { reason: "first-request" };
-
-  if (previous.model !== current.model) {
-    return {
-      reason: "model-switch",
-      detail: `${previous.model} -> ${current.model}`,
-    };
+  reset(): void {
+    this.states.clear();
   }
 
-  const changedOptionNames = changedOptions(previous.options, current.options);
-  if (previous.variantHash !== current.variantHash) {
-    changedOptionNames.push("variant");
-  }
-  if (changedOptionNames.length > 0) {
-    return {
-      reason: "options-changed",
-      detail: changedOptionNames.sort().join(", "),
-    };
-  }
+  attribute(input: CacheFingerprintInput): CacheMiss | undefined {
+    const key = input.sessionKey || "(anonymous)";
+    const previous = this.states.get(key);
+    const at = Date.now();
+    const prefix = splitCachedPrefix(input.messages);
+    const current = buildState(input, prefix, at);
+    this.remember(key, current);
 
-  if (!toolsEqual(previous.tools, current.tools)) {
-    return {
-      reason: "tools-changed",
-      detail: changedTools(previous.tools, current.tools).join(" "),
-    };
-  }
+    if (!previous) return { reason: "first-request" };
 
-  if (!arraysEqual(previous.leadingSystem, current.leadingSystem)) {
-    const index = firstDiffIndex(previous.leadingSystem, current.leadingSystem);
-    return {
-      reason: "system-changed",
-      detail: `leading system[${index}]`,
-    };
-  }
-
-  if (!isPrefix(previous.conversation, current.conversation)) {
-    const index = firstDiffIndex(previous.conversation, current.conversation);
-    if (hasCompactionSummary(prefix.conversation)) {
-      return { reason: "compaction", detail: "compaction summary present" };
-    }
-    if (current.conversation.length < previous.conversation.length) {
+    if (previous.model !== current.model) {
       return {
-        reason: "compaction",
-        detail: `history shrank at conversation[${index}]`,
+        reason: "model-switch",
+        detail: `${previous.model} -> ${current.model}`,
       };
     }
-    return {
-      reason: "history-rewritten",
-      detail: `conversation[${index}]`,
-    };
-  }
 
-  if (input.usage?.cacheRead !== undefined && previous.promptTokens > 0) {
-    const drop = previous.promptTokens - input.usage.cacheRead;
-    if (drop > CACHE_DROP_THRESHOLD) {
-      const elapsed = at - previous.at;
-      const ttlMs = effectiveCacheTtlMs(input.provider);
-      if (elapsed > ttlMs) {
+    const changedOptionNames = changedOptions(
+      previous.options,
+      current.options,
+    );
+    if (previous.variantHash !== current.variantHash) {
+      changedOptionNames.push("variant");
+    }
+    if (changedOptionNames.length > 0) {
+      return {
+        reason: "options-changed",
+        detail: changedOptionNames.sort().join(", "),
+      };
+    }
+
+    if (!toolsEqual(previous.tools, current.tools)) {
+      return {
+        reason: "tools-changed",
+        detail: changedTools(previous.tools, current.tools).join(" "),
+      };
+    }
+
+    if (!arraysEqual(previous.leadingSystem, current.leadingSystem)) {
+      const index = firstDiffIndex(
+        previous.leadingSystem,
+        current.leadingSystem,
+      );
+      return {
+        reason: "system-changed",
+        detail: `leading system[${index}]`,
+      };
+    }
+
+    if (!isPrefix(previous.conversation, current.conversation)) {
+      const index = firstDiffIndex(previous.conversation, current.conversation);
+      if (hasCompactionSummary(prefix.conversation)) {
+        return { reason: "compaction", detail: "compaction summary present" };
+      }
+      if (current.conversation.length < previous.conversation.length) {
         return {
-          reason: "idle-ttl",
-          detail: `idle ${elapsed}ms > ttl ${ttlMs}ms`,
+          reason: "compaction",
+          detail: `history shrank at conversation[${index}]`,
         };
       }
       return {
-        reason: "provider-eviction",
-        detail: `cacheRead ${input.usage.cacheRead} of ${previous.promptTokens} prompt tokens`,
+        reason: "history-rewritten",
+        detail: `conversation[${index}]`,
       };
     }
+
+    if (input.usage?.cacheRead !== undefined && previous.promptTokens > 0) {
+      const drop = previous.promptTokens - input.usage.cacheRead;
+      if (drop > CACHE_DROP_THRESHOLD) {
+        const elapsed = at - previous.at;
+        const ttlMs = resolveCacheTtlMs(input.provider) ?? DEFAULT_CACHE_TTL_MS;
+        if (elapsed > ttlMs) {
+          return {
+            reason: "idle-ttl",
+            detail: `idle ${elapsed}ms > ttl ${ttlMs}ms`,
+          };
+        }
+        return {
+          reason: "provider-eviction",
+          detail: `cacheRead ${input.usage.cacheRead} of ${previous.promptTokens} prompt tokens`,
+        };
+      }
+    }
+
+    return undefined;
   }
 
-  return undefined;
+  private remember(key: string, state: CacheState): void {
+    this.states.delete(key);
+    this.states.set(key, state);
+    while (this.states.size > MAX_TRACKED_SESSIONS) {
+      const oldest = this.states.keys().next().value;
+      if (oldest === undefined) break;
+      this.states.delete(oldest);
+    }
+  }
 }

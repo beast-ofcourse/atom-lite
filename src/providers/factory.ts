@@ -1,7 +1,6 @@
 import type { Config } from "../config/schema.js";
 import type { ProviderCacheConfig } from "../types.js";
 import { resolveApiKey } from "../config/credentials.js";
-import { resolveCacheProfile } from "./cache.js";
 import { OpenAICompatibleAdapter } from "./openai-compatible.js";
 import { OllamaAdapter } from "./ollama.js";
 import { GeminiAdapter } from "./gemini.js";
@@ -21,19 +20,6 @@ interface ProviderConfig {
   options?: Record<string, unknown>;
   cache?: ProviderCacheConfig;
   models?: Record<string, { cache?: ProviderCacheConfig } | undefined>;
-}
-
-function resolveProviderCache(
-  pcfg: ProviderConfig,
-  baseUrl: string,
-  model: string,
-): ProviderCacheConfig {
-  return resolveCacheProfile({
-    baseUrl,
-    model,
-    provider: pcfg.cache,
-    modelConfig: pcfg.models?.[model]?.cache,
-  });
 }
 
 export function createProvider(
@@ -60,7 +46,8 @@ export function createProvider(
       headers: pcfg.headers,
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
-      cache: resolveProviderCache(pcfg, baseUrl, model),
+      cache: pcfg.cache,
+      modelCache: pcfg.models?.[model]?.cache,
     });
   }
   if (pcfg.type === "ollama") {
@@ -91,7 +78,8 @@ export function createProvider(
       headers: pcfg.headers,
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
-      cache: resolveProviderCache(pcfg, baseUrl, model),
+      cache: pcfg.cache,
+      modelCache: pcfg.models?.[model]?.cache,
     });
   }
   return new FakeProvider([

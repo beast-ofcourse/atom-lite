@@ -31,6 +31,19 @@ test("OpenAI usage without a reported total stays consistent", () => {
   assert.equal(usage?.total, 1010);
 });
 
+test("DeepSeek prompt_cache_hit_tokens normalize to uncached input", () => {
+  const usage = parseOpenAIUsage({
+    prompt_tokens: 1000,
+    completion_tokens: 10,
+    total_tokens: 1010,
+    prompt_cache_hit_tokens: 800,
+  });
+  assert.equal(usage?.input, 200);
+  assert.equal(usage?.cacheRead, 800);
+  assert.equal(usage?.output, 10);
+  assert.equal(usage?.total, 1010);
+});
+
 test("Gemini prompt token count normalizes cached content", () => {
   const usage = parseGeminiUsage({
     promptTokenCount: 1000,

@@ -13,11 +13,13 @@ export function parseOpenAIUsage(raw: any): TokenUsage | undefined {
   const cached =
     typeof details?.cached_tokens === "number"
       ? details.cached_tokens
-      : typeof raw.cached_tokens === "number"
-        ? raw.cached_tokens
-        : typeof raw.cache_read_input_tokens === "number"
-          ? raw.cache_read_input_tokens
-          : undefined;
+      : typeof raw.prompt_cache_hit_tokens === "number"
+        ? raw.prompt_cache_hit_tokens
+        : typeof raw.cached_tokens === "number"
+          ? raw.cached_tokens
+          : typeof raw.cache_read_input_tokens === "number"
+            ? raw.cache_read_input_tokens
+            : undefined;
   const write =
     typeof raw.cache_creation_input_tokens === "number"
       ? raw.cache_creation_input_tokens

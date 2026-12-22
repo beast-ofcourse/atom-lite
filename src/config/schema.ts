@@ -1,4 +1,7 @@
-import { CACHE_TTL_PATTERN } from "../providers/cache.js";
+import {
+  CACHE_TTL_PATTERN,
+  DEFAULT_WARMING_DURATION_MS,
+} from "../providers/cache.js";
 import { basename } from "node:path";
 import { z } from "zod";
 
@@ -42,7 +45,11 @@ const CacheWarmingSchema = z.union([
       interval: z
         .union([z.literal("auto"), z.number().int().positive()])
         .default("auto"),
-      duration: z.number().int().positive().default(1_800_000),
+      duration: z
+        .number()
+        .int()
+        .positive()
+        .default(DEFAULT_WARMING_DURATION_MS),
     })
     .strict(),
 ]);
@@ -189,7 +196,11 @@ export const ContextConfigSchema = z
             interval: z
               .union([z.literal("auto"), z.number().int().positive()])
               .default("auto"),
-            duration: z.number().int().positive().default(1_800_000),
+            duration: z
+              .number()
+              .int()
+              .positive()
+              .default(DEFAULT_WARMING_DURATION_MS),
           })
           .strict(),
       ])

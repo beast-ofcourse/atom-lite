@@ -109,3 +109,27 @@ test("a configured lifetime is exposed for the warmer", () => {
   });
   assert.equal(withoutTtl.cacheTtlMs, undefined);
 });
+
+test("the exposed cache profile contains only what Gemini applies", () => {
+  const adapter = new GeminiAdapter({
+    id: "t",
+    baseUrl: "http://127.0.0.1:9",
+    model: "m",
+    apiKey: "key",
+    cache: {
+      sessionHeader: "X-Session-Id",
+      sessionKey: "prompt_cache_key",
+      markers: "anthropic",
+      cachedContent: "cachedContents/abc",
+      ttl: "1h",
+      warming: true,
+    },
+    modelCache: { ttl: "24h" },
+  });
+  assert.deepEqual(adapter.cacheProfile, {
+    cachedContent: "cachedContents/abc",
+    ttl: "24h",
+    warming: true,
+  });
+  assert.equal(adapter.cacheTtlMs, 86_400_000);
+});

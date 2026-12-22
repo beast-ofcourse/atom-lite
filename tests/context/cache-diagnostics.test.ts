@@ -1,9 +1,13 @@
+// Contract: per-call cache-miss attribution names the first changed prefix
+// segment, records only the cache profile fields that were actually sent, and
+// skips fingerprint hashing when the provider reports no cache counters.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
+import { runModelTurn } from "../../dist/agent/model-turn.js";
 import { ContextManager } from "../../dist/context/manager.js";
 import { FakeProvider, type FakeResponse } from "../../dist/providers/fake.js";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
@@ -51,7 +55,12 @@ const VALID_SUMMARY = SUMMARY_HEADINGS.map(
 test("first request attributes first-request and records the resolved cache profile", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-first-"));
   const provider = new CacheProvider(
-    [{ text: "SECRET ANSWER", usage: { input: 120, output: 8, total: 128 } }],
+    [
+      {
+        text: "SECRET ANSWER",
+        usage: { input: 120, output: 8, total: 128, cacheRead: 0 },
+      },
+    ],
     {
       cacheProfile: {
         markers: "anthropic",
@@ -85,7 +94,12 @@ test("first request attributes first-request and records the resolved cache prof
     ttl: "5m",
     ttlMs: 300_000,
   });
-  assert.deepEqual(records[0].usage, { input: 120, output: 8, total: 128 });
+  assert.deepEqual(records[0].usage, {
+    input: 120,
+    output: 8,
+    total: 128,
+    cacheRead: 0,
+  });
   assert.match(records[0].prefix?.hash ?? "", /^[0-9a-f]{64}$/);
   assert.equal(records[0].prefix?.changed, false);
   const serialized = JSON.stringify(records);
@@ -95,8 +109,14 @@ test("first request attributes first-request and records the resolved cache prof
 test("an unchanged prefix on the next turn records no miss", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-unchanged-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 2000, output: 5, total: 2005 } },
-    { text: "two", usage: { input: 2000, output: 5, total: 2005 } },
+    {
+      text: "one",
+      usage: { input: 100, cacheRead: 1900, output: 5, total: 2005 },
+    },
+    {
+      text: "two",
+      usage: { input: 100, cacheRead: 1900, output: 5, total: 2005 },
+    },
   ]);
   const { records, ledger } = memoryLedger();
   const runtime = new AgentRuntime({
@@ -122,9 +142,12 @@ test("a tool-result step in the same turn records no miss", async () => {
   const provider = new CacheProvider([
     {
       toolCalls: [{ id: "call-1", name: "noop", arguments: {} }],
-      usage: { input: 2000, output: 5, total: 2005 },
+      usage: { input: 100, cacheRead: 1900, output: 5, total: 2005 },
     },
-    { text: "done", usage: { input: 2000, output: 5, total: 2005 } },
+    {
+      text: "done",
+      usage: { input: 100, cacheRead: 1900, output: 5, total: 2005 },
+    },
   ]);
   const noopTool = {
     definition: { name: "noop", description: "noop", parameters: {} },
@@ -156,8 +179,8 @@ test("a tool-result step in the same turn records no miss", async () => {
 test("changing the system prompt attributes system-changed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-system-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   const contextManager = new ContextManager({
@@ -193,8 +216,8 @@ test("changing the system prompt attributes system-changed", async () => {
 test("switching the model attributes model-switch", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-model-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   const runtime = new AgentRuntime({
@@ -220,8 +243,8 @@ test("switching the model attributes model-switch", async () => {
 test("changing the tool list attributes tools-changed with the names", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-tools-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const tool = (name: string) => ({
     definition: { name, description: `${name} tool`, parameters: {} },
@@ -255,8 +278,8 @@ test("changing the tool list attributes tools-changed with the names", async () 
 test("tools-changed names added, removed and changed tools after one another", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-tool-detail-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const tool = (name: string, description: string) => ({
     definition: { name, description, parameters: {} },
@@ -286,8 +309,8 @@ test("tools-changed names added, removed and changed tools after one another", a
 test("changing effort attributes options-changed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-options-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   const runtime = new AgentRuntime({
@@ -313,8 +336,8 @@ test("changing effort attributes options-changed", async () => {
 test("changing only the variant attributes options-changed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-variant-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   const runtime = new AgentRuntime({
@@ -345,9 +368,12 @@ test("compaction attributes compaction and summary records carry the cache profi
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-compaction-"));
   const provider = new CacheProvider(
     [
-      { text: "one", usage: { input: 20, output: 1, total: 21 } },
-      { text: VALID_SUMMARY, usage: { input: 30, output: 5, total: 35 } },
-      { text: "two", usage: { input: 10, output: 1, total: 11 } },
+      { text: "one", usage: { input: 20, output: 1, total: 21, cacheRead: 0 } },
+      {
+        text: VALID_SUMMARY,
+        usage: { input: 30, output: 5, total: 35, cacheRead: 0 },
+      },
+      { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
     ],
     {
       cacheProfile: { markers: "alibaba", ttl: "1h" },
@@ -402,8 +428,14 @@ test("compaction attributes compaction and summary records carry the cache profi
 test("volatile trailing context changes are not reported as prefix drift", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-volatile-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 2000, output: 1, total: 2001 } },
-    { text: "two", usage: { input: 2000, output: 1, total: 2001 } },
+    {
+      text: "one",
+      usage: { input: 100, cacheRead: 1900, output: 1, total: 2001 },
+    },
+    {
+      text: "two",
+      usage: { input: 100, cacheRead: 1900, output: 1, total: 2001 },
+    },
   ]);
   const goalStore = new GoalStore();
   const { records, ledger } = memoryLedger();
@@ -448,8 +480,8 @@ test("volatile trailing context changes are not reported as prefix drift", async
 test("rewriting an earlier message attributes history-rewritten", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-rewrite-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   const runtime = new AgentRuntime({
@@ -478,8 +510,8 @@ test("rewriting an earlier message attributes history-rewritten", async () => {
 test("a shorter history with no summary attributes compaction", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-shrink-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   const runtime = new AgentRuntime({
@@ -513,8 +545,8 @@ test("a shorter history with no summary attributes compaction", async () => {
 test("extension rewrites of an earlier outgoing message surface as history-rewritten", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-mutation-"));
   const provider = new CacheProvider([
-    { text: "one", usage: { input: 10, output: 1, total: 11 } },
-    { text: "two", usage: { input: 10, output: 1, total: 11 } },
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
   ]);
   const { records, ledger } = memoryLedger();
   let rewrite = false;
@@ -639,7 +671,9 @@ test("fingerprinting only runs when a usage ledger is enabled", async () => {
     );
     const { records, ledger } = memoryLedger();
     const runtime = new AgentRuntime({
-      provider: new FakeProvider([{ text: "ok" }]),
+      provider: new FakeProvider([
+        { text: "ok", usage: { input: 10, output: 1, cacheRead: 0 } },
+      ]),
       model: "diag-model",
       workspace: dir,
       tools: [],
@@ -679,7 +713,12 @@ test("the OpenAI-compatible adapter's resolved cache profile reaches the ledger"
       [
         `data: ${JSON.stringify({
           choices: [{ delta: { content: "ok" }, finish_reason: "stop" }],
-          usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+          usage: {
+            prompt_tokens: 12,
+            completion_tokens: 3,
+            total_tokens: 15,
+            prompt_tokens_details: { cached_tokens: 4 },
+          },
         })}`,
         "",
         "data: [DONE]",
@@ -713,6 +752,7 @@ test("the OpenAI-compatible adapter's resolved cache profile reaches the ledger"
     assert.deepEqual(records[0].cacheProfile, {
       markers: "anthropic",
       sessionHeader: "X-Session-Id",
+      sessionKey: "prompt_cache_key",
       ttl: "1h",
       ttlMs: 3_600_000,
     });
@@ -720,4 +760,155 @@ test("the OpenAI-compatible adapter's resolved cache profile reaches the ledger"
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("a provider reporting no cache counters records the profile but no miss and does no hashing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-no-counters-"));
+  let serializations = 0;
+  const injected = Object.assign(
+    Object.create({
+      toJSON() {
+        serializations += 1;
+        return {
+          role: "assistant",
+          content: [{ type: "text", text: "injected" }],
+        };
+      },
+    }),
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "injected" }],
+    },
+  );
+  const provider = new CacheProvider(
+    [{ text: "ok", usage: { input: 10, output: 1, total: 11 } }],
+    {
+      cacheProfile: {
+        markers: "anthropic",
+        sessionHeader: "X-Session-Id",
+        sessionKey: "prompt_cache_key",
+        ttl: "5m",
+      },
+      cacheTtlMs: 300_000,
+    },
+  );
+  const { records, ledger } = memoryLedger();
+  const runtime = new AgentRuntime({
+    provider,
+    model: "diag-model",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    usageLedger: ledger,
+    extensionDispatch: (event: string, payload: any) => {
+      if (event === "context_build") payload.messages.push(injected);
+      return [];
+    },
+  } as any);
+  await runtime.runAgentTurn(
+    "q",
+    new InMemorySession("sess-no-counters", dir),
+    signal(),
+  );
+
+  assert.equal(serializations, 0);
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].cacheProfile, {
+    markers: "anthropic",
+    sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
+    ttl: "5m",
+    ttlMs: 300_000,
+  });
+  assert.equal(records[0].cacheMiss, undefined);
+});
+
+test("a direct runModelTurn without a tracker records the profile but no miss attribution", async () => {
+  const provider = new CacheProvider([
+    { text: "ok", usage: { input: 10, output: 1, cacheRead: 0 } },
+  ]);
+  const { records, ledger } = memoryLedger();
+  for await (const _event of runModelTurn({
+    provider,
+    model: "diag-model",
+    messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    tools: [],
+    effort: "medium",
+    signal: signal(),
+    usageLedger: ledger,
+    sessionId: "sess-direct",
+  })) {
+    // Consume the turn so the ledger record is written.
+  }
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].cacheProfile, {});
+  assert.equal(records[0].cacheMiss, undefined);
+});
+
+test("the cache profile summary omits session fields when no session id was sent", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-no-session-"));
+  const provider = new CacheProvider(
+    [
+      {
+        text: "ok",
+        usage: { input: 10, output: 1, cacheRead: 0 },
+      },
+    ],
+    {
+      cacheProfile: {
+        markers: "anthropic",
+        sessionHeader: "X-Session-Id",
+        sessionKey: "prompt_cache_key",
+        ttl: "5m",
+      },
+      cacheTtlMs: 300_000,
+    },
+  );
+  const { records, ledger } = memoryLedger();
+  const runtime = new AgentRuntime({
+    provider,
+    model: "diag-model",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    usageLedger: ledger,
+  });
+  await runtime.runAgentTurn("q", new InMemorySession("", dir), signal());
+  assert.deepEqual(records[0].cacheProfile, {
+    markers: "anthropic",
+    ttl: "5m",
+    ttlMs: 300_000,
+  });
+});
+
+test("cache fingerprint state is isolated per runtime", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-isolation-"));
+  const run = async (sessionId: string) => {
+    const provider = new CacheProvider([
+      {
+        text: "ok",
+        usage: { input: 10, output: 1, cacheRead: 0 },
+      },
+    ]);
+    const { records, ledger } = memoryLedger();
+    const runtime = new AgentRuntime({
+      provider,
+      model: "diag-model",
+      workspace: dir,
+      tools: [],
+      codeMode: { enabled: false },
+      usageLedger: ledger,
+    });
+    await runtime.runAgentTurn(
+      "q",
+      new InMemorySession(sessionId, dir),
+      signal(),
+    );
+    return records;
+  };
+
+  const first = await run("shared-session");
+  const second = await run("shared-session");
+  assert.deepEqual(first[0].cacheMiss, { reason: "first-request" });
+  assert.deepEqual(second[0].cacheMiss, { reason: "first-request" });
 });
