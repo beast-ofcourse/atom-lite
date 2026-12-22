@@ -324,10 +324,7 @@ function repair(
         depth + 1,
         new Set<string>(),
       );
-      if (
-        repaired !== value ||
-        typesMatchValue(repaired, itemsSchema)
-      ) {
+      if (repaired !== value || typesMatchValue(repaired, itemsSchema)) {
         return [repaired];
       }
     }
