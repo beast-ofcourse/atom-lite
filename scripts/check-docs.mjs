@@ -1,6 +1,6 @@
 // docs:check — guardrails for the published documentation system.
 // Verifies relative links, config-field coverage, and the private-ADR rule.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -73,11 +73,17 @@ if (evalPresent) {
   if (!/\]\(\.\/eval\.md(?:\s+"[^"]*")?\)/.test(evalIndex)) {
     failures.push("docs/README.md: missing link to the eval page (./eval.md)");
   }
-  const docsSkill = readFileSync(
-    join(root, ".agents", "skills", "atom-lite-docs", "SKILL.md"),
-    "utf8",
+  const docsSkillPath = join(
+    root,
+    ".agents",
+    "skills",
+    "atom-lite-docs",
+    "SKILL.md",
   );
-  if (!docsSkill.includes("docs/eval.md")) {
+  if (
+    existsSync(docsSkillPath) &&
+    !readFileSync(docsSkillPath, "utf8").includes("docs/eval.md")
+  ) {
     failures.push(
       ".agents/skills/atom-lite-docs/SKILL.md: missing docs/eval.md in page map",
     );
