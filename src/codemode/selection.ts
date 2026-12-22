@@ -29,45 +29,62 @@ export interface SelectableTool {
   readonly exposure?: string;
 }
 
+function exposureOf(tool: SelectableTool): string {
+  return tool.exposure ?? "direct";
+}
+
+function isLoaded(
+  tool: SelectableTool,
+  loaded: ReadonlySet<string> | undefined,
+): boolean {
+  return loaded?.has(tool.definition.name) === true;
+}
+
+function directAllowlist(
+  mode: Exclude<CodeModeSurface, "direct">,
+): ReadonlySet<string> {
+  return mode === "hybrid" ? HYBRID_DIRECT_TOOLS : CODE_MODE_DIRECT_TOOLS;
+}
+
 /** Tools offered directly; catalog modes restrict the list to `execute` plus an allowlist. */
 export function selectProviderTools<T extends SelectableTool>(
   tools: readonly T[],
   mode: CodeModeSurface,
+  loaded?: ReadonlySet<string>,
 ): T[] {
   mode = normalizeCodeModeSurface(mode);
-  const visible = tools.filter((tool) => {
-    const exposure = tool.exposure ?? "direct";
-    if (exposure === "hidden" || exposure === "codemode") return false;
-    return true;
-  });
-  if (mode === "direct") return [...visible];
-  if (mode === "hybrid") {
-    return visible.filter(
-      (tool) =>
-        tool.definition.name === EXECUTE_TOOL_NAME ||
-        HYBRID_DIRECT_TOOLS.has(tool.definition.name),
-    );
-  }
-  return visible.filter(
-    (tool) =>
+  const allowlist = mode === "direct" ? null : directAllowlist(mode);
+  return tools.filter((tool) => {
+    const exposure = exposureOf(tool);
+    if (exposure === "hidden") return false;
+    if (exposure === "deferred" || exposure === "codemode") {
+      return isLoaded(tool, loaded);
+    }
+    if (exposure === "model-only") return true;
+    if (allowlist === null) return true;
+    return (
       tool.definition.name === EXECUTE_TOOL_NAME ||
-      CODE_MODE_DIRECT_TOOLS.has(tool.definition.name),
-  );
+      allowlist.has(tool.definition.name)
+    );
+  });
 }
 
 /** Tools hidden from the direct list but reachable from a script, for catalog rendering. */
 export function hiddenTools<T extends SelectableTool>(
   tools: readonly T[],
   mode: CodeModeSurface,
+  loaded?: ReadonlySet<string>,
 ): T[] {
   mode = normalizeCodeModeSurface(mode);
   if (mode === "direct") return [];
-  const direct =
-    mode === "hybrid" ? HYBRID_DIRECT_TOOLS : CODE_MODE_DIRECT_TOOLS;
-  return tools.filter(
-    (tool) =>
-      tool.definition.name !== EXECUTE_TOOL_NAME &&
-      !direct.has(tool.definition.name) &&
-      (tool.exposure ?? "direct") !== "hidden",
-  );
+  const allowlist = directAllowlist(mode);
+  return tools.filter((tool) => {
+    if (tool.definition.name === EXECUTE_TOOL_NAME) return false;
+    const exposure = exposureOf(tool);
+    if (exposure === "hidden" || exposure === "model-only") return false;
+    if (exposure === "deferred" || exposure === "codemode") {
+      return !isLoaded(tool, loaded);
+    }
+    return !allowlist.has(tool.definition.name);
+  });
 }
