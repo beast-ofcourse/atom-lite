@@ -80,6 +80,7 @@ import {
   bareCommandName,
   createCommandRegistry,
   discoverPromptTemplates,
+  shadowedBuiltinTemplates,
   type CommandContext,
 } from "./commands.js";
 import {
@@ -1874,18 +1875,25 @@ export async function run(args: string[]): Promise<void> {
   function refreshCommandRegistry(force = false): void {
     const sig = skillCacheSignature(process.cwd());
     if (!force && sig === registrySkillSignature) return;
+    const refreshedTemplates = discoverPromptTemplates(
+      join(defaultAgentDir(), "prompts"),
+      [
+        join(process.cwd(), ".atom-lite", "prompts"),
+        join(process.cwd(), ".pi", "prompts"),
+      ],
+      isProjectTrusted(process.cwd()),
+    );
     commandRegistry = createCommandRegistry({
       skills: cachedSkillRegistry().list(),
       extensionCommands: collectExtensionCommands(),
-      promptTemplates: discoverPromptTemplates(
-        join(defaultAgentDir(), "prompts"),
-        [
-          join(process.cwd(), ".atom-lite", "prompts"),
-          join(process.cwd(), ".pi", "prompts"),
-        ],
-        isProjectTrusted(process.cwd()),
-      ),
+      promptTemplates: refreshedTemplates,
     });
+    for (const name of shadowedBuiltinTemplates(refreshedTemplates)) {
+      appendLine(
+        `warning: prompt template "${name}" is shadowed by the built-in /${name} command`,
+        theme.tokens.warning,
+      );
+    }
     registrySkillSignature = sig;
     input.setAutocompleteProvider(
       new CombinedAutocompleteProvider(
