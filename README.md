@@ -7,7 +7,7 @@
 [![license](https://img.shields.io/github/license/beast-ofcourse/atom-lite?color=2c806b)](./LICENSE)
 [![node](https://img.shields.io/node/v/atom-lite?color=2c806b&logo=node.js)](https://nodejs.org)
 
-A local-first, model-agnostic coding agent for the terminal. One agent loop, ten built-in tools, durable JSONL sessions, and explicit safety boundaries. No cloud account or control plane is needed; usage telemetry is on by default, opt-out, and content-free.
+A local-first, model-agnostic coding agent for the terminal. One agent loop, twelve built-in tools, subagents, Code Mode, durable JSONL sessions, and explicit safety boundaries. No cloud account or control plane is needed; usage telemetry is on by default, opt-out, and content-free.
 
 > **Note:** Atom-lite is not a fork of the Pi coding agent. Its agent harness is built from scratch and is unrelated to Pi.
 
@@ -53,12 +53,17 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 ## Features
 
 - **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch.
-- **Ten built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `todo`.
+- **Twelve built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, plus Code Mode `execute` and optional LSP tools.
+- **Subagents.** Delegate one bounded job to a `mode: subagent` persona through the `task` tool. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
+- **Agent personas and skills.** Named personas set role instructions, temperature, and tool permissions. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
+- **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call; choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
+- **Extensions and MCP.** Hosts Pi coding-agent extensions in-process, and connects stdio MCP servers declared in `mcpServers`; their tools appear as `mcp__<server>__<tool>`.
+- **Optional LSP tools.** With `lsp.enabled`, the model gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`.
 - **Durable sessions.** Append-only JSONL event logs, resumable across restarts, grouped by workspace.
 - **Context management.** Token estimation and compaction before the budget is exceeded; the full transcript stays on disk.
 - **Autonomy modes.** `plan` for read-only work, `yolo` for all tools. Toggle with Tab.
 - **Goal continuity.** A durable statement, success criteria, and a pause gate that survives compaction and session resume.
-- **Local-first providers.** Ollama, Gemini, and any OpenAI-compatible endpoint, including local servers.
+- **Local-first providers.** 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers; the default `kilo` preset needs no key.
 - **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `?`.
 - **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the session task ledger in a resizable side panel and selectable agent profiles. `--serve --share` binds on the LAN and prints a QR code for phone access.
 
@@ -105,7 +110,7 @@ Start at the [documentation index](./docs/README.md).
 | Install and providers | [Install](./docs/install.md) · [Providers](./docs/providers.md)                                                      |
 | Daily use             | [Quick start](./docs/quickstart.md) · [CLI](./docs/cli.md) · [Commands](./docs/commands.md)                          |
 | Configuration         | [Config](./docs/config.md)                                                                                           |
-| Tools and safety      | [Tools](./docs/tools.md) · [Safety](./docs/safety.md)                                                                |
+| Tools and safety      | [Tools](./docs/tools.md) · [Code Mode](./docs/codemode.md) · [Safety](./docs/safety.md)                              |
 | Sessions and goals    | [Sessions](./docs/sessions.md) · [Goals](./docs/goals.md)                                                            |
 | Extensions            | [Agent personas](./docs/agents.md) · [Extensions](./docs/extensions.md) · [CLI extensions](./docs/cli.md#extensions) |
 | Surfaces              | [Web UI](./docs/web.md)                                                                                              |
