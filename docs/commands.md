@@ -13,11 +13,19 @@ Type `/help` in the prompt to list every command grouped by category. `ctrl+p` o
 | Command                         | Behavior                                                         |
 | ------------------------------- | ---------------------------------------------------------------- |
 | `/help` (alias `/?`)            | Show the grouped command list.                                   |
+| `/init [focus]`                 | Guided `AGENTS.md` setup.                                        |
+| `/review [target]`              | Review changes (`commit`, `branch`, `PR`, or uncommitted).       |
 | `/doctor`                       | Run diagnostics.                                                 |
 | `/update [--check]`             | Update Atom-lite to the latest release (`--check` only reports). |
 | `/keybindings`                  | Open the keybindings config file.                                |
 | `/shortcuts`                    | Show the keyboard shortcuts table.                               |
 | `/exit` (aliases `/quit`, `/q`) | Exit the TUI.                                                    |
+
+`/init` creates or improves `AGENTS.md` in the workspace. The agent inspects the repository's manifests, build/test/lint/CI configuration, and existing instruction files, preserves verified useful guidance, and removes stale claims. An optional argument (`/init security`) focuses the result without dropping the basics.
+
+`/review` reviews code changes with a read-only rubric covering bugs, structure, performance, and behavior changes. With no argument it reviews uncommitted changes (`git diff`, `git diff --cached`, `git status --short`, including untracked files); a commit hash uses `git show`; a branch name uses `git diff <branch>...HEAD`; a PR URL or number uses `gh pr view` and `gh pr diff`. Extra text after the target (for example `/review focus on error handling`) is appended as extra focus.
+
+Both are built-in commands, not prompt files. They run through the same turn runner as any prompt (streaming, tools, session persistence, undo, approvals); when a turn is already active, the prompt is steered/queued into it instead of starting an overlapping turn. They are invocable only with a leading slash (`/init`, `/review`), and they are registered before extension commands, skills, and prompt templates so they win name collisions: a skill or template named `init` or `review` is shadowed, and a shadowed prompt template logs a warning at startup.
 
 ## Model
 
@@ -184,7 +192,9 @@ Commands parse the text after the name as one argument string. Quotes are not re
 /goal set Ship the login fix
 ```
 
-Unknown names consume the input and print usage; they never fall through to the agent as a prompt. Skills are also invokable by bare name, so `review this diff` runs the `review` skill when one exists.
+Unknown names consume the input and print usage; they never fall through to the agent as a prompt. Skills are also invokable by bare name, so `deploy this diff` runs the `deploy` skill when one exists.
+
+Built-in commands register first and win name collisions: `/init` and `/review` are slash-only, so a bare `init` or `review` does not run the built-in, and a skill or prompt template with the same name is shadowed by the built-in.
 
 ## Prompt templates
 
@@ -193,7 +203,7 @@ Markdown files in `<agent-dir>/prompts/*.md`, `.atom-lite/prompts/*.md`, and
 project is trusted. The command expands `$@` and `$ARGUMENTS` to the argument
 text and runs the result as a prompt.
 
-```md title="~/.pi/agent/prompts/review.md"
+```md title="~/.pi/agent/prompts/audit.md"
 ---
 description: Review staged changes
 ---
@@ -201,7 +211,7 @@ description: Review staged changes
 Review the staged changes. Focus on $@.
 ```
 
-`/review security` runs "Review the staged changes. Focus on security." The
+`/audit security` runs "Review the staged changes. Focus on security." A template whose name matches a built-in command (such as `init` or `review`) is ignored and logs a warning when the command registry refreshes, because built-ins are registered first and win name collisions. The
 [subagent example](../examples/extensions/subagent/README.md) ships templates
 for its single, parallel, and chain workflows.
 
