@@ -1098,6 +1098,12 @@ export async function run(args: string[]): Promise<void> {
       },
     })(packet, signal);
 
+  // --tools is a model-visible allowlist: the synthetic Code Mode tool is
+  // only added when named, so `--tools tool_search` declares just tool_search.
+  const runtimeCodeMode =
+    toolAllowlist.size > 0 && !toolAllowlist.has("execute")
+      ? { ...config.runtime.codeMode, enabled: false }
+      : config.runtime.codeMode;
   const runtime = new AgentRuntime({
     provider,
     model: modelOverride ?? provider.model,
@@ -1116,7 +1122,7 @@ export async function run(args: string[]): Promise<void> {
     maxTokensPerSession: config.runtime.maxTokensPerSession,
     maxTokensPerTurn: config.runtime.maxTokensPerTurn,
     timeBudgetSec: timeBudgetSec ?? null,
-    codeMode: config.runtime.codeMode,
+    codeMode: runtimeCodeMode,
     usageLedger,
     contextManager,
     warming: config.context.warming,
