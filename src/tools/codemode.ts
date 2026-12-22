@@ -53,6 +53,7 @@ interface AtomToolShape {
     description: string;
     parameters: Record<string, unknown>;
   };
+  readonly exposure?: string;
 }
 
 // Dots and `__` are namespace separators; canonical path is order-independent.
@@ -274,10 +275,15 @@ export function createCodeModeTool(
   runtime: AgentRuntime,
   baseTools: readonly AtomToolShape[],
   limits: CodeModeLimits = {},
+  loadedTools: ReadonlySet<string> = new Set(),
 ): Tool {
-  const atomTools = baseTools.filter(
+  const allBaseTools = baseTools.filter(
     (tool) => tool.definition.name !== "execute",
   );
+  const atomTools = allBaseTools.filter((tool) => {
+    const exposure = tool.exposure ?? "direct";
+    return exposure !== "hidden" && exposure !== "model-only";
+  });
   const toolNames = atomTools.map((tool) => tool.definition.name).join(", ");
   const mode: CodeModeSurface = normalizeCodeModeSurface(limits.mode);
   // `timeoutMs` is the foreground wait budget; it never kills a script.
@@ -466,7 +472,7 @@ export function createCodeModeTool(
       runtime.setCodeModeCatalog(null);
       return;
     }
-    const hidden = hiddenTools(atomTools, mode);
+    const hidden = hiddenTools(allBaseTools, mode, loadedTools);
     if (hidden.length === 0) {
       catalogMemo = undefined;
       runtime.setCodeModeCatalog(null);

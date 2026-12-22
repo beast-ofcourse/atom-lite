@@ -596,7 +596,7 @@ export class AgentRuntime {
   private backgroundTasks: BackgroundTaskManager | undefined;
   private currentSession?: Pick<
     AgentSession,
-    "appendMessage" | "id" | "parentSession"
+    "appendMessage" | "appendEvent" | "id" | "parentSession"
   >;
   private todoStore: TodoStore;
   private goalStore: GoalStore;
@@ -609,6 +609,7 @@ export class AgentRuntime {
   private warmer: CacheWarmer | null = null;
   private lastRequestSettings: RequestSettingsSnapshot | null = null;
   private readonly cacheTracker = new CacheFingerprintTracker();
+  private loadedToolNames = new Set<string>();
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
   private providerToolsCache: {
@@ -722,6 +723,7 @@ export class AgentRuntime {
         this,
         baseTools,
         options.codeMode,
+        this.loadedToolNames,
       );
       this.tools = [...baseTools, codeModeTool];
       this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
@@ -1028,6 +1030,67 @@ export class AgentRuntime {
     this.contextManager.setPromptSuffix(text);
   }
 
+  /** Tool names activated for the current branch via `tool_loaded` events. */
+  getLoadedTools(): ReadonlySet<string> {
+    return this.loadedToolNames;
+  }
+
+  /**
+   * Activate deferred/codemode tools for the next model call and record one
+   * `tool_loaded` event on the current session branch.
+   */
+  activateTools(names: readonly string[]): string[] {
+    const added: string[] = [];
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (typeof name !== "string" || seen.has(name)) continue;
+      seen.add(name);
+      if (this.loadedToolNames.has(name)) continue;
+      const tool = this.toolMap.get(name);
+      if (!tool) continue;
+      const exposure = tool.exposure ?? "direct";
+      if (exposure !== "deferred" && exposure !== "codemode") continue;
+      added.push(name);
+    }
+    if (added.length === 0) return [];
+    for (const name of added) this.loadedToolNames.add(name);
+    this.currentSession?.appendEvent?.({
+      type: "tool_loaded",
+      names: [...added],
+    });
+    // setTools rebuilds the Code Mode tool against the new loaded set and
+    // bumps toolsetVersion, invalidating the provider and dispatch caches.
+    this.setTools(this.tools);
+    return added;
+  }
+
+  /**
+   * Rebuild the loaded-tool set from `tool_loaded` events on the active path.
+   * Sessions without an active-path projection keep the current set.
+   */
+  restoreLoadedTools(session: unknown): void {
+    const events = activeSessionEvents(session);
+    if (!events) return;
+    const next = new Set<string>();
+    for (const event of events) {
+      if (event?.type !== "tool_loaded") continue;
+      const names = (event as { names?: unknown }).names;
+      if (!Array.isArray(names)) continue;
+      for (const name of names) {
+        if (typeof name === "string" && name) next.add(name);
+      }
+    }
+    if (
+      next.size === this.loadedToolNames.size &&
+      [...next].every((name) => this.loadedToolNames.has(name))
+    ) {
+      return;
+    }
+    this.loadedToolNames.clear();
+    for (const name of next) this.loadedToolNames.add(name);
+    this.setTools(this.tools);
+  }
+
   /** Tools offered to the model directly; hidden tools stay callable from Code Mode scripts. */
   providerTools(): AgentRuntimeOptions["tools"] {
     const surface = this.codeModeSurface();
@@ -1042,9 +1105,11 @@ export class AgentRuntime {
     ) {
       return cache.tools;
     }
-    const tools = selectProviderTools(this.tools, surface).filter((tool) =>
-      this.toolAvailable(tool.definition.name),
-    );
+    const tools = selectProviderTools(
+      this.tools,
+      surface,
+      this.loadedToolNames,
+    ).filter((tool) => this.toolAvailable(tool.definition.name));
     this.providerToolsCache = {
       version: this.toolsetVersion,
       surface,
@@ -1147,6 +1212,27 @@ export class AgentRuntime {
       map: wrapped,
     };
     return wrapped;
+  }
+
+  /** Direct-call map: exposes only tools the model may call directly. */
+  private directCallToolMap(): Map<
+    string,
+    AgentRuntimeOptions["tools"][number]
+  > {
+    const wrapped = this.dispatchToolMap();
+    const visible = new Map<string, AgentRuntimeOptions["tools"][number]>();
+    for (const [name, tool] of wrapped) {
+      const exposure = tool.exposure ?? "direct";
+      if (exposure === "hidden") continue;
+      if (
+        (exposure === "deferred" || exposure === "codemode") &&
+        !this.loadedToolNames.has(name)
+      ) {
+        continue;
+      }
+      visible.set(name, tool);
+    }
+    return visible;
   }
 
   codeModeSurface(): CodeModeSurface {
@@ -1438,6 +1524,7 @@ export class AgentRuntime {
         this,
         baseTools,
         this.codeModeOptionsValue,
+        this.loadedToolNames,
       );
       this.tools = [...baseTools, codeModeTool];
       this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
@@ -1911,6 +1998,7 @@ export class AgentRuntime {
       }
     }
     this.restoreContextMemory(session);
+    this.restoreLoadedTools(session);
     this.restoreUsageTotals(session);
     if (activeSessionEvents(session)) {
       const stored = latestEvent(session, "instruction_baseline");
@@ -2259,6 +2347,7 @@ export class AgentRuntime {
     // is recomputed against the active path, so navigating to a branch
     // without (or with) a checkpoint neither loses nor inherits coverage.
     this.restoreContextMemory(session);
+    this.restoreLoadedTools(session);
     this.restoreTodos(session);
     this.restoreGoal(session);
     const repaired = repairDanglingToolCalls(session.messages);
@@ -3026,7 +3115,7 @@ export class AgentRuntime {
         };
         this.codeModeContext = ctx;
 
-        const wrappedToolMap = this.dispatchToolMap();
+        const wrappedToolMap = this.directCallToolMap();
 
         const blockedResults = new Map<string, any>();
         for (const call of toolCalls) {
@@ -3328,6 +3417,7 @@ export class AgentRuntime {
     options?: { tools?: Tool[]; requestId?: string },
   ): Promise<string> {
     this.restoreContextMemory(session);
+    this.restoreLoadedTools(session);
     this.restoreTodos(session);
     this.restoreGoal(session);
 
@@ -3341,9 +3431,11 @@ export class AgentRuntime {
     this.syncStaticContext(false, this.activeFiles(session));
 
     const tools = options?.tools ?? [];
-    const toolDefs = selectProviderTools(tools, this.codeModeSurface()).map(
-      (tool) => tool.definition,
-    );
+    const toolDefs = selectProviderTools(
+      tools,
+      this.codeModeSurface(),
+      this.loadedToolNames,
+    ).map((tool) => tool.definition);
     this.captureRequestSettings(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];
