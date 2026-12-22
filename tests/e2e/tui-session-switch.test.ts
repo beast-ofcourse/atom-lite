@@ -40,7 +40,10 @@ test("/new keeps rendering and /sessions resume restores the transcript", async 
     server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
-      if (req.method === "POST" && (req.url ?? "").endsWith("/chat/completions")) {
+      if (
+        req.method === "POST" &&
+        (req.url ?? "").endsWith("/chat/completions")
+      ) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write(
           `data: ${JSON.stringify({ choices: [{ delta: { content: REPLY } }] })}\n\n`,
@@ -48,7 +51,11 @@ test("/new keeps rendering and /sessions resume restores the transcript", async 
         res.write(
           `data: ${JSON.stringify({
             choices: [{ delta: {} }],
-            usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+            usage: {
+              prompt_tokens: 12,
+              completion_tokens: 8,
+              total_tokens: 20,
+            },
           })}\n\n`,
         );
         res.write("data: [DONE]\n\n");
