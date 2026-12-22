@@ -1060,6 +1060,7 @@ export async function run(args: string[]): Promise<void> {
       persona: agentReg.get("reviewer"),
       backgroundTasks,
       web: config.web,
+      shell: config.shell,
       formatter: config.formatter,
       supportsVision: currentModelCapabilities?.supportsVision,
       limits: {
