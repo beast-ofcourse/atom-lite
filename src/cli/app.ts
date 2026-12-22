@@ -186,6 +186,7 @@ import {
   todoTool,
   goalTool,
   questionTool,
+  toolSearchTool,
   lspDiagnosticsTool,
   lspDefinitionTool,
   lspReferencesTool,
@@ -489,6 +490,9 @@ export async function run(args: string[]): Promise<void> {
         todoTool,
         goalTool,
         questionTool,
+        ...(config.runtime.toolSearch.enabled !== false
+          ? [toolSearchTool]
+          : []),
         ...(config.lsp?.enabled
           ? [
               lspDiagnosticsTool,
