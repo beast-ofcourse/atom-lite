@@ -2,19 +2,19 @@
 
 Atom-lite ships built-in tools. The model chooses which to call; the runtime validates arguments, applies permissions, and schedules execution.
 
-| Tool        | Behavior                                                           |
-| ----------- | ------------------------------------------------------------------ |
-| `read`      | Inspect files, directories, images, and PDFs, with ranges.         |
-| `write`     | Create or replace a file.                                          |
-| `edit`      | Precise find-and-replace edit.                                     |
-| `bash`      | Run a shell command. Tests, Git, builds, and formatters go here.   |
-| `grep`      | Search file contents with ripgrep, with a JavaScript fallback.     |
-| `glob`      | Find files matching a glob pattern.                                |
-| `webfetch`  | Fetch a URL and convert HTML to markdown.                          |
-| `websearch` | Search the web and return ranked results.                          |
-| `task`      | Inspect, wait on, cancel, apply, discard, or list background jobs. |
-| `todo`      | Maintain the session task ledger.                                  |
-| `question`  | Ask you to choose an option or type an answer mid-turn.            |
+| Tool        | Behavior                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `read`      | Inspect files, directories, images, and PDFs, with ranges.                                                                          |
+| `write`     | Create or replace a file. Run the configured formatter after the write.                                                             |
+| `edit`      | Find-and-replace edit; exact match first, then Unicode- and line-wise fallbacks.                                                    |
+| `bash`      | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here. |
+| `grep`      | Search file contents with ripgrep, with a JavaScript fallback.                                                                      |
+| `glob`      | Find files matching a glob pattern.                                                                                                 |
+| `webfetch`  | Fetch a URL and convert HTML to markdown.                                                                                           |
+| `websearch` | Search the web and return ranked results.                                                                                           |
+| `task`      | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                  |
+| `todo`      | Maintain the session task ledger.                                                                                                   |
+| `question`  | Ask you to choose an option or type an answer mid-turn.                                                                             |
 
 `goal` stays advertised for the whole session, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change) are explicit cache boundaries and appear in cache-miss diagnostics.
 
@@ -146,6 +146,38 @@ A subagent never resumes. On restart a running subagent job is reported `lost` w
 `write` replaces a file's whole contents, creating it if needed, and `edit` makes a precise find-and-replace. Neither needs a prior read or a hash argument, so `write` can replace an existing file directly.
 
 `write` and `edit` results carry a display diff capped at 200 lines: a change region longer than that shows the first 100 removed and first 100 added lines with a truncation count, and a file over 200,000 characters shows `(diff too large to display)` instead of a diff.
+
+### Edit matching
+
+`edit` looks for `old_string` in three tiers, stopping at the first tier with a match:
+
+1. Exact match.
+2. Unicode-normalized match: curly single/double quotes, Unicode dashes/minus, and special spaces (NBSP, thin/en/em/ideographic) match their ASCII equivalents, and CRLF/LF differences match either way.
+3. Line-wise match ignoring trailing whitespace and CRLF. When `old_string` ends with a newline, the last matched line must include a newline.
+
+Matching on a normalized view never changes untouched bytes: the replacement is applied to the original text, preserving the file's existing line endings (including mixed-ending files) and every line outside the replaced region. Exact matches keep the exact-match behavior and diff. If the winning tier has more than one match and `replaceAll` is not `true`, the call returns `EDIT_AMBIGUOUS_MATCH` with the match count and original line numbers instead of guessing. On success the result text stays `Edited <path>.` (or `Edited <path>, <n> occurrences` for `replaceAll`); fuzzy-match details are reported in the structured `details` field.
+
+When no tier matches, the `EDIT_NOT_FOUND` diagnostic is returned. If `new_string` (trimmed, at least 20 characters) already appears in the normalized file, the diagnostic appends `new_string is already in the file, so this edit may already be applied.`
+
+## Formatting after edits
+
+When [`formatter`](./config.md#formatter) is configured, `write` and `edit` run the matching formatter after the file is committed (inside the workspace, with the workspace as cwd and `$FILE` replaced by the absolute path as one argument, no shell). This is off by default. The first matching formatter that exits 0 wins; failures are logged to stderr and never fail or roll back the tool call.
+
+The tool's diff, byte count, and reported file content reflect the post-format file on disk. The result notes when a formatter ran (`Formatted with <name>.`) or when every attempted formatter failed (`Formatter <name> failed; ...`). Formatting applies only to `write` and `edit`, not to files changed through `bash`. See [Config](./config.md#formatter) for the built-in formatter list, detection, and custom entries.
+
+## Tool input repair
+
+Before a tool runs, the runtime repairs the model's arguments against the tool's declared JSON Schema. Repair applies uniformly to direct calls, Code Mode inner calls, extension tools, and MCP tools, and never mutates the recorded model call (only the arguments delivered to the tool):
+
+- stringified numbers and booleans are coerced (`"20"` -> `20`, `"true"` -> `true`);
+- stringified JSON objects and arrays are parsed, recursively;
+- optional `null` and `{}` placeholders are dropped only for plain, non-nullable, non-object properties;
+- undeclared keys are dropped only when the schema sets `additionalProperties: false`;
+- local `$ref`s, type arrays, single-candidate `anyOf`/`oneOf`, tuples, arrays, and dictionaries are repaired recursively, up to depth 6.
+
+Already-valid inputs are returned untouched (same object identity), and repair never throws. Extension tools still run their own coercion and validation after repair.
+
+Tool-name aliases repair `bash`/`Bash` to `shell` only when no tool named `bash` exists and a tool named `shell` does. The call then runs as `shell`, and the result starts with a `<tool-repair>` note telling the model which tool actually ran (`There is no "bash" tool, so this ran as "shell". Call "shell" next time.`, or the Code Mode wording when the alias is resolved inside `execute`).
 
 ## Task ledger
 

@@ -39,7 +39,8 @@ Deliberate exceptions:
 `runtime.agent`, the whole `ui` section, and the `subagents` section are read
 only from user config or the environment**, so a repository cannot silently
 relax safety settings, select an agent persona, or change your colours and
-editor behaviour.
+editor behaviour. The `shell` section is also user config only, and project
+`formatter` settings apply only when the project is trusted.
 
 ## Top level
 
@@ -281,39 +282,89 @@ A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project
 
 ## `shell`
 
-Shell settings for every shell run: the `bash` tool (foreground, background, and timeout-adopted), `!` shell mode, image jobs, and subagent declared checks. User config only; a project-supplied `shell` is ignored with a warning, so a repository cannot change which executable runs or what runs before every command.
+Shell settings for every shell run: the `bash` tool (foreground, background, and timeout-adopted), `!` shell mode, image jobs (`task start kind:"image"`), and subagent declared checks. User config only; a project-supplied `shell` is ignored with a warning (`ignoring shell from project config; shell settings are user-config only`), so a repository cannot change which executable runs or what runs before every command.
 
-| Key                  | Type   | Default | Description                                                               |
-| -------------------- | ------ | ------- | ------------------------------------------------------------------------- |
-| `shellPath`          | string | unset   | Shell executable. A leading `~` is expanded. A missing path fails loudly. |
-| `shellCommandPrefix` | string | unset   | Snippet prepended to every command, joined with a newline. Not persisted. |
+| Key                  | Type   | Default          | Description                                                                                                                                                                                                                                                                       |
+| -------------------- | ------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shellPath`          | string | platform default | Shell executable. A leading `~` is expanded and a bare name is looked up on `PATH`. A missing path fails loudly with `Custom shell path not found: <path>` (the `bash` tool returns `COMMAND_FAILED: Custom shell path not found: <path>`); it never falls back to another shell. |
+| `shellCommandPrefix` | string | unset            | Snippet prepended to every command, joined with a newline (`<prefix>\n<command>`). Applied per command, never persisted in a shell session; changes take effect on the next command.                                                                                              |
+
+Without `shellPath`, the default shell is used (`$SHELL` on POSIX, `ComSpec` on Windows). The prefix applies only to the executed command string: the model-visible command, the recorded `task.command`, and repeated-call detection still use the command as written. The resolved shell name is shown in the `bash` tool description and the runtime environment note.
 
 ```json title="~/.config/atom-lite/config.json"
 {
   "shell": {
     "shellPath": "~/.local/bin/bash",
-    "shellCommandPrefix": "source ~/.bash_aliases"
+    "shellCommandPrefix": "shopt -s expand_aliases\nsource ~/.bash_aliases"
   }
 }
 ```
 
 ## `formatter`
 
-Formatters run after `write` and `edit` commit a file inside the workspace. Off by default (`false`); `true` enables the built-in formatters (gofmt, prettier, biome, ruff, rustfmt, shfmt, and others), each only when its executable or project-local dependency is present. A matching formatter runs with the workspace as cwd, `$FILE` replaced by the file's absolute path as a single argument, a 30-second timeout, and no shell. The first formatter that exits 0 wins; failures never fail the tool call. Project-level `formatter` config applies only for trusted projects; an untrusted project's setting is ignored with a warning.
+Formatters run after `write` and `edit` commit a file inside the workspace. Off by default (`false`). Project-level `formatter` settings apply only when the project is trusted; an untrusted project's setting is ignored with a warning (`ignoring formatter from project config; formatter settings require a trusted project`).
 
-| Key           | Type              | Default             | Description                                                                     |
-| ------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------- |
-| `formatter`   | boolean \| object | `false`             | `true` enables built-ins; an object overrides named built-ins and adds customs. |
-| `disabled`    | boolean           | unset               | Per-formatter `disabled: true` removes it; `false` re-enables it.               |
-| `command`     | string array      | built-in command    | Per-formatter argv to run; `$FILE` is replaced by the absolute path.            |
-| `extensions`  | string array      | built-in extensions | Per-formatter final extensions (case-sensitive) handled.                        |
-| `environment` | object of strings | unset               | Per-formatter extra environment, merged by key over the parent env.             |
+| Key           | Type              | Default             | Description                                                                                                                           |
+| ------------- | ----------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `formatter`   | boolean \| object | `false`             | `false` disables everything; `true` enables all built-in formatters; an object enables built-ins and overrides/adds named formatters. |
+| `disabled`    | boolean           | unset               | Per-formatter: `true` removes the formatter, `false` re-enables it.                                                                   |
+| `command`     | string array      | built-in command    | Per-formatter argv to run. Every `$FILE` is replaced by the file's absolute path as one argument (no shell interpolation).            |
+| `extensions`  | string array      | built-in extensions | Per-formatter final extensions handled, matched case-sensitively with `path.extname` (`.part.match` matches on `.match` only).        |
+| `environment` | object of strings | unset               | Per-formatter extra environment, merged by key over the parent environment.                                                           |
+
+Layering (defaults -> user -> trusted project): a boolean resets everything before it (`true` means all built-ins, `false` disables everything); an object merges each named formatter's supplied fields over that formatter from earlier layers and merges `environment` by key. Built-ins come first in the order below, then custom formatters in config order. A custom formatter that is not a built-in name needs both `command` and `extensions`, otherwise it is ignored with a warning.
+
+For a matching file, each formatter in order runs with the workspace as cwd, `stdio: "ignore"`, and a 30-second timeout (killed on timeout). The first formatter whose executable is available and that exits 0 wins and stops the chain. A non-zero exit, timeout, or spawn error logs a warning to stderr and tries the next matching formatter. Failures never fail or roll back the write/edit. Availability is checked lazily and cached per process per workspace and formatter name; `/reload` clears the cache.
+
+The tool result notes when a formatter ran (`Formatted with <name>.`) and when all attempted formatters failed (`Formatter <name> failed; ...`), and the tool's diff and reported byte count reflect the post-format file on disk. Formatting only applies to files inside the workspace and never runs for `bash` output.
+
+Built-in formatters (each is used only when its executable or project-local dependency is present):
+
+| Name             | Extensions                                                                      | Command                       |
+| ---------------- | ------------------------------------------------------------------------------- | ----------------------------- |
+| `gofmt`          | `.go`                                                                           | `gofmt -w $FILE`              |
+| `mix`            | `.ex`, `.exs`                                                                   | `mix format $FILE`            |
+| `oxfmt`          | JS/TS/JSON/CSS/HTML/Vue set                                                     | `oxfmt $FILE`                 |
+| `prettier`       | JS/TS/JSON/CSS/HTML/Vue set, `.md`, `.mdx`, `.yaml`, `.yml`, `.graphql`, `.gql` | `prettier --write $FILE`      |
+| `biome`          | JS/TS/JSON/CSS/HTML set                                                         | `biome format --write $FILE`  |
+| `zig`            | `.zig`                                                                          | `zig fmt $FILE`               |
+| `clang-format`   | `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh`, `.hxx`, `.cs`                 | `clang-format -i $FILE`       |
+| `ktlint`         | `.kt`, `.kts`                                                                   | `ktlint -F $FILE`             |
+| `ruff`           | `.py`                                                                           | `ruff format $FILE`           |
+| `air`            | `.r`, `.R`                                                                      | `air format $FILE`            |
+| `uv`             | `.py`                                                                           | `uv run ruff format $FILE`    |
+| `rubocop`        | `.rb`                                                                           | `rubocop -a $FILE`            |
+| `standardrb`     | `.rb`                                                                           | `standardrb --fix $FILE`      |
+| `htmlbeautifier` | `.erb`, `.html`, `.htm`                                                         | `htmlbeautifier $FILE`        |
+| `dart`           | `.dart`                                                                         | `dart format $FILE`           |
+| `ocamlformat`    | `.ml`, `.mli`                                                                   | `ocamlformat --inplace $FILE` |
+| `terraform`      | `.tf`, `.tfvars`                                                                | `terraform fmt $FILE`         |
+| `latexindent`    | `.tex`                                                                          | `latexindent -w $FILE`        |
+| `gleam`          | `.gleam`                                                                        | `gleam format $FILE`          |
+| `shfmt`          | `.sh`, `.bash`, `.zsh`                                                          | `shfmt -w $FILE`              |
+| `nixfmt`         | `.nix`                                                                          | `nixfmt $FILE`                |
+| `rustfmt`        | `.rs`                                                                           | `rustfmt $FILE`               |
+| `pint`           | `.php`                                                                          | `pint $FILE`                  |
+| `ormolu`         | `.hs`                                                                           | `ormolu --mode inplace $FILE` |
+| `cljfmt`         | `.clj`, `.cljs`, `.cljc`, `.edn`                                                | `cljfmt fix $FILE`            |
+| `dfmt`           | `.d`                                                                            | `dfmt -i $FILE`               |
+
+The JS/TS/JSON/CSS/HTML/Vue set is `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.json`, `.jsonc`, `.css`, `.scss`, `.less`, `.html`, `.htm`, `.vue`. `oxfmt`, `prettier`, and `biome` are detected through the workspace's `node_modules/.bin` or a matching `package.json` dependency (`oxfmt`, `prettier`, `@biomejs/biome`) as well as `PATH`; `ruff` is also detected at `.venv/bin/ruff`; every other built-in requires its binary on `PATH`. A custom formatter's executable is resolved relative to the workspace when it contains a path separator, otherwise on `PATH`.
+
+Examples:
+
+```json title="~/.config/atom-lite/config.json"
+{
+  "formatter": true
+}
+```
 
 ```json title=".atom-lite/config.json"
 {
   "formatter": {
     "prettier": { "disabled": true },
-    "md": { "command": ["deno", "fmt", "$FILE"], "extensions": [".md"] }
+    "md": { "command": ["deno", "fmt", "$FILE"], "extensions": [".md"] },
+    "ruff": { "environment": { "RUFF_CACHE_DIR": ".cache/ruff" } }
   }
 }
 ```
