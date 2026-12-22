@@ -102,6 +102,7 @@ export const BUILT_IN_TOOLS = [
   "todo",
   "goal",
   "question",
+  "tool_search",
   "lsp_diagnostics",
   "lsp_definition",
   "lsp_references",

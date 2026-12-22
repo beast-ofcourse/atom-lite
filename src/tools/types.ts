@@ -20,6 +20,26 @@ export interface ToolResult {
   usage?: unknown;
 }
 
+export interface ToolSearchLoaded {
+  name: string;
+  description: string;
+}
+
+export interface ToolSearchSkipped {
+  name: string;
+  parameter: string;
+}
+
+export interface ToolSearchOutcome {
+  loaded: ToolSearchLoaded[];
+  skipped: ToolSearchSkipped[];
+}
+
+export type ToolSearch = (
+  query: string,
+  limit: number,
+) => ToolSearchOutcome | Promise<ToolSearchOutcome>;
+
 export interface Tool {
   definition: ToolDefinition;
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
@@ -54,6 +74,8 @@ export interface ToolContext {
   todos?: import("../runtime/todos.js").TodoStore;
   /** Session goal, if available. */
   goal?: import("../runtime/goal.js").GoalStore;
+  /** Searches deferred/Code Mode tools and activates matches for the next call. */
+  toolSearch?: ToolSearch;
   /** True when an independent goal reviewer is configured for this runtime. */
   goalReviewConfigured?: boolean;
   /** Called after a successful read so nearby project instructions can be discovered. */

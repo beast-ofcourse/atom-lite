@@ -16,13 +16,24 @@ import type {
 } from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
 import { isRetryableStreamError } from "../providers/retry.js";
-import type { Tool, ToolContext, ToolResult } from "../tools/types.js";
+import type {
+  Tool,
+  ToolContext,
+  ToolResult,
+  ToolSearchOutcome,
+} from "../tools/types.js";
 import { createCodeModeTool } from "../tools/codemode.js";
 import {
   normalizeCodeModeSurface,
   selectProviderTools,
   type CodeModeSurface,
 } from "../codemode/selection.js";
+import {
+  rankEntries,
+  splitWords,
+  type RankEntry,
+} from "../codemode/ranking.js";
+import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
@@ -539,6 +550,54 @@ export function sessionSelectionForSession(session: unknown): SessionSelection {
   return sessionSelectionFromEvents(events);
 }
 
+interface ToolParameterEntry {
+  name: string;
+  description?: string;
+}
+
+const PROVIDER_PARAMETER_NAME = /^[A-Za-z0-9_.-]+$/;
+
+function toolParameterEntries(tool: Tool): ToolParameterEntry[] {
+  const parameters = tool.definition.parameters;
+  if (
+    !parameters ||
+    typeof parameters !== "object" ||
+    Array.isArray(parameters)
+  ) {
+    return [];
+  }
+  const properties = (parameters as { properties?: unknown }).properties;
+  if (
+    !properties ||
+    typeof properties !== "object" ||
+    Array.isArray(properties)
+  ) {
+    return [];
+  }
+  const entries: ToolParameterEntry[] = [];
+  for (const [name, schema] of Object.entries(
+    properties as Record<string, unknown>,
+  )) {
+    if (name === TOOL_HASH_PARAM) continue;
+    const description =
+      schema &&
+      typeof schema === "object" &&
+      !Array.isArray(schema) &&
+      typeof (schema as { description?: unknown }).description === "string"
+        ? (schema as { description: string }).description
+        : undefined;
+    entries.push(description === undefined ? { name } : { name, description });
+  }
+  return entries;
+}
+
+function firstInvalidParameterName(
+  entries: readonly ToolParameterEntry[],
+): string | undefined {
+  return entries.find((entry) => !PROVIDER_PARAMETER_NAME.test(entry.name))
+    ?.name;
+}
+
 export class AgentRuntime {
   private provider: AgentRuntimeOptions["provider"];
   private model: string;
@@ -610,6 +669,7 @@ export class AgentRuntime {
   private lastRequestSettings: RequestSettingsSnapshot | null = null;
   private readonly cacheTracker = new CacheFingerprintTracker();
   private loadedToolNames = new Set<string>();
+  private pendingToolChangeDetail: string | undefined;
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
   private providerToolsCache: {
@@ -1058,10 +1118,91 @@ export class AgentRuntime {
       type: "tool_loaded",
       names: [...added],
     });
+    this.pendingToolChangeDetail = "tool_search";
     // setTools rebuilds the Code Mode tool against the new loaded set and
     // bumps toolsetVersion, invalidating the provider and dispatch caches.
     this.setTools(this.tools);
     return added;
+  }
+
+  /**
+   * Rank undeclared deferred/Code Mode tools for `query`, activate the best
+   * matches, and report what was loaded or skipped.
+   */
+  searchAndActivateTools(query: string, limit: number): ToolSearchOutcome {
+    const providerToolNames = new Set(
+      this.providerTools().map((tool) => tool.definition.name),
+    );
+    const candidates = this.tools.filter((tool) => {
+      const exposure = tool.exposure ?? "direct";
+      if (exposure !== "deferred" && exposure !== "codemode") return false;
+      return !providerToolNames.has(tool.definition.name);
+    });
+    const entries = candidates.map((tool, position) => {
+      const name = tool.definition.name;
+      const segments = name
+        .split(/\.|__/)
+        .filter((segment) => segment.length > 0);
+      const localName = segments.at(-1) ?? name;
+      const parameterEntries = toolParameterEntries(tool);
+      const entry: RankEntry & {
+        tool: Tool;
+        parameterEntries: ToolParameterEntry[];
+      } = {
+        key: name,
+        name: localName,
+        position,
+        nameLength: splitWords(localName).length,
+        tool,
+        parameterEntries,
+        text: () => ({
+          namespace: segments.slice(0, -1),
+          name: [localName],
+          description: [tool.definition.description],
+          parameters: parameterEntries.flatMap((parameter) =>
+            parameter.description === undefined
+              ? [parameter.name]
+              : [parameter.name, parameter.description],
+          ),
+          namespaceDescription: tool.mcpServer?.description
+            ? [tool.mcpServer.description]
+            : [],
+        }),
+      };
+      return entry;
+    });
+    const ranked = rankEntries(entries, query, entries);
+    const skipped: ToolSearchOutcome["skipped"] = [];
+    const selected: Array<{ name: string; description: string }> = [];
+    for (const entry of ranked) {
+      if (selected.length >= limit) break;
+      const invalidParameter = firstInvalidParameterName(
+        entry.parameterEntries,
+      );
+      if (invalidParameter !== undefined) {
+        skipped.push({ name: entry.key, parameter: invalidParameter });
+        continue;
+      }
+      selected.push({
+        name: entry.key,
+        description: entry.tool.definition.description ?? "",
+      });
+    }
+    const added = this.activateTools(selected.map((entry) => entry.name));
+    const selectedByName = new Map(
+      selected.map((entry) => [entry.name, entry]),
+    );
+    const loaded = added.map((name) => ({
+      name,
+      description: selectedByName.get(name)?.description ?? "",
+    }));
+    return { loaded, skipped };
+  }
+
+  private consumeToolChangeDetail(): string | undefined {
+    const detail = this.pendingToolChangeDetail;
+    this.pendingToolChangeDetail = undefined;
+    return detail;
   }
 
   /**
@@ -2623,6 +2764,7 @@ export class AgentRuntime {
         steps.push(step);
         await this.beginWarming(messages, providerToolDefinitions, session);
         try {
+          const toolChangeDetail = this.consumeToolChangeDetail();
           for await (const ev of runModelTurn({
             provider: this.provider,
             model: this.model,
@@ -2636,6 +2778,7 @@ export class AgentRuntime {
             requestId,
             usageLedger: this.usageLedger,
             cacheTracker: this.cacheTracker,
+            toolChangeDetail,
             sessionId: sessionAffinityId(session),
             usageSessionId: this.usageSessionId,
             usageAttribution: this.usageAttribution,
@@ -3055,6 +3198,8 @@ export class AgentRuntime {
           onReadPath: (readPath: string) => this.noteReadPath(readPath),
           approvals: this.approvals,
           questions: this.questions,
+          toolSearch: (query: string, limit: number) =>
+            this.searchAndActivateTools(query, limit),
           agentPermissions: this.persona?.permissions,
           captureProducerContext: this.subagentStartContext
             ? () =>
@@ -3456,6 +3601,7 @@ export class AgentRuntime {
     } | null = null;
     await this.beginWarming(messages, toolDefs, session);
     try {
+      const toolChangeDetail = this.consumeToolChangeDetail();
       for await (const ev of runModelTurn({
         provider: this.provider,
         model: this.model,
@@ -3469,6 +3615,7 @@ export class AgentRuntime {
         requestId,
         usageLedger: this.usageLedger,
         cacheTracker: this.cacheTracker,
+        toolChangeDetail,
         sessionId: sessionAffinityId(session),
         usageSessionId: this.usageSessionId,
         usageAttribution: this.usageAttribution,

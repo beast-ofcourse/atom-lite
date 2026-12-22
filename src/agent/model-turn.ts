@@ -35,6 +35,8 @@ export interface ModelTurnRequest {
   usageLedger?: UsageLedger;
   /** Per-runtime cache fingerprint history for miss attribution. */
   cacheTracker?: CacheFingerprintTracker;
+  /** Detail to attribute a tool-list cache miss to, when known. */
+  toolChangeDetail?: string;
   /** Session id recorded alongside the call, when known. */
   sessionId?: string;
   /** Ledger attribution override for child runtimes. */
@@ -120,6 +122,7 @@ export async function* runModelTurn(
             options: modelRequest.options,
             variant: request.variant,
             tools: request.tools,
+            toolChangeDetail: request.toolChangeDetail,
             messages: providerMessages,
             usage: response.usage,
             startedAt,

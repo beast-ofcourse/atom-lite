@@ -59,6 +59,7 @@ const excludedTools: Tool[] = [
   fakeTool("todo"),
   fakeTool("task"),
   fakeTool("execute"),
+  fakeTool("tool_search", { annotations: { readOnlyHint: true } }),
 ];
 
 test("the excluded set is exactly the child-forbidden tools", () => {
@@ -68,6 +69,7 @@ test("the excluded set is exactly the child-forbidden tools", () => {
     "question",
     "task",
     "todo",
+    "tool_search",
   ]);
 });
 

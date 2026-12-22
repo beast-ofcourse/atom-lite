@@ -8,6 +8,7 @@ export const CHILD_EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "todo",
   "task",
   "execute",
+  "tool_search",
 ]);
 
 const READONLY_TOOL_ALLOWLIST: ReadonlySet<string> = new Set([
