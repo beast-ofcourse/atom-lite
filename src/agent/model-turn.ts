@@ -91,6 +91,7 @@ export async function* runModelTurn(
     onSerialized: request.onSerialized,
     onRetry: request.onRetry,
   };
+  const startedAt = Date.now();
   const recordUsage = (response: {
     usage?: TokenUsage;
     requestId?: string;
@@ -121,6 +122,7 @@ export async function* runModelTurn(
             tools: request.tools,
             messages: providerMessages,
             usage: response.usage,
+            startedAt,
           })
         : undefined;
     recordModelUsage(
@@ -132,6 +134,7 @@ export async function* runModelTurn(
         cacheProfile: summarizeCacheProfile(
           request.provider,
           request.sessionId,
+          model,
         ),
         ...(cacheMiss ? { cacheMiss } : {}),
         sessionId: request.usageSessionId ?? request.sessionId ?? "",
@@ -145,7 +148,6 @@ export async function* runModelTurn(
   };
 
   if (typeof request.provider.stream === "function") {
-    const startedAt = Date.now();
     let thinkingStartedAt: number | undefined;
     let thinkingEndedAt: number | undefined;
     let response: any;
@@ -200,7 +202,6 @@ export async function* runModelTurn(
     return;
   }
 
-  const startedAt = Date.now();
   const response = await request.provider.generate(modelRequest);
   response.elapsedMs = Date.now() - startedAt;
   // Non-streaming: no per-phase timing available; leave thinkingMs unset

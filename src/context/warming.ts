@@ -69,6 +69,8 @@ export class CacheWarmer {
   private inFlight = 0;
   private pinging = false;
   private pendingPing = false;
+  private activePing: Promise<void> | null = null;
+  private pingController: AbortController | null = null;
   private generation = 0;
   private intervalMs = DEFAULT_INTERVAL_MS;
   private cacheTtlMs = DEFAULT_CACHE_TTL_MS;
@@ -107,10 +109,15 @@ export class CacheWarmer {
     );
   }
 
-  /** Record a non-warming request and restart the interval and window from its send time. */
-  beginRequest(request: WarmingRequest): void {
-    this.lastRequest = request;
+  /**
+   * Record a non-warming request and restart the interval and window from its
+   * send time. A ping already awaiting the provider settles first so the real
+   * request never overlaps it.
+   */
+  async beginRequest(request: WarmingRequest): Promise<void> {
     this.inFlight += 1;
+    if (this.activePing) await this.activePing;
+    this.lastRequest = request;
     this.anchor(this.now());
   }
 
@@ -130,6 +137,7 @@ export class CacheWarmer {
 
   stop(): void {
     this.cancelTimer();
+    this.pingController?.abort();
     this.pendingPing = false;
     this.active = false;
     this.generation += 1;
@@ -144,7 +152,7 @@ export class CacheWarmer {
   async tick(): Promise<void> {
     if (!this.active) return;
     const now = this.now();
-    if (now >= this.expiresAt) {
+    if (now >= this.expiresAt || now >= this.cacheSentAt + this.cacheTtlMs) {
       this.stop();
       return;
     }
@@ -207,7 +215,7 @@ export class CacheWarmer {
     this.timerHandle = undefined;
   }
 
-  private pingRequest(): ModelRequest | null {
+  private pingRequest(signal: AbortSignal): ModelRequest | null {
     const shape = this.lastRequest;
     if (!shape || shape.messages.length === 0) return null;
     return {
@@ -221,18 +229,34 @@ export class CacheWarmer {
       ],
       tools: shape.tools ?? [],
       ...(shape.variant !== undefined ? { variant: shape.variant } : {}),
-      ...(shape.options !== undefined ? { options: shape.options } : {}),
+      options: { ...(shape.options ?? {}), max_tokens: 1 },
       ...(shape.sessionId !== undefined ? { sessionId: shape.sessionId } : {}),
+      signal,
     };
   }
 
-  private async sendPing(sentAt: number): Promise<void> {
-    const request = this.pingRequest();
+  private sendPing(sentAt: number): Promise<void> {
+    const ping = this.runPing(sentAt);
+    this.activePing = ping;
+    return ping.finally(() => {
+      if (this.activePing === ping) this.activePing = null;
+    });
+  }
+
+  private async runPing(sentAt: number): Promise<void> {
+    const now = this.now();
+    if (now >= this.expiresAt || now >= this.cacheSentAt + this.cacheTtlMs) {
+      this.stop();
+      return;
+    }
+    const controller = new AbortController();
+    const request = this.pingRequest(controller.signal);
     if (!request) return;
     this.cancelTimer();
     this.pendingPing = false;
     const generation = this.generation;
     this.pinging = true;
+    this.pingController = controller;
     let response: ModelResponse | undefined;
     try {
       response = await this.provider.generate(request);
@@ -240,6 +264,7 @@ export class CacheWarmer {
       // A failed ping never fails the session; the next interval retries.
     } finally {
       this.pinging = false;
+      if (this.pingController === controller) this.pingController = null;
     }
     if (generation !== this.generation) {
       if (this.pendingPing && this.active && this.inFlight === 0) {
@@ -253,12 +278,12 @@ export class CacheWarmer {
       return;
     }
     if (response) this.cacheSentAt = sentAt;
-    const now = this.now();
-    if (!this.active || now >= this.expiresAt) {
+    const settledAt = this.now();
+    if (!this.active || settledAt >= this.expiresAt) {
       if (this.active) this.stop();
       return;
     }
     this.nextPingAt = sentAt + this.intervalMs;
-    this.scheduleNext(now);
+    this.scheduleNext(settledAt);
   }
 }

@@ -5,7 +5,12 @@
 // declared.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ConfigSchema } from "../../dist/config/schema.js";
+import { ContextManager } from "../../dist/context/manager.js";
+import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
 import { createProvider } from "../../dist/providers/factory.js";
 import {
   getPreset,
@@ -13,6 +18,7 @@ import {
 } from "../../dist/providers/catalog.js";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
 import { applyCacheMarkers } from "../../dist/providers/openai-compatible.js";
+import type { UsageLedger, UsageRecord } from "../../dist/usage/ledger.js";
 
 interface Seen {
   headers: Record<string, string>;
@@ -77,7 +83,7 @@ async function capture(
 ): Promise<Seen> {
   return withFetchStub(jsonResponse, async () => {
     await instance.generate({
-      model: "m",
+      model: instance.model,
       sessionId: "sess-123",
       messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
       ...request,
@@ -606,6 +612,233 @@ test("per-model cache config overrides provider config over built-in defaults", 
   });
   assert.equal(seen.body.prompt_cache_retention, undefined);
   assert.equal(seen.body.prompt_cache_options, undefined);
+});
+
+test("modelCaches governs markers for a non-default request model", async () => {
+  const markersNone = adapter({
+    id: "openrouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "qwen/qwen3-coder",
+    modelCaches: {
+      "anthropic/claude-sonnet-4": { cache: { markers: "none" } },
+    },
+  });
+  const seenNone = await capture(markersNone, {
+    model: "anthropic/claude-sonnet-4",
+    ...conversation,
+  });
+  assert.equal(seenNone.body.model, "anthropic/claude-sonnet-4");
+  assert.deepEqual(markerParts(seenNone.body), []);
+
+  const markersAnthropic = adapter({
+    id: "openrouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-4o-mini",
+    modelCaches: {
+      "anthropic/claude-sonnet-4": { cache: { markers: "anthropic" } },
+    },
+  });
+  assert.deepEqual(
+    markersAnthropic.cacheProfileFor("anthropic/claude-sonnet-4"),
+    {
+      sessionHeader: "X-Session-Id",
+      sessionKey: "prompt_cache_key",
+      markers: "anthropic",
+    },
+  );
+  const seenAnthropic = await capture(markersAnthropic, {
+    model: "anthropic/claude-sonnet-4",
+    ...conversation,
+  });
+  assert.deepEqual(seenAnthropic.body.tools[1].cache_control, {
+    type: "ephemeral",
+  });
+  assert.deepEqual(seenAnthropic.body.messages[0].content[0].cache_control, {
+    type: "ephemeral",
+  });
+  assert.equal(markerParts(seenAnthropic.body).length, 3);
+});
+
+test("modelCaches governs session key and header for the effective request model", async () => {
+  const instance = adapter({
+    id: "custom",
+    baseUrl: "http://127.0.0.1:1234/v1",
+    model: "model-a",
+    cache: { sessionHeader: "X-Provider-Session", sessionKey: "provider_key" },
+    modelCaches: {
+      "model-b": {
+        cache: { sessionKey: "model_b_key", markers: "anthropic", ttl: "1h" },
+      },
+    },
+  });
+  assert.deepEqual(instance.cacheProfileFor("model-b"), {
+    sessionHeader: "X-Provider-Session",
+    sessionKey: "model_b_key",
+    markers: "anthropic",
+    ttl: "1h",
+  });
+  const seen = await capture(instance, {
+    model: "model-b",
+    ...withTools,
+  });
+  assert.equal(seen.headers["x-provider-session"], "sess-123");
+  assert.equal(seen.body.model_b_key, "sess-123");
+  assert.equal(seen.body.provider_key, undefined);
+  assert.deepEqual(seen.body.tools[1].cache_control, {
+    type: "ephemeral",
+    ttl: "1h",
+  });
+});
+
+test("modelCaches applies to streaming requests too", async () => {
+  const instance = adapter({
+    id: "custom",
+    baseUrl: "http://127.0.0.1:1234/v1",
+    model: "model-a",
+    cache: { sessionKey: "provider_key" },
+    modelCaches: {
+      "model-b": {
+        cache: { sessionKey: "model_b_key", markers: "anthropic" },
+      },
+    },
+  });
+  const seen = await withFetchStub(sseResponse, async () => {
+    const stream = instance.stream({
+      model: "model-b",
+      sessionId: "sess-stream",
+      messages: conversation.messages,
+      tools: conversation.tools,
+    });
+    for await (const event of stream) void event;
+  });
+  assert.equal(seen.body.model, "model-b");
+  assert.equal(seen.body.model_b_key, "sess-stream");
+  assert.equal(seen.body.provider_key, undefined);
+  assert.deepEqual(seen.body.tools[1].cache_control, {
+    type: "ephemeral",
+  });
+});
+
+test("direct construction with modelCache still applies to the configured model", async () => {
+  const instance = adapter({
+    id: "openrouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "anthropic/claude-sonnet-4",
+    cache: { markers: "none" },
+    modelCache: { markers: "anthropic", ttl: "24h" },
+  });
+  const seen = await capture(instance, {
+    model: "anthropic/claude-sonnet-4",
+    ...withTools,
+  });
+  assert.deepEqual(seen.body.tools[1].cache_control, {
+    type: "ephemeral",
+    ttl: "24h",
+  });
+});
+
+test("a summary for a compaction model records that model's cache profile", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "provider-model-cache-summary-"));
+  const records: UsageRecord[] = [];
+  const ledger: UsageLedger = { record: (record) => records.push(record) };
+  const summaryText = SUMMARY_HEADINGS.map(
+    (heading) => `${heading}\n- value`,
+  ).join("\n\n");
+  const history = Array.from({ length: 12 }, (_, index) => ({
+    role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+    content: [
+      { type: "text" as const, text: `message ${index} ${"x".repeat(300)}` },
+    ],
+  }));
+  const summaryModel = "anthropic/claude-haiku";
+  const seen = await withFetchStub(
+    () =>
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: summaryText } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    async () => {
+      const instance = adapter({
+        id: "openrouter",
+        baseUrl: "https://openrouter.ai/api/v1",
+        model: "openai/gpt-4o-mini",
+        cache: { ttl: "5m" },
+        modelCaches: {
+          [summaryModel]: {
+            cache: { markers: "none", ttl: "24h", sessionKey: "model_b_key" },
+          },
+        },
+      });
+      const manager = new ContextManager({
+        systemPrompt: "STABLE SYSTEM PROMPT",
+        maxInputTokens: null,
+        reserveOutputTokens: 10,
+        compactAtPercent: 85,
+        maxProjectInstructionBytes: 30000,
+        provider: instance,
+        model: "openai/gpt-4o-mini",
+        compactionModel: summaryModel,
+        keepTokens: 1,
+        usageLedger: ledger,
+        userInstructionsPath: join(dir, "missing-AGENTS.md"),
+      });
+      manager.setSummaryShape({
+        sessionId: "sess-summary-b",
+        tools: withTools.tools,
+        variant: { id: "default" },
+        options: { effort: "medium" },
+      });
+      manager.setForceCompact(true);
+      await manager.build(dir, history);
+    },
+  );
+  assert.equal(seen.body.model, summaryModel);
+  assert.equal(seen.body.model_b_key, "sess-summary-b");
+  assert.deepEqual(markerParts(seen.body), []);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].model, summaryModel);
+  assert.deepEqual(records[0].cacheProfile, {
+    markers: "none",
+    sessionHeader: "X-Session-Id",
+    sessionKey: "model_b_key",
+    ttl: "24h",
+    ttlMs: 86_400_000,
+  });
+});
+
+test("createProvider passes every per-model cache layer", () => {
+  const config = ConfigSchema.parse({
+    defaultProvider: "main",
+    providers: {
+      main: {
+        type: "openai-compatible",
+        baseUrl: "https://openrouter.ai/api/v1",
+        model: "openai/gpt-4o-mini",
+        models: {
+          "anthropic/claude-sonnet-4": {
+            cache: { markers: "anthropic", ttl: "1h" },
+          },
+          "qwen/qwen3-coder": { cache: { markers: "none" } },
+        },
+      },
+    },
+  });
+  const provider = createProvider(
+    config,
+    "main",
+    "openai/gpt-4o-mini",
+  ) as OpenAICompatibleAdapter;
+  assert.deepEqual(provider.cacheProfileFor("anthropic/claude-sonnet-4"), {
+    sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
+    markers: "anthropic",
+    ttl: "1h",
+  });
+  assert.deepEqual(provider.cacheProfileFor("qwen/qwen3-coder"), {
+    sessionHeader: "X-Session-Id",
+    sessionKey: "prompt_cache_key",
+    markers: "none",
+  });
 });
 
 test("createProvider resolves the selected model's cache profile", () => {

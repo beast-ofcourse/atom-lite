@@ -182,7 +182,10 @@ test("a warming ping reuses the last real request's full shape without persistin
     assert.equal(ping.request.model, real.request.model);
     assert.deepEqual(ping.request.tools, real.request.tools);
     assert.deepEqual(ping.request.variant, real.request.variant);
-    assert.deepEqual(ping.request.options, real.request.options);
+    assert.deepEqual(ping.request.options, {
+      ...real.request.options,
+      max_tokens: 1,
+    });
     assert.deepEqual(
       ping.request.messages.slice(0, real.request.messages.length),
       real.request.messages,
@@ -332,6 +335,35 @@ test("warming waits for an in-flight compaction summary and pings immediately af
     assert.ok(
       provider.pings[0].startedAt >= summary.finishedAt,
       "the ping started only after the summary request finished",
+    );
+    assert.equal(provider.overlaps, 0);
+  } finally {
+    runtime.resetContextUsage();
+  }
+});
+
+test("a real request waits for an in-flight ping enabled by the provider profile", async () => {
+  const provider = new CapturingProvider((request) =>
+    isPing(request) ? { ...hitPing(), delayMs: 120 } : normalAnswer(),
+  );
+  provider.cacheTtlMs = 30_000;
+  provider.cacheProfile = { warming: { interval: 30, duration: 60_000 } };
+  const runtime = newRuntime(provider, false);
+  try {
+    const session = new InMemorySession("sess-ping-wait");
+    await runtime.runAgentTurn("first", session, new AbortController().signal);
+    await waitFor(() => provider.pings.length >= 1);
+    const ping = provider.pings[0];
+    assert.equal(ping.finishedAt, undefined, "the ping is still in flight");
+
+    await runtime.runAgentTurn("second", session, new AbortController().signal);
+    const secondReal = provider.requests.filter(
+      (entry) => !isPing(entry.request),
+    )[1];
+    assert.ok(secondReal, "the second real request was dispatched");
+    assert.ok(
+      secondReal.startedAt >= (ping.finishedAt ?? Infinity),
+      "the real request started only after the ping settled",
     );
     assert.equal(provider.overlaps, 0);
   } finally {

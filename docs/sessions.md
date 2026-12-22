@@ -128,7 +128,7 @@ Foreground compaction summaries reuse the conversation's current provider-bound 
 
 #### Cache share numbers
 
-The footer's `CH%` is the cumulative cache-read share across every call in the session: `cacheRead / (input + cacheRead + cacheWrite)`. The per-turn line uses the same formula over that turn's calls, and the last-step `cacheHitRate` uses it for the single most recent call. `R` and `W` are cumulative cache read and cache write tokens. A provider that reports no cache counters leaves the values unset.
+The footer's `CH%` is the cumulative cache-read share across the session's agent-step calls, excluding compaction summaries: `cacheRead / (input + cacheRead + cacheWrite)`. The per-turn line uses the same formula over that turn's agent-step calls, and the last-step `cacheHitRate` uses it for the single most recent agent-step call. Compaction-summary usage is recorded separately in the context manager and the usage ledger. `R` and `W` are cumulative cache read and cache write tokens. A provider that reports no cache counters leaves the values unset.
 
 ### Cache warming
 

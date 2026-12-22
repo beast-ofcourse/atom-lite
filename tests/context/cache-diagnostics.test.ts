@@ -24,19 +24,34 @@ import type { UsageLedger, UsageRecord } from "../../dist/usage/ledger.js";
 class CacheProvider extends FakeProvider {
   readonly cacheProfile?: ProviderCacheConfig;
   readonly cacheTtlMs?: number;
+  readonly cacheProfileFor?: (model: string) => ProviderCacheConfig;
   readonly requests: ModelRequest[] = [];
+  private readonly delays: number[];
 
   constructor(
     responses: FakeResponse[],
-    cache: { cacheProfile?: ProviderCacheConfig; cacheTtlMs?: number } = {},
+    cache: {
+      cacheProfile?: ProviderCacheConfig;
+      cacheTtlMs?: number;
+      delays?: number[];
+      profiles?: Record<string, ProviderCacheConfig>;
+    } = {},
   ) {
     super(responses);
     if (cache.cacheProfile) this.cacheProfile = cache.cacheProfile;
     if (cache.cacheTtlMs !== undefined) this.cacheTtlMs = cache.cacheTtlMs;
+    if (cache.profiles) {
+      const profiles = cache.profiles;
+      this.cacheProfileFor = (model) =>
+        profiles[model] ?? this.cacheProfile ?? {};
+    }
+    this.delays = cache.delays ?? [];
   }
 
   override async generate(request: ModelRequest): Promise<ModelResponse> {
     this.requests.push(request);
+    const delay = this.delays[this.requests.length - 1];
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     return super.generate(request);
   }
 }
@@ -507,7 +522,7 @@ test("rewriting an earlier message attributes history-rewritten", async () => {
   });
 });
 
-test("a shorter history with no summary attributes compaction", async () => {
+test("a shorter history with no summary attributes history-rewritten", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cache-diag-shrink-"));
   const provider = new CacheProvider([
     { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
@@ -537,8 +552,91 @@ test("a shorter history with no summary attributes compaction", async () => {
   await runtime.runAgentTurn("q2", session, signal());
 
   assert.deepEqual(records[1].cacheMiss, {
+    reason: "history-rewritten",
+    detail: "conversation[1]",
+  });
+});
+
+test("an unchanged summary before a later rewrite attributes history-rewritten", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-summary-rewrite-"));
+  const provider = new CacheProvider([
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+  ]);
+  const { records, ledger } = memoryLedger();
+  const runtime = new AgentRuntime({
+    provider,
+    model: "diag-model",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    usageLedger: ledger,
+  });
+  const session = new InMemorySession("sess-diag-summary-rewrite", dir);
+  session.messages.push({
+    role: "assistant",
+    content: [
+      {
+        type: "text",
+        text: "Context summary from previous compaction:\nOLD SUMMARY",
+      },
+    ],
+  });
+
+  await runtime.runAgentTurn("q1", session, signal());
+  session.messages[1] = {
+    role: "user",
+    content: [{ type: "text", text: "rewritten question" }],
+  };
+  await runtime.runAgentTurn("q2", session, signal());
+
+  assert.deepEqual(records[1].cacheMiss, {
+    reason: "history-rewritten",
+    detail: "conversation[1]",
+  });
+});
+
+test("a changed summary at the first differing segment attributes compaction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-summary-change-"));
+  const provider = new CacheProvider([
+    { text: "one", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+    { text: "two", usage: { input: 10, output: 1, total: 11, cacheRead: 0 } },
+  ]);
+  const { records, ledger } = memoryLedger();
+  const runtime = new AgentRuntime({
+    provider,
+    model: "diag-model",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    usageLedger: ledger,
+  });
+  const session = new InMemorySession("sess-diag-summary-change", dir);
+  session.messages.push({
+    role: "assistant",
+    content: [
+      {
+        type: "text",
+        text: "Context summary from previous compaction:\nOLD SUMMARY",
+      },
+    ],
+  });
+
+  await runtime.runAgentTurn("q1", session, signal());
+  session.messages[0] = {
+    role: "assistant",
+    content: [
+      {
+        type: "text",
+        text: "Context summary from previous compaction:\nNEW SUMMARY",
+      },
+    ],
+  };
+  await runtime.runAgentTurn("q2", session, signal());
+
+  assert.deepEqual(records[1].cacheMiss, {
     reason: "compaction",
-    detail: "history shrank at conversation[1]",
+    detail: "compaction summary present",
   });
 });
 
@@ -604,6 +702,52 @@ test("a cache read drop after the cache lifetime attributes idle-ttl", async () 
     usageLedger: ledger,
   });
   const session = new InMemorySession("sess-diag-idle", dir);
+  session.messages.push({
+    role: "user",
+    content: [{ type: "text", text: "p".repeat(8000) }],
+  });
+
+  await runtime.runAgentTurn("q1", session, signal());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await runtime.runAgentTurn("q2", session, signal());
+
+  assert.equal(records[1].cacheMiss?.reason, "idle-ttl");
+  assert.match(records[1].cacheMiss?.detail ?? "", /^idle \d+ms > ttl 5ms$/);
+});
+
+test("idle-ttl uses the effective request model's cache profile when available", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-model-ttl-"));
+  const provider = new CacheProvider(
+    [
+      {
+        text: "one",
+        usage: { input: 1000, output: 5, cacheRead: 4000, total: 5005 },
+      },
+      {
+        text: "two",
+        usage: { input: 5000, output: 5, cacheRead: 0, total: 5005 },
+      },
+    ],
+    {
+      cacheProfile: { ttl: "1h" },
+      cacheTtlMs: 3_600_000,
+      profiles: { "model-b": { ttl: "5ms" } },
+    },
+  );
+  const { records, ledger } = memoryLedger();
+  const runtime = new AgentRuntime({
+    provider,
+    model: "model-b",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    usageLedger: ledger,
+  });
+  const session = new InMemorySession("sess-diag-model-ttl", dir);
+  session.messages.push({
+    role: "user",
+    content: [{ type: "text", text: "p".repeat(8000) }],
+  });
 
   await runtime.runAgentTurn("q1", session, signal());
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -638,14 +782,105 @@ test("a cache read drop within the cache lifetime attributes provider-eviction",
     usageLedger: ledger,
   });
   const session = new InMemorySession("sess-diag-eviction", dir);
+  session.messages.push({
+    role: "user",
+    content: [{ type: "text", text: "p".repeat(8000) }],
+  });
 
   await runtime.runAgentTurn("q1", session, signal());
   await runtime.runAgentTurn("q2", session, signal());
 
-  assert.deepEqual(records[1].cacheMiss, {
-    reason: "provider-eviction",
-    detail: "cacheRead 0 of 5000 prompt tokens",
+  assert.equal(records[1].cacheMiss?.reason, "provider-eviction");
+  assert.match(
+    records[1].cacheMiss?.detail ?? "",
+    /^cacheRead 0 of \d+ reusable tokens$/,
+  );
+});
+
+test("a changed trailing system tail with a full prefix hit records no cache miss", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-tail-"));
+  const provider = new CacheProvider(
+    [
+      {
+        text: "one",
+        usage: { input: 1000, output: 5, cacheRead: 4000, total: 5005 },
+      },
+      {
+        text: "two",
+        usage: { input: 100, output: 5, cacheRead: 1500, total: 1605 },
+      },
+    ],
+    { cacheTtlMs: 3_600_000 },
+  );
+  const goalStore = new GoalStore();
+  const { records, ledger } = memoryLedger();
+  const contextManager = new ContextManager({
+    systemPrompt: "STABLE SYSTEM",
+    maxInputTokens: null,
+    reserveOutputTokens: 4096,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider,
+    model: "diag-model",
+    cacheMode: "automatic",
   });
+  const runtime = new AgentRuntime({
+    provider,
+    model: "diag-model",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    contextManager,
+    goalStore,
+    usageLedger: ledger,
+  });
+  const session = new InMemorySession("sess-diag-tail", dir);
+
+  goalStore.set(`GOAL ${"x".repeat(6000)}`);
+  await runtime.runAgentTurn("q1", session, signal());
+  goalStore.set(`GOAL ${"y".repeat(50)}`);
+  await runtime.runAgentTurn("q2", session, signal());
+
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[0].cacheMiss, { reason: "first-request" });
+  assert.equal(records[1].cacheMiss, undefined);
+});
+
+test("a slow response does not inflate the idle time used for idle-ttl", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cache-diag-slow-"));
+  const provider = new CacheProvider(
+    [
+      {
+        text: "one",
+        usage: { input: 100, output: 5, cacheRead: 4000, total: 4105 },
+      },
+      {
+        text: "two",
+        usage: { input: 4100, output: 5, cacheRead: 0, total: 4105 },
+      },
+    ],
+    { cacheTtlMs: 200, delays: [20, 350] },
+  );
+  const { records, ledger } = memoryLedger();
+  const runtime = new AgentRuntime({
+    provider,
+    model: "diag-model",
+    workspace: dir,
+    tools: [],
+    codeMode: { enabled: false },
+    usageLedger: ledger,
+  });
+  const session = new InMemorySession("sess-diag-slow", dir);
+  session.messages.push({
+    role: "user",
+    content: [{ type: "text", text: "p".repeat(8000) }],
+  });
+
+  await runtime.runAgentTurn("q1", session, signal());
+  await runtime.runAgentTurn("q2", session, signal());
+
+  assert.equal(records.length, 2);
+  assert.equal(records[1].cacheMiss?.reason, "provider-eviction");
 });
 
 test("fingerprinting only runs when a usage ledger is enabled", async () => {

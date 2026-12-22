@@ -20,6 +20,8 @@ export interface ProviderAdapter {
   readonly cacheTtlMs?: number;
   /** Resolved prompt-cache profile, for diagnostics and warmer decisions. */
   readonly cacheProfile?: ProviderCacheConfig;
+  /** Resolved prompt-cache profile for a specific request model, when supported. */
+  cacheProfileFor?(model: string): ProviderCacheConfig;
   generate(request: ModelRequest): Promise<ModelResponse>;
   /** Optional provider-managed compaction that returns an opaque checkpoint. */
   compact?(request: {

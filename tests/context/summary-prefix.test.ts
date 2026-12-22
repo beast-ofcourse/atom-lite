@@ -83,6 +83,50 @@ test("the compaction request starts with the previous request's prefix", async (
   );
 });
 
+test("the summary observer awaits an async onStart before calling the provider", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "summary-observer-"));
+  const requests: ModelRequest[] = [];
+  let release!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const provider = new FakeProvider([], {
+    respond: (request) => {
+      requests.push(request);
+      return { text: summaryText };
+    },
+  });
+  const cm = new ContextManager({
+    systemPrompt: "STABLE SYSTEM PROMPT",
+    maxInputTokens: null,
+    reserveOutputTokens: 4096,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider,
+    model: "m",
+    keepTokens: 100,
+    userInstructionsPath: join(dir, "AGENTS.md"),
+    onModelRequest: {
+      onStart: async () => {
+        markStarted();
+        await gate;
+      },
+      onEnd: () => {},
+    },
+  });
+  cm.setForceCompact(true);
+  const build = cm.build(dir, history());
+  await started;
+  assert.equal(requests.length, 0);
+  release();
+  await build;
+  assert.equal(requests.length, 1);
+});
+
 test("the compaction request reuses the previous request's cache-relevant shape", async () => {
   const dir = mkdtempSync(join(tmpdir(), "summary-shape-"));
   const requests: ModelRequest[] = [];

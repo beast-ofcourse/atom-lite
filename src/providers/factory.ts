@@ -47,7 +47,7 @@ export function createProvider(
       contextWindow: pcfg.contextWindow,
       supportsVision: pcfg.supportsVision,
       cache: pcfg.cache,
-      modelCache: pcfg.models?.[model]?.cache,
+      modelCaches: pcfg.models,
     });
   }
   if (pcfg.type === "ollama") {

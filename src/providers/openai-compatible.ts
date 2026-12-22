@@ -118,6 +118,8 @@ export interface OpenAICompatibleConfig {
   cache?: ProviderCacheConfig;
   /** Per-model cache layer, overriding `cache` field by field. */
   modelCache?: ProviderCacheConfig;
+  /** Per-model cache layers keyed by model id, matching config `models`. */
+  modelCaches?: Record<string, { cache?: ProviderCacheConfig } | undefined>;
 }
 
 const MAX_CACHE_AFFINITY_LENGTH = 64;
@@ -294,12 +296,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   readonly id: string;
   public model: string;
   readonly cacheTtlMs?: number;
-  /** Resolved prompt-cache profile, for diagnostics. */
-  readonly cacheProfile: ProviderCacheConfig;
   private baseUrl: string;
   private apiKey: string | null;
   private headers: Record<string, string>;
   private host: string | undefined;
+  private readonly cache: ProviderCacheConfig | undefined;
+  private readonly modelCache: ProviderCacheConfig | undefined;
+  private readonly modelCaches: OpenAICompatibleConfig["modelCaches"];
+  private readonly cacheProfiles = new Map<string, ProviderCacheConfig>();
   private contextWindowOverride: number | undefined;
   private supportsVisionOverride: boolean | undefined;
   private modelList?: Promise<ModelListEntry[]>;
@@ -317,30 +321,48 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.apiKey = config.apiKey ?? null;
     this.headers = config.headers ?? {};
     this.host = cacheHost(this.baseUrl);
-    this.cacheProfile = resolveCacheProfile({
-      baseUrl: this.baseUrl,
-      model: this.model,
-      provider: config.cache,
-      modelConfig: config.modelCache,
-    });
+    this.cache = config.cache;
+    this.modelCache = config.modelCache;
+    this.modelCaches = config.modelCaches;
     this.cacheTtlMs = parseCacheTtlMs(this.cacheProfile.ttl);
     this.contextWindowOverride = config.contextWindow;
     this.supportsVisionOverride = config.supportsVision;
   }
 
+  /** Resolved prompt-cache profile for the adapter's configured model. */
+  get cacheProfile(): ProviderCacheConfig {
+    return this.cacheProfileFor(this.model);
+  }
+
+  /** Resolved prompt-cache profile for the effective request model. */
+  cacheProfileFor(model: string): ProviderCacheConfig {
+    const effective = model && model !== "default" ? model : this.model;
+    const cached = this.cacheProfiles.get(effective);
+    if (cached) return cached;
+    const profile = resolveCacheProfile({
+      baseUrl: this.baseUrl,
+      model: effective,
+      provider: this.cache,
+      modelConfig:
+        (effective === this.model ? this.modelCache : undefined) ??
+        this.modelCaches?.[effective]?.cache,
+    });
+    this.cacheProfiles.set(effective, profile);
+    return profile;
+  }
+
   /** Inline markers when the provider declares them, else the request-level lifetime. */
-  private applyCacheControls(body: Record<string, unknown>): void {
-    const format = this.cacheProfile.markers;
+  private applyCacheControls(
+    body: Record<string, unknown>,
+    profile: ProviderCacheConfig,
+  ): void {
+    const format = profile.markers;
     const placement =
       format === "anthropic" || format === "alibaba"
-        ? applyCacheMarkers(body, format, this.cacheProfile.ttl)
+        ? applyCacheMarkers(body, format, profile.ttl)
         : { placed: 0, dropped: 0 };
-    if (
-      placement.placed === 0 &&
-      this.cacheProfile.ttl &&
-      isOpenAIHost(this.host)
-    ) {
-      Object.assign(body, requestCacheLifetime(this.cacheProfile.ttl));
+    if (placement.placed === 0 && profile.ttl && isOpenAIHost(this.host)) {
+      Object.assign(body, requestCacheLifetime(profile.ttl));
     }
   }
 
@@ -441,6 +463,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     requestId?: string,
     variantHeaders?: Record<string, string>,
     sessionId?: string,
+    cacheProfile: ProviderCacheConfig = this.cacheProfile,
   ): Record<string, string> {
     const h = mergeHeaders(
       { "Content-Type": "application/json" },
@@ -453,7 +476,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
     const headers = mergeHeaders(h, variantHeaders);
     applyRequestId(headers, requestId);
-    const affinity = cacheAffinity(this.cacheProfile, sessionId);
+    const affinity = cacheAffinity(cacheProfile, sessionId);
     if (affinity?.header) setHeader(headers, affinity.header, affinity.value);
     return headers;
   }
@@ -552,6 +575,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const url = `${this.baseUrl}/chat/completions`;
     const model =
       request.model && request.model !== "default" ? request.model : this.model;
+    const cacheProfile = this.cacheProfileFor(model);
     const body: Record<string, unknown> = {
       model,
       messages: request.messages.map((m) => this.toWireMessage(m)),
@@ -567,9 +591,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.reasoning;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.cacheProfile, request.sessionId);
+    const affinity = cacheAffinity(cacheProfile, request.sessionId);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
-    this.applyCacheControls(body);
+    this.applyCacheControls(body, cacheProfile);
     const wireBody = mergeVariantBody(body, overlay.body);
 
     const requestId = resolveRequestId(request.requestId);
@@ -581,6 +605,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           requestId,
           overlay.headers,
           request.sessionId,
+          cacheProfile,
         ),
         body: serializeBody(wireBody, request.onSerialized),
         signal: request.signal,
@@ -635,6 +660,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const url = `${this.baseUrl}/chat/completions`;
     const model =
       request.model && request.model !== "default" ? request.model : this.model;
+    const cacheProfile = this.cacheProfileFor(model);
     const body: Record<string, unknown> = {
       model,
       messages: request.messages.map((m) => this.toWireMessage(m)),
@@ -656,9 +682,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     delete opts.streamIdleMs;
     if (reasoningEffort) opts.reasoning_effort = reasoningEffort;
     Object.assign(body, opts);
-    const affinity = cacheAffinity(this.cacheProfile, request.sessionId);
+    const affinity = cacheAffinity(cacheProfile, request.sessionId);
     if (affinity?.bodyKey) body[affinity.bodyKey] = affinity.value;
-    this.applyCacheControls(body);
+    this.applyCacheControls(body, cacheProfile);
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
     const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
@@ -678,6 +704,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             requestId,
             overlay.headers,
             request.sessionId,
+            cacheProfile,
           ),
           body: serializeBody(wireBody, request.onSerialized),
           signal: controller.signal,

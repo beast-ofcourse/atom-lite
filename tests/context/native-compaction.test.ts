@@ -15,7 +15,13 @@ function messages(count: number): any[] {
   }));
 }
 
-function harness(compact: (request: any) => Promise<any>) {
+function harness(
+  compact: (request: any) => Promise<any>,
+  onModelRequest?: {
+    onStart: (request: any) => void | Promise<void>;
+    onEnd: () => void;
+  },
+) {
   const requests: any[] = [];
   const generateCalls: any[] = [];
   const provider = {
@@ -45,6 +51,7 @@ function harness(compact: (request: any) => Promise<any>) {
     provider: provider as any,
     model: "model-a",
     userInstructionsPath: "/tmp/missing-native-AGENTS.md",
+    ...(onModelRequest ? { onModelRequest } : {}),
   });
   return { cm, provider, generateCalls };
 }
@@ -67,6 +74,39 @@ test("native compaction records the provider payload and keeps user messages", a
   assert.equal(checkpoint?.native?.model, "model-a");
   assert.equal(checkpoint?.native?.payload, "opaque-checkpoint");
   assert.match(JSON.stringify(built), /opaque-checkpoint/);
+});
+
+test("native compaction awaits an async observer onStart before compacting", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-native-observer-"));
+  const calls: any[] = [];
+  let release!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { cm } = harness(
+    async (request) => {
+      calls.push(request);
+      return { payload: "opaque-checkpoint" };
+    },
+    {
+      onStart: async () => {
+        markStarted();
+        await gate;
+      },
+      onEnd: () => {},
+    },
+  );
+  cm.setForceCompact(true);
+  const build = cm.build(dir, messages(10));
+  await started;
+  assert.equal(calls.length, 0);
+  release();
+  await build;
+  assert.equal(calls.length, 1);
 });
 
 test("native compaction passes the last request's cache-relevant shape", async () => {
