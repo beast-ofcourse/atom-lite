@@ -20,6 +20,11 @@ import { ExtensionLoader } from "../../dist/extensions/loader.js";
 import { resolveModelTools } from "../../dist/extensions/tool-adapter.js";
 import type { Tool } from "../../dist/tools/types.js";
 
+const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
+process.env.HOME = isolatedHome;
+process.env.XDG_CONFIG_HOME = join(isolatedHome, ".config");
+process.env.PI_CODING_AGENT_DIR = join(isolatedHome, ".pi-agent");
+
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "atom-lite-t13-"));
 }

@@ -19,6 +19,11 @@ import { InMemorySession } from "../../dist/sessions/store.js";
 import type { Tool, ToolCall, ToolResult } from "../../dist/tools/types.js";
 import type { ModelRequest } from "../../dist/types.js";
 
+const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
+process.env.HOME = isolatedHome;
+process.env.XDG_CONFIG_HOME = join(isolatedHome, ".config");
+process.env.PI_CODING_AGENT_DIR = join(isolatedHome, ".pi-agent");
+
 function mcpTool(
   server: string,
   name: string,

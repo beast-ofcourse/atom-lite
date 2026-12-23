@@ -11,6 +11,11 @@ import { createCommandRegistry } from "../../dist/cli/commands.js";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 
+const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
+process.env.HOME = isolatedHome;
+process.env.XDG_CONFIG_HOME = join(isolatedHome, ".config");
+process.env.PI_CODING_AGENT_DIR = join(isolatedHome, ".pi-agent");
+
 function interfaceMethods(file: string, name: string): string[] {
   const source = readFileSync(join(ROOT, file), "utf8");
   const body = new RegExp(

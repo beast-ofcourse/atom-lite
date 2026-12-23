@@ -12,6 +12,11 @@ import { estimateMessageTokens } from "../../dist/context/budget.js";
 import type { Message } from "../../dist/types.js";
 import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
 
+const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
+process.env.HOME = isolatedHome;
+process.env.XDG_CONFIG_HOME = join(isolatedHome, ".config");
+process.env.PI_CODING_AGENT_DIR = join(isolatedHome, ".pi-agent");
+
 const summaryText = (label: string) =>
   SUMMARY_HEADINGS.map(
     (heading, index) => `${heading}\n- ${index === 0 ? label : "value"}`,

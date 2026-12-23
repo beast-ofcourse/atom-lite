@@ -12,6 +12,11 @@ import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
 import type { Message } from "../../dist/types.js";
 
+const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
+process.env.HOME = isolatedHome;
+process.env.XDG_CONFIG_HOME = join(isolatedHome, ".config");
+process.env.PI_CODING_AGENT_DIR = join(isolatedHome, ".pi-agent");
+
 interface Seen {
   headers: Record<string, string>;
   body: any;

@@ -21,6 +21,11 @@ import type {
 } from "../../dist/types.js";
 import type { UsageLedger, UsageRecord } from "../../dist/usage/ledger.js";
 
+const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
+process.env.HOME = isolatedHome;
+process.env.XDG_CONFIG_HOME = join(isolatedHome, ".config");
+process.env.PI_CODING_AGENT_DIR = join(isolatedHome, ".pi-agent");
+
 class CacheProvider extends FakeProvider {
   readonly cacheProfile?: ProviderCacheConfig;
   readonly cacheTtlMs?: number;
