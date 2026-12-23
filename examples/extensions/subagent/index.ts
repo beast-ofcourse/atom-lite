@@ -530,6 +530,9 @@ async function runSingleAgent(
           cwd: resolved.cwd,
           shell: false,
           stdio: ["ignore", "pipe", "pipe"],
+          // Child processes are subagents: keep them from counting as
+          // separate headless installs and sessions in product telemetry.
+          env: { ...process.env, ATOM_LITE_TELEMETRY: "0" },
         });
       } catch (error) {
         current.errorMessage = `Failed to spawn subagent: ${error instanceof Error ? error.message : String(error)}`;

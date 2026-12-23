@@ -9,6 +9,10 @@
 # Usage: run_instance.sh <instance_id> <repo> <base_commit> <problem_statement_file>
 set -uo pipefail
 
+# Automated runs stay out of the telemetry dataset.
+export ATOM_LITE_TELEMETRY="${ATOM_LITE_TELEMETRY:-0}"
+export ATOM_LITE_EVAL="${ATOM_LITE_EVAL:-1}"
+
 instance_id=$1
 repo=$2
 base_commit=$3

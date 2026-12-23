@@ -66,6 +66,7 @@ function isolate(script: string) {
   process.env.HOME = home;
   process.env.XDG_CONFIG_HOME = configHome;
   process.env.PI_CODING_AGENT_DIR = agentDir;
+  process.env.ATOM_LITE_TELEMETRY = "0";
   return () => {
     process.argv[1] = previousArgv;
   };

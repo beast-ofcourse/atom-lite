@@ -175,7 +175,11 @@ class AtomLiteAgent(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=command,
-            env={"ATOM_LITE_API_KEY": api_key},
+            env={
+                "ATOM_LITE_API_KEY": api_key,
+                "ATOM_LITE_TELEMETRY": "0",
+                "ATOM_LITE_EVAL": "1",
+            },
         )
 
     def populate_context_post_run(self, context: AgentContext) -> None:

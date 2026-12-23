@@ -112,6 +112,7 @@ test("--mode json emits parseable NDJSON records", () => {
         HOME: home,
         XDG_CONFIG_HOME: configHome,
         PI_CODING_AGENT_DIR: agentDir,
+        ATOM_LITE_TELEMETRY: "0",
       },
       encoding: "utf8",
       timeout: 30_000,

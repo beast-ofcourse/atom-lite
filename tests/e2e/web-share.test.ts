@@ -46,6 +46,7 @@ function launch(env: Fixture): ChildProcess {
       cwd: env.project,
       env: {
         ...process.env,
+        ATOM_LITE_TELEMETRY: "0",
         HOME: env.home,
         XDG_CONFIG_HOME: env.configHome,
         PI_CODING_AGENT_DIR: env.agentDir,

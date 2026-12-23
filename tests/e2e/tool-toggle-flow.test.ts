@@ -177,6 +177,7 @@ function spawnTui(options: {
       cwd: options.project,
       env: {
         ...process.env,
+        ATOM_LITE_TELEMETRY: "0",
         HOME: options.home,
         XDG_CONFIG_HOME: options.configHome,
         TERM: "xterm-256color",
@@ -222,6 +223,7 @@ test("headless one-shot /tools prints the inventory without a provider call", as
         cwd: project,
         env: {
           ...process.env,
+          ATOM_LITE_TELEMETRY: "0",
           HOME: home,
           XDG_CONFIG_HOME: configHome,
           NO_COLOR: "1",
@@ -349,6 +351,7 @@ test("TUI /tools picker disables a tool, applies next turn, and re-enables it", 
         cwd: project,
         env: {
           ...process.env,
+          ATOM_LITE_TELEMETRY: "0",
           HOME: home,
           XDG_CONFIG_HOME: configHome,
           TERM: "xterm-256color",
@@ -537,6 +540,7 @@ async function startWebServer(options: {
       cwd: options.project,
       env: {
         ...process.env,
+        ATOM_LITE_TELEMETRY: "0",
         HOME: options.home,
         XDG_CONFIG_HOME: options.configHome,
         NO_COLOR: "1",

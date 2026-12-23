@@ -88,6 +88,7 @@ function setup(): Env {
           cwd: options.cwd ?? project,
           env: {
             ...process.env,
+            ATOM_LITE_TELEMETRY: "0",
             HOME: home,
             XDG_CONFIG_HOME: configHome,
             PI_CODING_AGENT_DIR: agentDir,

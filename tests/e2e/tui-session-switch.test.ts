@@ -104,6 +104,7 @@ test("/new keeps rendering and /sessions resume restores the transcript", async 
         cwd: project,
         env: {
           ...process.env,
+          ATOM_LITE_TELEMETRY: "0",
           HOME: home,
           XDG_CONFIG_HOME: configHome,
           TERM: "xterm-256color",

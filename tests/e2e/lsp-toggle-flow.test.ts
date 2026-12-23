@@ -161,6 +161,7 @@ async function runHeadless(
       cwd: options.project,
       env: {
         ...process.env,
+        ATOM_LITE_TELEMETRY: "0",
         HOME: options.home,
         XDG_CONFIG_HOME: options.configHome,
         NO_COLOR: "1",
@@ -193,6 +194,7 @@ function spawnTui(options: {
       cwd: options.project,
       env: {
         ...process.env,
+        ATOM_LITE_TELEMETRY: "0",
         HOME: options.home,
         XDG_CONFIG_HOME: options.configHome,
         TERM: "xterm-256color",

@@ -170,6 +170,7 @@ async function runCli(
         cwd: ws.project,
         env: {
           ...process.env,
+          ATOM_LITE_TELEMETRY: "0",
           HOME: ws.home,
           XDG_CONFIG_HOME: ws.configHome,
           PI_CODING_AGENT_DIR: ws.agentDir,

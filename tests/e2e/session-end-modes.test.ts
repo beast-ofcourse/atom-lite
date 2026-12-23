@@ -100,6 +100,7 @@ writeFileSync(
 function envFor(marker: string): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    ATOM_LITE_TELEMETRY: "0",
     HOME: home,
     XDG_CONFIG_HOME: configHome,
     PI_CODING_AGENT_DIR: agentDir,

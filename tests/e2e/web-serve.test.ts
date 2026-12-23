@@ -242,6 +242,7 @@ function startServer(serverConfigHome = configHome): Promise<string> {
       cwd: project,
       env: {
         ...process.env,
+        ATOM_LITE_TELEMETRY: "0",
         HOME: home,
         XDG_CONFIG_HOME: serverConfigHome,
         PI_CODING_AGENT_DIR: agentDir,

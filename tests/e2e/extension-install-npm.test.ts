@@ -98,6 +98,7 @@ function setup(): Env {
           cwd: project,
           env: {
             ...process.env,
+            ATOM_LITE_TELEMETRY: "0",
             HOME: home,
             XDG_CONFIG_HOME: configHome,
             XDG_CACHE_HOME: join(root, "cache"),

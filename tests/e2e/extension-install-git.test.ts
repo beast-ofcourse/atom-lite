@@ -96,6 +96,7 @@ function setup(): Env {
     ].join("\n"),
   );
   const env: Record<string, string> = {
+    ATOM_LITE_TELEMETRY: "0",
     HOME: home,
     XDG_CONFIG_HOME: configHome,
     XDG_CACHE_HOME: cacheHome,
