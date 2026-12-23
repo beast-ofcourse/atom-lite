@@ -718,10 +718,10 @@ per workspace root and exposes `lsp_diagnostics`, `lsp_definition`,
 automatically when their server binary is installed (TypeScript/JavaScript,
 Python via pyright, Go, Rust).
 
-| Key       | Type    | Default | Description                                                   |
-| --------- | ------- | ------- | ------------------------------------------------------------- |
-| `enabled` | boolean | `false` | Turn LSP on.                                                  |
-| `servers` | object  | `{}`    | Custom or override server definitions (same fields as below). |
+| Key       | Type    | Default | Description                                                               |
+| --------- | ------- | ------- | ------------------------------------------------------------------------- |
+| `enabled` | boolean | `false` | Turn LSP on. `/lsp` toggles this value and writes it to your user config. |
+| `servers` | object  | `{}`    | Custom or override server definitions (same fields as below).             |
 
 Each entry in `servers`:
 
@@ -734,7 +734,7 @@ Each entry in `servers`:
 | `initialization` | object   | `{}`     | LSP `initializationOptions`.                                     |
 | `disabled`       | boolean  | `false`  | Disable a built-in preset by id (for example `typescript`).      |
 
-To enable LSP, set in user or project config:
+To enable LSP, set in user config:
 
 ```json
 { "lsp": { "enabled": true } }
@@ -746,8 +746,10 @@ Then install at least one language server, for example:
 npm install -g typescript-language-server typescript
 ```
 
-LSP tools appear only when `lsp.enabled` is true. No server is started until a
-relevant file is touched.
+LSP tools appear only when LSP is enabled (`lsp.enabled` or `/lsp`). No server is
+started until a relevant file is touched. `/lsp` toggles LSP during a session,
+saves `lsp.enabled` to your user config, and applies from the next turn; disabling
+shuts down running language servers.
 
 ## Example
 

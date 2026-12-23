@@ -57,7 +57,11 @@ export const lspDiagnosticsTool: Tool = {
       );
     }
     if (!lsp.lspEnabled()) {
-      return result(call, "LSP_DISABLED: enable lsp.enabled in config", true);
+      return result(
+        call,
+        "LSP_DISABLED: enable LSP with /lsp or lsp.enabled in config",
+        true,
+      );
     }
     const target = parsed.data.path
       ? path.resolve(ctx?.workspace ?? process.cwd(), parsed.data.path)
@@ -96,7 +100,11 @@ export const lspDefinitionTool: Tool = {
       );
     }
     if (!lsp.lspEnabled()) {
-      return result(call, "LSP_DISABLED: enable lsp.enabled in config", true);
+      return result(
+        call,
+        "LSP_DISABLED: enable LSP with /lsp or lsp.enabled in config",
+        true,
+      );
     }
     const resolved = path.resolve(
       ctx?.workspace ?? process.cwd(),
@@ -139,7 +147,11 @@ export const lspReferencesTool: Tool = {
       );
     }
     if (!lsp.lspEnabled()) {
-      return result(call, "LSP_DISABLED: enable lsp.enabled in config", true);
+      return result(
+        call,
+        "LSP_DISABLED: enable LSP with /lsp or lsp.enabled in config",
+        true,
+      );
     }
     const resolved = path.resolve(
       ctx?.workspace ?? process.cwd(),
@@ -180,7 +192,11 @@ export const lspSymbolsTool: Tool = {
       );
     }
     if (!lsp.lspEnabled()) {
-      return result(call, "LSP_DISABLED: enable lsp.enabled in config", true);
+      return result(
+        call,
+        "LSP_DISABLED: enable LSP with /lsp or lsp.enabled in config",
+        true,
+      );
     }
     if (parsed.data.query) {
       const data = await lsp.workspaceSymbols(parsed.data.query);

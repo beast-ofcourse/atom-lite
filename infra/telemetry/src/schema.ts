@@ -123,6 +123,7 @@ export const COMMANDS = [
   "update",
   "mcp",
   "tools",
+  "lsp",
   "telemetry",
   "export",
   "theme",

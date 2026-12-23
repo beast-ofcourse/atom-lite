@@ -165,6 +165,7 @@ Press `Escape` twice in quick succession, within 500 ms, on an empty editor to o
 | `/tools on <name>`                       | Enable one tool.                                                                |
 | `/tools toggle <name>` / `/tools <name>` | Flip one tool.                                                                  |
 | `/tools reset`                           | Re-enable every user-disabled tool.                                             |
+| `/lsp [on\|off\|toggle\|status]`         | Enable or disable LSP and save the choice to your user config.                  |
 
 `/tools` with no arguments opens a searchable picker. The picker lists every tool the runtime knows about: built-in, extension, and MCP. Rows are ordered by origin and each row names its origin. Type to filter. Up/Down and Page Up/Page Down scroll. **Space** toggles the highlighted tool and keeps the picker open. Enter closes the picker and Escape cancels.
 
@@ -175,6 +176,8 @@ Disabling a tool takes effect from the next turn. The tool leaves the model-visi
 Toggles are session-only by default. `/new` keeps them, process exit clears them, and the user config is never written. Add `runtime.disabledTools` to your user config to opt into persistence. The list seeds the session and toggles write back to it. `/tools reset` writes `[]` and keeps the key. See [Config](./config.md#runtimedisabledtools) and [Tools](./tools.md#tools-command).
 
 Text forms: `/tools off <name>` prints `<name>: off (applies from next turn)`. `/tools on <name>` prints `<name>: on (applies from next turn)`. `/tools toggle <name>` and `/tools <name>` flip the tool with the same confirmation. Unknown names print `unknown tool: <name>`. Locked names print `tool <name> is locked: <reason>`. Both change nothing. Missing names print `usage: /tools [list [query] | off <name> | on <name> | toggle <name> | reset]`.
+
+`/lsp` with no arguments flips LSP on or off. `/lsp on`, `/lsp off`, `/lsp toggle`, and `/lsp status` are explicit forms. A change saves `lsp.enabled` in your user config and applies from the next turn: when LSP is off, `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols` leave the model-visible tool set and running language servers are shut down; when it is on, those tools return and servers start lazily on the first matching file. The command refuses while a turn is running (`cannot change LSP while a turn is running`). Toggling prints `LSP: on — applies next turn` or `LSP: off — applies next turn`; an already-selected state prints `LSP: on (unchanged)` or `LSP: off (unchanged)`; `status` prints `LSP: on` or `LSP: off`; unknown arguments print `usage: /lsp [on|off|toggle|status]` and change nothing. `/LSP` is accepted as well.
 
 ## Extensions and skills
 

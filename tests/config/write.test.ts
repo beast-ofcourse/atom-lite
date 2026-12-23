@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   readUserConfig,
+  saveLspEnabled,
   saveMcpDisabled,
   saveProviderModel,
   saveProviderSelection,
@@ -144,6 +145,40 @@ test("saveTheme only changes ui.theme", () => {
   assert.equal(raw.ui.theme, "light");
   assert.equal(raw.ui.mouse, false);
   assert.equal(raw.runtime.mode, "yolo");
+});
+
+test("saveLspEnabled persists only lsp.enabled and preserves servers", () => {
+  const path = tempConfigPath();
+  writeFileSync(
+    path,
+    JSON.stringify({
+      lsp: {
+        enabled: false,
+        servers: {
+          fake: { command: "node", args: ["server.js"] },
+        },
+      },
+      ui: { theme: "dark" },
+    }),
+  );
+  saveLspEnabled(true, path);
+  const raw = readUserConfig(path) as any;
+  assert.equal(raw.lsp.enabled, true);
+  assert.deepEqual(raw.lsp.servers, {
+    fake: { command: "node", args: ["server.js"] },
+  });
+  assert.equal(raw.ui.theme, "dark");
+
+  saveLspEnabled(false, path);
+  const after = readUserConfig(path) as any;
+  assert.equal(after.lsp.enabled, false);
+  assert.deepEqual(after.lsp.servers, {
+    fake: { command: "node", args: ["server.js"] },
+  });
+
+  const fresh = tempConfigPath();
+  saveLspEnabled(true, fresh);
+  assert.deepEqual(readUserConfig(fresh), { lsp: { enabled: true } });
 });
 
 test("saveMcpDisabled persists one server without touching the others", () => {

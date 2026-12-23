@@ -169,6 +169,20 @@ export function saveDisabledTools(
   }, path);
 }
 
+/** Persist the global LSP toggle in the user config only, preserving servers. */
+export function saveLspEnabled(
+  enabled: boolean,
+  path = defaultUserConfigPath(),
+): void {
+  updateUserConfig((config) => {
+    const lsp =
+      config.lsp && typeof config.lsp === "object" && !Array.isArray(config.lsp)
+        ? (config.lsp as Record<string, unknown>)
+        : {};
+    config.lsp = { ...lsp, enabled };
+  }, path);
+}
+
 /** Persist an MCP server's disabled state in the user config only. */
 export function saveMcpDisabled(
   name: string,

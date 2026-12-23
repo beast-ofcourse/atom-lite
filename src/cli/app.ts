@@ -17,6 +17,7 @@ import {
 } from "../config/paths.js";
 import {
   saveDisabledTools,
+  saveLspEnabled,
   saveMcpDisabled,
   saveModelVariant,
   saveProviderSelection,
@@ -86,6 +87,7 @@ import {
   createCommandRegistry,
   discoverPromptTemplates,
   parseCommandInput,
+  runLspCommand,
   runToolsCommand,
   shadowedBuiltinTemplates,
   type CommandContext,
@@ -450,19 +452,17 @@ export async function run(args: string[]): Promise<void> {
   const baseSystemPrompt = appendedSystemPrompt
     ? `${DEFAULT_SYSTEM_PROMPT}\n\n${appendedSystemPrompt.trim()}`
     : DEFAULT_SYSTEM_PROMPT;
-  let lspApi: typeof import("../lsp/index.js") | undefined;
-  if (config.lsp?.enabled) {
-    lspApi = await import("../lsp/index.js");
-    lspApi.initLsp(config, process.cwd());
-  }
+  const lspApi = await import("../lsp/index.js");
+  lspApi.initLsp(config, process.cwd());
   // Exit handlers cannot await: kill spawned language servers synchronously
   // so none outlives the CLI.
-  process.on("exit", () => lspApi?.killLsp());
+  process.on("exit", () => lspApi.killLsp());
   // Modes that own a long-running loop (serve) install a hook so shutdown
   // waits for their final events before the process exits.
   let shutdownHook: (() => Promise<void>) | undefined;
   const signalShutdown = () => {
-    void (lspApi?.shutdownLsp() ?? Promise.resolve())
+    void lspApi
+      .shutdownLsp()
       .finally(() => Promise.resolve(shutdownHook?.()))
       .finally(() => process.exit(0));
   };
@@ -492,7 +492,7 @@ export async function run(args: string[]): Promise<void> {
     startupModelByProvider.set(provider.id, provider.model ?? "default");
   }
   const useTools = !positional.includes("__notools__");
-  const builtInTools = useTools
+  const baseBuiltInTools = useTools
     ? [
         readTool,
         writeTool,
@@ -509,16 +509,13 @@ export async function run(args: string[]): Promise<void> {
         ...(config.runtime.toolSearch.enabled !== false
           ? [toolSearchTool]
           : []),
-        ...(config.lsp?.enabled
-          ? [
-              lspDiagnosticsTool,
-              lspDefinitionTool,
-              lspReferencesTool,
-              lspSymbolsTool,
-            ]
-          : []),
       ]
     : [];
+  const lspTools = useTools
+    ? [lspDiagnosticsTool, lspDefinitionTool, lspReferencesTool, lspSymbolsTool]
+    : [];
+  const currentBuiltInTools = () =>
+    lspApi.lspEnabled() ? [...baseBuiltInTools, ...lspTools] : baseBuiltInTools;
 
   const interactive = process.stdin.isTTY === true && !jsonMode && !printMode;
   if (!interactive) {
@@ -930,7 +927,7 @@ export async function run(args: string[]): Promise<void> {
       : [];
   const currentTools = (includeMcp: boolean) =>
     resolveModelTools({
-      builtInTools,
+      builtInTools: currentBuiltInTools(),
       mcpTools: currentMcpTools(includeMcp),
       loader: extensionLoader,
       useTools,
@@ -941,7 +938,7 @@ export async function run(args: string[]): Promise<void> {
     });
   const currentToolInventory = (): ToolInventory =>
     buildToolInventory({
-      builtInTools,
+      builtInTools: currentBuiltInTools(),
       extensionLoader,
       mcpTools: currentMcpTools(true),
       mcpServers: mcpManager.status(),
@@ -1245,6 +1242,20 @@ export async function run(args: string[]): Promise<void> {
   const resetToolsFromUi = (): string => {
     const result = toolControl.reset();
     return result.ok ? result.message : result.error;
+  };
+
+  const setLspEnabledFromUi = async (enabled: boolean): Promise<string> => {
+    try {
+      saveLspEnabled(enabled);
+    } catch (error) {
+      return `failed to save LSP setting: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+    }
+    await lspApi.setLspEnabled(enabled);
+    config.lsp.enabled = enabled;
+    runtime.setTools(currentTools(true));
+    return `LSP: ${enabled ? "on" : "off"} — applies next turn`;
   };
 
   const toolsSnapshot = () => {
@@ -1701,6 +1712,13 @@ export async function run(args: string[]): Promise<void> {
           if (jsonMode) emitJsonResult(output, session.id);
           else process.stdout.write(output + "\n");
         }
+      } else if (parsedOneShot?.name.toLowerCase() === "lsp") {
+        const output = await runLspCommand(parsedOneShot.args, {
+          isEnabled: () => lspApi.lspEnabled(),
+          setEnabled: setLspEnabledFromUi,
+        });
+        if (jsonMode) emitJsonResult(output, session.id);
+        else process.stdout.write(output + "\n");
       } else {
         const result = await runtime.runAgentTurn(
           oneShot || " ",
@@ -3867,6 +3885,8 @@ export async function run(args: string[]): Promise<void> {
     setCodeMode: setCodeModeTarget,
     isBashOnly: () => currentBashOnly,
     setBashOnly: applyBashOnly,
+    isLspEnabled: () => lspApi.lspEnabled(),
+    setLspEnabled: setLspEnabledFromUi,
     setTheme: setThemeTarget,
     listSkills: () =>
       cachedSkillRegistry()
@@ -3936,7 +3956,7 @@ export async function run(args: string[]): Promise<void> {
         extensionLoader,
         () =>
           endTelemetry()
-            .then(() => lspApi?.shutdownLsp() ?? Promise.resolve())
+            .then(() => lspApi.shutdownLsp())
             .finally(() =>
               mcpManager.close().finally(() => {
                 tui.stop();

@@ -105,6 +105,10 @@ export interface CommandContext {
   setBashOnly?(enabled: boolean): void;
   /** Current bash-only state as shown by the UI. */
   isBashOnly?(): boolean;
+  /** Report whether LSP is currently enabled for this runtime. */
+  isLspEnabled?(): boolean;
+  /** Change LSP state and persist it; returns the user-facing result line. */
+  setLspEnabled?(enabled: boolean): Promise<string> | string;
   setTheme(name: string): void;
   listSkills(): LoadedSkill[];
   loadSkill(name: string, extra: string): Promise<boolean>;
@@ -127,6 +131,42 @@ export interface CommandContext {
 
 export const TOOLS_USAGE =
   "usage: /tools [list [query] | off <name> | on <name> | toggle <name> | reset]";
+
+export const LSP_USAGE = "usage: /lsp [on|off|toggle|status]";
+
+export interface LspCommandHandlers {
+  isEnabled: () => boolean;
+  isTurnActive?: () => boolean;
+  setEnabled?: (enabled: boolean) => Promise<string> | string;
+}
+
+/**
+ * Shared /lsp argument handling for the interactive registry and the headless
+ * one-shot path. Returns the line to print.
+ */
+export async function runLspCommand(
+  args: string,
+  handlers: LspCommandHandlers,
+): Promise<string> {
+  const normalized = (args ?? "").trim().toLowerCase();
+  const current = handlers.isEnabled();
+  if (normalized === "status") return `LSP: ${current ? "on" : "off"}`;
+  let next: boolean;
+  if (normalized === "" || normalized === "toggle") next = !current;
+  else if (normalized === "on") next = true;
+  else if (normalized === "off") next = false;
+  else return LSP_USAGE;
+  if (handlers.isTurnActive?.()) {
+    return "cannot change LSP while a turn is running";
+  }
+  if (next === current) {
+    return `LSP: ${next ? "on" : "off"} (unchanged)`;
+  }
+  if (typeof handlers.setEnabled !== "function") {
+    return "LSP unavailable on this surface";
+  }
+  return handlers.setEnabled(next);
+}
 
 export type ToolsCommandHandlers = Pick<
   CommandContext,
@@ -335,7 +375,7 @@ export class CommandRegistry {
   }
 
   get(name: string): CommandDefinition | undefined {
-    return this.byName.get(name);
+    return this.byName.get(name) ?? this.byName.get(name.toLowerCase());
   }
 
   list(): readonly CommandDefinition[] {
@@ -1218,6 +1258,23 @@ export function createCommandRegistry(
     run(ctx, args) {
       const output = runToolsCommand(args, ctx);
       if (output !== undefined) ctx.appendLine(output);
+    },
+  });
+  registry.register({
+    name: "lsp",
+    description: "enable or disable LSP",
+    category: "Tools",
+    argumentHint: "[on|off|toggle|status]",
+    async run(ctx, args) {
+      const setLspEnabled = ctx.setLspEnabled;
+      const output = await runLspCommand(args, {
+        isEnabled: () => ctx.isLspEnabled?.() === true,
+        isTurnActive: () => ctx.isTurnActive?.() === true,
+        setEnabled: setLspEnabled
+          ? (enabled) => setLspEnabled(enabled)
+          : undefined,
+      });
+      ctx.appendLine(output);
     },
   });
   registry.register({

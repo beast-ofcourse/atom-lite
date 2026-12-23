@@ -145,6 +145,7 @@ export const BUILT_IN_COMMANDS = [
   "update",
   "mcp",
   "tools",
+  "lsp",
   "telemetry",
   "export",
   "theme",

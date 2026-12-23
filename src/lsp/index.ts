@@ -6,6 +6,7 @@ type LspClient = InstanceType<typeof import("./client.js").LspClient>;
 type ServerModule = typeof import("./server.js");
 
 let enabled = false;
+let generation = 0;
 let workspace = process.cwd();
 const servers: LspServerInfo[] = [];
 const clients = new Map<string, LspClient>();
@@ -63,6 +64,7 @@ async function ensureClientModule(): Promise<
 }
 
 export function initLsp(config: Config, ws: string): void {
+  generation++;
   // Best-effort cleanup of any previously started clients.
   for (const client of clients.values()) {
     void client.shutdown().catch(() => {});
@@ -81,14 +83,30 @@ export function lspEnabled(): boolean {
   return enabled;
 }
 
+/** Toggle LSP at runtime; disabling shuts down every running client. */
+export async function setLspEnabled(next: boolean): Promise<void> {
+  if (enabled === next) return;
+  if (next) {
+    enabled = true;
+    broken.clear();
+    return;
+  }
+  enabled = false;
+  generation++;
+  await shutdownLsp();
+}
+
 function clientKey(serverId: string, root: string): string {
   return `${serverId}:${root}`;
 }
 
 async function getClient(filePath: string): Promise<LspClient | undefined> {
   if (!enabled) return undefined;
+  const generationAtStart = generation;
   const serverApi = await ensureServers();
-  if (!serverApi) return undefined;
+  if (!serverApi || !enabled || generation !== generationAtStart) {
+    return undefined;
+  }
   const resolvedPath = path.resolve(filePath);
   for (const server of servers) {
     if (!serverApi.matchesExtension(server, resolvedPath)) continue;
@@ -107,9 +125,14 @@ async function getClient(filePath: string): Promise<LspClient | undefined> {
           broken.add(key);
           return undefined;
         }
+        if (!enabled || generation !== generationAtStart) return undefined;
         const client = new clientApi.LspClient(server, root);
         await client.ready.catch(() => {});
         await client.touchFile(resolvedPath).catch(() => {});
+        if (!enabled || generation !== generationAtStart) {
+          await client.shutdown().catch(() => {});
+          return undefined;
+        }
         if (!client.readyResolved) {
           broken.add(key);
           await client.shutdown().catch(() => {});
@@ -121,7 +144,7 @@ async function getClient(filePath: string): Promise<LspClient | undefined> {
         broken.add(key);
         return undefined;
       } finally {
-        inFlight.delete(key);
+        if (generation === generationAtStart) inFlight.delete(key);
       }
     })();
     inFlight.set(key, task);
