@@ -13,13 +13,7 @@ docs/agents/
 *.tgz
 __pycache__/
 .DS_Store
-.agents/skills/*
-!.agents/skills/atom-lite-docs/
-!.agents/skills/atom-lite-extensions/
-!.agents/skills/eval-maintainer/
-!.agents/skills/git-skill/
-!.agents/skills/release-workflow/
-!.agents/skills/startup-tips/
+.agents/
 skills-lock.json
 plans/
 evals/tasks/git-commit/workspace
@@ -28,22 +22,12 @@ temp/
 .github/agents/
 .github/hooks/
 .github/skills/
-.agents/skills/git-skill/SKILL.md
 AGENTS.md
 !evals/tasks/instruction-file-following/workspace/AGENTS.md
 .playwright-mcp/
 .impeccable/
 web/.impeccable/
 .atom-lite/attachments/
-.agents/*
-!.agents/skills/
-.agents/skills/*
-!.agents/skills/atom-lite-docs/
-!.agents/skills/atom-lite-extensions/
-!.agents/skills/eval-maintainer/
-!.agents/skills/git-skill/
-!.agents/skills/release-workflow/
-!.agents/skills/startup-tips/
 
 # MemPalace per-project files (issue #185)
 mempalace.yaml
