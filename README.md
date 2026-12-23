@@ -1,30 +1,49 @@
-# Atom-lite
+<h1 align="center">Atom-lite</h1>
 
-[![npm version](https://img.shields.io/npm/v/atom-lite?color=2c806b&logo=npm)](https://www.npmjs.com/package/atom-lite)
-[![npm downloads](https://img.shields.io/npm/dm/atom-lite?color=2c806b&logo=npm)](https://www.npmjs.com/package/atom-lite)
-[![npm total downloads](https://img.shields.io/badge/npm_total_downloads-6.2k-2c806b?logo=npm)](https://www.npmjs.com/package/atom-lite)
-[![CI](https://github.com/beast-ofcourse/atom-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/beast-ofcourse/atom-lite/actions/workflows/ci.yml)
-[![license](https://img.shields.io/github/license/beast-ofcourse/atom-lite?color=2c806b)](./LICENSE)
-[![node](https://img.shields.io/node/v/atom-lite?color=2c806b&logo=node.js)](https://nodejs.org)
+<p align="center">
+  <img src="./assets/atom-lite.png" alt="Atom-lite terminal UI" width="820">
+</p>
 
-A local-first, model-agnostic coding agent for the terminal. One agent loop, thirteen built-in tools, subagents, Code Mode, durable JSONL sessions, and explicit safety boundaries. No cloud account or control plane is needed; usage telemetry is on by default, opt-out, and content-free.
+<p align="center">
+  <img src="./assets/web-ui.png" alt="Atom-lite web UI" width="820">
+</p>
 
-> **Note:** Atom-lite is not a fork of the Pi coding agent. Its agent harness is built from scratch and is unrelated to Pi.
+<p align="center">
+  <strong>Local-first, model-agnostic coding agent for the terminal.</strong>
+</p>
+
+<p align="center">
+  One agent loop. Thirteen built-in tools. Subagents, Code Mode, durable JSONL sessions,<br>
+  and explicit safety boundaries. No cloud account or control plane required.
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/npm/v/atom-lite?color=2c806b&logo=npm" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/npm/dm/atom-lite?color=2c806b&logo=npm" alt="npm downloads"></a>
+  <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/badge/npm_total_downloads-6.2k-2c806b?logo=npm" alt="npm total downloads"></a>
+  <a href="https://github.com/beast-ofcourse/atom-lite/actions/workflows/ci.yml"><img src="https://github.com/beast-ofcourse/atom-lite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/beast-ofcourse/atom-lite?color=2c806b" alt="license"></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/node/v/atom-lite?color=2c806b&logo=node.js" alt="node"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
+
+---
+
+## Install
 
 ```bash
 npm install -g atom-lite
 atom-lite "fix the failing test"
 ```
 
-Requires Node.js >= 22.19.
-
-## Install
-
-```bash
-npm install -g atom-lite
-```
-
-Run without installing:
+Requires **Node.js >= 22.19**. Run it without installing:
 
 ```bash
 npx atom-lite "explain this repository"
@@ -34,50 +53,50 @@ Other methods and the default provider are in [Install](./docs/install.md).
 
 ## Quick start
 
-```bash
-atom-lite                  # interactive session in the current directory
-atom-lite "task"           # one-shot task, then exit
-atom-lite --continue       # resume the most recent session here
-atom-lite --serve          # browser UI on localhost
-atom-lite --help
-```
-
-Pipe a task with stdin:
-
-```bash
-echo "summarize this repo" | atom-lite
-```
+| Command | What it does |
+| --- | --- |
+| `atom-lite` | Start an interactive session in the current directory |
+| `atom-lite "task"` | Run a one-shot task, then exit |
+| `atom-lite --continue` | Resume the most recent session here |
+| `atom-lite --serve` | Open the browser UI on localhost |
+| `atom-lite --json "task"` | Machine-readable JSON output for scripts and CI |
+| `echo "summarize this repo" \| atom-lite` | Pipe a task through stdin |
+| `atom-lite --help` | List every flag |
 
 See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 
 ## Features
 
-- **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch.
+- **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch. The model chooses the next step; the runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely.
 - **Thirteen built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools.
 - **Subagents.** Delegate one bounded job to a `mode: subagent` persona through the `task` tool. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
 - **Agent personas and skills.** Named personas set role instructions, temperature, and tool permissions. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
-- **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call; choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
+- **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call. Choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
 - **Extensions and MCP.** Hosts Pi coding-agent extensions in-process, and connects stdio MCP servers declared in `mcpServers`; their tools appear as `mcp__<server>__<tool>`.
 - **Optional LSP tools.** With `lsp.enabled`, the model gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`.
 - **Durable sessions.** Append-only JSONL event logs, resumable across restarts, grouped by workspace.
 - **Context management.** Token estimation and compaction before the budget is exceeded; the full transcript stays on disk.
 - **Autonomy modes.** `plan` for read-only work, `yolo` for all tools. Toggle with Tab.
 - **Goal continuity.** A durable statement, success criteria, and a pause gate that survives compaction and session resume.
-- **Local-first providers.** 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers; the default `kilo` preset needs no key.
+- **Local-first providers.** 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers. The default `kilo` preset needs no API key.
 - **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `?`.
 - **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the session task ledger in a resizable side panel and selectable agent profiles. `--serve --share` binds on the LAN and prints a QR code for phone access.
 
-The runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely. The model chooses the next step.
+## Privacy and safety
+
+Atom-lite is local-first. It needs no cloud account and no control plane. Usage telemetry is on by default, opt-out, and content-free. Every field sent is listed in [Telemetry](./docs/telemetry.md). Workspace boundaries, approval modes, and secret handling are covered in [Safety](./docs/safety.md).
+
+> **Note:** Atom-lite is not a fork of the Pi coding agent. Its agent harness is built from scratch and is unrelated to Pi.
 
 ## Benchmarks
 
 SubQ Savant 1.4 at low reasoning effort, one sample per task:
 
-| Benchmark                         | Result                              | Notes                                                                                                                                                                                                    |
-| --------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Terminal-Bench 2.1                | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers.              |
-| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved                       | `raman-fitting` is the known flaky task.                                                                                                                                                                 |
-| SWE-bench Lite                    | 258 of 300 resolved (86.0%)         | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%]. Run 1 had 133 instances rate-limited; those were re-run. Of the 42 unresolved: 38 wrong patches, 4 empty patches, 0 harness or grading errors. |
+| Benchmark                           | Result                               | Notes                                                                                                                                                 |
+| ----------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal-Bench 2.1                | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
+| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved                       | `raman-fitting` is the known flaky task.                                                                                                            |
+| SWE-bench Lite                     | 258 of 300 resolved (86.0%)         | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%]. Run 1 had 133 instances rate-limited; those were re-run. Of the 42 unresolved: 38 wrong patches, 4 empty patches, 0 harness or grading errors. |
 
 Terminal-Bench 2.1 was run with the [harness in this repository](./evals/terminal-bench/README.md); SWE-bench Lite with the official `swebench` harness through the [SWE-bench pipeline](./evals/swe-bench/).
 
@@ -105,17 +124,17 @@ Unresolved (42): `astropy__astropy-14365` `django__django-10924` `django__django
 
 Start at the [documentation index](./docs/README.md).
 
-| Topic                 | Page                                                                                                                 |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Topic                   | Page                                                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Install and providers | [Install](./docs/install.md) · [Providers](./docs/providers.md)                                                      |
-| Daily use             | [Quick start](./docs/quickstart.md) · [CLI](./docs/cli.md) · [Commands](./docs/commands.md)                          |
-| Configuration         | [Config](./docs/config.md)                                                                                           |
+| Daily use              | [Quick start](./docs/quickstart.md) · [CLI](./docs/cli.md) · [Commands](./docs/commands.md)                          |
+| Configuration           | [Config](./docs/config.md)                                                                                           |
 | Tools and safety      | [Tools](./docs/tools.md) · [Code Mode](./docs/codemode.md) · [Safety](./docs/safety.md)                              |
 | Sessions and goals    | [Sessions](./docs/sessions.md) · [Goals](./docs/goals.md)                                                            |
-| Extensions            | [Agent personas](./docs/agents.md) · [Extensions](./docs/extensions.md) · [CLI extensions](./docs/cli.md#extensions) |
-| Surfaces              | [Web UI](./docs/web.md)                                                                                              |
+| Extensions              | [Agent personas](./docs/agents.md) · [Extensions](./docs/extensions.md) · [CLI extensions](./docs/cli.md#extensions) |
+| Surfaces                | [Web UI](./docs/web.md)                                                                                              |
 | Harness quality       | [Evals](./docs/eval.md)                                                                                              |
-| Help                  | [Troubleshooting](./docs/troubleshooting.md) · [Contributing](./CONTRIBUTING.md)                                     |
+| Help                    | [Troubleshooting](./docs/troubleshooting.md) · [Contributing](./CONTRIBUTING.md)                                     |
 
 Architecture decision records are private to maintainers and are not published in this repository.
 
