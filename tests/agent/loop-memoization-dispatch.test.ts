@@ -485,9 +485,14 @@ test("instruction change made by a tool mid-turn is picked up next iteration", a
       (e: any) => e.type === "instruction_baseline",
     );
     assert.equal(baselines.length, 2, "one freeze plus one recorded update");
-    assert.deepEqual((baselines[1] as any).updates[0].values, [
-      "rule version two",
+    const file = join(dir, "AGENTS.md");
+    const update = (baselines[1] as any).updates[0];
+    assert.deepEqual(update.values, [
+      `Instructions from: ${file}\nrule version two`,
     ]);
+    assert.deepEqual(update.sources, { [file]: "rule version two" });
+    assert.equal(typeof update.text, "string");
+    assert.match(update.text, /rule version two/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

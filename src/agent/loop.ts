@@ -65,9 +65,15 @@ import { CacheFingerprintTracker } from "../context/cache-diagnostics.js";
 import {
   foldInstructionBaseline,
   initialBaseline,
+  latestInstructionSources,
   recordInstructionChange,
+  renderedInstructionTexts,
   type InstructionBaselineState,
 } from "../context/instruction-baseline.js";
+import {
+  diffInstructionSources,
+  renderInstructionUpdate,
+} from "../context/instruction-deltas.js";
 import {
   DEFAULT_SYSTEM_PROMPT,
   withRuntimeEnvironment,
@@ -681,6 +687,8 @@ export class AgentRuntime {
         model: options.model ?? options.provider.model ?? "default",
         usageLedger: options.usageLedger,
         keepTokens: options.keepTokens,
+        instructions: options.instructions,
+        instructionUrlContent: options.instructionUrlContent,
         buffer: options.buffer,
         background: options.background,
         compactionStrategy: options.compactionStrategy,
@@ -1576,6 +1584,12 @@ export class AgentRuntime {
           }),
         });
       }
+      const foldedTexts = this.contextManager.getInstructionTexts(
+        this.workspace,
+      );
+      const foldedSources = Object.fromEntries(
+        this.contextManager.getInstructionSources(this.workspace),
+      );
       const stored = latestEvent(session, "instruction_baseline");
       const currentState =
         stored?.schemaVersion === 1 &&
@@ -1583,13 +1597,15 @@ export class AgentRuntime {
         Array.isArray(stored.updates)
           ? (stored as unknown as InstructionBaselineState)
           : initialBaseline(
-              this.contextManager.getInstructionTexts(this.workspace),
+              foldedTexts,
               (session.events?.length ?? 0) + 1,
+              foldedSources,
             );
       const folded = foldInstructionBaseline(
         currentState,
-        this.contextManager.getInstructionTexts(this.workspace),
+        foldedTexts,
         (session.events?.length ?? 0) + 1,
+        foldedSources,
       );
       this.persistInstructionBaseline(folded, session);
       this.contextManager.setInstructionState(folded);
@@ -2346,25 +2362,69 @@ export class AgentRuntime {
     session: Pick<AgentSession, "events" | "appendEvent">,
     texts?: string[],
   ): InstructionBaselineState {
-    const instructionTexts =
-      texts ?? this.contextManager.getInstructionTexts(this.workspace);
     const seq = (session.events?.length ?? 0) + 1;
     const stored = latestEvent(session, "instruction_baseline");
-    let state: InstructionBaselineState;
-    if (
+    const state =
       stored?.schemaVersion === 1 &&
       Array.isArray(stored.baseline) &&
       Array.isArray(stored.updates)
-    ) {
-      state = stored as unknown as InstructionBaselineState;
-    } else {
-      state = initialBaseline(instructionTexts, seq);
-      this.persistInstructionBaseline(state, session);
+        ? (stored as unknown as InstructionBaselineState)
+        : null;
+    // Seed the manager with the stored sources before reading disk so a
+    // non-ENOENT read error preserves the frozen content instead of looking
+    // like a removal, including after a process resume.
+    this.contextManager.setInstructionState(state);
+    const sourceMap = this.contextManager.getInstructionSources(this.workspace);
+    const instructionTexts =
+      texts ?? this.contextManager.getInstructionTexts(this.workspace);
+    const sources = Object.fromEntries(sourceMap);
+    if (!state) {
+      const initial = initialBaseline(instructionTexts, seq, sources);
+      this.persistInstructionBaseline(initial, session);
+      this.contextManager.setInstructionState(initial);
+      return initial;
     }
-    const next = recordInstructionChange(state, instructionTexts, seq);
+
+    const knownSources = latestInstructionSources(state);
+    const previous = new Map<string, string>();
+    if (knownSources === undefined) {
+      const rendered = renderedInstructionTexts(state);
+      for (const [key, content] of sourceMap) {
+        if (content !== "" && rendered.some((text) => text.includes(content))) {
+          previous.set(key, content);
+        }
+      }
+    } else {
+      for (const [key, content] of Object.entries(knownSources)) {
+        previous.set(key, content);
+      }
+    }
+    const diff = diffInstructionSources(previous, sourceMap);
+    const hasChanges =
+      diff.added.length > 0 ||
+      diff.changed.length > 0 ||
+      diff.removed.length > 0;
+    if (knownSources === undefined && !hasChanges) {
+      this.contextManager.setInstructionState(state);
+      return state;
+    }
+
+    const next = recordInstructionChange(state, instructionTexts, seq, {
+      sources,
+      text: renderInstructionUpdate(diff),
+    });
     if (next !== state) {
-      state = next;
-      this.persistInstructionBaseline(state, session);
+      this.persistInstructionBaseline(next, session);
+      this.contextManager.setInstructionState(next);
+      if (hasChanges) {
+        this.onEvent?.({
+          type: "instructions_updated",
+          added: diff.added.map((entry) => entry.key),
+          changed: diff.changed.map((entry) => entry.key),
+          removed: diff.removed.map((entry) => entry.key),
+        });
+      }
+      return next;
     }
     this.contextManager.setInstructionState(state);
     return state;
@@ -2495,17 +2555,8 @@ export class AgentRuntime {
     if (repaired.changed) {
       session.messages.splice(0, session.messages.length, ...repaired.messages);
     }
-    let syncedInstructionCache: InstructionBaselineState | null = null;
-    let syncedInstructionTexts: string[] | null = null;
-    const syncInstructions = (): InstructionBaselineState => {
-      const texts = this.contextManager.getInstructionTexts(this.workspace);
-      if (syncedInstructionCache && syncedInstructionTexts === texts) {
-        return syncedInstructionCache;
-      }
-      syncedInstructionCache = this.syncInstructionBaseline(session, texts);
-      syncedInstructionTexts = texts;
-      return syncedInstructionCache;
-    };
+    const syncInstructions = (): InstructionBaselineState =>
+      this.syncInstructionBaseline(session);
     let instructionState = syncInstructions();
 
     this.turnIndex += 1;
@@ -2723,16 +2774,18 @@ export class AgentRuntime {
           const foldedTexts = this.contextManager.getInstructionTexts(
             this.workspace,
           );
+          const foldedSources = Object.fromEntries(
+            this.contextManager.getInstructionSources(this.workspace),
+          );
           const folded = foldInstructionBaseline(
             instructionState,
             foldedTexts,
             (session.events?.length ?? 0) + 1,
+            foldedSources,
           );
           this.persistInstructionBaseline(folded, session);
           this.contextManager.setInstructionState(folded);
           instructionState = folded;
-          syncedInstructionCache = folded;
-          syncedInstructionTexts = foldedTexts;
           this.mirrorContinuation(
             this.contextManager.consumeCompactionContinuation(),
             session,

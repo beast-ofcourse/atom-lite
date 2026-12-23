@@ -28,6 +28,7 @@ import {
   skillCacheSignature,
 } from "../skills/registry.js";
 import { join, resolve } from "node:path";
+import { homedir } from "node:os";
 import {
   writeFileSync,
   readFileSync,
@@ -208,6 +209,10 @@ import {
   PROVIDER_PRESETS,
   type ProviderPreset,
 } from "../providers/catalog.js";
+import {
+  fetchInstructionUrls,
+  resolveConfiguredInstructionPatterns,
+} from "../context/instructions.js";
 import { ContextManager } from "../context/manager.js";
 
 import type { QuestionContext, QuestionOutcome } from "../runtime/questions.js";
@@ -995,6 +1000,15 @@ export async function run(args: string[]): Promise<void> {
   let startupSummary: InstanceType<typeof StartupSummary> | undefined;
   let startupSummaryReady = false;
 
+  const configuredInstructionUrls = resolveConfiguredInstructionPatterns(
+    config.instructions ?? [],
+    process.cwd(),
+    homedir(),
+  ).urls;
+  const instructionUrlContent = await fetchInstructionUrls(
+    configuredInstructionUrls,
+  );
+
   const contextManager = new ContextManager({
     systemPrompt: baseSystemPrompt,
     compactionStrategy,
@@ -1012,6 +1026,8 @@ export async function run(args: string[]): Promise<void> {
     provider,
     model: modelOverride ?? provider.model ?? "default",
     userInstructionsPath: undefined,
+    instructions: config.instructions,
+    instructionUrlContent,
     usageLedger,
   });
 
@@ -5133,6 +5149,20 @@ export async function run(args: string[]): Promise<void> {
           },
         );
       }
+    } else if (e.type === "instructions_updated") {
+      if (e.added.length || e.changed.length) {
+        appendLine(
+          `instructions updated: ${[...e.added, ...e.changed].join(", ")}`,
+          theme.tokens.dim,
+        );
+      }
+      if (e.removed.length) {
+        appendLine(
+          `instructions removed: ${e.removed.join(", ")}`,
+          theme.tokens.dim,
+        );
+      }
+      tui.requestRender();
     } else if (e.type === "goal_state" || e.type === "ledger_state") {
       syncGoalPanel();
     } else if (e.type === "goal_review_started") {
