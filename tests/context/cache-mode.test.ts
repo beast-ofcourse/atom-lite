@@ -86,12 +86,18 @@ test("project instructions are cached with the prefix, not re-sent as a tail", a
     first.map((m) => m.role),
     ["system", "system", "user"],
   );
-  assert.equal(first[1].content, "INSTRUCTIONS VERSION ONE");
+  assert.equal(
+    first[1].content,
+    `Instructions from: ${join(dir, "AGENTS.md")}\nINSTRUCTIONS VERSION ONE`,
+  );
 
   writeFileSync(join(dir, "AGENTS.md"), "INSTRUCTIONS VERSION TWO");
   cm.invalidateCaches();
   const second = await cm.build(dir, history);
-  assert.equal(second[1].content, "INSTRUCTIONS VERSION TWO");
+  assert.equal(
+    second[1].content,
+    `Instructions from: ${join(dir, "AGENTS.md")}\nINSTRUCTIONS VERSION TWO`,
+  );
 });
 
 test("off mode preserves the original message order and automatic mode only relocates volatile messages", async () => {
@@ -237,7 +243,10 @@ test("only the small per-step tail is sent uncached", async () => {
   assert.deepEqual(roles.slice(0, 3), ["system", "system", "system"]);
   // Instructions and the skill index sit ahead of history, so the provider
   // caches them for the whole session instead of re-billing them every step.
-  assert.equal(built[1].content, "PROJECT RULES");
+  assert.equal(
+    built[1].content,
+    `Instructions from: ${join(dir, "AGENTS.md")}\nPROJECT RULES`,
+  );
   assert.match(String(built[2].content), /demo: usage rules/);
   assert.deepEqual(roles.slice(3), [
     ...Array.from({ length: 40 }, (_, i) =>
