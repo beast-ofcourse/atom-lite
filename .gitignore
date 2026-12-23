@@ -27,7 +27,7 @@ AGENTS.md
 .playwright-mcp/
 .impeccable/
 web/.impeccable/
-.atom-lite/attachments/
+.atom-lite/
 
 # MemPalace per-project files (issue #185)
 mempalace.yaml
