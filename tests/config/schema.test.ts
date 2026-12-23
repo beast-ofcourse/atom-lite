@@ -245,6 +245,17 @@ test("ui.updateCheck defaults on and parses a boolean", () => {
   assert.throws(() => ConfigSchema.parse({ ui: { updateCheck: "no" } }));
 });
 
+test("ui.startupTips defaults on and parses a boolean", () => {
+  const cfg = ConfigSchema.parse({});
+  assert.equal(cfg.ui.startupTips, true);
+  assert.equal(DEFAULT_CONFIG.ui.startupTips, cfg.ui.startupTips);
+  assert.equal(
+    ConfigSchema.parse({ ui: { startupTips: false } }).ui.startupTips,
+    false,
+  );
+  assert.throws(() => ConfigSchema.parse({ ui: { startupTips: "no" } }));
+});
+
 test("invalid values fail loudly", () => {
   assert.throws(() =>
     ConfigSchema.parse({ runtime: { maxParallelToolCalls: 0 } }),

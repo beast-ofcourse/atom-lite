@@ -19,6 +19,7 @@ __pycache__/
 !.agents/skills/eval-maintainer/
 !.agents/skills/git-skill/
 !.agents/skills/release-workflow/
+!.agents/skills/startup-tips/
 skills-lock.json
 plans/
 evals/tasks/git-commit/workspace
@@ -42,6 +43,7 @@ web/.impeccable/
 !.agents/skills/eval-maintainer/
 !.agents/skills/git-skill/
 !.agents/skills/release-workflow/
+!.agents/skills/startup-tips/
 
 # MemPalace per-project files (issue #185)
 mempalace.yaml

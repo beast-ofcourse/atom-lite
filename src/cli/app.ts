@@ -1769,6 +1769,7 @@ export async function run(args: string[]): Promise<void> {
     { ApprovalPrompt },
     { QuestionPromptView },
     { Banner },
+    { pickStartupTip },
     { StartupSummary },
     { StreamText, STREAM_LIVE_LINES, STREAM_SEAL_BATCH },
     { ThinkingBlock },
@@ -1795,6 +1796,7 @@ export async function run(args: string[]): Promise<void> {
     import("./approval-prompt.js"),
     import("./question-prompt.js"),
     import("./banner.js"),
+    import("./tips.js"),
     import("./startup-summary.js"),
     import("./stream-text.js"),
     import("./thinking-block.js"),
@@ -1837,6 +1839,7 @@ export async function run(args: string[]): Promise<void> {
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
+  if (config.ui.startupTips) banner.setTip(pickStartupTip());
   startupSummary = new StartupSummary(theme);
   startupSummary.setMode(config.ui.startupSummary);
   const content = new VStack([banner, startupSummary, transcript.container]);

@@ -304,6 +304,7 @@ export const UiConfigSchema = z
     vimMode: z.boolean().default(false),
     showThinking: z.boolean().default(true),
     startupSummary: z.enum(["compact", "expanded", "off"]).default("compact"),
+    startupTips: z.boolean().default(true),
     doubleEscapeAction: z.enum(["tree", "fork", "none"]).default("tree"),
     updateCheck: z.boolean().default(true),
   })

@@ -52,3 +52,35 @@ test("the update hint renders beside the logo and can be cleared", () => {
     BANNER_LINES.map((l) => l.trimEnd()),
   );
 });
+
+test("the startup tip renders beside the logo, truncates, and can be cleared", () => {
+  const banner = new Banner(darkTheme);
+  banner.setTip("Shift+Tab rewrites your draft prompt in place");
+
+  const rows = banner.render(120);
+  assert.equal(rows.length, BANNER_LINES.length);
+  const tipRow = stripTerminalSequences(rows[BANNER_LINES.length - 1]);
+  assert.ok(tipRow.startsWith(BANNER_LINES[BANNER_LINES.length - 1]));
+  assert.match(tipRow, /Tip: Shift\+Tab rewrites your draft prompt in place/);
+
+  for (const row of banner.render(20)) {
+    assert.ok(visibleWidth(row) <= 20, `width ${visibleWidth(row)}`);
+  }
+
+  banner.setTip(null);
+  assert.deepEqual(
+    banner.render(120).map((r) => stripTerminalSequences(r).trimEnd()),
+    BANNER_LINES.map((l) => l.trimEnd()),
+  );
+});
+
+test("the update hint and startup tip occupy separate rows", () => {
+  const banner = new Banner(darkTheme);
+  banner.setUpdateHint("v9.9.9 available · /update");
+  banner.setTip("Tab toggles between plan and yolo mode");
+
+  const rows = banner.render(120).map((r) => stripTerminalSequences(r));
+  assert.match(rows[1], /v9\.9\.9 available · \/update/);
+  assert.match(rows[2], /Tip: Tab toggles between plan and yolo mode/);
+  assert.doesNotMatch(rows[1], /Tip:/);
+});

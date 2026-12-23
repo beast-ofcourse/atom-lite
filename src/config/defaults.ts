@@ -85,6 +85,7 @@ export const DEFAULT_CONFIG = {
     vimMode: false,
     showThinking: true,
     startupSummary: "compact",
+    startupTips: true,
     doubleEscapeAction: "tree",
     updateCheck: true,
   },

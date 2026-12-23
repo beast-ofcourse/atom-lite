@@ -10,6 +10,7 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
 ### Added
 
+- `cli`: a random one-line feature tip beside the startup banner, chosen from a curated pool of undiscoverable TUI shortcuts, commands, and config capabilities. Hide it with user config `ui.startupTips: false` (default `true`).
 - `runtime`: bash-only mode, toggled by `/bash-only [on|off|toggle|status]` in the terminal UI or seeded from user config `runtime.bashOnly` (default `false`. Project config cannot enable it). While on, the model is offered only `bash` in every Code Mode surface, the Code Mode catalog is suppressed, every other tool call is refused by the tool executor (including alias-resolved calls, MCP and extension tools, session tools, `task`, and Code Mode inner calls), and every request carries a bash-only instruction in the dynamic tail context. The command refuses mid-turn changes, updates the `bash-only` status-line indicator, and never writes config. `/new` and resumed sessions start from the config value.
 - `commands`: built-in `/bash-only [on|off|toggle|status]` (bare `/bash-only` toggles) in the Safety category.
 - `config`: user-config-only `runtime.bashOnly` (boolean, default `false`) starts sessions in bash-only mode. Project config is ignored with a warning.

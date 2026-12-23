@@ -94,7 +94,7 @@ with `ctx.diagnostic()` prints `FAIL`/`ERROR` and sets exit code 1. See
 
 ## Terminal interface
 
-The prompt accepts plain tasks and slash commands. `/help` lists every command grouped by category; `ctrl+p` opens the fuzzy command palette.
+The prompt accepts plain tasks and slash commands. `/help` lists every command grouped by category; `ctrl+p` opens the fuzzy command palette. A random one-line tip appears beside the startup banner; set `ui.startupTips: false` in [Config](./config.md#ui) to hide it.
 
 | Key                                                      | Action                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
