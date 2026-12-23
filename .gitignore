@@ -9,6 +9,8 @@ evals/out/
 # disk for local reference but are never published to the repository.
 docs/adr/
 docs/agents/
+NOTICE.md
+ENGINEERING_LOG.md
 *.log
 *.tgz
 __pycache__/
