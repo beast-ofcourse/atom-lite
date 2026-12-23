@@ -144,6 +144,7 @@ export const BUILT_IN_COMMANDS = [
   "doctor",
   "update",
   "mcp",
+  "tools",
   "telemetry",
   "export",
   "theme",

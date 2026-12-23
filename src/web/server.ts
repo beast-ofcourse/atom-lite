@@ -76,6 +76,7 @@ import {
   type WebModel,
   type WebProvider,
   type WebSkill,
+  type WebToolSnapshot,
   type WorkspaceDiff,
   type WorkspaceDiffEntry,
   type WorkspaceDiffHunk,
@@ -161,6 +162,13 @@ export interface WebServerOptions {
     name: string,
     enabled: boolean,
   ) => WebMcpServer[] | Promise<WebMcpServer[]>;
+  /** Live tool inventory for the /tools overlay. */
+  toolsStatus?: () => WebToolSnapshot;
+  /** Enable or disable one tool for this process; returns the updated snapshot. */
+  setToolEnabled?: (
+    name: string,
+    enabled: boolean,
+  ) => WebToolSnapshot | Promise<WebToolSnapshot>;
   /** Open the OS folder picker. Null means the user cancelled. */
   pickDirectory?: () => Promise<string | null>;
   /**
@@ -3298,6 +3306,40 @@ export async function startWebServer(
               type: "mcp",
               servers: options.mcpStatus?.() ?? [],
             });
+          } catch (err) {
+            fail(client, err);
+          }
+        })();
+        return;
+      case "list_tools":
+        try {
+          sendTo(client, {
+            type: "tools",
+            ...(options.toolsStatus?.() ?? { entries: [], disabledCount: 0 }),
+          });
+        } catch (err) {
+          fail(client, err);
+        }
+        return;
+      case "set_tool_enabled":
+        if (!requireController(client)) return;
+        if (turnRunning) {
+          sendTo(client, {
+            type: "error",
+            message: "cannot change tools while a turn is running",
+          });
+          return;
+        }
+        void (async () => {
+          try {
+            if (!options.setToolEnabled) {
+              throw new Error("tool switching is disabled");
+            }
+            const snapshot = await options.setToolEnabled(
+              message.name,
+              message.enabled,
+            );
+            broadcast({ type: "tools", ...snapshot });
           } catch (err) {
             fail(client, err);
           }

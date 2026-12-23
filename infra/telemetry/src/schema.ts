@@ -122,6 +122,7 @@ export const COMMANDS = [
   "doctor",
   "update",
   "mcp",
+  "tools",
   "telemetry",
   "export",
   "theme",

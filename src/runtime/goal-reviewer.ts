@@ -145,6 +145,7 @@ export interface GoalReviewerSpawnerDeps {
   web?: WebConfig;
   shell?: ShellConfig;
   formatter?: FormatterConfig;
+  isToolDisabled?: (name: string) => boolean;
 }
 
 export function createGoalReviewerSpawner(
@@ -157,7 +158,9 @@ export function createGoalReviewerSpawner(
     if (signal.aborted) controller.abort();
 
     try {
-      const filteredTools = filterReviewerTools(deps.tools);
+      const filteredTools = filterReviewerTools(deps.tools).filter(
+        (tool) => !deps.isToolDisabled?.(tool.definition.name),
+      );
       const forcedPersona = forcedReviewerPersona(deps.persona);
 
       const job = deps.backgroundTasks.startJob({
@@ -172,6 +175,9 @@ export function createGoalReviewerSpawner(
             model: deps.model,
             workspace: deps.workspace,
             tools: filteredTools,
+            ...(deps.isToolDisabled
+              ? { isToolDisabled: deps.isToolDisabled }
+              : {}),
             persona: forcedPersona,
             mode: "yolo",
             warming: false,

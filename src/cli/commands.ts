@@ -87,6 +87,16 @@ export interface CommandContext {
   extensionDoctor(): string;
   extensionDoctorJson(): string;
   reloadExtensions(): Promise<void>;
+  /** Render the tool inventory as text, optionally filtered by a query. */
+  listTools?(query?: string): string;
+  /** Enable or disable one tool; returns the user-facing result line. */
+  setToolEnabled?(name: string, enabled: boolean): string;
+  /** Toggle one tool; returns the user-facing result line. */
+  toggleTool?(name: string): string;
+  /** Re-enable every user-disabled tool; returns the user-facing result line. */
+  resetTools?(): string;
+  /** Open the interactive tool picker; false when no picker is available. */
+  openToolsPicker?(): boolean;
   switchModel(target: string): void;
   startProviderSetup(profile: string): void;
   setVariant(variant: string): void;
@@ -1141,6 +1151,75 @@ export function createCommandRegistry(
     },
   });
 
+  registry.register({
+    name: "tools",
+    description: "list, enable, or disable tools",
+    category: "Tools",
+    argumentHint:
+      "[list [query] | off <name> | on <name> | toggle <name> | reset]",
+    run(ctx, args) {
+      const trimmed = (args ?? "").trim();
+      const usage =
+        "usage: /tools [list [query] | off <name> | on <name> | toggle <name> | reset]";
+      if (!trimmed) {
+        if (ctx.openToolsPicker?.()) return;
+        ctx.appendLine(
+          typeof ctx.listTools === "function"
+            ? ctx.listTools()
+            : "tools unavailable",
+        );
+        return;
+      }
+      const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+      const head = match?.[1] ?? trimmed;
+      const rest = (match?.[2] ?? "").trim();
+      if (head === "list") {
+        ctx.appendLine(
+          typeof ctx.listTools === "function"
+            ? ctx.listTools(rest)
+            : "tools unavailable",
+        );
+        return;
+      }
+      if (head === "reset") {
+        ctx.appendLine(
+          typeof ctx.resetTools === "function"
+            ? ctx.resetTools()
+            : "tools unavailable",
+        );
+        return;
+      }
+      if (head === "off" || head === "on") {
+        if (!rest) {
+          ctx.appendLine(usage);
+          return;
+        }
+        ctx.appendLine(
+          typeof ctx.setToolEnabled === "function"
+            ? ctx.setToolEnabled(rest, head === "on")
+            : "tools unavailable",
+        );
+        return;
+      }
+      if (head === "toggle") {
+        if (!rest) {
+          ctx.appendLine(usage);
+          return;
+        }
+        ctx.appendLine(
+          typeof ctx.toggleTool === "function"
+            ? ctx.toggleTool(rest)
+            : "tools unavailable",
+        );
+        return;
+      }
+      ctx.appendLine(
+        typeof ctx.toggleTool === "function"
+          ? ctx.toggleTool(trimmed)
+          : "tools unavailable",
+      );
+    },
+  });
   registry.register({
     name: "keybindings",
     description: "open the keybindings config file",

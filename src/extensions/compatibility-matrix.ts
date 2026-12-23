@@ -22,42 +22,42 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":435}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":455}],
   },
   {
     method: "unregisterTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":435}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":455}],
   },
   {
     method: "wrapTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":421}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":441}],
   },
   {
     method: "setActiveTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":434}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":454}],
   },
   {
     method: "getActiveTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":434}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":454}],
   },
   {
     method: "getAllTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":435}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":455}],
   },
   {
     method: "registerCommand",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":1854}],
+    consumers: [{"file":"src/cli/app.ts","line":1915}],
   },
   {
     method: "unregisterCommand",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":1854}],
+    consumers: [{"file":"src/cli/app.ts","line":1915}],
   },
   {
     method: "on",
@@ -227,12 +227,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerProvider",
     status: "reduced",
-    consumers: [{"file":"src/cli/app.ts","line":883}],
+    consumers: [{"file":"src/cli/app.ts","line":895}],
   },
   {
     method: "unregisterProvider",
     status: "supported",
-    consumers: [{"file":"src/cli/app.ts","line":883}],
+    consumers: [{"file":"src/cli/app.ts","line":895}],
   },
   {
     method: "registerModel",

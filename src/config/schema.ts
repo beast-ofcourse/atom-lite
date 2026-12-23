@@ -132,6 +132,12 @@ export const RuntimeConfigSchema = z
       .strict()
       .prefault({}),
     /**
+     * Tool names disabled through /tools. Optional with no default so an
+     * absent key stays session-only while a present array (even empty) opts
+     * into persistence. User config only.
+     */
+    disabledTools: z.array(z.string().min(1)).optional(),
+    /**
      * Accepted for backward compatibility but ignored. Automatic checkpoints
      * were removed entirely (ADR 0018); this schema is `.strict()`, so the key
      * must stay accepted or old user configs fail to load.

@@ -529,6 +529,16 @@ Connections are frozen while a turn runs, and viewer tabs cannot toggle them.
 Both overlays always reflect the live manager rather than a cached browser
 list.
 
+`/tools` requests `list_tools` and opens a centered Tools overlay backed by the
+same shared tool state as the TUI picker. Rows are grouped by origin (Built-in,
+Extension `<id>`, MCP `<server>`) and show a checkbox for toggleable tools or
+a locked checkbox plus the reason for tools unavailable for another cause
+(disabled/failed MCP server, `--tools` allowlist, inactive or unloaded
+extension, `hidden` exposure, client-unavailable). Checkboxes send
+`set_tool_enabled { name, enabled }`, and the server broadcasts the updated
+`tools { entries, disabledCount }` snapshot to every tab. Changes apply from
+the next turn and are frozen while a turn runs; viewer tabs cannot toggle.
+
 ### Settings overlay
 
 The sidebar footer gear opens a centered 620px **Settings** overlay on the
@@ -543,7 +553,7 @@ of growing a popover off the gear.
 Typing `/` in the composer opens an anchored autocomplete list built from one
 client registry: `/new`, `/help`, `/stop`, `/model`, `/theme`, `/cwd`,
 `/rename`, `/delete`, `/search`, `/export`, `/effort`, `/mode`, `/skills`,
-`/mcp`. Arrow keys move, Tab completes, Enter runs,
+`/mcp`, `/tools`. Arrow keys move, Tab completes, Enter runs,
 Escape closes. `Ctrl/Cmd+K` opens the same registry in a centered command
 palette with a search field and keyboard navigation. Mutating commands are
 hidden from a read-only viewer. Unknown slash commands never reach the agent;

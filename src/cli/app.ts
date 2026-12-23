@@ -16,6 +16,7 @@ import {
   userConfigDir,
 } from "../config/paths.js";
 import {
+  saveDisabledTools,
   saveMcpDisabled,
   saveModelVariant,
   saveProviderSelection,
@@ -147,7 +148,14 @@ import type {
   StagedExtensionSet,
 } from "../extensions/loader.js";
 import type { ExtensionUICallbacks } from "../extensions/ui.js";
-import { resolveModelTools } from "../extensions/tool-adapter.js";
+import {
+  formatToolInventory,
+  resolveToolsAndInventory,
+  type ToolInventory,
+} from "../tools/inventory.js";
+import { ToolControl } from "../tools/tool-control.js";
+import { ToolDisabledState } from "../tools/user-disabled.js";
+import { openToolsPicker } from "./tools-picker.js";
 import { describeScopes } from "../extensions/manifest.js";
 import type { AtomEvent } from "../extensions/types.js";
 import {
@@ -413,6 +421,10 @@ export async function run(args: string[]): Promise<void> {
     () => loadConfig({ onWarning: () => {} }).shell,
   );
   if (noSession) config.sessions.enabled = false;
+  const disabledTools = new ToolDisabledState(
+    config.runtime.disabledTools ?? [],
+  );
+  const persistDisabledTools = config.runtime.disabledTools !== undefined;
   if (
     thinkingOverride &&
     !["minimal", "low", "medium", "high", "xhigh", "max"].includes(
@@ -906,26 +918,32 @@ export async function run(args: string[]): Promise<void> {
     }
   }
 
-  // Resolve the model-visible tool set from current loader/MCP state at every
-  // refresh point. No cached snapshot: a runtime mutation or reload must be
-  // visible on the next turn, and --no-tools must suppress every tool source.
-  const currentTools = (includeMcp: boolean) => {
-    const tools = resolveModelTools({
-      builtInTools,
-      loader: extensionLoader,
-      // createMcpTools requires the concrete class (private fields), which
-      // the no-servers stub cannot be; the stub path never reaches it
-      // because mcpApi is undefined then.
-      mcpTools:
-        includeMcp && mcpApi
-          ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
-          : [],
-      useTools,
-    });
-    return toolAllowlist.size > 0
-      ? tools.filter((tool) => toolAllowlist.has(tool.definition.name))
-      : tools;
-  };
+  // Resolve the model-visible tool set and the full tool inventory from the
+  // same inputs at every refresh point. No cached snapshot: a runtime mutation
+  // or reload must be visible on the next turn, and --no-tools must suppress
+  // every tool source.
+  const toolResolutionOptions = (includeMcp: boolean) => ({
+    builtInTools,
+    extensionLoader,
+    // createMcpTools requires the concrete class (private fields), which
+    // the no-servers stub cannot be; the stub path never reaches it
+    // because mcpApi is undefined then.
+    mcpTools:
+      includeMcp && mcpApi
+        ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
+        : [],
+    mcpServers: includeMcp ? mcpManager.status() : [],
+    allowlist: toolAllowlist,
+    useTools,
+    disabledTools: disabledTools.snapshot(),
+    codeModeEnabled: config.runtime.codeMode.enabled !== false,
+    isToolAvailable: (name: string) =>
+      name !== "question" || questions !== undefined,
+  });
+  const currentTools = (includeMcp: boolean) =>
+    resolveToolsAndInventory(toolResolutionOptions(includeMcp)).tools;
+  const currentToolInventory = (): ToolInventory =>
+    resolveToolsAndInventory(toolResolutionOptions(true)).inventory;
   // The loader owns handler dispatch; the CLI delegates so every host event
   // goes through the same awaited, error-contained seam.
   const writeStreamRecord = (record: unknown): void => {
@@ -1110,6 +1128,7 @@ export async function run(args: string[]): Promise<void> {
       model: modelOverride ?? provider.model,
       workspace: session.workspace,
       tools: currentTools(false),
+      isToolDisabled: (name: string) => disabledTools.has(name),
       persona: agentReg.get("reviewer"),
       backgroundTasks,
       web: config.web,
@@ -1136,6 +1155,7 @@ export async function run(args: string[]): Promise<void> {
     backgroundTasks,
     telemetry,
     tools: currentTools(false),
+    disabledTools: disabledTools.list(),
     approvals,
     questions,
     persona: configuredAgent.persona,
@@ -1190,6 +1210,41 @@ export async function run(args: string[]): Promise<void> {
     variantId = thinkingOverride === "off" ? "none" : thinkingOverride;
     runtime.setVariant(variantId);
   }
+
+  const toolControl = new ToolControl({
+    state: disabledTools,
+    inventory: () => currentToolInventory(),
+    onChange: () => {
+      runtime.setDisabledTools(disabledTools.list());
+      runtime.setTools(currentTools(true));
+    },
+    persist: persistDisabledTools
+      ? (names) => saveDisabledTools(names)
+      : undefined,
+  });
+
+  const setToolEnabledFromUi = (name: string, enabled: boolean): string => {
+    const result = toolControl.setEnabled(name, enabled);
+    return result.ok ? result.message : result.error;
+  };
+
+  const toggleToolFromUi = (name: string): string => {
+    const result = toolControl.toggle(name);
+    return result.ok ? result.message : result.error;
+  };
+
+  const resetToolsFromUi = (): string => {
+    const result = toolControl.reset();
+    return result.ok ? result.message : result.error;
+  };
+
+  const toolsSnapshot = () => {
+    const entries = currentToolInventory().entries;
+    return {
+      entries,
+      disabledCount: entries.filter((entry) => entry.state === "off").length,
+    };
+  };
 
   const subagentWorktrees = new SubagentWorktreeService();
   const subagentCoordinator = new SubagentCoordinator({
@@ -1517,6 +1572,12 @@ export async function run(args: string[]): Promise<void> {
         await mcpManager.setEnabled(name, enabled);
         runtime.setTools(currentTools(true));
         return mcpManager.status();
+      },
+      toolsStatus: () => toolsSnapshot(),
+      setToolEnabled: async (name, enabled) => {
+        const result = toolControl.setEnabled(name, enabled);
+        if (!result.ok) throw new Error(result.error);
+        return toolsSnapshot();
       },
       mode: currentMode,
       variant: variantId,
@@ -3727,6 +3788,11 @@ export async function run(args: string[]): Promise<void> {
     },
     searchSessions: searchSessionsInStore,
     renameSession,
+    listTools: (query) => formatToolInventory(currentToolInventory(), query),
+    setToolEnabled: setToolEnabledFromUi,
+    toggleTool: toggleToolFromUi,
+    resetTools: resetToolsFromUi,
+    openToolsPicker: () => openToolsPickerFlow(),
     listExtensions: () => {
       const report = extensionLoader.report();
       if (report.length === 0) return "No extensions discovered.";
@@ -5425,6 +5491,27 @@ export async function run(args: string[]): Promise<void> {
       picker.close();
     };
     picker.setStatus("↑/↓ select · space toggle · enter close");
+  }
+
+  function openToolsPickerFlow(): boolean {
+    uiModalOpen = true;
+    let handle: ReturnType<typeof openToolsPicker>;
+    handle = openToolsPicker({
+      tui,
+      container: dropdownContainer,
+      theme,
+      getEntries: () => currentToolInventory().entries,
+      toggleTool: toggleToolFromUi,
+      onClose: () => {
+        uiModalOpen = false;
+        closeActiveOverlay = undefined;
+      },
+      restoreFocus: () => tui.setFocus(input),
+    });
+    closeActiveOverlay = () => {
+      handle.close();
+    };
+    return true;
   }
 
   async function runMcp(args: string): Promise<void> {

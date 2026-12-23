@@ -8,7 +8,7 @@
 //             | model_changed | runtime_state | models | notice
 //             | prompt_rewritten | prompt_rewrite_failed
 //             | agents | agent_changed | attachment | attachment_removed
-//             | skills | mcp | directory | control | error
+//             | skills | mcp | tools | directory | control | error
 //             | terminal_started | terminal_output | terminal_exited
 //   client -> input | stop | approval | question_response | question_dismiss
 //             | list_sessions | new_session | resume_session
@@ -19,6 +19,7 @@
 //             | set_goal | set_goal_criteria | set_goal_constraints
 //             | goal_action | refresh_models | attach_file | remove_attachment
 //             | list_skills | list_mcp | set_mcp_enabled
+//             | list_tools | set_tool_enabled
 //             | terminal_open | terminal_input | terminal_resize | terminal_close
 //
 // HTTP (token in the query string), used by the workbench tabs:
@@ -103,6 +104,10 @@ const skillsList = document.getElementById("skills-list");
 const mcpModal = document.getElementById("mcp-modal");
 const mcpList = document.getElementById("mcp-list");
 const mcpRefresh = document.getElementById("mcp-refresh");
+const toolsModal = document.getElementById("tools-modal");
+const toolsList = document.getElementById("tools-list");
+const toolsRefresh = document.getElementById("tools-refresh");
+const toolsCount = document.getElementById("tools-count");
 const providerModal = document.getElementById("provider-modal");
 const providerList = document.getElementById("provider-list");
 const providerRefresh = document.getElementById("provider-refresh");
@@ -2521,6 +2526,7 @@ function updateSessionControls() {
     button.disabled = readOnly;
   }
   syncMcpControls();
+  syncToolsControls();
 }
 
 function scheduleSessionRender() {
@@ -3427,7 +3433,12 @@ function hideLayer(layer) {
   if (layer === settingsModal) {
     settingsToggle.setAttribute("aria-expanded", "false");
   }
-  if (layer === skillsModal || layer === mcpModal || layer === providerModal) {
+  if (
+    layer === skillsModal ||
+    layer === mcpModal ||
+    layer === toolsModal ||
+    layer === providerModal
+  ) {
     delete layer.dataset.pending;
   }
   if (layer === providerModal) hideProviderKey();
@@ -3825,6 +3836,104 @@ function openMcpModal() {
   refreshMcp();
 }
 
+function toolOriginLabel(origin) {
+  if (origin?.kind === "extension") return `Extension ${origin.id}`;
+  if (origin?.kind === "mcp") return `MCP ${origin.server}`;
+  return "Built-in";
+}
+
+function syncToolsControls() {
+  for (const input of toolsList.querySelectorAll(".tool-check")) {
+    input.disabled = readOnly || turnActive || input.dataset.locked === "1";
+  }
+}
+
+function renderTools(entries, disabledCount) {
+  toolsList.replaceChildren();
+  const list = Array.isArray(entries) ? entries : [];
+  if (list.length === 0) {
+    toolsList.append(overlayEmpty("No tools available."));
+  } else {
+    let currentGroup = "";
+    for (const entry of list) {
+      const group = toolOriginLabel(entry.origin);
+      if (group !== currentGroup) {
+        currentGroup = group;
+        const heading = document.createElement("div");
+        heading.className = "tool-group";
+        heading.textContent = group;
+        toolsList.append(heading);
+      }
+      const item = document.createElement("label");
+      item.className = "overlay-item tool-row";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "tool-check";
+      checkbox.checked = entry.state === "on";
+      checkbox.dataset.locked = entry.state === "locked" ? "1" : "0";
+      checkbox.disabled = readOnly || turnActive || entry.state === "locked";
+      checkbox.addEventListener("change", () => {
+        if (readOnly || turnActive || entry.state === "locked") return;
+        checkbox.disabled = true;
+        send({
+          type: "set_tool_enabled",
+          name: entry.name,
+          enabled: checkbox.checked,
+        });
+      });
+      const main = document.createElement("div");
+      main.className = "overlay-item-main";
+      const title = document.createElement("div");
+      title.className = "overlay-item-title";
+      title.textContent = entry.name;
+      const description = document.createElement("div");
+      description.className = "overlay-item-sub";
+      const parts = [toolOriginLabel(entry.origin)];
+      if (entry.exposure && entry.exposure !== "direct") {
+        parts.push(entry.exposure);
+      }
+      const firstLine = String(entry.description ?? "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length > 0);
+      if (firstLine) parts.push(firstLine);
+      if (entry.state === "locked") {
+        parts.push(`locked: ${entry.reason ?? "unavailable"}`);
+      }
+      description.textContent = parts.join(" · ");
+      main.append(title, description);
+      const meta = document.createElement("span");
+      meta.className = "overlay-item-meta";
+      meta.textContent =
+        entry.state === "on" ? "on" : entry.state === "off" ? "off" : "locked";
+      item.append(checkbox, main, meta);
+      toolsList.append(item);
+    }
+  }
+  toolsCount.textContent = `${Number(disabledCount) || 0} disabled`;
+  toolsRefresh.disabled = false;
+  toolsRefresh.textContent = "Refresh";
+  const pending = toolsModal.dataset.pending === "1";
+  delete toolsModal.dataset.pending;
+  if (pending) openModal(toolsModal);
+}
+
+function refreshTools() {
+  if (toolsRefresh.disabled) return;
+  toolsRefresh.disabled = true;
+  toolsRefresh.textContent = "Refreshing…";
+  send({ type: "list_tools" });
+}
+
+function openToolsModal() {
+  closePopovers();
+  toolsModal.dataset.pending = "1";
+  toolsList.replaceChildren(overlayEmpty("Loading tools…"));
+  toolsRefresh.disabled = false;
+  openModal(toolsModal);
+  refreshTools();
+}
+
 /* ---------------- providers ---------------- */
 
 function providerStatus(provider) {
@@ -4169,6 +4278,13 @@ const COMMANDS = [
     },
   },
   {
+    name: "tools",
+    description: "Show and toggle tools",
+    run() {
+      openToolsModal();
+    },
+  },
+  {
     name: "provider",
     description: "Connect an API provider",
     run() {
@@ -4184,6 +4300,7 @@ const READ_ONLY_COMMANDS = [
   "export",
   "skills",
   "mcp",
+  "tools",
 ];
 
 function availableCommands() {
@@ -4739,6 +4856,9 @@ function handleMessage(message) {
     case "mcp":
       renderMcp(message.servers);
       break;
+    case "tools":
+      renderTools(message.entries, message.disabledCount);
+      break;
     case "error":
       modelButton.disabled = readOnly;
       pendingRename = null;
@@ -4750,6 +4870,10 @@ function handleMessage(message) {
       if (!mcpModal.hidden) {
         mcpRefresh.disabled = false;
         mcpRefresh.textContent = "Refresh";
+      }
+      if (!toolsModal.hidden) {
+        toolsRefresh.disabled = false;
+        toolsRefresh.textContent = "Refresh";
       }
       providerBusy = false;
       providerKeySave.disabled = false;
@@ -5333,6 +5457,7 @@ modelSearch.addEventListener("keydown", (event) => {
 });
 modelRefresh.addEventListener("click", refreshModelsLive);
 mcpRefresh.addEventListener("click", refreshMcp);
+toolsRefresh.addEventListener("click", refreshTools);
 providerRefresh.addEventListener("click", refreshProviders);
 providerKeyForm.addEventListener("submit", submitProviderKey);
 providerKeyCancel.addEventListener("click", hideProviderKey);

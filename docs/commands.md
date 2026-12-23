@@ -155,6 +155,25 @@ Filters apply before folding. When a filter or search hides the selected entry, 
 
 Press `Escape` twice in quick succession, within 500 ms, on an empty editor to open the session tree. Set `ui.doubleEscapeAction` to `fork` to open the fork picker instead, or to `none` to disable the gesture. The gesture does nothing when the editor has text, a modal is open, shell mode is active, or a turn is running. While a turn runs, the same double press cancels it (a single press only shows a hint); a single `Escape` exits shell mode. See [Config](./config.md#ui) and [CLI](./cli.md#terminal-interface).
 
+## Tools
+
+| Command                                  | Behavior                                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| `/tools`                                 | Open the tool picker (or print the inventory when no picker is available).      |
+| `/tools list [query]`                    | Print every tool grouped by origin, optionally filtered by name or description. |
+| `/tools off <name>`                      | Disable one tool.                                                               |
+| `/tools on <name>`                       | Enable one tool.                                                                |
+| `/tools toggle <name>` / `/tools <name>` | Flip one tool.                                                                  |
+| `/tools reset`                           | Re-enable every user-disabled tool.                                             |
+
+`/tools` with no arguments opens a searchable picker listing every tool the runtime knows about — built-in, extension, and MCP — grouped by origin. Type to filter, Up/Down or Page Up/Page Down to scroll, **Space** to toggle the highlighted tool, and Enter to close; Escape cancels. Toggleable rows show `[on]` or `[off]`; locked rows show `[locked]` and the reason (for example an MCP server that is disabled or failed, a tool excluded by `--tools`, an extension tool that is inactive or not loaded, `hidden` exposure, or a tool unavailable in this client). Space on a locked row changes nothing and shows the reason in the status line.
+
+Disabling a tool takes effect from the next turn: it is removed from the model-visible tool set (including Code Mode scripts and `tool_search`), a stale or scripted call returns `TOOL_DISABLED_BY_USER`, and the model receives a model-facing line naming the disabled tools which is never shown in the transcript.
+
+Toggles are session-only by default: `/new` keeps them, process exit clears them, and the user config is never written. Add `runtime.disabledTools` to your user config to opt into persistence: the list seeds the session and toggles write back to it. `/tools reset` writes `[]` while keeping the key. See [Config](./config.md#runtimedisabledtools) and [Tools](./tools.md#tools-command).
+
+Text forms: `/tools off <name>` prints `<name>: off (applies from next turn)`; `/tools on <name>` prints `<name>: on (applies from next turn)`; `/tools toggle <name>` and `/tools <name>` flip the tool with the same confirmation. Unknown names print `unknown tool: <name>`; locked names print `tool <name> is locked: <reason>`; both change nothing. Missing names print `usage: /tools [list [query] | off <name> | on <name> | toggle <name> | reset]`.
+
 ## Extensions and skills
 
 | Command                         | Behavior                                                |

@@ -884,6 +884,38 @@
       </div>
     </div>
 
+    <div class="modal-layer" id="tools-modal" hidden>
+      <div
+        class="modal modal-wide overlay-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tools-modal-title"
+        tabindex="-1"
+      >
+        <div class="modal-head">
+          <h2 id="tools-modal-title">Tools</h2>
+          <div class="modal-head-actions">
+            <button class="btn" id="tools-refresh" type="button">
+              Refresh
+            </button>
+            <button
+              class="icon-btn modal-close"
+              type="button"
+              data-close-modal="tools-modal"
+              aria-label="Close"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="overlay-list" id="tools-list"></div>
+        <div class="palette-foot">
+          <span id="tools-count"></span> · Changes apply from the next turn and
+          are locked while a turn runs.
+        </div>
+      </div>
+    </div>
+
     <div class="modal-layer" id="provider-modal" hidden>
       <div
         class="modal modal-wide overlay-modal"

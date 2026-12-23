@@ -407,6 +407,26 @@ export interface ToolSourceLoader {
 }
 
 /**
+ * Claim the unique model-visible name for an extension tool. Shared by tool
+ * collection and the tool inventory so displayed names always match offered
+ * names.
+ */
+export function claimExtensionToolName(
+  base: string,
+  extensionId: string,
+  claimed: Set<string>,
+): string {
+  let name = base;
+  if (claimed.has(name)) {
+    name = `${extensionId}_${base}`;
+    let suffix = 2;
+    while (claimed.has(name)) name = `${extensionId}_${base}_${suffix++}`;
+  }
+  claimed.add(name);
+  return name;
+}
+
+/**
  * Collect model-visible extension tools. Hidden tools are excluded here but
  * stay in their extension's registry, so commands and other tools can still
  * call them. Names are made unique before the list reaches AgentRuntime, whose
@@ -441,18 +461,14 @@ export function collectExtensionTools(
       // callers that cannot render those modes still receive a usable schema.
       if ((tool.exposure ?? "direct") === "hidden") continue;
       const base = tool.name;
-      let name = base;
-      if (claimedNames.has(name)) {
-        name = `${id}_${base}`;
-        let suffix = 2;
-        while (claimedNames.has(name)) name = `${id}_${base}_${suffix++}`;
+      const name = claimExtensionToolName(base, id, claimedNames);
+      if (name !== base) {
         // The author must learn that their tool was renamed, not discover it
         // from a missing tool call later.
         ctx.log?.(
           `tool "${base}" renamed to "${name}" because its name is already in use`,
         );
       }
-      claimedNames.add(name);
       // Wrap by the name the author registered, before any collision rename.
       // Hidden tools were filtered above, so a wrapper can never make one
       // model-visible.
@@ -472,6 +488,10 @@ export interface ToolResolutionOptions {
   loader?: ToolSourceLoader | null;
   /** False for --no-tools: no tool definitions reach the model at all. */
   useTools?: boolean;
+  /** --tools allowlist; empty or absent allows every resolved tool. */
+  allowlist?: ReadonlySet<string>;
+  /** Tool names the user disabled through /tools. */
+  disabledTools?: ReadonlySet<string>;
 }
 
 /**
@@ -498,9 +518,19 @@ export function resolveModelTools(options: ToolResolutionOptions): Tool[] {
   const extensionTools = options.loader
     ? collectExtensionTools(options.loader, reservedNames)
     : [];
-  return [
+  const resolved = [
     ...hostTools.slice(0, options.builtInTools?.length ?? 0),
     ...extensionTools,
     ...hostTools.slice(options.builtInTools?.length ?? 0),
   ];
+  const allowlisted =
+    options.allowlist && options.allowlist.size > 0
+      ? resolved.filter((tool) => options.allowlist!.has(tool.definition.name))
+      : resolved;
+  if (!options.disabledTools || options.disabledTools.size === 0) {
+    return allowlisted;
+  }
+  return allowlisted.filter(
+    (tool) => !options.disabledTools!.has(tool.definition.name),
+  );
 }

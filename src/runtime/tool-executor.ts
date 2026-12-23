@@ -15,6 +15,7 @@ import {
   resolveShellToolName,
 } from "./modes.js";
 import { checkApproval } from "./approvals.js";
+import { toolDisabledMessage } from "../tools/user-disabled.js";
 import {
   permissionInvocation,
   resolveToolPermission,
@@ -216,6 +217,19 @@ export class ToolExecutor {
           ? { ...call, name: alias.name }
           : call;
         const tool = alias?.tool ?? toolMap.get(call.name);
+        if (
+          ctx.isToolDisabled?.(call.name) ||
+          (targetCall.name !== call.name &&
+            ctx.isToolDisabled?.(targetCall.name))
+        ) {
+          results[i] = {
+            toolCallId: call.id,
+            name: call.name,
+            content: toolDisabledMessage(call.name),
+            isError: true,
+          };
+          return;
+        }
         if (ctx.bashOnly === true && targetCall.name !== bashOnlyShellTool) {
           results[i] = {
             toolCallId: call.id,

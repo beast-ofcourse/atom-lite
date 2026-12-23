@@ -116,6 +116,8 @@ async function start(
     skills?: () => any[];
     mcpStatus?: () => any[];
     setMcpEnabled?: (name: string, enabled: boolean) => any;
+    toolsStatus?: () => any;
+    setToolEnabled?: (name: string, enabled: boolean) => any;
     questions?: any;
     pickDirectory?: () => Promise<string | null>;
     allowedHost?: string;
@@ -149,6 +151,8 @@ async function start(
     skills: extras.skills,
     mcpStatus: extras.mcpStatus,
     setMcpEnabled: extras.setMcpEnabled,
+    toolsStatus: extras.toolsStatus,
+    setToolEnabled: extras.setToolEnabled,
     questions: extras.questions,
     pickDirectory: extras.pickDirectory,
     approvalGraceMs: extras.approvalGraceMs,
@@ -3848,6 +3852,184 @@ test("mcp servers connect and disconnect from the browser", async () => {
     client.close();
     await server.close();
   }
+});
+
+// Reason: the web /tools overlay lists every tool with its effective state,
+// and toggling one updates every tab through the same shared state.
+test("tools list and toggle over the web protocol", async () => {
+  let snapshot = {
+    entries: [
+      {
+        name: "bash",
+        description: "Run commands",
+        origin: { kind: "builtin" },
+        exposure: "direct",
+        state: "on",
+        disabledByUser: false,
+      },
+      {
+        name: "webfetch",
+        description: "Fetch URL",
+        origin: { kind: "builtin" },
+        exposure: "direct",
+        state: "off",
+        disabledByUser: true,
+      },
+      {
+        name: "mcp__fs__read",
+        description: "Read via MCP",
+        origin: { kind: "mcp", server: "fs" },
+        exposure: "direct",
+        state: "locked",
+        reason: "MCP server disabled",
+        disabledByUser: false,
+      },
+    ],
+    disabledCount: 1,
+  };
+  const changed: Array<[string, boolean]> = [];
+  const built = buildRuntime([]);
+  const server = await start(built, {
+    toolsStatus: () => snapshot,
+    setToolEnabled: (name: string, enabled: boolean) => {
+      changed.push([name, enabled]);
+      if (name === "mcp__fs__read") {
+        throw new Error("tool mcp__fs__read is locked: MCP server disabled");
+      }
+      const entry = snapshot.entries.find((item) => item.name === name);
+      if (!entry) throw new Error(`unknown tool: ${name}`);
+      const entries = snapshot.entries.map((item) =>
+        item.name === name
+          ? {
+              ...item,
+              state: enabled ? "on" : "off",
+              disabledByUser: !enabled,
+              reason: undefined,
+            }
+          : item,
+      );
+      snapshot = {
+        entries,
+        disabledCount: entries.filter((item) => item.state === "off").length,
+      } as typeof snapshot;
+      return snapshot;
+    },
+  });
+  const client = new Client(server.wsUrl);
+  const other = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await other.open();
+    await client.waitFor("hello");
+    await other.waitFor("hello");
+
+    client.send({ type: "list_tools" });
+    const listed = await client.waitFor("tools");
+    assert.equal(listed.entries.length, 3);
+    assert.equal(listed.disabledCount, 1);
+    assert.equal(
+      listed.entries.find((entry: any) => entry.name === "webfetch").state,
+      "off",
+    );
+
+    client.send({ type: "set_tool_enabled", name: "bash", enabled: false });
+    const updated = await client.waitForNext("tools");
+    assert.equal(updated.disabledCount, 2);
+    assert.equal(
+      updated.entries.find((entry: any) => entry.name === "bash").state,
+      "off",
+    );
+    const broadcast = await other.waitFor("tools");
+    assert.equal(broadcast.disabledCount, 2);
+    assert.deepEqual(changed, [["bash", false]]);
+
+    client.send({
+      type: "set_tool_enabled",
+      name: "mcp__fs__read",
+      enabled: true,
+    });
+    const locked = await client.waitForNext("error");
+    assert.match(locked.message, /is locked: MCP server disabled/);
+    assert.equal(snapshot.disabledCount, 2);
+  } finally {
+    client.close();
+    other.close();
+    await server.close();
+  }
+});
+
+test("set_tool_enabled rejects while a turn runs and for viewers", async () => {
+  const provider = new GatedProvider();
+  const built = buildRuntime([{ text: "never sent" }], { provider });
+  let calls = 0;
+  const server = await start(built, {
+    toolsStatus: () => ({ entries: [], disabledCount: 0 }),
+    setToolEnabled: () => {
+      calls += 1;
+      return { entries: [], disabledCount: 0 };
+    },
+  });
+  const client = new Client(server.wsUrl);
+  const viewer = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await viewer.open();
+    await client.waitFor("hello");
+    await viewer.waitFor("hello");
+
+    client.send({ type: "input", text: "running prompt" });
+    await client.waitFor("turn_start");
+    client.send({ type: "set_tool_enabled", name: "bash", enabled: false });
+    const running = await client.waitForNext("error");
+    assert.match(
+      running.message,
+      /cannot change tools while a turn is running/,
+    );
+
+    viewer.send({ type: "set_tool_enabled", name: "bash", enabled: false });
+    const denied = await viewer.waitForNext("error");
+    assert.match(denied.message, /read-only viewer/);
+    assert.equal(calls, 0);
+
+    provider.open();
+    await client.waitFor("turn_end");
+    client.send({ type: "set_tool_enabled", name: "bash", enabled: false });
+    const applied = await client.waitForNext("tools");
+    assert.equal(applied.type, "tools");
+    assert.equal(calls, 1);
+  } finally {
+    client.close();
+    viewer.close();
+    await server.close();
+  }
+});
+
+test("tools frames validate at the wire boundary", () => {
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: "list_tools" })), {
+    message: { type: "list_tools" },
+  });
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({
+        type: "set_tool_enabled",
+        name: " bash ",
+        enabled: false,
+      }),
+    ),
+    { message: { type: "set_tool_enabled", name: "bash", enabled: false } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "set_tool_enabled", name: "", enabled: false }),
+    ),
+    { error: "set_tool_enabled needs a tool name" },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "set_tool_enabled", name: "bash", enabled: "no" }),
+    ),
+    { error: "set_tool_enabled needs an enabled boolean" },
+  );
 });
 
 // Reason: the browser task panel is fed by live runtime ledger events and by

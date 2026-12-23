@@ -36,11 +36,12 @@ Objects (`providers`, `runtime`, `context`, `sessions`, `extensions.installed`)
 merge key by key; a project config does not replace the whole section.
 Deliberate exceptions:
 **`runtime.mode`, `runtime.bashOnly`, `runtime.maxTokensPerSession`,
-`runtime.maxTokensPerTurn`, `runtime.agent`, the whole `ui` section, and the
-`subagents` section are read only from user config or the environment**
-(`runtime.bashOnly` has no environment override), so a repository cannot
-silently relax safety settings, select an agent persona, or change your
-colours and editor behaviour. The `shell` section is also user config only, and
+`runtime.maxTokensPerTurn`, `runtime.agent`, `runtime.disabledTools`, the whole
+`ui` section, and the `subagents` section are read only from user config or the
+environment** (`runtime.bashOnly` and `runtime.disabledTools` have no
+environment override), so a repository cannot silently relax safety settings,
+change your personal tool set, select an agent persona, or change your colours
+and editor behaviour. The `shell` section is also user config only, and
 project `formatter` settings apply only when the project is trusted.
 
 ## Top level
@@ -251,6 +252,7 @@ variant selection.
 | `maxTokensPerTurn`     | positive integer \| null   | `null`       | Optional per-turn token soft warning. `null` means no warning. User config only.                                                                                                                                                                                       |
 | `codeMode`             | object                     | see below    | Code Mode execution limits.                                                                                                                                                                                                                                            |
 | `toolSearch`           | object                     | see below    | Tool discovery settings.                                                                                                                                                                                                                                               |
+| `disabledTools`        | string[]                   | unset        | Tool names disabled through `/tools`. Optional with no default so "unset" (session-only) differs from `[]` (persistent, none disabled). User config only; project config is ignored with a warning. See [`runtime.disabledTools`](#runtimedisabledtools).              |
 | `checkpointing`        | boolean                    | (ignored)    | Deprecated: automatic checkpoints were removed. Accepted for config compatibility; no effect.                                                                                                                                                                          |
 
 ### `runtime.toolSearch`
@@ -270,6 +272,15 @@ variant selection.
 | `timeoutMs`      | positive integer                        | `120000`   | Foreground wait budget per script; on expiry the script detaches as a job (never kills it). Per-call `timeout` overrides.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `maxToolCalls`   | nonnegative integer                     | `500`      | Maximum tool calls per run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `maxOutputBytes` | positive integer                        | `100000`   | Maximum retained output bytes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+### `runtime.disabledTools`
+
+Optional list of final model-visible tool names disabled by `/tools`. The key's presence is the persistence opt-in:
+
+- **Absent (default):** `/tools` toggles are session-only and never write the user config. The session starts with no disabled tools.
+- **Present (including `[]`):** startup seeds the session's disabled set from the list, and every toggle or reset writes the sorted, unique list back to the user config's `runtime.disabledTools`. `/tools reset` writes `[]` and keeps the key, so persistence stays opted in.
+
+Invalid entries (non-strings or empty strings) are dropped with a warning while valid entries still apply. Duplicates are collapsed. Unknown tool names are kept and stay inert until a tool with that name resolves. The setting is user-owned: a project config value is ignored with a warning. External edits to the file are not hot-reloaded during a session.
 
 ## `subagents`
 

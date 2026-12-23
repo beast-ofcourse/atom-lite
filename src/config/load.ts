@@ -110,6 +110,30 @@ function normalizeRuntime(
   delete out.maxIterations;
   delete out.maxToolCalls;
   delete out.maxExecutionMs;
+  if ("disabledTools" in out) {
+    out.disabledTools = normalizeDisabledTools(out.disabledTools, warn);
+  }
+  return out;
+}
+
+function normalizeDisabledTools(
+  value: unknown,
+  warn?: Warning,
+): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    warn?.("runtime.disabledTools: expected an array of tool names; ignoring");
+    return undefined;
+  }
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !entry.trim()) {
+      warn?.("runtime.disabledTools: non-string entry ignored");
+      continue;
+    }
+    const name = entry.trim();
+    if (!out.includes(name)) out.push(name);
+  }
   return out;
 }
 
@@ -534,6 +558,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   // Protect security-critical user settings from project override.
   const userRuntime =
     (userRaw.runtime as Record<string, unknown> | undefined) ?? {};
+  const projectRuntime =
+    (projectRaw.runtime as Record<string, unknown> | undefined) ?? {};
   const mergedRuntime = (merged.runtime as Record<string, unknown>) ?? {};
   mergedRuntime.mode = userRuntime.mode ?? "yolo";
   mergedRuntime.bashOnly = userRuntime.bashOnly ?? false;
@@ -544,6 +570,18 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   // explicit action.
   if (userRuntime.agent === undefined) delete mergedRuntime.agent;
   else mergedRuntime.agent = userRuntime.agent;
+  // Disabled tools are user-owned: project config cannot change the user's
+  // personal tool set.
+  if (projectRuntime.disabledTools !== undefined) {
+    warn(
+      "ignoring runtime.disabledTools from project config; this setting is user-owned",
+    );
+  }
+  if (userRuntime.disabledTools === undefined) {
+    delete mergedRuntime.disabledTools;
+  } else {
+    mergedRuntime.disabledTools = userRuntime.disabledTools;
+  }
   delete mergedRuntime.approvalMode;
   merged.runtime = mergedRuntime;
 

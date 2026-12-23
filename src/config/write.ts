@@ -150,6 +150,25 @@ export function saveTreeFilterMode(
   }, path);
 }
 
+/** Persist the user-disabled tool list (sorted, unique) in the user config only. */
+export function saveDisabledTools(
+  tools: string[],
+  path = defaultUserConfigPath(),
+): void {
+  updateUserConfig((config) => {
+    const runtime =
+      config.runtime && typeof config.runtime === "object"
+        ? (config.runtime as Record<string, unknown>)
+        : {};
+    const names = [
+      ...new Set(
+        tools.map((tool) => tool.trim()).filter((tool) => tool.length > 0),
+      ),
+    ].sort();
+    config.runtime = { ...runtime, disabledTools: names };
+  }, path);
+}
+
 /** Persist an MCP server's disabled state in the user config only. */
 export function saveMcpDisabled(
   name: string,

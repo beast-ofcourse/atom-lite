@@ -189,6 +189,10 @@ export interface SubagentStartInfo {
   goal?: { statement: string; criteria?: string[] };
   maxTokensPerTurn?: number | null;
   supportsVision?: boolean;
+  /** User-disabled tool names at capture time (/tools). */
+  disabledTools?: string[];
+  /** Live predicate for user-disabled tools; survives later toggles. */
+  isToolDisabled?: (name: string) => boolean;
 }
 
 export interface AgentRuntimeOptions {
@@ -296,6 +300,10 @@ export interface AgentRuntimeOptions {
     event: AtomEvent,
     payload: any,
   ) => Promise<any[]> | any[];
+  /** Tool names the user disabled via /tools (initial snapshot). */
+  disabledTools?: Iterable<string>;
+  /** Live predicate for user-disabled tools; combined with disabledTools. */
+  isToolDisabled?: (name: string) => boolean;
 }
 
 /** A session event read back from the durable log. Event shapes are additive. */

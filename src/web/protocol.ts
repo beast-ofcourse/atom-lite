@@ -2,6 +2,7 @@ import type { AgentEvent } from "../agent/types.js";
 import { clampVariantId } from "../providers/model-catalog.js";
 import type { QuestionPrompt } from "../runtime/questions.js";
 import type { SessionEvent, SessionSummary } from "../sessions/events.js";
+import type { ToolInventoryEntry } from "../tools/inventory.js";
 
 /**
  * The JSON protocol between the browser and `atom-lite --serve`. Kept in one
@@ -152,6 +153,14 @@ export interface WebMcpServer {
   lastError?: string;
 }
 
+/** One tool in the shared inventory, as reported to the Web UI. */
+export type WebToolEntry = ToolInventoryEntry;
+
+export interface WebToolSnapshot {
+  entries: WebToolEntry[];
+  disabledCount: number;
+}
+
 export type ClientMessage =
   | { type: "input"; text: string; steer?: boolean }
   | { type: "recall_input"; text?: string }
@@ -213,6 +222,8 @@ export type ClientMessage =
   | { type: "list_skills" }
   | { type: "list_mcp" }
   | { type: "set_mcp_enabled"; name: string; enabled: boolean }
+  | { type: "list_tools" }
+  | { type: "set_tool_enabled"; name: string; enabled: boolean }
   | {
       type: "terminal_open";
       id: string;
@@ -362,6 +373,7 @@ export type ServerMessage =
   | { type: "attachment_removed"; path: string }
   | { type: "skills"; skills: WebSkill[] }
   | { type: "mcp"; servers: WebMcpServer[] }
+  | ({ type: "tools" } & WebToolSnapshot)
   | { type: "directory"; listing: DirectoryListing }
   | { type: "control"; readOnly: boolean }
   | { type: "terminal_started"; id: string }
@@ -699,6 +711,22 @@ export function parseClientMessage(raw: string): ClientParseResult {
       return {
         message: {
           type: "set_mcp_enabled",
+          name: value.name.trim(),
+          enabled: value.enabled,
+        },
+      };
+    case "list_tools":
+      return { message: { type: "list_tools" } };
+    case "set_tool_enabled":
+      if (typeof value.name !== "string" || !value.name.trim()) {
+        return { error: "set_tool_enabled needs a tool name" };
+      }
+      if (typeof value.enabled !== "boolean") {
+        return { error: "set_tool_enabled needs an enabled boolean" };
+      }
+      return {
+        message: {
+          type: "set_tool_enabled",
           name: value.name.trim(),
           enabled: value.enabled,
         },

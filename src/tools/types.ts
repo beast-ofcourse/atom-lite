@@ -100,6 +100,8 @@ export interface ToolContext {
    * Forwarded to `BackgroundTaskManager.startProducedJob`.
    */
   captureProducerContext?: () => Record<string, unknown> | undefined;
+  /** True when the user disabled the named tool via /tools. */
+  isToolDisabled?: (name: string) => boolean;
 }
 
 export interface ToolRegistry {

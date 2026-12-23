@@ -3830,6 +3830,31 @@ body.is-empty .home {
   text-align: center;
 }
 
+.tool-group {
+  padding: 8px 10px 4px;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tool-row {
+  cursor: pointer;
+}
+
+.tool-check {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tool-check:disabled {
+  cursor: default;
+}
+
 .mcp-state {
   width: 7px;
   height: 7px;

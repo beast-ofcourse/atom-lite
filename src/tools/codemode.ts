@@ -18,6 +18,7 @@ import {
   type CodeModeSurface,
 } from "../codemode/selection.js";
 import { effectiveExposure, isScriptCallableExposure } from "./exposure.js";
+import { toolDisabledMessage } from "./user-disabled.js";
 import { TOOL_HASH_PARAM } from "../extensions/tool-adapter.js";
 
 export interface CodeModeLimits {
@@ -375,16 +376,24 @@ export function createCodeModeTool(
   function preScan(
     mod: CodeModeModule,
     code: string,
-  ): CmDiagnostic | undefined {
+  ): { disabledTool: string } | { diagnostic: CmDiagnostic } | undefined {
     const scanned = mod.CodeMode.scanTools(code) as
       | { _tag: "Success"; success: readonly string[] }
       | { _tag: "Failure"; failure: CmDiagnostic };
-    if (scanned._tag === "Failure") return scanned.failure;
+    if (scanned._tag === "Failure") return { diagnostic: scanned.failure };
     const known = new Set(knownPaths);
+    const disabled = runtime
+      .getDisabledTools()
+      .map((name) => ({ name, key: canonicalToolKey(name) }));
     for (const raw of scanned.success) {
       const ref = canonicalToolKey(raw);
       // `search` (or `tools.search`) discovers tools; not an inventory path.
-      if (ref === "search" || known.has(ref)) continue;
+      if (ref === "search") continue;
+      const disabledName =
+        disabled.find((entry) => entry.key === ref)?.name ??
+        (runtime.isToolDisabled(raw) ? raw : undefined);
+      if (disabledName) return { disabledTool: disabledName };
+      if (known.has(ref)) continue;
       const suggestionPath =
         knownPaths.find(
           (k) =>
@@ -394,11 +403,13 @@ export function createCodeModeTool(
         ? mod.CodeMode.toolExpression(suggestionPath)
         : undefined;
       return {
-        kind: "UnknownTool",
-        message:
-          `Unknown tool '${ref}'.` +
-          (suggestion ? ` Did you mean ${suggestion}?` : ""),
-        suggestions: suggestion ? [suggestion] : [],
+        diagnostic: {
+          kind: "UnknownTool",
+          message:
+            `Unknown tool '${ref}'.` +
+            (suggestion ? ` Did you mean ${suggestion}?` : ""),
+          suggestions: suggestion ? [suggestion] : [],
+        },
       };
     }
     return undefined;
@@ -416,9 +427,17 @@ export function createCodeModeTool(
     // inner tool runs, so an unknown path fails with no side effects.
     const preError = preScan(mod, code);
     if (preError) {
+      if ("disabledTool" in preError) {
+        return {
+          content: toolDisabledMessage(preError.disabledTool),
+          isError: true,
+          images: [],
+          details: { toolCalls: [], truncated: false, warnings: undefined },
+        };
+      }
       return {
         content: formatCodeModeResult(
-          { ok: false, error: preError, toolCalls: [] },
+          { ok: false, error: preError.diagnostic, toolCalls: [] },
           maxOutputBytes,
         ),
         isError: true,
