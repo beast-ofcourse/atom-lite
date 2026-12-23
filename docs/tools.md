@@ -39,7 +39,21 @@ Images and PDFs are detected from file bytes, not extensions, and reach the mode
 
 A missing path is corrected when one sibling has the same stem with another extension, when a name differs only by Unicode look-alikes, or when an absolute path was written from the workspace's parent directory. Otherwise the error names up to three ranked sibling suggestions, and a missing folder names its nearest existing parent. Recovery never reads outside the workspace.
 
-`AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` files beside a path you read become project instructions for the session. The walk stops at the workspace root; root-level instruction files are always injected, and duplicates are loaded once. `MEMORY.md` injects whole; the other instruction files are capped at `context.maxProjectInstructionBytes`.
+`AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` files beside a path you read become project instructions for the session. The walk stops at the workspace root, and root-level instruction files are always injected. See [Project instructions](#project-instructions) for all instruction sources and how changes are reported.
+
+## Project instructions
+
+Project instructions load from built-in files and from the [`instructions`](./config.md#instructions) config array. Built-in sources are `AGENTS.md` and `MEMORY.md` in the user config directory, `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` in the workspace, and matching files beside paths you read. Configured entries can be relative paths or globs searched from the workspace up to the project root, `~/` paths, absolute paths or globs, or `http(s)://` URLs fetched once at startup with a 5-second timeout.
+
+Every source is rendered with its provenance as `Instructions from: <path>\n<content>`. Sources are deduplicated by resolved path, and an empty file adds no message. `MEMORY.md` injects whole. Every other instruction file and configured source is capped at `context.maxProjectInstructionBytes` (default `30000`).
+
+Instruction changes take effect on the next context build, without `/reload` or a restart. The update appears after the previous instruction messages and before conversation history, so the model sees it before the next prompt:
+
+- Added: `Instructions from: <path>\n<content>`.
+- Changed: `The instructions from <path> changed. Here's the diff:` followed by a fenced `diff` block with 3 lines of context when the diff is shorter than the replacement text. Otherwise: `The instructions changed:\nInstructions from: <path>\n<new content>`.
+- Removed: `The instructions from <path> no longer apply.`
+
+Deleting a source, or any `ENOENT` read error, removes it and sends the removal message. Any other read error preserves the last known content instead of treating the source as removed. Updates are frozen into the session log, so resume and fork replay the stored text without needing the original files. Compaction folds the current sources into a new labelled baseline. See [Sessions](./sessions.md#compaction) for the session-log details.
 
 ## Searching
 
