@@ -160,7 +160,7 @@ A subagent never resumes. On restart a running subagent job is reported `lost` w
 
 ## Bash-only mode
 
-Bash-only mode restricts the model to the `bash` tool. It is an orthogonal runtime flag: it composes with `plan` and `yolo` mode and with approvals, and it is controlled by `/bash-only [on|off|toggle|status]` in the terminal UI or the user-config field `runtime.bashOnly` at startup. A session toggle never writes config; `/new` and resumed sessions start from `runtime.bashOnly`.
+Bash-only mode restricts the model to the `bash` tool. It is an orthogonal runtime flag: it composes with `plan` and `yolo` mode and with approvals, and it is controlled by `/bash-only [on|off|toggle|status]` in the terminal UI or the user-config field `runtime.bashOnly` at startup. A session toggle never writes config. `/new` and resumed sessions start from `runtime.bashOnly`.
 
 While bash-only mode is on:
 

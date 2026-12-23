@@ -145,6 +145,32 @@ test("bash-only blocks before persona permissions and plan gating", async () => 
   assert.equal(results[1]!.content, bashOnlyBlockMessage("write"));
 });
 
+test("bash-only keeps persona permissions on the shell tool", async () => {
+  let ran = false;
+  const toolMap = new Map<string, Tool>([
+    [
+      "bash",
+      fakeTool("bash", {
+        run: () => {
+          ran = true;
+          return { toolCallId: "x", name: "bash", content: "bash ok" };
+        },
+      }),
+    ],
+  ]);
+  const results = await new ToolExecutor().run(
+    [call("bash", { command: "echo hi" })],
+    runCtx(toolMap, {
+      bashOnly: true,
+      agentPermissions: { bash: { "*": "deny" } },
+    }),
+    new AbortController().signal,
+  );
+  assert.equal(ran, false);
+  assert.equal(results[0]!.isError, true);
+  assert.match(results[0]!.content, /^PERSONA_PERMISSION_DENIED: bash/);
+});
+
 test("bash-only does not allow anything when no shell tool is registered", async () => {
   const toolMap = new Map<string, Tool>([["read", fakeTool("read")]]);
   const results = await new ToolExecutor().run(

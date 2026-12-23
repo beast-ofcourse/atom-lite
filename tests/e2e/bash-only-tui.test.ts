@@ -4,7 +4,13 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
@@ -109,23 +115,30 @@ async function startStubProvider(
   return { port: (server.address() as { port: number }).port, requests };
 }
 
-function createWorkspace(port: number): {
+function createWorkspace(
+  port: number,
+  runtime?: Record<string, unknown>,
+): {
   home: string;
   configHome: string;
+  agentDir: string;
   project: string;
+  configPath: string;
 } {
   const root = mkdtempSync(join(tmpdir(), "atom-tui-bash-only-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const configHome = join(root, "config");
+  const agentDir = join(root, "agent");
   const project = join(root, "project");
-  for (const dir of [home, configHome, project]) {
+  for (const dir of [home, configHome, agentDir, project]) {
     mkdirSync(dir, { recursive: true });
   }
   const userConfigDir = join(configHome, "atom-lite");
   mkdirSync(userConfigDir, { recursive: true });
+  const configPath = join(userConfigDir, "config.json");
   writeFileSync(
-    join(userConfigDir, "config.json"),
+    configPath,
     JSON.stringify({
       defaultProvider: "stub",
       providers: {
@@ -136,15 +149,17 @@ function createWorkspace(port: number): {
           apiKey: "e2e-key",
         },
       },
+      ...(runtime ? { runtime } : {}),
     }),
   );
   writeFileSync(join(project, "note.txt"), "note-body\n");
-  return { home, configHome, project };
+  return { home, configHome, agentDir, project, configPath };
 }
 
 function startTui(ws: {
   home: string;
   configHome: string;
+  agentDir: string;
   project: string;
 }) {
   let raw = "";
@@ -160,6 +175,7 @@ function startTui(ws: {
         ...process.env,
         HOME: ws.home,
         XDG_CONFIG_HOME: ws.configHome,
+        PI_CODING_AGENT_DIR: ws.agentDir,
         TERM: "xterm-256color",
         NO_COLOR: "1",
       },
@@ -222,6 +238,7 @@ test("TUI /bash-only toggles the shell-only surface and status line live", async
     return sseText("AFTER-NEW-OK");
   });
   const ws = createWorkspace(stub.port);
+  const originalConfig = readFileSync(ws.configPath, "utf8");
   const tui = startTui(ws);
   await tui.waitFor("ready", 0, "TUI footer");
 
@@ -295,6 +312,11 @@ test("TUI /bash-only toggles the shell-only surface and status line live", async
     !hasBashOnlyInstruction(stub.requests[4]!),
     "bash-only instruction absent after /new reset",
   );
+  assert.equal(
+    readFileSync(ws.configPath, "utf8"),
+    originalConfig,
+    "/bash-only toggles never rewrite the config file",
+  );
 });
 
 test("TUI session resume resets bash-only to the config default", async () => {
@@ -344,4 +366,49 @@ test("TUI session resume resets bash-only to the config default", async () => {
     !hasBashOnlyInstruction(stub.requests[1]!),
     "bash-only instruction absent after resume reset",
   );
+});
+
+test("TUI /new resets bash-only to config true after a session toggle off", async () => {
+  const stub = await startStubProvider((requestNumber) => {
+    if (requestNumber === 1) return sseText("CONFIG-ON-OK");
+    if (requestNumber === 2) return sseText("TOGGLED-OFF-OK");
+    return sseText("CONFIG-ON-AGAIN-OK");
+  });
+  const ws = createWorkspace(stub.port, { bashOnly: true });
+  const tui = startTui(ws);
+  await tui.waitFor("ready", 0, "TUI footer");
+  await sleep(300);
+  assert.match(
+    stripAnsi(tui.output()),
+    /mode:yolo\s+bash-only/,
+    "config true shows the indicator on startup",
+  );
+
+  const afterFirst = tui.length();
+  tui.proc.write("first\r");
+  await tui.waitFor("CONFIG-ON-OK", afterFirst, "config-on reply");
+  assert.deepEqual(toolNames(stub.requests[0]!), ["bash"]);
+  assert.ok(hasBashOnlyInstruction(stub.requests[0]!));
+
+  const afterOff = tui.length();
+  tui.proc.write("/bash-only off\r");
+  await tui.waitFor(
+    "bash-only: off — applies next turn",
+    afterOff,
+    "toggle-off confirmation",
+  );
+  const afterSecond = tui.length();
+  tui.proc.write("second\r");
+  await tui.waitFor("TOGGLED-OFF-OK", afterSecond, "toggled-off reply");
+  const offNames = toolNames(stub.requests[1]!);
+  assert.ok(offNames.includes("read"), offNames.join(","));
+  assert.ok(!hasBashOnlyInstruction(stub.requests[1]!));
+
+  const afterNew = tui.length();
+  tui.proc.write("/new\r");
+  await sleep(800);
+  tui.proc.write("third\r");
+  await tui.waitFor("CONFIG-ON-AGAIN-OK", afterNew, "after /new reply");
+  assert.deepEqual(toolNames(stub.requests[2]!), ["bash"]);
+  assert.ok(hasBashOnlyInstruction(stub.requests[2]!));
 });

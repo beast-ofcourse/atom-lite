@@ -35,12 +35,13 @@ Low to high:
 Objects (`providers`, `runtime`, `context`, `sessions`, `extensions.installed`)
 merge key by key; a project config does not replace the whole section.
 Deliberate exceptions:
-**`runtime.mode`, `runtime.maxTokensPerSession`, `runtime.maxTokensPerTurn`,
-`runtime.agent`, the whole `ui` section, and the `subagents` section are read
-only from user config or the environment**, so a repository cannot silently
-relax safety settings, select an agent persona, or change your colours and
-editor behaviour. The `shell` section is also user config only, and project
-`formatter` settings apply only when the project is trusted.
+**`runtime.mode`, `runtime.bashOnly`, `runtime.maxTokensPerSession`,
+`runtime.maxTokensPerTurn`, `runtime.agent`, the whole `ui` section, and the
+`subagents` section are read only from user config or the environment**
+(`runtime.bashOnly` has no environment override), so a repository cannot
+silently relax safety settings, select an agent persona, or change your
+colours and editor behaviour. The `shell` section is also user config only, and
+project `formatter` settings apply only when the project is trusted.
 
 ## Top level
 
@@ -244,7 +245,7 @@ variant selection.
 | `maxBashTimeMs`        | positive integer           | `120000`     | Timeout for a single `bash` call (2 minutes).                                                                                                                                                                                                                          |
 | `bashConcurrency`      | `"serial"` \| `"parallel"` | `"parallel"` | `parallel` lets bash calls run together under a shared barrier exclusive with file operations; `serial` keeps `bash` as a global exclusive barrier.                                                                                                                    |
 | `mode`                 | `"plan"` \| `"yolo"`       | `"yolo"`     | `plan` allows read-only tools (built-in read-only tools and any tool declaring `readOnlyHint`, including MCP/extension tools); `yolo` allows all tools without approval. User config and environment only.                                                             |
-| `bashOnly`             | boolean                    | `false`      | Start sessions in bash-only mode: only `bash` is offered and every other tool is blocked (see [Bash-only mode](./tools.md#bash-only-mode)). User config only; project config cannot enable it. `/bash-only` toggles it for the current session without writing config. |
+| `bashOnly`             | boolean                    | `false`      | Start sessions in bash-only mode: only `bash` is offered and every other tool is blocked (see [Bash-only mode](./tools.md#bash-only-mode)). User config only. Project config cannot enable it. `/bash-only` toggles it for the current session without writing config. |
 | `agent`                | string                     | unset        | Default primary persona name applied at startup. User config only. See [Agent personas](./agents.md).                                                                                                                                                                  |
 | `maxTokensPerSession`  | positive integer \| null   | `null`       | Optional session token budget (hard stop). `null` means no limit. User config only.                                                                                                                                                                                    |
 | `maxTokensPerTurn`     | positive integer \| null   | `null`       | Optional per-turn token soft warning. `null` means no warning. User config only.                                                                                                                                                                                       |

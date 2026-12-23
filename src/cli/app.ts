@@ -2750,9 +2750,13 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
+  function applyBashOnly(enabled: boolean): void {
+    currentBashOnly = enabled;
+    runtime.setBashOnly(enabled);
+  }
+
   function resetBashOnly(): void {
-    currentBashOnly = config.runtime.bashOnly;
-    runtime.setBashOnly(currentBashOnly);
+    applyBashOnly(config.runtime.bashOnly);
   }
 
   function showUsage(): void {
@@ -3770,10 +3774,7 @@ export async function run(args: string[]): Promise<void> {
     setVariant: setVariantTarget,
     setCodeMode: setCodeModeTarget,
     isBashOnly: () => currentBashOnly,
-    setBashOnly: (enabled) => {
-      currentBashOnly = enabled;
-      runtime.setBashOnly(enabled);
-    },
+    setBashOnly: applyBashOnly,
     setTheme: setThemeTarget,
     listSkills: () =>
       cachedSkillRegistry()
@@ -4033,6 +4034,7 @@ export async function run(args: string[]): Promise<void> {
     const previous = session;
     const previousTrusted = sessionTrusted;
     const previousCwd = process.cwd();
+    const previousBashOnly = currentBashOnly;
     try {
       const notice = providerSwitchNotice(
         {
@@ -4080,6 +4082,7 @@ export async function run(args: string[]): Promise<void> {
         refreshStartupSummary();
         cwdLabel = headerLabel();
         runtime.restoreSessionState(previous);
+        applyBashOnly(previousBashOnly);
         syncGoalPanel();
         restoreTranscript(previous);
         updateStatus();

@@ -133,6 +133,8 @@ export class ToolExecutor {
     const results: ToolResult[] = new Array(n);
     const maxParallel = this.maxParallel;
     const bashConcurrency = this.bashConcurrency;
+    const bashOnlyShellTool =
+      ctx.bashOnly === true ? resolveShellToolName(toolMap.keys()) : undefined;
 
     const acquire = async (call: ToolCall): Promise<Release> => {
       if (isBash(call)) {
@@ -214,10 +216,7 @@ export class ToolExecutor {
           ? { ...call, name: alias.name }
           : call;
         const tool = alias?.tool ?? toolMap.get(call.name);
-        if (
-          ctx.bashOnly === true &&
-          targetCall.name !== resolveShellToolName(toolMap.keys())
-        ) {
+        if (ctx.bashOnly === true && targetCall.name !== bashOnlyShellTool) {
           results[i] = {
             toolCallId: call.id,
             name: call.name,

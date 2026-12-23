@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../../dist/config/load.js";
+import { BASH_ONLY_INSTRUCTION } from "../../dist/runtime/modes.js";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { bashTool, readTool } from "../../dist/tools/index.js";
@@ -119,6 +120,13 @@ test("startup seeded from user config offers only bash and injects the instructi
   assert.deepEqual(
     (requests[0].tools ?? []).map((tool: any) => tool.name),
     ["bash"],
+  );
+  assert.ok(
+    (requests[0].messages ?? []).some(
+      (message: any) =>
+        message.role === "system" && message.content === BASH_ONLY_INSTRUCTION,
+    ),
+    "startup from config carries the bash-only instruction",
   );
 });
 

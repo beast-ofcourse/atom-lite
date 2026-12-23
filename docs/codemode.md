@@ -41,6 +41,8 @@ return reads.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
 
 Switching is one configuration value, so the surfaces can be compared on the same tasks.
 
+While [bash-only mode](./tools.md#bash-only-mode) is on, the model is offered only the registered shell tool and the system prompt catalog is suppressed regardless of the selected surface. Every inner call is still gated per tool, so a non-shell inner call fails with the bash-only reason.
+
 ## Catalog and `search`
 
 In the catalog modes (`hybrid` and `execute`) the catalog lists each catalogued tool's TypeScript signature grouped by namespace, budgeted to roughly 2000 tokens and cached against the tool inventory. Dotted names and `__` separators form nested namespaces (`mcp__server__tool` and `mcp.server.tool` are both `tools.mcp.server.tool`).

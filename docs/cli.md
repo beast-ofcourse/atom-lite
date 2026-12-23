@@ -125,7 +125,9 @@ While a question prompt is open, number keys and arrows select an option, `Space
 - `plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `bash` still goes through the approval prompt outside yolo mode. A call to a blocked mutating tool (`write`, `edit`) returns an error that names the tool and tells the agent to press Tab to switch to `yolo`.
 - `yolo` allows every tool. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier.
 
-The status line shows the active mode, persona, and open-todo count. The footer shows the workspace path and the context meter with cumulative token and cost totals. For a model with variants it also shows the active variant next to the model name; for a non-reasoning model it shows none. A model with no catalog entry shows `?` for the window rather than a number. When a goal or todos exist, the goal panel opens beside the transcript.
+Bash-only mode is an orthogonal flag, not a third mode. Toggle it with `/bash-only [on|off|toggle|status]` or start sessions in it with `runtime.bashOnly`. While it is on, only `bash` is offered and every other tool call is refused, in every Code Mode surface. See [Bash-only mode](./tools.md#bash-only-mode).
+
+The status line shows the active mode, the `bash-only` indicator when bash-only mode is on, the persona, and the open-todo count. The footer shows the workspace path and the context meter with cumulative token and cost totals. For a model with variants it also shows the active variant next to the model name; for a non-reasoning model it shows none. A model with no catalog entry shows `?` for the window rather than a number. When a goal or todos exist, the goal panel opens beside the transcript.
 
 Set `keybindings.cycleVariant` in [Config](./config.md#keybindings) to cycle through the variants the current model accepts. `cycleThinking` remains a legacy alias. Use `/variants` to pick one directly; `/effort` and `/thinking` remain aliases. See [Commands](./commands.md#model).
 

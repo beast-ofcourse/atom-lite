@@ -44,7 +44,10 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
-import { BASH_ONLY_INSTRUCTION } from "../runtime/modes.js";
+import {
+  BASH_ONLY_INSTRUCTION,
+  resolveShellToolName,
+} from "../runtime/modes.js";
 import {
   repairToolInput,
   resolveToolAlias,
@@ -1253,10 +1256,7 @@ export class AgentRuntime {
     ) {
       return cache.tools;
     }
-    const offered = this.bashOnly
-      ? selectBashOnlyTools(this.tools)
-      : selectProviderTools(this.tools, surface, this.loadedToolNames);
-    const tools = offered.filter((tool) =>
+    const tools = this.selectOfferedTools(this.tools, surface).filter((tool) =>
       this.toolAvailable(tool.definition.name),
     );
     this.providerToolsCache = {
@@ -1267,6 +1267,15 @@ export class AgentRuntime {
       tools,
     };
     return tools;
+  }
+
+  private selectOfferedTools(
+    tools: AgentRuntimeOptions["tools"],
+    surface: CodeModeSurface,
+  ): AgentRuntimeOptions["tools"] {
+    return this.bashOnly
+      ? selectBashOnlyTools(tools)
+      : selectProviderTools(tools, surface, this.loadedToolNames);
   }
 
   /**
@@ -1369,7 +1378,14 @@ export class AgentRuntime {
   > {
     const wrapped = this.dispatchToolMap();
     const visible = new Map<string, AgentRuntimeOptions["tools"][number]>();
+    const bashOnlyShell = this.bashOnly
+      ? resolveShellToolName(wrapped.keys())
+      : undefined;
     for (const [name, tool] of wrapped) {
+      if (name === bashOnlyShell) {
+        visible.set(name, tool);
+        continue;
+      }
       const exposure = effectiveExposure(tool);
       if (exposure === "hidden") continue;
       if (isLoadableExposure(exposure) && !this.loadedToolNames.has(name)) {
@@ -1516,7 +1532,12 @@ export class AgentRuntime {
     const results = await executeToolBatch(
       [call],
       new Map([[resolvedName, tool]]),
-      atomContext,
+      // The runtime flag is current state: a detached script started before a
+      // toggle must still see the bash-only gate.
+      {
+        ...atomContext,
+        bashOnly: atomContext.bashOnly === true || this.bashOnly,
+      },
       1,
       atomContext.signal,
       this.lockManager,
@@ -3676,14 +3697,9 @@ export class AgentRuntime {
     this.syncStaticContext(false, this.activeFiles(session));
 
     const tools = options?.tools ?? [];
-    const offered = this.bashOnly
-      ? selectBashOnlyTools(tools)
-      : selectProviderTools(
-          tools,
-          this.codeModeSurface(),
-          this.loadedToolNames,
-        );
-    const toolDefs = offered.map((tool) => tool.definition);
+    const toolDefs = this.selectOfferedTools(tools, this.codeModeSurface()).map(
+      (tool) => tool.definition,
+    );
     this.captureRequestSettings(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];

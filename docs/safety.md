@@ -19,7 +19,7 @@ Outside-workspace file access and shell calls require approval in interactive mo
 
 Toggle with Tab or set `runtime.mode`. Project config cannot change this field. See [Tools](./tools.md#plan-mode).
 
-Bash-only mode is a separate flag, not a third mode. `/bash-only` restricts the model to `bash` for the session; `runtime.bashOnly` starts sessions in it. Every other tool is refused at execution, including session tools and `task`, and the model is told to use the shell on every request. The shell itself can mutate the workspace, so approvals and persona permissions remain the guardrails outside `yolo`. Project config cannot enable it. See [Tools](./tools.md#bash-only-mode).
+Bash-only mode is a separate flag, not a third mode. `/bash-only` restricts the model to `bash` for the session. `runtime.bashOnly` starts sessions in it. Every other tool is refused at execution, including session tools and `task`, and the model is told to use the shell on every request. The shell itself can mutate the workspace, so approvals and persona permissions remain the guardrails outside `yolo`. Project config cannot enable it. See [Tools](./tools.md#bash-only-mode).
 
 ## Approvals
 

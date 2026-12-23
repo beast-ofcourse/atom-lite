@@ -162,6 +162,10 @@ test("bash-only suppresses the Code Mode catalog while on and restores it when o
 });
 
 test("bash-only instruction appears in every request while on and never in history", async () => {
+  assert.equal(
+    BASH_ONLY_INSTRUCTION,
+    'Bash-only mode is active. The only tool available is "bash"; every other tool is blocked. Do all work through bash: read with cat, search with grep/rg, edit with sed/heredocs/python, fetch with curl, and verify by running build/test commands. Pass cwd explicitly; cd does not persist between calls.',
+  );
   const dir = tempWorkspace();
   try {
     const provider = new ScriptedProvider([
@@ -208,46 +212,178 @@ test("bash-only instruction appears in every request while on and never in histo
 test("bash-only instruction does not change the leading system prompt", async () => {
   const dir = tempWorkspace();
   try {
-    const offProvider = new ScriptedProvider([{ text: "off" }]);
-    const onProvider = new ScriptedProvider([{ text: "on" }]);
-    const baseOptions = {
+    const provider = new ScriptedProvider([{ text: "off" }, { text: "on" }]);
+    const runtime = new AgentRuntime({
+      provider,
       workspace: dir,
       tools: [readTool, bashTool],
       codeMode: { enabled: false },
-    };
-    const offRuntime = new AgentRuntime({
-      ...baseOptions,
-      provider: offProvider,
     });
-    const onRuntime = new AgentRuntime({
-      ...baseOptions,
-      provider: onProvider,
-      bashOnly: true,
-    });
-    await offRuntime.runAgentTurn(
-      "hi",
-      new InMemorySession("off", dir),
-      new AbortController().signal,
-    );
-    await onRuntime.runAgentTurn(
-      "hi",
-      new InMemorySession("on", dir),
-      new AbortController().signal,
+    const session = new InMemorySession("s", dir);
+    await runtime.runAgentTurn("hi", session, new AbortController().signal);
+    const leadingOff = JSON.stringify(provider.requests[0].messages[0]);
+    assert.ok(
+      !provider.requests[0].messages.some(
+        (message: any) => message.content === BASH_ONLY_INSTRUCTION,
+      ),
     );
 
-    const leading = (request: any) => JSON.stringify(request.messages[0]);
+    runtime.setBashOnly(true);
+    await runtime.runAgentTurn("hi", session, new AbortController().signal);
     assert.equal(
-      leading(offProvider.requests[0]),
-      leading(onProvider.requests[0]),
-      "leading system prompt must be identical",
+      JSON.stringify(provider.requests[1].messages[0]),
+      leadingOff,
+      "leading system prompt must be identical in the same session",
     );
     assert.ok(
-      onProvider.requests[0].messages.some(
+      provider.requests[1].messages.some(
         (message: any) =>
           message.role === "system" &&
           message.content === BASH_ONLY_INSTRUCTION,
       ),
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bash-only offers and runs the shell tool regardless of exposure", async () => {
+  for (const exposure of ["hidden", "deferred", "codemode"] as const) {
+    const dir = tempWorkspace();
+    try {
+      const provider = new ScriptedProvider([
+        {
+          toolCalls: [
+            { id: "b1", name: "bash", arguments: { command: "echo exposed" } },
+          ],
+        },
+        { text: "done" },
+      ]);
+      const runtime = new AgentRuntime({
+        provider,
+        workspace: dir,
+        tools: [{ ...bashTool, exposure }, readTool],
+        bashOnly: true,
+        codeMode: { enabled: false },
+      });
+      const session = new InMemorySession("s", dir);
+      await runtime.runAgentTurn("go", session, new AbortController().signal);
+      assert.deepEqual(offeredTools(provider.requests[0]), ["bash"], exposure);
+      const result = toolResults(session, "b1");
+      assert.notEqual(result.isError, true, exposure);
+      assert.match(result.content, /exposed/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("bash-only live runtime flag blocks inner calls from a stale context snapshot", async () => {
+  const dir = tempWorkspace();
+  try {
+    writeFileSync(join(dir, "a.txt"), "hello\n");
+    const runtime = new AgentRuntime({
+      provider: new ScriptedProvider([{ text: "done" }]),
+      workspace: dir,
+      tools: [readTool, bashTool],
+      codeMode: { enabled: true, mode: "direct" },
+    });
+    runtime.setBashOnly(true);
+    const staleContext = {
+      workspace: dir,
+      signal: new AbortController().signal,
+      mode: "yolo" as const,
+      bashOnly: false,
+    };
+    await assert.rejects(
+      () =>
+        runtime.runToolForCodeMode(
+          "read",
+          { path: "a.txt" },
+          { key: "k1" },
+          staleContext,
+        ),
+      (error: Error) => {
+        assert.equal(error.message, bashOnlyBlockMessage("read"));
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bash-only offers no tools when no shell tool is registered", async () => {
+  const dir = tempWorkspace();
+  try {
+    const provider = new ScriptedProvider([{ text: "done" }]);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [readTool],
+      bashOnly: true,
+      codeMode: { enabled: false },
+    });
+    await runtime.runAgentTurn(
+      "hi",
+      new InMemorySession("s", dir),
+      new AbortController().signal,
+    );
+    assert.deepEqual(offeredTools(provider.requests[0]), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bash-only blocks non-shell calls inside an execute script and runs inner bash calls", async () => {
+  const dir = tempWorkspace();
+  try {
+    writeFileSync(join(dir, "a.txt"), "hello\n");
+    const runtime = new AgentRuntime({
+      provider: new ScriptedProvider([{ text: "done" }]),
+      workspace: dir,
+      tools: [readTool, bashTool],
+      codeMode: { enabled: true, mode: "direct" },
+      bashOnly: true,
+    });
+    const signal = new AbortController().signal;
+    const context = {
+      workspace: dir,
+      signal,
+      mode: "yolo" as const,
+      bashOnly: true,
+    };
+    runtime.setCodeModeContext(context);
+    const execute = runtime
+      .getTools()
+      .find((tool: any) => tool.definition.name === "execute")!;
+
+    const blocked = await execute.execute(
+      {
+        id: "e1",
+        name: "execute",
+        arguments: { code: "return await tools.read({ path: 'a.txt' });" },
+      },
+      context,
+    );
+    assert.equal(blocked.isError, true);
+    assert.match(
+      blocked.content,
+      /Bash-only mode is active\. The "read" tool is disabled in bash-only mode/,
+    );
+
+    const ran = await execute.execute(
+      {
+        id: "e2",
+        name: "execute",
+        arguments: {
+          code: "return await tools.bash({ command: 'echo inner-script' });",
+        },
+      },
+      context,
+    );
+    assert.notEqual(ran.isError, true);
+    assert.match(ran.content, /inner-script/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -481,7 +617,16 @@ test("bash-only admits background bash jobs while blocking task", async () => {
     assert.notEqual(bgResult.isError, true);
     const started = JSON.parse(bgResult.content);
     assert.equal(started.status, "started");
-    backgroundTasks.cancelAll();
+    const finished = await backgroundTasks.wait(started.task_id, 5000);
+    assert.equal(finished?.status, "completed");
+    await new Promise((resolve) => setImmediate(resolve));
+    const notice = session.messages.find(
+      (message: any) =>
+        message.role === "system" &&
+        String(message.content).includes("[background task completed]"),
+    );
+    assert.ok(notice, "background completion notifies the session");
+    assert.match(String(notice.content), /bg-out/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
