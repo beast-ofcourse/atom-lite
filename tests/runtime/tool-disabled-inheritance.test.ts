@@ -117,7 +117,7 @@ test("subagent child never receives user-disabled tools and never executes them"
       providerFactory: () => provider,
       supportsVision: false,
       disabledTools: ["secret_tool"],
-      isToolDisabled: (name) => name === "secret_tool",
+      getDisabledTools: () => ["secret_tool"],
     };
     const task: BackgroundTask = mgr.startProducedJob(
       "subagent",
@@ -135,6 +135,16 @@ test("subagent child never receives user-disabled tools and never executes them"
     assert.ok(
       (requests[0].tools ?? []).some((tool) => tool.name === "read"),
       "other tools stay available",
+    );
+    assert.ok(
+      requests[0].messages.some(
+        (message) =>
+          message.role === "system" &&
+          typeof message.content === "string" &&
+          message.content ===
+            "User-disabled tools (unavailable, do not call): secret_tool.",
+      ),
+      "child receives the model-facing hint",
     );
     assert.equal(secret.runs, 0);
   } finally {
@@ -187,7 +197,7 @@ test("a tool disabled while a subagent is running is blocked by the live predica
       providerFactory: () => provider,
       supportsVision: false,
       disabledTools: [],
-      isToolDisabled: (name) => disabled && name === "secret_tool",
+      getDisabledTools: () => (disabled ? ["secret_tool"] : []),
     };
     const task: BackgroundTask = mgr.startProducedJob(
       "subagent",
@@ -201,10 +211,25 @@ test("a tool disabled while a subagent is running is blocked by the live predica
       (requests[0].tools ?? []).some((tool) => tool.name === "secret_tool"),
       "tool was initially offered before the toggle",
     );
+    assert.ok(
+      requests.length > 1 &&
+        !(requests[1].tools ?? []).some((tool) => tool.name === "secret_tool"),
+      "the next child request stops offering the tool after the toggle",
+    );
+    assert.ok(
+      requests[1].messages.some(
+        (message) =>
+          message.role === "system" &&
+          typeof message.content === "string" &&
+          message.content ===
+            "User-disabled tools (unavailable, do not call): secret_tool.",
+      ),
+      "the next child request carries the updated model-facing hint",
+    );
     assert.equal(
       secret.runs,
       0,
-      "the live disabled predicate must block the call",
+      "the live disabled source must block the call",
     );
   } finally {
     rmSync(workspace, { recursive: true, force: true });
@@ -239,7 +264,7 @@ test("the goal reviewer never receives user-disabled tools", async () => {
       tools: [readTool, bashTool],
       backgroundTasks: new BackgroundTaskManager(),
       supportsVision: false,
-      isToolDisabled: (name) => name === "bash",
+      getDisabledTools: () => ["bash"],
     });
     await spawner(
       {
@@ -255,6 +280,16 @@ test("the goal reviewer never receives user-disabled tools", async () => {
     const names = (requests[0].tools ?? []).map((tool) => tool.name);
     assert.ok(!names.includes("bash"), "reviewer must not get disabled bash");
     assert.ok(names.includes("read"), "reviewer keeps other allowed tools");
+    assert.ok(
+      requests[0].messages.some(
+        (message) =>
+          message.role === "system" &&
+          typeof message.content === "string" &&
+          message.content ===
+            "User-disabled tools (unavailable, do not call): bash.",
+      ),
+      "reviewer receives the model-facing hint",
+    );
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

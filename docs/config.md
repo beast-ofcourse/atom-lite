@@ -252,7 +252,7 @@ variant selection.
 | `maxTokensPerTurn`     | positive integer \| null   | `null`       | Optional per-turn token soft warning. `null` means no warning. User config only.                                                                                                                                                                                       |
 | `codeMode`             | object                     | see below    | Code Mode execution limits.                                                                                                                                                                                                                                            |
 | `toolSearch`           | object                     | see below    | Tool discovery settings.                                                                                                                                                                                                                                               |
-| `disabledTools`        | string[]                   | unset        | Tool names disabled through `/tools`. Optional with no default so "unset" (session-only) differs from `[]` (persistent, none disabled). User config only; project config is ignored with a warning. See [`runtime.disabledTools`](#runtimedisabledtools).              |
+| `disabledTools`        | string[]                   | unset        | Tool names disabled through `/tools`. Optional with no default: unset is session-only, `[]` opts into persistence. User config only. See [`runtime.disabledTools`](#runtimedisabledtools).                                                                             |
 | `checkpointing`        | boolean                    | (ignored)    | Deprecated: automatic checkpoints were removed. Accepted for config compatibility; no effect.                                                                                                                                                                          |
 
 ### `runtime.toolSearch`
@@ -275,12 +275,12 @@ variant selection.
 
 ### `runtime.disabledTools`
 
-Optional list of final model-visible tool names disabled by `/tools`. The key's presence is the persistence opt-in:
+Optional list of final model-visible tool names disabled by `/tools`. The presence of the key is the persistence opt-in.
 
-- **Absent (default):** `/tools` toggles are session-only and never write the user config. The session starts with no disabled tools.
-- **Present (including `[]`):** startup seeds the session's disabled set from the list, and every toggle or reset writes the sorted, unique list back to the user config's `runtime.disabledTools`. `/tools reset` writes `[]` and keeps the key, so persistence stays opted in.
+- **Absent (default):** `/tools` toggles are session-only. The session starts with no disabled tools and never writes the user config.
+- **Present (including `[]`):** startup seeds the session's disabled set from the list. Every toggle or reset writes the sorted, unique list back to the user config's `runtime.disabledTools`. `/tools reset` writes `[]` and keeps the key, so persistence stays opted in.
 
-Invalid entries (non-strings or empty strings) are dropped with a warning while valid entries still apply. Duplicates are collapsed. Unknown tool names are kept and stay inert until a tool with that name resolves. The setting is user-owned: a project config value is ignored with a warning. External edits to the file are not hot-reloaded during a session.
+Invalid entries (non-strings or empty strings) are dropped with a warning. Valid entries still apply. Duplicates are collapsed. Unknown tool names are kept and stay inert until a tool with that name resolves. The setting is user-owned: a project config value is ignored with a warning. External edits to the file are not hot-reloaded during a session.
 
 ## `subagents`
 

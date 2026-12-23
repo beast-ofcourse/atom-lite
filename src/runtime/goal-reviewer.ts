@@ -145,7 +145,8 @@ export interface GoalReviewerSpawnerDeps {
   web?: WebConfig;
   shell?: ShellConfig;
   formatter?: FormatterConfig;
-  isToolDisabled?: (name: string) => boolean;
+  /** Live source of user-disabled tool names (/tools). */
+  getDisabledTools?: () => readonly string[];
 }
 
 export function createGoalReviewerSpawner(
@@ -158,8 +159,9 @@ export function createGoalReviewerSpawner(
     if (signal.aborted) controller.abort();
 
     try {
+      const disabledNames = new Set(deps.getDisabledTools?.() ?? []);
       const filteredTools = filterReviewerTools(deps.tools).filter(
-        (tool) => !deps.isToolDisabled?.(tool.definition.name),
+        (tool) => !disabledNames.has(tool.definition.name),
       );
       const forcedPersona = forcedReviewerPersona(deps.persona);
 
@@ -175,8 +177,9 @@ export function createGoalReviewerSpawner(
             model: deps.model,
             workspace: deps.workspace,
             tools: filteredTools,
-            ...(deps.isToolDisabled
-              ? { isToolDisabled: deps.isToolDisabled }
+            disabledTools: [...disabledNames],
+            ...(deps.getDisabledTools
+              ? { getDisabledTools: deps.getDisabledTools }
               : {}),
             persona: forcedPersona,
             mode: "yolo",

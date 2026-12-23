@@ -34,6 +34,8 @@ export interface SearchablePickerOptions {
   onPreview?: (item: PickerItem) => void;
   /** Called for the highlighted item on Space; the overlay stays open. */
   onToggle?: (item: PickerItem) => void;
+  /** Override the no-match line shown when a filter matches nothing. */
+  noMatchText?: (query: string) => string;
   restoreFocus?: () => void;
   theme?: Theme;
 }
@@ -75,6 +77,7 @@ export function openSearchablePicker(
     onCancel,
     onPreview,
     onToggle,
+    noMatchText,
     restoreFocus,
   } = options;
   const closeOnSelect = options.closeOnSelect ?? true;
@@ -118,9 +121,10 @@ export function openSearchablePicker(
     listHost.clear();
     if (filtered.length === 0) {
       list = null;
-      listHost.addChild(
-        new Text(theme.tokens.dim(`  no models match “${query}”`)),
-      );
+      const emptyText = noMatchText
+        ? noMatchText(query)
+        : `no models match “${query}”`;
+      listHost.addChild(new Text(theme.tokens.dim(`  ${emptyText}`)));
       renderFilter();
       tui.requestRender();
       return;

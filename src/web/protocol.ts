@@ -159,6 +159,8 @@ export type WebToolEntry = ToolInventoryEntry;
 export interface WebToolSnapshot {
   entries: WebToolEntry[];
   disabledCount: number;
+  /** True when --no-tools suppresses every tool source. */
+  noTools?: boolean;
 }
 
 export type ClientMessage =

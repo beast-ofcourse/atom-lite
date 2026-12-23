@@ -53,6 +53,7 @@ import {
   resolveShellToolName,
 } from "../runtime/modes.js";
 import {
+  matchDisabledAlias,
   repairToolInput,
   resolveToolAlias,
   withToolRepairNote,
@@ -615,7 +616,8 @@ export class AgentRuntime {
   private variantId: string;
   private variants: ModelVariant[];
   private bashConcurrency: "serial" | "parallel";
-  private toolMap: Map<string, AgentRuntimeOptions["tools"][number]>;
+  private toolMap: Map<string, AgentRuntimeOptions["tools"][number]> =
+    new Map();
   private codeModeContext: ToolContext | null = null;
   private codeModeOptionsValue: AgentRuntimeOptions["codeMode"];
   private limits: AgentLimits;
@@ -657,7 +659,7 @@ export class AgentRuntime {
   private readonly cacheTracker = new CacheFingerprintTracker();
   private loadedToolNames = new Set<string>();
   private disabledToolNames = new Set<string>();
-  private isToolDisabledExternal: ((name: string) => boolean) | undefined;
+  private getDisabledToolsExternal: (() => readonly string[]) | undefined;
   private pendingToolChangeDetail: string | undefined;
   private toolsetVersion = 0;
   private toolDefinitionTokens = 0;
@@ -689,7 +691,7 @@ export class AgentRuntime {
       : defaultShell();
     this.codeModeOptionsValue = options.codeMode;
     this.disabledToolNames = new Set(options.disabledTools ?? []);
-    this.isToolDisabledExternal = options.isToolDisabled;
+    this.getDisabledToolsExternal = options.getDisabledTools;
     this.mode = options.mode ?? "yolo";
     this.bashOnly = options.bashOnly === true;
     this.maxTokensPerSession = options.maxTokensPerSession ?? null;
@@ -768,32 +770,7 @@ export class AgentRuntime {
         });
     });
 
-    this.toolMap = new Map(options.tools.map((t) => [t.definition.name, t]));
-    const baseTools = options.tools.filter(
-      (tool) => tool.definition.name !== "execute",
-    );
-    const scriptTools = baseTools.filter(
-      (tool) => !this.isToolDisabled(tool.definition.name),
-    );
-    if (
-      options.codeMode?.enabled !== false &&
-      baseTools.length > 0 &&
-      !this.isToolDisabled("execute")
-    ) {
-      const codeModeTool = createCodeModeTool(
-        this,
-        scriptTools,
-        options.codeMode,
-        this.loadedToolNames,
-      );
-      this.tools = [...baseTools, codeModeTool];
-      this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
-    } else {
-      this.tools = [...baseTools];
-      this.toolMap = new Map(this.tools.map((t) => [t.definition.name, t]));
-      this.contextManager.setPromptSuffix(null);
-    }
-    this.refreshToolTokenOverhead();
+    this.setTools(options.tools);
     this.limits = { ...DEFAULT_LIMITS, ...(options.limits ?? {}) };
     this.extensionDispatch = options.extensionDispatch;
     this.usageLedger = options.usageLedger;
@@ -1308,7 +1285,7 @@ export class AgentRuntime {
   }
 
   private toolAvailabilityKey(): string {
-    return `${this.questions ? "ask" : ""}|${[...this.disabledToolNames].sort().join(",")}`;
+    return `${this.questions ? "ask" : ""}|${this.getDisabledTools().join(",")}`;
   }
 
   /** Whether the configured dispatch has a handler for `event`. Absent a
@@ -1445,8 +1422,11 @@ export class AgentRuntime {
     atomContext: ToolContext,
     parentCallId?: string,
   ): Promise<unknown> {
-    if (this.isToolDisabled(name)) {
-      throw new Error(toolDisabledMessage(name));
+    const disabledName = matchDisabledAlias(name, (candidate) =>
+      this.isToolDisabled(candidate),
+    );
+    if (disabledName) {
+      throw new Error(toolDisabledMessage(disabledName));
     }
     let tool = this.toolMap.get(name);
     let resolvedName = name;
@@ -1710,17 +1690,18 @@ export class AgentRuntime {
     return this.tools;
   }
 
-  /** True when the user disabled this tool through /tools. */
-  isToolDisabled(name: string): boolean {
-    return (
-      this.disabledToolNames.has(name) ||
-      this.isToolDisabledExternal?.(name) === true
-    );
+  /** Sorted snapshot of the user-disabled tool names. */
+  getDisabledTools(): string[] {
+    const names = this.getDisabledToolsExternal?.() ?? this.disabledToolNames;
+    return [...new Set(names)].sort();
   }
 
-  /** Snapshot of the internal user-disabled names, sorted. */
-  getDisabledTools(): string[] {
-    return [...this.disabledToolNames].sort();
+  /** True when the user disabled this tool through /tools. */
+  isToolDisabled(name: string): boolean {
+    if (this.getDisabledToolsExternal) {
+      return this.getDisabledToolsExternal().includes(name);
+    }
+    return this.disabledToolNames.has(name);
   }
 
   /** Replace the user-disabled set; rebuilds the toolset on the next request. */
@@ -3417,7 +3398,7 @@ export class AgentRuntime {
                   maxTokensPerTurn: this.maxTokensPerTurn,
                   supportsVision: this.supportsVision,
                   disabledTools: this.getDisabledTools(),
-                  isToolDisabled: (name: string) => this.isToolDisabled(name),
+                  getDisabledTools: () => this.getDisabledTools(),
                 })
             : undefined,
           onToolOutput: (
@@ -3764,9 +3745,9 @@ export class AgentRuntime {
     this.syncStaticContext(false, this.activeFiles(session));
 
     const tools = options?.tools ?? [];
-    const toolDefs = this.selectOfferedTools(tools, this.codeModeSurface()).map(
-      (tool) => tool.definition,
-    );
+    const toolDefs = this.selectOfferedTools(tools, this.codeModeSurface())
+      .filter((tool) => this.toolAvailable(tool.definition.name))
+      .map((tool) => tool.definition);
     this.captureRequestSettings(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];

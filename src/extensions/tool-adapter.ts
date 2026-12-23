@@ -492,6 +492,8 @@ export interface ToolResolutionOptions {
   allowlist?: ReadonlySet<string>;
   /** Tool names the user disabled through /tools. */
   disabledTools?: ReadonlySet<string>;
+  /** Runtime availability gate (for example interactive-only tools without a client). */
+  isToolAvailable?: (name: string) => boolean;
 }
 
 /**
@@ -523,14 +525,18 @@ export function resolveModelTools(options: ToolResolutionOptions): Tool[] {
     ...extensionTools,
     ...hostTools.slice(options.builtInTools?.length ?? 0),
   ];
+  const allowlist = options.allowlist;
   const allowlisted =
-    options.allowlist && options.allowlist.size > 0
-      ? resolved.filter((tool) => options.allowlist!.has(tool.definition.name))
+    allowlist && allowlist.size > 0
+      ? resolved.filter((tool) => allowlist.has(tool.definition.name))
       : resolved;
-  if (!options.disabledTools || options.disabledTools.size === 0) {
-    return allowlisted;
-  }
-  return allowlisted.filter(
-    (tool) => !options.disabledTools!.has(tool.definition.name),
-  );
+  const disabledTools = options.disabledTools;
+  const enabled =
+    !disabledTools || disabledTools.size === 0
+      ? allowlisted
+      : allowlisted.filter((tool) => !disabledTools.has(tool.definition.name));
+  const available = options.isToolAvailable;
+  return available
+    ? enabled.filter((tool) => available(tool.definition.name))
+    : enabled;
 }

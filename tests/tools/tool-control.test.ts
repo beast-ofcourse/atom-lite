@@ -97,7 +97,7 @@ test("reset clears disabled tools, persists an empty list, and is a no-op when e
     ok: true,
     message: "no tools are disabled",
   });
-  assert.deepEqual(f.persisted, []);
+  assert.deepEqual(f.persisted, [[]]);
   assert.deepEqual(f.changes, []);
 
   f.control.setEnabled("bash", false);
@@ -108,7 +108,7 @@ test("reset clears disabled tools, persists an empty list, and is a no-op when e
     message: "tools reset: all tools enabled",
   });
   assert.deepEqual(f.state.list(), []);
-  assert.deepEqual(f.persisted, [["bash"], ["bash", "read"], []]);
+  assert.deepEqual(f.persisted, [[], ["bash"], ["bash", "read"], []]);
   assert.deepEqual(f.changes, [1, 2, 0]);
 });
 
@@ -144,6 +144,34 @@ test("unknown names from config stay inert, are preserved on write-back, and app
     withGhost.entries.find((entry) => entry.name === "ghost_tool")?.state,
     "off",
   );
+});
+
+test("a persistence failure rolls back the state and skips onChange", () => {
+  const state = new ToolDisabledState();
+  let changes = 0;
+  const control = new ToolControl({
+    state,
+    inventory: () =>
+      buildToolInventory({
+        builtInTools: [hostTool("bash")],
+        disabledTools: state.snapshot(),
+        codeModeEnabled: false,
+      }),
+    onChange: () => {
+      changes += 1;
+    },
+    persist: () => {
+      throw new Error("disk full");
+    },
+  });
+  assert.throws(() => control.setEnabled("bash", false), /disk full/);
+  assert.deepEqual(state.list(), []);
+  assert.equal(changes, 0);
+
+  state.disable("bash");
+  assert.throws(() => control.reset(), /disk full/);
+  assert.deepEqual(state.list(), ["bash"]);
+  assert.equal(changes, 0);
 });
 
 test("without a persist callback toggling never writes configuration", () => {

@@ -160,6 +160,175 @@ function tempRoot(prefix: string): {
   return { root, home, configHome, project };
 }
 
+function spawnTui(options: {
+  project: string;
+  home: string;
+  configHome: string;
+  args?: string[];
+}) {
+  let raw = "";
+  const proc = pty.spawn(
+    process.execPath,
+    [join(process.cwd(), "dist", "cli", "main.js"), ...(options.args ?? [])],
+    {
+      name: "xterm-256color",
+      cols: 140,
+      rows: 40,
+      cwd: options.project,
+      env: {
+        ...process.env,
+        HOME: options.home,
+        XDG_CONFIG_HOME: options.configHome,
+        TERM: "xterm-256color",
+        NO_COLOR: "1",
+      },
+    },
+  );
+  proc.onData((data: string) => {
+    raw += data;
+  });
+  async function waitFor(
+    needle: string,
+    since: number,
+    label: string,
+    timeoutMs = 20000,
+  ): Promise<void> {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (stripAnsi(raw.slice(since)).includes(needle)) return;
+      await sleep(150);
+    }
+    assert.fail(
+      `timed out waiting for ${label} (${JSON.stringify(needle)}); tail: ${stripAnsi(raw.slice(since)).slice(-1200)}`,
+    );
+  }
+  return { proc, waitFor, rawLength: () => raw.length };
+}
+
+test("headless one-shot /tools prints the inventory without a provider call", async () => {
+  const stub = await startStub();
+  const { home, configHome, project } = tempRoot("atom-headless-tools-");
+  writeUserConfig(configHome, stub.url);
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        join(process.cwd(), "dist", "cli", "main.js"),
+        "--json",
+        "--no-session",
+        "/tools",
+      ],
+      {
+        cwd: project,
+        env: {
+          ...process.env,
+          HOME: home,
+          XDG_CONFIG_HOME: configHome,
+          NO_COLOR: "1",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, stderr);
+    const parsed = JSON.parse(stdout.trim());
+    assert.match(parsed.result, /Built-in:/);
+    assert.match(parsed.result, /\[on\] bash/);
+    assert.equal(
+      stub.requests.length,
+      0,
+      "the headless /tools listing must not start a turn",
+    );
+  } finally {
+    await stub.close();
+  }
+});
+
+test("TUI /tools with --no-tools reports tools are disabled", async () => {
+  const stub = await startStub();
+  const { home, configHome, project } = tempRoot("atom-tui-notools-");
+  writeUserConfig(configHome, stub.url);
+  const tui = spawnTui({
+    project,
+    home,
+    configHome,
+    args: ["--no-tools"],
+  });
+  try {
+    await tui.waitFor("ready", 0, "TUI footer");
+    const since = tui.rawLength();
+    tui.proc.write("/tools\r");
+    await tui.waitFor(
+      "tools are disabled (--no-tools)",
+      since,
+      "no-tools listing",
+    );
+  } finally {
+    tui.proc.kill();
+    await stub.close();
+  }
+});
+
+test("TUI /tools text forms persist toggles when runtime.disabledTools is present", async () => {
+  const stub = await startStub();
+  const { home, configHome, project } = tempRoot("atom-tui-tools-persist-");
+  const configPath = writeUserConfig(configHome, stub.url, {
+    runtime: { mode: "yolo", disabledTools: ["bash"] },
+  });
+  const tui = spawnTui({ project, home, configHome });
+  try {
+    await tui.waitFor("ready", 0, "TUI footer");
+    let since = tui.rawLength();
+    tui.proc.write("/tools list\r");
+    await tui.waitFor("[off] bash", since, "seeded disabled bash");
+
+    since = tui.rawLength();
+    tui.proc.write("/tools on bash\r");
+    await tui.waitFor(
+      "bash: on (applies from next turn)",
+      since,
+      "enable confirmation",
+    );
+    assert.deepEqual(
+      JSON.parse(readFileSync(configPath, "utf8")).runtime.disabledTools,
+      [],
+    );
+
+    since = tui.rawLength();
+    tui.proc.write("/tools off webfetch\r");
+    await tui.waitFor(
+      "webfetch: off (applies from next turn)",
+      since,
+      "disable confirmation",
+    );
+    assert.deepEqual(
+      JSON.parse(readFileSync(configPath, "utf8")).runtime.disabledTools,
+      ["webfetch"],
+    );
+
+    since = tui.rawLength();
+    tui.proc.write("/tools reset\r");
+    await tui.waitFor(
+      "tools reset: all tools enabled",
+      since,
+      "reset confirmation",
+    );
+    const saved = JSON.parse(readFileSync(configPath, "utf8"));
+    assert.deepEqual(saved.runtime.disabledTools, []);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(saved.runtime, "disabledTools"),
+      true,
+    );
+  } finally {
+    tui.proc.kill();
+    await stub.close();
+  }
+});
+
 test("TUI /tools picker disables a tool, applies next turn, and re-enables it", async () => {
   const stub = await startStub();
   let proc: ReturnType<typeof pty.spawn> | undefined;
@@ -222,6 +391,14 @@ test("TUI /tools picker disables a tool, applies next turn, and re-enables it", 
     await sleep(200);
     proc.write("\r");
     await sleep(600);
+
+    // Session-only toggles survive /new within the same process.
+    const beforeNew = raw.length;
+    proc.write("/new\r");
+    await sleep(800);
+    proc.write("/tools list\r");
+    await waitFor("[off] bash", beforeNew, "bash stays off after /new");
+    await sleep(200);
 
     const beforeTurn1 = raw.length;
     proc.write("first question\r");

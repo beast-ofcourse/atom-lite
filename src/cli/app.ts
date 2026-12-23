@@ -85,6 +85,8 @@ import {
   bareCommandName,
   createCommandRegistry,
   discoverPromptTemplates,
+  parseCommandInput,
+  runToolsCommand,
   shadowedBuiltinTemplates,
   type CommandContext,
 } from "./commands.js";
@@ -148,11 +150,8 @@ import type {
   StagedExtensionSet,
 } from "../extensions/loader.js";
 import type { ExtensionUICallbacks } from "../extensions/ui.js";
-import {
-  formatToolInventory,
-  resolveToolsAndInventory,
-  type ToolInventory,
-} from "../tools/inventory.js";
+import { buildToolInventory, type ToolInventory } from "../tools/inventory.js";
+import { resolveModelTools } from "../extensions/tool-adapter.js";
 import { ToolControl } from "../tools/tool-control.js";
 import { ToolDisabledState } from "../tools/user-disabled.js";
 import { openToolsPicker } from "./tools-picker.js";
@@ -922,28 +921,38 @@ export async function run(args: string[]): Promise<void> {
   // same inputs at every refresh point. No cached snapshot: a runtime mutation
   // or reload must be visible on the next turn, and --no-tools must suppress
   // every tool source.
-  const toolResolutionOptions = (includeMcp: boolean) => ({
-    builtInTools,
-    extensionLoader,
+  const currentMcpTools = (includeMcp: boolean) =>
     // createMcpTools requires the concrete class (private fields), which
     // the no-servers stub cannot be; the stub path never reaches it
     // because mcpApi is undefined then.
-    mcpTools:
-      includeMcp && mcpApi
-        ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
-        : [],
-    mcpServers: includeMcp ? mcpManager.status() : [],
-    allowlist: toolAllowlist,
-    useTools,
-    disabledTools: disabledTools.snapshot(),
-    codeModeEnabled: config.runtime.codeMode.enabled !== false,
-    isToolAvailable: (name: string) =>
-      name !== "question" || questions !== undefined,
-  });
+    includeMcp && mcpApi
+      ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
+      : [];
   const currentTools = (includeMcp: boolean) =>
-    resolveToolsAndInventory(toolResolutionOptions(includeMcp)).tools;
+    resolveModelTools({
+      builtInTools,
+      mcpTools: currentMcpTools(includeMcp),
+      loader: extensionLoader,
+      useTools,
+      allowlist: toolAllowlist,
+      disabledTools: disabledTools.snapshot(),
+      isToolAvailable: (name: string) =>
+        name !== "question" || questions !== undefined,
+    });
   const currentToolInventory = (): ToolInventory =>
-    resolveToolsAndInventory(toolResolutionOptions(true)).inventory;
+    buildToolInventory({
+      builtInTools,
+      extensionLoader,
+      mcpTools: currentMcpTools(true),
+      mcpServers: mcpManager.status(),
+      allowlist: toolAllowlist,
+      useTools,
+      disabledTools: disabledTools.snapshot(),
+      codeModeEnabled: config.runtime.codeMode.enabled !== false,
+      bashOnly: currentBashOnly,
+      isToolAvailable: (name: string) =>
+        name !== "question" || questions !== undefined,
+    });
   // The loader owns handler dispatch; the CLI delegates so every host event
   // goes through the same awaited, error-contained seam.
   const writeStreamRecord = (record: unknown): void => {
@@ -1128,7 +1137,7 @@ export async function run(args: string[]): Promise<void> {
       model: modelOverride ?? provider.model,
       workspace: session.workspace,
       tools: currentTools(false),
-      isToolDisabled: (name: string) => disabledTools.has(name),
+      getDisabledTools: () => disabledTools.list(),
       persona: agentReg.get("reviewer"),
       backgroundTasks,
       web: config.web,
@@ -1239,10 +1248,12 @@ export async function run(args: string[]): Promise<void> {
   };
 
   const toolsSnapshot = () => {
-    const entries = currentToolInventory().entries;
+    const inventory = currentToolInventory();
     return {
-      entries,
-      disabledCount: entries.filter((entry) => entry.state === "off").length,
+      entries: inventory.entries,
+      disabledCount: inventory.entries.filter((entry) => entry.state === "off")
+        .length,
+      noTools: inventory.noTools,
     };
   };
 
@@ -1669,6 +1680,7 @@ export async function run(args: string[]): Promise<void> {
         runtime.setTools(currentTools(true));
       }
       const trimmedOneShot = (oneShot || "").trim();
+      const parsedOneShot = parseCommandInput(trimmedOneShot);
       if (trimmedOneShot.startsWith("/btw")) {
         const q = trimmedOneShot.slice(4).trim();
         if (!q) throw new Error("usage: /btw <question>");
@@ -1678,6 +1690,17 @@ export async function run(args: string[]): Promise<void> {
         });
         if (jsonMode) emitJsonResult(answer, session.id);
         else process.stdout.write(answer + "\n");
+      } else if (parsedOneShot?.name === "tools") {
+        const output = runToolsCommand(parsedOneShot.args, {
+          listTools: (query) => toolControl.list(query),
+          setToolEnabled: setToolEnabledFromUi,
+          toggleTool: toggleToolFromUi,
+          resetTools: resetToolsFromUi,
+        });
+        if (output !== undefined) {
+          if (jsonMode) emitJsonResult(output, session.id);
+          else process.stdout.write(output + "\n");
+        }
       } else {
         const result = await runtime.runAgentTurn(
           oneShot || " ",
@@ -3788,7 +3811,7 @@ export async function run(args: string[]): Promise<void> {
     },
     searchSessions: searchSessionsInStore,
     renameSession,
-    listTools: (query) => formatToolInventory(currentToolInventory(), query),
+    listTools: (query) => toolControl.list(query),
     setToolEnabled: setToolEnabledFromUi,
     toggleTool: toggleToolFromUi,
     resetTools: resetToolsFromUi,
@@ -5494,6 +5517,7 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function openToolsPickerFlow(): boolean {
+    if (currentToolInventory().noTools) return false;
     uiModalOpen = true;
     let handle: ReturnType<typeof openToolsPicker>;
     handle = openToolsPicker({

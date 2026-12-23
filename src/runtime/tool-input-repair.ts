@@ -5,6 +5,23 @@ export const TOOL_NAME_ALIASES: Readonly<Record<string, string>> = {
   Bash: "shell",
 };
 
+/**
+ * Resolve the disabled tool name for a call, including alias variants that
+ * point at the same target (bash/Bash -> shell). Returns the disabled name.
+ */
+export function matchDisabledAlias(
+  name: string,
+  isDisabled: (name: string) => boolean,
+): string | undefined {
+  if (isDisabled(name)) return name;
+  const target = TOOL_NAME_ALIASES[name];
+  if (target === undefined) return undefined;
+  for (const [key, value] of Object.entries(TOOL_NAME_ALIASES)) {
+    if (key !== name && value === target && isDisabled(key)) return key;
+  }
+  return undefined;
+}
+
 type Schema = Record<string, unknown>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

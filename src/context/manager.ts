@@ -134,11 +134,11 @@ export interface ContextStaticState {
   files?: string | null;
   /** Rendered time-budget reminder for the current turn. */
   time?: string | null;
-  /** Rendered MCP server list for the direct surface; kept at the tail to preserve the cached prefix. */
+  /** Rendered MCP server list for the direct surface; appended to the per-request tail to preserve the cached prefix. */
   mcpServers?: string | null;
-  /** Rendered bash-only instruction; kept at the tail to preserve the cached prefix. */
+  /** Rendered bash-only instruction; appended to the per-request tail to preserve the cached prefix. */
   bashOnly?: string | null;
-  /** Model-facing hint naming user-disabled tools (/tools); never stored in history. */
+  /** Model-facing hint naming user-disabled tools (/tools); appended to the per-request tail and never stored in history. */
   disabledTools?: string | null;
   /** Structured source for the one-shot post-compaction instruction. */
   continuation?: {

@@ -643,8 +643,11 @@ export class SubagentCoordinator {
           state,
           maxOutputBytes: this.limits(ctx).maxToolOutputBytes,
         });
+        const disabledNames = new Set(
+          ctx.getDisabledTools?.() ?? ctx.disabledTools ?? [],
+        );
         const availableTools = (ctx.tools ?? []).filter(
-          (tool) => !ctx.isToolDisabled?.(tool.definition.name),
+          (tool) => !disabledNames.has(tool.definition.name),
         );
         const childTools = withBashEvidence(
           [
@@ -664,8 +667,10 @@ export class SubagentCoordinator {
           model: model.model,
           workspace: childWorkspace,
           tools: childTools,
-          disabledTools: ctx.disabledTools ?? [],
-          ...(ctx.isToolDisabled ? { isToolDisabled: ctx.isToolDisabled } : {}),
+          disabledTools: [...disabledNames],
+          ...(ctx.getDisabledTools
+            ? { getDisabledTools: ctx.getDisabledTools }
+            : {}),
           persona,
           mode: "yolo",
           codeMode: { enabled: false },

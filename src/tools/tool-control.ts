@@ -53,10 +53,16 @@ export class ToolControl {
   setEnabled(name: string, enabled: boolean): ToolControlOutcome {
     const target = this.find(name);
     if (!target.ok) return target;
+    const before = this.state.list();
     if (enabled) this.state.enable(name);
     else this.state.disable(name);
+    try {
+      this.persist?.(this.state.list());
+    } catch (error) {
+      this.state.set(before);
+      throw error;
+    }
     this.onChange();
-    this.persist?.(this.state.list());
     return {
       ok: true,
       message: `${name}: ${enabled ? "on" : "off"} (applies from next turn)`,
@@ -70,12 +76,19 @@ export class ToolControl {
   }
 
   reset(): ToolControlOutcome {
-    if (this.state.size === 0) {
+    const before = this.state.list();
+    if (before.length === 0) {
+      this.persist?.([]);
       return { ok: true, message: "no tools are disabled" };
     }
     this.state.reset();
+    try {
+      this.persist?.(this.state.list());
+    } catch (error) {
+      this.state.set(before);
+      throw error;
+    }
     this.onChange();
-    this.persist?.(this.state.list());
     return { ok: true, message: "tools reset: all tools enabled" };
   }
 }

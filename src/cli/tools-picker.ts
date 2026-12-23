@@ -1,5 +1,9 @@
 import type { PickerItem } from "./picker.js";
-import { openSearchablePicker, type SearchablePicker } from "./picker.js";
+import {
+  openSearchablePicker,
+  type SearchablePicker,
+  type SearchablePickerOptions,
+} from "./picker.js";
 import { darkTheme, type Theme } from "./theme.js";
 import type { ToolInventoryEntry } from "../tools/inventory.js";
 import { firstLine, toolOriginLabel } from "../tools/inventory.js";
@@ -12,7 +16,7 @@ export function toolPickerItem(entry: ToolInventoryEntry): PickerItem {
         ? "[off]"
         : "[locked]";
   const parts: string[] = [toolOriginLabel(entry.origin)];
-  if (entry.exposure !== "direct") parts.push(entry.exposure);
+  if (entry.exposure !== "direct") parts.push(`[${entry.exposure}]`);
   const description = firstLine(entry.description);
   if (description) parts.push(description);
   if (entry.state === "locked") {
@@ -39,8 +43,8 @@ export function toolPickerStatus(
 }
 
 export interface ToolsPickerOptions {
-  tui: any;
-  container: any;
+  tui: SearchablePickerOptions["tui"];
+  container: SearchablePickerOptions["container"];
   theme?: Theme;
   /** Current inventory entries; re-read after every toggle so labels stay in sync. */
   getEntries: () => ToolInventoryEntry[];
@@ -70,8 +74,6 @@ export function openToolsPicker(
     options.onClose?.();
   };
 
-  const status = (): string => toolPickerStatus(options.getEntries());
-
   picker = openSearchablePicker({
     tui: options.tui,
     container: options.container,
@@ -80,23 +82,20 @@ export function openToolsPicker(
     items: toolPickerItems(options.getEntries()),
     maxVisible: options.maxVisible ?? 15,
     closeOnSelect: false,
+    noMatchText: (query) => `no tools match "${query}"`,
     onToggle: (item) => {
-      const entry = options
-        .getEntries()
-        .find((candidate) => candidate.name === item.value);
+      const entries = options.getEntries();
+      const entry = entries.find((candidate) => candidate.name === item.value);
       if (!entry) return;
-      if (entry.state === "locked") {
-        picker.setStatus(
-          `tool ${entry.name} is locked: ${entry.reason ?? "unavailable"}`,
-        );
-        return;
-      }
       const message = options.toggleTool(entry.name);
-      const after = options
-        .getEntries()
-        .find((candidate) => candidate.name === entry.name);
-      picker.updateItems(toolPickerItems(options.getEntries()));
-      picker.setStatus(after?.state === entry.state ? message : status());
+      const after = options.getEntries();
+      picker.updateItems(toolPickerItems(after));
+      picker.setStatus(
+        after.find((candidate) => candidate.name === entry.name)?.state ===
+          entry.state
+          ? message
+          : toolPickerStatus(after),
+      );
     },
     onSelect: () => {
       picker.close();
@@ -114,6 +113,6 @@ export function openToolsPicker(
     restoreFocus: options.restoreFocus,
   });
 
-  picker.setStatus(status());
+  picker.setStatus(toolPickerStatus(options.getEntries()));
   return { picker, close };
 }

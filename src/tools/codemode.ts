@@ -471,6 +471,20 @@ export function createCodeModeTool(
       }),
       signal ? { signal } : undefined,
     );
+    const errorMessage =
+      result.ok === true ? "" : (result.error?.message ?? "");
+    if (errorMessage.startsWith("TOOL_DISABLED_BY_USER:")) {
+      return {
+        content: errorMessage,
+        isError: true,
+        images: runImages,
+        details: {
+          toolCalls: result.toolCalls,
+          truncated: result.truncated,
+          warnings: undefined,
+        },
+      };
+    }
     return {
       content: formatCodeModeResult(result, maxOutputBytes),
       isError: result.ok !== true,

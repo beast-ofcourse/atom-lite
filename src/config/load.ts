@@ -127,11 +127,15 @@ function normalizeDisabledTools(
   }
   const out: string[] = [];
   for (const entry of value) {
-    if (typeof entry !== "string" || !entry.trim()) {
+    if (typeof entry !== "string") {
       warn?.("runtime.disabledTools: non-string entry ignored");
       continue;
     }
     const name = entry.trim();
+    if (!name) {
+      warn?.("runtime.disabledTools: empty entry ignored");
+      continue;
+    }
     if (!out.includes(name)) out.push(name);
   }
   return out;

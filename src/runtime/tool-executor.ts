@@ -4,6 +4,7 @@ import type { ToolResult } from "../tools/types.js";
 import { resolve } from "node:path";
 import { LockManager, type Release } from "./locks.js";
 import {
+  matchDisabledAlias,
   repairToolInput,
   resolveToolAlias,
   withToolRepairNote,
@@ -217,15 +218,15 @@ export class ToolExecutor {
           ? { ...call, name: alias.name }
           : call;
         const tool = alias?.tool ?? toolMap.get(call.name);
-        if (
-          ctx.isToolDisabled?.(call.name) ||
-          (targetCall.name !== call.name &&
-            ctx.isToolDisabled?.(targetCall.name))
-        ) {
+        const disabledName = ctx.isToolDisabled
+          ? (matchDisabledAlias(call.name, ctx.isToolDisabled) ??
+            matchDisabledAlias(targetCall.name, ctx.isToolDisabled))
+          : undefined;
+        if (disabledName) {
           results[i] = {
             toolCallId: call.id,
             name: call.name,
-            content: toolDisabledMessage(call.name),
+            content: toolDisabledMessage(disabledName),
             isError: true,
           };
           return;

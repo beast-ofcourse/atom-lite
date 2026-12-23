@@ -191,8 +191,8 @@ export interface SubagentStartInfo {
   supportsVision?: boolean;
   /** User-disabled tool names at capture time (/tools). */
   disabledTools?: string[];
-  /** Live predicate for user-disabled tools; survives later toggles. */
-  isToolDisabled?: (name: string) => boolean;
+  /** Live source of user-disabled tool names; survives later toggles. */
+  getDisabledTools?: () => readonly string[];
 }
 
 export interface AgentRuntimeOptions {
@@ -302,8 +302,8 @@ export interface AgentRuntimeOptions {
   ) => Promise<any[]> | any[];
   /** Tool names the user disabled via /tools (initial snapshot). */
   disabledTools?: Iterable<string>;
-  /** Live predicate for user-disabled tools; combined with disabledTools. */
-  isToolDisabled?: (name: string) => boolean;
+  /** Live source of user-disabled tool names; overrides disabledTools when provided. */
+  getDisabledTools?: () => readonly string[];
 }
 
 /** A session event read back from the durable log. Event shapes are additive. */

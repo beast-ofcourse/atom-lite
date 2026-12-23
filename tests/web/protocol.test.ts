@@ -3951,9 +3951,29 @@ test("tools list and toggle over the web protocol", async () => {
     const locked = await client.waitForNext("error");
     assert.match(locked.message, /is locked: MCP server disabled/);
     assert.equal(snapshot.disabledCount, 2);
+
+    client.send({ type: "set_tool_enabled", name: "ghost", enabled: true });
+    const unknown = await client.waitForNext("error");
+    assert.match(unknown.message, /unknown tool: ghost/);
   } finally {
     client.close();
     other.close();
+    await server.close();
+  }
+});
+
+test("set_tool_enabled reports when tool switching is unavailable", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+    client.send({ type: "set_tool_enabled", name: "bash", enabled: false });
+    const err = await client.waitForNext("error");
+    assert.equal(err.message, "tool switching is disabled");
+  } finally {
+    client.close();
     await server.close();
   }
 });

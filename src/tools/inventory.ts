@@ -5,6 +5,7 @@ import {
   resolveModelTools,
   type ToolSourceLoader,
 } from "../extensions/tool-adapter.js";
+import { resolveShellToolName } from "../runtime/modes.js";
 
 export type ToolOrigin =
   | { kind: "builtin" }
@@ -45,10 +46,12 @@ export interface ToolInventoryOptions {
   useTools?: boolean;
   disabledTools?: ReadonlySet<string>;
   codeModeEnabled?: boolean;
+  /** True in bash-only mode: only the registered shell tool stays on. */
+  bashOnly?: boolean;
   isToolAvailable?: (name: string) => boolean;
 }
 
-export const EXECUTE_TOOL_DESCRIPTION =
+const EXECUTE_TOOL_DESCRIPTION =
   "Run one JavaScript program with every available tool as tools.<name>";
 
 export function firstLine(text: string): string {
@@ -95,8 +98,33 @@ function mcpServerLockReason(server: McpServerInventoryStatus): string {
   return `MCP server ${server.state}`;
 }
 
+interface InventoryDraft {
+  name: string;
+  description: string;
+  origin: ToolOrigin;
+  exposure: ToolExposure;
+  sourceReason?: string;
+  inactive?: boolean;
+  lockedReason?: string;
+  placeholder?: boolean;
+  needsBaseTool?: boolean;
+}
+
+function resolveModelToolsForOptions(options: ToolInventoryOptions): Tool[] {
+  return resolveModelTools({
+    builtInTools: options.builtInTools,
+    mcpTools: options.mcpTools,
+    loader: options.extensionLoader,
+    useTools: options.useTools,
+    allowlist: options.allowlist,
+    disabledTools: options.disabledTools,
+    isToolAvailable: options.isToolAvailable,
+  });
+}
+
 export function buildToolInventory(
   options: ToolInventoryOptions,
+  resolvedTools?: Tool[],
 ): ToolInventory {
   if (options.useTools === false) return { entries: [], noTools: true };
   const disabled = options.disabledTools ?? new Set<string>();
@@ -108,100 +136,62 @@ export function buildToolInventory(
   const builtInTools = options.builtInTools ?? [];
   const mcpTools = options.mcpTools ?? [];
   const mcpServers = options.mcpServers ?? [];
-  const entries: ToolInventoryEntry[] = [];
-
-  const stateFor = (
-    name: string,
-    exposure: ToolExposure,
-    source: { reason?: string; inactive?: boolean } = {},
-  ): Pick<ToolInventoryEntry, "state" | "reason" | "disabledByUser"> => {
-    const disabledByUser = disabled.has(name);
-    if (allowlist && !allowlist.has(name)) {
-      return {
-        state: "locked",
-        reason: "not in --tools allowlist",
-        disabledByUser,
-      };
-    }
-    if (source.reason) {
-      return { state: "locked", reason: source.reason, disabledByUser };
-    }
-    if (exposure === "hidden") {
-      return { state: "locked", reason: "hidden exposure", disabledByUser };
-    }
-    if (source.inactive) {
-      return {
-        state: "locked",
-        reason: "inactive (setActiveTools)",
-        disabledByUser,
-      };
-    }
-    if (!isToolAvailable(name)) {
-      return {
-        state: "locked",
-        reason: "unavailable in this client",
-        disabledByUser,
-      };
-    }
-    if (disabledByUser) return { state: "off", disabledByUser };
-    return { state: "on", disabledByUser };
-  };
+  const resolved = resolvedTools ?? resolveModelToolsForOptions(options);
+  const resolvedNames = new Set(resolved.map((tool) => tool.definition.name));
+  const drafts: InventoryDraft[] = [];
 
   for (const tool of builtInTools) {
-    const name = tool.definition.name;
-    const exposure = effectiveExposure(tool);
-    entries.push({
-      name,
+    drafts.push({
+      name: tool.definition.name,
       description: tool.definition.description,
       origin: { kind: "builtin" },
-      exposure,
-      ...stateFor(name, exposure),
+      exposure: effectiveExposure(tool),
     });
   }
   if (
     options.codeModeEnabled !== false &&
     !builtInTools.some((tool) => tool.definition.name === "execute")
   ) {
-    const name = "execute";
-    const exposure: ToolExposure = "direct";
-    entries.push({
-      name,
+    drafts.push({
+      name: "execute",
       description: EXECUTE_TOOL_DESCRIPTION,
       origin: { kind: "builtin" },
-      exposure,
-      ...stateFor(name, exposure),
+      exposure: "direct",
+      needsBaseTool: true,
     });
   }
 
   for (const tool of mcpTools) {
-    const name = tool.definition.name;
-    const exposure = effectiveExposure(tool);
-    entries.push({
-      name,
+    drafts.push({
+      name: tool.definition.name,
       description: tool.definition.description,
       origin: { kind: "mcp", server: tool.mcpServer?.name ?? "mcp" },
-      exposure,
-      ...stateFor(name, exposure),
+      exposure: effectiveExposure(tool),
     });
   }
   for (const server of mcpServers) {
     if (server.state === "ready") continue;
-    const name = `mcp__${server.name}`;
-    entries.push({
-      name,
+    drafts.push({
+      name: `mcp__${server.name}`,
       description: `MCP server ${server.name}`,
       origin: { kind: "mcp", server: server.name },
       exposure: "direct",
-      state: "locked",
-      reason: mcpServerLockReason(server),
-      disabledByUser: disabled.has(name),
+      lockedReason: mcpServerLockReason(server),
+      placeholder: true,
     });
   }
 
   const claimed = new Set<string>([
+    "execute",
     ...builtInTools.map((tool) => tool.definition.name),
     ...mcpTools.map((tool) => tool.definition.name),
   ]);
+  const extensionDrafts: Array<{
+    draft: InventoryDraft;
+    baseName: string;
+    extensionId: string;
+    eligible: boolean;
+  }> = [];
   for (const loaded of options.extensionLoader?.list() ?? []) {
     const status = loaded.status ?? "loaded";
     const id = loaded.id ?? "extension";
@@ -215,19 +205,90 @@ export function buildToolInventory(
         active !== null &&
         active !== undefined &&
         !active.has(tool.name);
-      const nameEligible = !sourceReason && exposure !== "hidden" && !inactive;
-      const name = nameEligible
-        ? claimExtensionToolName(tool.name, id, claimed)
-        : tool.name;
-      entries.push({
-        name,
-        description: tool.description,
-        origin: { kind: "extension", id },
-        exposure,
-        ...stateFor(name, exposure, { reason: sourceReason, inactive }),
+      const eligible =
+        !sourceReason &&
+        exposure !== "hidden" &&
+        !inactive &&
+        tool.name !== "execute";
+      extensionDrafts.push({
+        baseName: tool.name,
+        extensionId: id,
+        eligible,
+        draft: {
+          name: "",
+          description: tool.description,
+          origin: { kind: "extension", id },
+          exposure,
+          sourceReason,
+          inactive,
+          ...(tool.name === "execute"
+            ? { lockedReason: "reserved name (execute)" }
+            : {}),
+        },
       });
     }
   }
+  // Eligible tools claim names first, exactly like collectExtensionTools, so
+  // their final names match what the model is offered. Locked tools claim
+  // afterwards and can never shadow an offered name.
+  for (const entry of extensionDrafts) {
+    if (!entry.eligible) continue;
+    entry.draft.name = claimExtensionToolName(
+      entry.baseName,
+      entry.extensionId,
+      claimed,
+    );
+  }
+  for (const entry of extensionDrafts) {
+    if (entry.eligible) continue;
+    entry.draft.name = claimExtensionToolName(
+      entry.baseName,
+      entry.extensionId,
+      claimed,
+    );
+  }
+  for (const entry of extensionDrafts) drafts.push(entry.draft);
+
+  const bashOnlyShell = options.bashOnly
+    ? resolveShellToolName(drafts.map((draft) => draft.name))
+    : undefined;
+
+  const entries: ToolInventoryEntry[] = drafts.map((draft) => {
+    const disabledByUser = disabled.has(draft.name);
+    const base = {
+      name: draft.name,
+      description: draft.description,
+      origin: draft.origin,
+      exposure: draft.exposure,
+    };
+    const locked = (reason: string): ToolInventoryEntry => ({
+      ...base,
+      state: "locked",
+      reason,
+      disabledByUser,
+    });
+    if (!draft.placeholder && allowlist && !allowlist.has(draft.name)) {
+      return locked("not in --tools allowlist");
+    }
+    if (draft.sourceReason) return locked(draft.sourceReason);
+    if (draft.lockedReason) return locked(draft.lockedReason);
+    if (draft.exposure === "hidden") return locked("hidden exposure");
+    if (draft.inactive) return locked("inactive (setActiveTools)");
+    if (options.bashOnly && draft.name !== bashOnlyShell) {
+      return locked("bash-only mode");
+    }
+    if (!isToolAvailable(draft.name)) {
+      return locked("unavailable in this client");
+    }
+    if (draft.needsBaseTool && resolvedNames.size === 0 && !disabledByUser) {
+      return locked("no available tools");
+    }
+    return {
+      ...base,
+      state: disabledByUser ? "off" : "on",
+      disabledByUser,
+    };
+  });
 
   entries.sort((a, b) => {
     const [rankA, keyA] = originOrder(a.origin);
@@ -245,17 +306,8 @@ export function resolveToolsAndInventory(options: ToolInventoryOptions): {
   tools: Tool[];
   inventory: ToolInventory;
 } {
-  return {
-    tools: resolveModelTools({
-      builtInTools: options.builtInTools,
-      mcpTools: options.mcpTools,
-      loader: options.extensionLoader,
-      useTools: options.useTools,
-      allowlist: options.allowlist,
-      disabledTools: options.disabledTools,
-    }),
-    inventory: buildToolInventory(options),
-  };
+  const tools = resolveModelToolsForOptions(options);
+  return { tools, inventory: buildToolInventory(options, tools) };
 }
 
 export function formatToolInventory(

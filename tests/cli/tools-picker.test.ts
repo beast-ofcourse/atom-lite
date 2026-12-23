@@ -6,6 +6,7 @@ import {
   toolPickerStatus,
 } from "../../dist/cli/tools-picker.js";
 import { buildToolInventory } from "../../dist/tools/inventory.js";
+import { ToolControl } from "../../dist/tools/tool-control.js";
 import { ToolDisabledState } from "../../dist/tools/user-disabled.js";
 import type { Tool } from "../../dist/tools/types.js";
 
@@ -124,7 +125,7 @@ test("toolPickerItem formats on, off, locked, origin, exposure, and reason", () 
   assert.equal(off.label, "[off] deferred_tool");
   assert.equal(
     off.description,
-    "Extension ext · deferred · Deferred capability",
+    "Extension ext · [deferred] · Deferred capability",
   );
 
   const locked = toolPickerItem({
@@ -150,23 +151,35 @@ test("toolPickerItem formats on, off, locked, origin, exposure, and reason", () 
   );
 });
 
+function fixtureControl() {
+  const f = fixture();
+  const control = new ToolControl({
+    state: f.state,
+    inventory: () => f.inventory(),
+    onChange: () => {},
+  });
+  return { ...f, control };
+}
+
 test("Space toggles the highlighted tool in place and updates labels and count", () => {
   const h = harness();
-  const { state, inventory } = fixture();
+  const { state, inventory, control } = fixtureControl();
   let closed = 0;
+  let restored = 0;
   const handle = openToolsPicker({
     tui: h.tui,
     container: h.container,
     getEntries: () => inventory().entries,
     toggleTool: (name) => {
-      if (state.has(name)) state.enable(name);
-      else state.disable(name);
-      return `${name}: toggled`;
+      const result = control.toggle(name);
+      return result.ok ? result.message : result.error;
     },
     onClose: () => {
       closed += 1;
     },
-    restoreFocus: () => {},
+    restoreFocus: () => {
+      restored += 1;
+    },
   });
   const initial = renderTree(h.added[0]).join("\n");
   assert.match(initial, /\[on\] bash/);
@@ -190,6 +203,7 @@ test("Space toggles the highlighted tool in place and updates labels and count",
 
   h.send("\r");
   assert.equal(closed, 1);
+  assert.equal(restored, 1, "Enter restores focus");
   assert.equal(h.removed.length, 1);
   handle.close();
   assert.equal(closed, 1, "close is idempotent");
@@ -197,14 +211,14 @@ test("Space toggles the highlighted tool in place and updates labels and count",
 
 test("Space on a locked row changes nothing and explains the reason in the status line", () => {
   const h = harness();
-  const { state, inventory } = fixture();
+  const { state, inventory, control } = fixtureControl();
   openToolsPicker({
     tui: h.tui,
     container: h.container,
     getEntries: () => inventory().entries,
     toggleTool: (name) => {
-      state.disable(name);
-      return `${name}: toggled`;
+      const result = control.toggle(name);
+      return result.ok ? result.message : result.error;
     },
     onClose: () => {},
     restoreFocus: () => {},
@@ -215,20 +229,24 @@ test("Space on a locked row changes nothing and explains the reason in the statu
   h.send(" ");
   assert.equal(state.size, 0);
   const after = renderTree(h.added[0]).join("\n");
+  assert.match(after, /\[locked\] mcp__srv/);
   assert.match(after, /tool mcp__srv is locked: MCP server disabled/);
   assert.equal(h.removed.length, 0);
 });
 
-test("typing filters tools and Escape closes and restores focus", () => {
+test("typing filters tools, no-match text is tools-specific, and Escape closes and restores focus", () => {
   const h = harness();
-  const { inventory } = fixture();
+  const { inventory, control } = fixtureControl();
   let restored = 0;
   let closed = 0;
   openToolsPicker({
     tui: h.tui,
     container: h.container,
     getEntries: () => inventory().entries,
-    toggleTool: (name) => `${name}: toggled`,
+    toggleTool: (name) => {
+      const result = control.toggle(name);
+      return result.ok ? result.message : result.error;
+    },
     onClose: () => {
       closed += 1;
     },
@@ -241,6 +259,9 @@ test("typing filters tools and Escape closes and restores focus", () => {
   assert.match(filtered, /\[on\] webfetch/);
   assert.ok(!filtered.includes("[on] bash"));
   assert.ok(!filtered.includes("deferred_tool"));
+
+  for (const ch of "zzz") h.send(ch);
+  assert.match(renderTree(h.added[0]).join("\n"), /no tools match "webzzz"/);
 
   h.send("\x1b");
   assert.equal(closed, 1);

@@ -3315,7 +3315,10 @@ export async function startWebServer(
         try {
           sendTo(client, {
             type: "tools",
-            ...(options.toolsStatus?.() ?? { entries: [], disabledCount: 0 }),
+            ...(options.toolsStatus?.() ?? {
+              entries: [],
+              disabledCount: 0,
+            }),
           });
         } catch (err) {
           fail(client, err);

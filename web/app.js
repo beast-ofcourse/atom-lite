@@ -3848,10 +3848,19 @@ function syncToolsControls() {
   }
 }
 
-function renderTools(entries, disabledCount) {
+let lastToolsSnapshot = null;
+
+function renderTools(entries, disabledCount, noTools) {
   toolsList.replaceChildren();
   const list = Array.isArray(entries) ? entries : [];
-  if (list.length === 0) {
+  lastToolsSnapshot = {
+    entries: list,
+    disabledCount: Number(disabledCount) || 0,
+    noTools: noTools === true,
+  };
+  if (noTools) {
+    toolsList.append(overlayEmpty("tools are disabled (--no-tools)"));
+  } else if (list.length === 0) {
     toolsList.append(overlayEmpty("No tools available."));
   } else {
     let currentGroup = "";
@@ -3890,7 +3899,7 @@ function renderTools(entries, disabledCount) {
       description.className = "overlay-item-sub";
       const parts = [toolOriginLabel(entry.origin)];
       if (entry.exposure && entry.exposure !== "direct") {
-        parts.push(entry.exposure);
+        parts.push(`[${entry.exposure}]`);
       }
       const firstLine = String(entry.description ?? "")
         .split(/\r?\n/)
@@ -4857,7 +4866,7 @@ function handleMessage(message) {
       renderMcp(message.servers);
       break;
     case "tools":
-      renderTools(message.entries, message.disabledCount);
+      renderTools(message.entries, message.disabledCount, message.noTools);
       break;
     case "error":
       modelButton.disabled = readOnly;
@@ -4874,6 +4883,13 @@ function handleMessage(message) {
       if (!toolsModal.hidden) {
         toolsRefresh.disabled = false;
         toolsRefresh.textContent = "Refresh";
+        if (lastToolsSnapshot) {
+          renderTools(
+            lastToolsSnapshot.entries,
+            lastToolsSnapshot.disabledCount,
+            lastToolsSnapshot.noTools,
+          );
+        }
       }
       providerBusy = false;
       providerKeySave.disabled = false;

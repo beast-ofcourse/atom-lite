@@ -125,6 +125,64 @@ export interface CommandContext {
   requestExit(): void;
 }
 
+export const TOOLS_USAGE =
+  "usage: /tools [list [query] | off <name> | on <name> | toggle <name> | reset]";
+
+export type ToolsCommandHandlers = Pick<
+  CommandContext,
+  | "listTools"
+  | "setToolEnabled"
+  | "toggleTool"
+  | "resetTools"
+  | "openToolsPicker"
+>;
+
+/**
+ * Shared /tools argument handling for the interactive registry and the
+ * headless one-shot path. Returns the line to print, or undefined when the
+ * picker opened.
+ */
+export function runToolsCommand(
+  args: string,
+  handlers: ToolsCommandHandlers,
+): string | undefined {
+  const trimmed = (args ?? "").trim();
+  if (!trimmed) {
+    if (handlers.openToolsPicker?.()) return undefined;
+    return typeof handlers.listTools === "function"
+      ? handlers.listTools()
+      : "tools unavailable";
+  }
+  const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  const head = match?.[1] ?? trimmed;
+  const rest = (match?.[2] ?? "").trim();
+  if (head === "list") {
+    return typeof handlers.listTools === "function"
+      ? handlers.listTools(rest)
+      : "tools unavailable";
+  }
+  if (head === "reset") {
+    return typeof handlers.resetTools === "function"
+      ? handlers.resetTools()
+      : "tools unavailable";
+  }
+  if (head === "off" || head === "on") {
+    if (!rest) return TOOLS_USAGE;
+    return typeof handlers.setToolEnabled === "function"
+      ? handlers.setToolEnabled(rest, head === "on")
+      : "tools unavailable";
+  }
+  if (head === "toggle") {
+    if (!rest) return TOOLS_USAGE;
+    return typeof handlers.toggleTool === "function"
+      ? handlers.toggleTool(rest)
+      : "tools unavailable";
+  }
+  return typeof handlers.toggleTool === "function"
+    ? handlers.toggleTool(trimmed)
+    : "tools unavailable";
+}
+
 /** Pi-style `$@` / `$ARGUMENTS` substitution for a prompt template body. */
 export function expandPromptTemplate(content: string, args: string): string {
   return content.replace(/\$@|\$ARGUMENTS/g, () => args.trim());
@@ -1158,66 +1216,8 @@ export function createCommandRegistry(
     argumentHint:
       "[list [query] | off <name> | on <name> | toggle <name> | reset]",
     run(ctx, args) {
-      const trimmed = (args ?? "").trim();
-      const usage =
-        "usage: /tools [list [query] | off <name> | on <name> | toggle <name> | reset]";
-      if (!trimmed) {
-        if (ctx.openToolsPicker?.()) return;
-        ctx.appendLine(
-          typeof ctx.listTools === "function"
-            ? ctx.listTools()
-            : "tools unavailable",
-        );
-        return;
-      }
-      const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
-      const head = match?.[1] ?? trimmed;
-      const rest = (match?.[2] ?? "").trim();
-      if (head === "list") {
-        ctx.appendLine(
-          typeof ctx.listTools === "function"
-            ? ctx.listTools(rest)
-            : "tools unavailable",
-        );
-        return;
-      }
-      if (head === "reset") {
-        ctx.appendLine(
-          typeof ctx.resetTools === "function"
-            ? ctx.resetTools()
-            : "tools unavailable",
-        );
-        return;
-      }
-      if (head === "off" || head === "on") {
-        if (!rest) {
-          ctx.appendLine(usage);
-          return;
-        }
-        ctx.appendLine(
-          typeof ctx.setToolEnabled === "function"
-            ? ctx.setToolEnabled(rest, head === "on")
-            : "tools unavailable",
-        );
-        return;
-      }
-      if (head === "toggle") {
-        if (!rest) {
-          ctx.appendLine(usage);
-          return;
-        }
-        ctx.appendLine(
-          typeof ctx.toggleTool === "function"
-            ? ctx.toggleTool(rest)
-            : "tools unavailable",
-        );
-        return;
-      }
-      ctx.appendLine(
-        typeof ctx.toggleTool === "function"
-          ? ctx.toggleTool(trimmed)
-          : "tools unavailable",
-      );
+      const output = runToolsCommand(args, ctx);
+      if (output !== undefined) ctx.appendLine(output);
     },
   });
   registry.register({

@@ -202,6 +202,39 @@ test("an alias call to a disabled tool is blocked and the alias target never run
   );
 });
 
+test("the Bash alias is blocked when bash is disabled and the alias target never runs", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-bash-alias-"));
+  const shell = makeTool("shell");
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        { id: "b1", name: "Bash", arguments: { command: "echo hi" } },
+      ],
+    },
+    { text: "done" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace,
+    tools: [shell],
+    disabledTools: ["bash"],
+    codeMode: { enabled: false },
+    backgroundTasks: null,
+  });
+  const session = new InMemorySession("bash-alias-session", workspace);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  assert.equal(shell.runs, 0, "alias target must never execute");
+  const result = session.messages.find(
+    (message) => message.role === "tool" && message.toolCallId === "b1",
+  );
+  assert.equal(result?.isError, true);
+  assert.equal(
+    result?.role === "tool" ? result.content : "",
+    toolDisabledMessage("bash"),
+  );
+});
+
 test("disabling synthetic execute removes it from the offered tools and blocks calls", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-execute-"));
   const read = makeTool("read");
@@ -277,6 +310,131 @@ test("Code Mode scripts cannot reach a disabled tool and the implementation neve
     result?.role === "tool" ? result.content : "",
     toolDisabledMessage("bash"),
   );
+});
+
+test("Code Mode execute catalog and script search omit a disabled tool", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-catalog-"));
+  const bash = makeTool("bash");
+  const read = makeTool("read");
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider(
+    [
+      {
+        toolCalls: [
+          {
+            id: "cat1",
+            name: "execute",
+            arguments: {
+              code: 'const r = await search("bash"); return r.items;',
+            },
+          },
+        ],
+      },
+      { text: "done" },
+    ],
+    { respond: capture(requests) },
+  );
+  const runtime = new AgentRuntime({
+    provider,
+    workspace,
+    tools: [bash, read],
+    disabledTools: ["bash"],
+    codeMode: { enabled: true, mode: "execute" },
+    backgroundTasks: null,
+  });
+  const session = new InMemorySession("catalog-session", workspace);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  const catalog = systemTexts(requests[0])
+    .map((text) => {
+      const at = text.indexOf("Code Mode tools");
+      return at === -1 ? "" : text.slice(at);
+    })
+    .find((text) => text.length > 0);
+  assert.ok(catalog, "execute mode renders the Code Mode catalog");
+  assert.ok(!catalog.includes("bash"), `catalog must omit bash: ${catalog}`);
+  assert.ok(catalog.includes("read"), `catalog keeps read: ${catalog}`);
+  const result = session.messages.find(
+    (message) => message.role === "tool" && message.toolCallId === "cat1",
+  );
+  assert.notEqual(result?.isError, true);
+  assert.equal(result?.role === "tool" ? result.content : "", "[]");
+  assert.equal(bash.runs, 0);
+});
+
+test("a tool toggled off while a Code Mode script runs is blocked with TOOL_DISABLED_BY_USER", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-midturn-"));
+  const bash = makeTool("bash");
+  let runtimeRef: AgentRuntime | undefined;
+  const toggleTool = makeTool("toggle_tool");
+  toggleTool.execute = async (call: ToolCall): Promise<ToolResult> => {
+    toggleTool.runs += 1;
+    runtimeRef?.setDisabledTools(["bash"]);
+    return { toolCallId: call.id, name: "toggle_tool", content: "toggled" };
+  };
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "mid1",
+          name: "execute",
+          arguments: {
+            code: "await tools.toggle_tool({}); return await tools.bash({ command: 'echo hi' });",
+          },
+        },
+      ],
+    },
+    { text: "done" },
+  ]);
+  runtimeRef = new AgentRuntime({
+    provider,
+    workspace,
+    tools: [toggleTool, bash],
+    codeMode: { enabled: true, mode: "direct" },
+    backgroundTasks: null,
+  });
+  const session = new InMemorySession("midturn-session", workspace);
+  await runtimeRef.runAgentTurn("go", session, new AbortController().signal);
+
+  assert.equal(bash.runs, 0, "disabled tool must never execute");
+  const result = session.messages.find(
+    (message) => message.role === "tool" && message.toolCallId === "mid1",
+  );
+  assert.equal(result?.isError, true);
+  assert.ok(
+    (result?.role === "tool" ? result.content : "").startsWith(
+      toolDisabledMessage("bash"),
+    ),
+    `expected disabled error prefix, got: ${result?.role === "tool" ? result.content : ""}`,
+  );
+});
+
+test("boot generate() filters disabled tools from the offered list", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-generate-"));
+  const bash = makeTool("bash");
+  const read = makeTool("read");
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider([{ text: "btw answer" }], {
+    respond: capture(requests),
+  });
+  const runtime = new AgentRuntime({
+    provider,
+    workspace,
+    tools: [bash, read],
+    disabledTools: ["bash"],
+    codeMode: { enabled: false },
+    backgroundTasks: null,
+  });
+  const session = new InMemorySession("generate-session", workspace);
+  await runtime.generate(
+    "side question",
+    session,
+    new AbortController().signal,
+    {
+      tools: runtime.getTools(),
+    },
+  );
+  assert.deepEqual(toolNames(requests[0]), ["read"]);
 });
 
 test("tool_search never returns, loads, or offers a disabled deferred tool", async () => {

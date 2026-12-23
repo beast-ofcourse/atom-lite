@@ -244,35 +244,41 @@ The `todo` tool stores open and completed items as session state. It supports `r
 
 ## `/tools` command
 
-`/tools` lists every tool the runtime knows about — built-in, extension, and MCP — in one grouped inventory and lets you toggle individual tools off and on. It is described in [Commands](./commands.md#tools); this section describes the semantics.
+`/tools` lists every tool the runtime knows about: built-in, extension, and MCP. It also toggles individual tools off and on. [Commands](./commands.md#tools) lists the command forms. This section describes the behavior.
 
-In the TUI, `/tools` with no arguments opens a searchable picker. Rows are grouped by origin: `Built-in` (including the synthetic `execute` when Code Mode is enabled and `tool_search` when enabled), `Extension <id>`, then `MCP <server>`. Within a group tools are sorted by final model-visible name, including extension collision renames. Non-direct tools show their exposure (`[deferred]`, `[codemode]`, `[model-only]`, `[hidden]`). Space toggles the highlighted tool; Enter closes; Escape cancels; typing filters; Up/Down and Page Up/Page Down scroll. The status line shows the disabled count and `applies from next turn`.
+In the TUI, `/tools` with no arguments opens a searchable picker. Rows are ordered by origin: `Built-in` first (including the synthetic `execute` when Code Mode is enabled and `tool_search` when enabled), then each `Extension <id>`, then each `MCP <server>`. Tools within one origin sort by final model-visible name. Extension collision renames are already applied. Every row's description starts with its origin and includes the first line of the tool description. Non-direct tools also show a bracketed exposure tag such as `[deferred]`, `[codemode]`, `[model-only]`, or `[hidden]`.
+
+Type to filter. Use Up/Down or Page Up/Page Down to scroll. Press **Space** to toggle the highlighted tool. The picker stays open so you can change several tools. Press Enter to close it, or Escape to cancel. The status line shows the disabled count and `applies from next turn`. Locked rows cannot be toggled. Pressing Space on one shows the lock reason in the status line.
 
 Text forms work without the picker:
 
-| Form                                     | Result                                                                                                         |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `/tools list [query]`                    | Grouped listing, filtered case-insensitively on name and description. No matches → `no tools match "<query>"`. |
-| `/tools off <name>`                      | `<name>: off (applies from next turn)`                                                                         |
-| `/tools on <name>`                       | `<name>: on (applies from next turn)`                                                                          |
-| `/tools toggle <name>` / `/tools <name>` | Flips the tool; same confirmation.                                                                             |
-| `/tools reset`                           | `tools reset: all tools enabled` (or `no tools are disabled`).                                                 |
-| unknown name                             | `unknown tool: <name>`; nothing changes.                                                                       |
-| locked name                              | `tool <name> is locked: <reason>`; nothing changes.                                                            |
+| Form                                      | Result                                                                                                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `/tools list [query]`                     | Grouped listing, filtered case-insensitively on name and description. No matches → `no tools match "<query>"`. |
+| `/tools off <name>`                       | `<name>: off (applies from next turn)`                                                                         |
+| `/tools on <name>`                        | `<name>: on (applies from next turn)`                                                                          |
+| `/tools toggle <name>` or `/tools <name>` | Flips the tool. Same confirmation.                                                                             |
+| `/tools reset`                            | `tools reset: all tools enabled`, or `no tools are disabled`.                                                  |
+| unknown name                              | `unknown tool: <name>`. Nothing changes.                                                                       |
+| locked name                               | `tool <name> is locked: <reason>`. Nothing changes.                                                            |
 
-Inventory rows show `[on]`, `[off]`, or `[locked: <reason>]`. A tool is locked when it is absent for a reason other than the user's toggle, in this precedence order:
+The text listing and the Web UI group rows under `Built-in:`, `Extension <id>:`, and `MCP <server>:` headings. Inventory rows show `[on]`, `[off]`, or `[locked: <reason>]`.
+
+A tool is locked when it is absent for a reason other than your toggle. Locked reasons use this precedence order:
 
 1. `not in --tools allowlist`
-2. source unavailable: `MCP server disabled`, `MCP server failed: <first line of error>`, `MCP server <state>`, or `extension not loaded (<status>)`
+2. Source unavailable: `MCP server disabled`, `MCP server failed: <first line of error>`, `MCP server <state>`, or `extension not loaded (<status>)`
 3. `hidden exposure`
 4. `inactive (setActiveTools)`
-5. `unavailable in this client` (for example an interactive-only tool without a client)
+5. `bash-only mode`
+6. `unavailable in this client`, for example an interactive-only tool without a client
+7. `no available tools`, for the synthetic `execute` tool when every non-execute tool is unavailable or disabled
 
-With `--no-tools`, `/tools` prints `tools are disabled (--no-tools)`. While an MCP server is not ready its tools are not discovered, so its group shows one locked server-level row `mcp__<server>` instead of stale tool names. Locked rows cannot be toggled.
+With `--no-tools`, `/tools list` and the Web UI show `tools are disabled (--no-tools)`, and the TUI picker does not open. While an MCP server is not ready its tools are not discovered. Its group shows one locked server-level row `mcp__<server>` instead of stale tool names. Locked rows cannot be toggled.
 
 ### Enforcement and model hint
 
-A disabled tool is removed from the model-visible tool set on the next request, so it is absent from the direct surface, the Code Mode script catalog and search, and `tool_search` candidates. The runtime also keeps the live disabled set and rejects any stale, scripted, or aliased call (`bash`/`Bash` → `shell`) with an error tool result starting `TOOL_DISABLED_BY_USER: <name>` without running the tool. Subagent child runtimes and the goal reviewer inherit the disabled set.
+A disabled tool is removed from the model-visible tool set on the next request. It is absent from the direct surface, from the Code Mode script catalog and script search, and from `tool_search` candidates. The runtime also keeps the live disabled set. A stale, scripted, or aliased call (`bash` or `Bash` → `shell`) returns an error tool result that starts with `TOOL_DISABLED_BY_USER: <name>`. The tool does not run. Subagent child runtimes and the goal reviewer inherit the disabled set and the model-facing hint.
 
 When the disabled set is non-empty, every model request carries one system message:
 
@@ -280,9 +286,9 @@ When the disabled set is non-empty, every model request carries one system messa
 User-disabled tools (unavailable, do not call): <names>.
 ```
 
-Names are sorted and deduplicated. The line is rebuilt from live state on every request (so it survives compaction) and is never written to the session history or shown in the TUI/Web transcript.
+Names are sorted and deduplicated. The line is rebuilt from live state on every request, so compaction cannot lose it. It is never written to session history and never shown in the TUI or Web UI transcript.
 
-Toggles are session-scoped by default: `/new` keeps them, process exit clears them, and the user config is never written. Add `runtime.disabledTools` to the user config to opt into persistence; see [`runtime.disabledTools`](./config.md#runtimedisabledtools).
+Toggles are session-scoped by default. `/new` keeps them and process exit clears them. The user config is never written. Add `runtime.disabledTools` to the user config to opt into persistence. See [`runtime.disabledTools`](./config.md#runtimedisabledtools).
 
 ## Tool search
 
