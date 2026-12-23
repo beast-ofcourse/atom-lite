@@ -434,10 +434,13 @@ export const FormatterConfigSchema = z
 export type FormatterEntry = z.infer<typeof FormatterEntrySchema>;
 export type FormatterConfig = z.infer<typeof FormatterConfigSchema>;
 
+export const InstructionsSchema = z.array(z.string().min(1));
+
 export const ConfigSchema = z
   .object({
     defaultProvider: z.string().default("openai-compatible"),
     providers: z.record(z.string(), ProviderConfigSchema).default({}),
+    instructions: InstructionsSchema.default([]),
     modelThinkingLevels: z
       .record(
         z.string(),

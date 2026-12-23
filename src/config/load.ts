@@ -4,6 +4,7 @@ import { mergeFormatterConfig } from "./formatter-merge.js";
 import {
   ConfigSchema,
   InstalledExtensionSchema,
+  InstructionsSchema,
   ProviderConfigSchema,
   type Config,
 } from "./schema.js";
@@ -169,6 +170,20 @@ function warnMcpExposureConflicts(raw: unknown, warn: Warning): void {
       );
     }
   }
+}
+
+function readInstructions(
+  raw: Record<string, unknown>,
+  path: string,
+  warn: Warning,
+): string[] {
+  if (!Object.prototype.hasOwnProperty.call(raw, "instructions")) return [];
+  const parsed = InstructionsSchema.safeParse(raw.instructions);
+  if (parsed.success) return parsed.data;
+  warn(
+    `config ${path}: instructions: ${formatIssues(parsed.error)}; using defaults`,
+  );
+  return [];
 }
 
 function sanitizeProviders(
@@ -368,6 +383,9 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     projectFormatter = undefined;
   }
 
+  const userInstructions = readInstructions(userRaw, userPath, warn);
+  const projectInstructions = readInstructions(projectRaw, projectPath, warn);
+
   // Precedence (low -> high): defaults, user, project (allowed non-secret),
   // env, overrides. Security-critical user settings (approvalMode) are not
   // overridden by project config.
@@ -378,6 +396,9 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     // Provider profiles and the default provider are user-owned: a repository
     // must not be able to redirect credentials to its own endpoint.
     defaultProvider: userRaw.defaultProvider ?? DEFAULT_CONFIG.defaultProvider,
+    // Instruction lists concatenate instead of replacing: user entries first,
+    // then project entries, each in its own order.
+    instructions: [...userInstructions, ...projectInstructions],
     providers: {
       ...(DEFAULT_CONFIG.providers as Record<string, unknown>),
       ...((userRaw.providers as object) ?? {}),
