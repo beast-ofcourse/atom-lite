@@ -208,6 +208,10 @@ import {
   PROVIDER_PRESETS,
   type ProviderPreset,
 } from "../providers/catalog.js";
+import {
+  configuredInstructionUrls,
+  fetchInstructionUrls,
+} from "../context/instructions.js";
 import { ContextManager } from "../context/manager.js";
 
 import type { QuestionContext, QuestionOutcome } from "../runtime/questions.js";
@@ -509,6 +513,15 @@ export async function run(args: string[]): Promise<void> {
     for (const message of configWarnings)
       process.stderr.write(`atom-lite: ${message}\n`);
   }
+  let refreshConfigWarning: (() => void) | undefined;
+  const reportInstructionWarning = (message: string): void => {
+    if (interactive) {
+      configWarnings.push(message);
+      refreshConfigWarning?.();
+    } else {
+      process.stderr.write(`atom-lite: ${message}\n`);
+    }
+  };
 
   // one-shot task from positional or stdin
   let stdinTask = "";
@@ -995,6 +1008,14 @@ export async function run(args: string[]): Promise<void> {
   let startupSummary: InstanceType<typeof StartupSummary> | undefined;
   let startupSummaryReady = false;
 
+  const configuredUrls = configuredInstructionUrls(config.instructions);
+  const instructionUrlContent = await fetchInstructionUrls(
+    configuredUrls,
+    undefined,
+    undefined,
+    reportInstructionWarning,
+  );
+
   const contextManager = new ContextManager({
     systemPrompt: baseSystemPrompt,
     compactionStrategy,
@@ -1012,6 +1033,9 @@ export async function run(args: string[]): Promise<void> {
     provider,
     model: modelOverride ?? provider.model ?? "default",
     userInstructionsPath: undefined,
+    instructions: config.instructions,
+    instructionUrlContent,
+    onInstructionWarning: reportInstructionWarning,
     usageLedger,
   });
 
@@ -1778,6 +1802,10 @@ export async function run(args: string[]): Promise<void> {
   const statusBar = new StatusLine(theme);
   const configWarning = new ConfigWarning(theme);
   configWarning.setMessages(configWarnings);
+  refreshConfigWarning = () => {
+    configWarning.setMessages(configWarnings);
+    tui.requestRender();
+  };
   const footer = new Footer(theme);
   const activity = new Activity({ theme, onChange: () => updateStatus() });
   tuiReady = true;
@@ -5133,6 +5161,20 @@ export async function run(args: string[]): Promise<void> {
           },
         );
       }
+    } else if (e.type === "instructions_updated") {
+      if (e.added.length || e.changed.length) {
+        appendLine(
+          `instructions updated: ${[...e.added, ...e.changed].join(", ")}`,
+          theme.tokens.dim,
+        );
+      }
+      if (e.removed.length) {
+        appendLine(
+          `instructions removed: ${e.removed.join(", ")}`,
+          theme.tokens.dim,
+        );
+      }
+      tui.requestRender();
     } else if (e.type === "goal_state" || e.type === "ledger_state") {
       syncGoalPanel();
     } else if (e.type === "goal_review_started") {

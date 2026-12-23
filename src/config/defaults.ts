@@ -1,5 +1,6 @@
 export const DEFAULT_CONFIG = {
   defaultProvider: "kilo",
+  instructions: [] as string[],
   modelVariants: {} as Record<string, string>,
   providers: {
     kilo: {

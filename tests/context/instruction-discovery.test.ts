@@ -1,12 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ContextManager } from "../../dist/context/manager.js";
+import {
+  ContextManager,
+  type ContextManagerOptions,
+} from "../../dist/context/manager.js";
 import { discoverInstructionPaths } from "../../dist/context/instructions.js";
 
-function manager(dir: string): ContextManager {
+function manager(
+  dir: string,
+  overrides: Partial<ContextManagerOptions> = {},
+): ContextManager {
   return new ContextManager({
     systemPrompt: "system",
     maxInputTokens: null,
@@ -20,6 +32,8 @@ function manager(dir: string): ContextManager {
     } as any,
     model: "test",
     userInstructionsPath: join(dir, "missing-user-AGENTS.md"),
+    userMemoryPath: join(dir, "missing-user-MEMORY.md"),
+    ...overrides,
   });
 }
 
@@ -152,4 +166,156 @@ test("discovery returns no paths for a target outside the workspace", () => {
     discoverInstructionPaths(dir, join(outside, "file.txt")),
     [],
   );
+});
+
+// Contract: configured relative, glob, ~, and absolute entries load in list order.
+test("configured relative, glob, home, and absolute instruction entries load in order", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-configured-paths-"));
+  const home = mkdtempSync(join(tmpdir(), "atom-configured-home-"));
+  const absoluteDir = mkdtempSync(join(tmpdir(), "atom-configured-abs-"));
+  mkdirSync(join(dir, "nested"));
+  mkdirSync(join(dir, "docs", "guidelines"), { recursive: true });
+  writeFileSync(join(dir, "nested", "rules.md"), "relative rules");
+  writeFileSync(join(dir, "docs", "guidelines", "b.md"), "guideline b");
+  writeFileSync(join(dir, "docs", "guidelines", "a.md"), "guideline a");
+  writeFileSync(join(home, "personal.md"), "home rules");
+  const absolute = join(absoluteDir, "shared.md");
+  writeFileSync(absolute, "absolute rules");
+  const cm = manager(dir, {
+    instructionHomeDir: home,
+    instructions: [
+      "nested/rules.md",
+      "docs/guidelines/*.md",
+      "~/personal.md",
+      absolute,
+    ],
+  });
+
+  assert.deepEqual(
+    [...cm.getInstructionSources(dir).entries()],
+    [
+      [join(dir, "nested", "rules.md"), "relative rules"],
+      [join(dir, "docs", "guidelines", "a.md"), "guideline a"],
+      [join(dir, "docs", "guidelines", "b.md"), "guideline b"],
+      [join(home, "personal.md"), "home rules"],
+      [absolute, "absolute rules"],
+    ],
+  );
+});
+
+// Contract: a relative entry is searched from the workspace upward to the project root.
+test("configured relative instruction entry is found at the project root above the workspace", () => {
+  const outer = mkdtempSync(join(tmpdir(), "atom-configured-upward-"));
+  const repo = join(outer, "repo");
+  const workspace = join(repo, "packages", "app");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(outer, "shared.md"), "outside rules");
+  writeFileSync(join(repo, "shared.md"), "project rules");
+  const cm = manager(workspace, { instructions: ["shared.md"] });
+
+  assert.deepEqual(
+    [...cm.getInstructionSources(workspace).entries()],
+    [[join(repo, "shared.md"), "project rules"]],
+  );
+});
+
+// Regression: a configured alias of AGENTS.md is injected only once, under its real path.
+test("a configured symlink to AGENTS.md loads once", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-configured-dedupe-"));
+  const agents = join(dir, "AGENTS.md");
+  writeFileSync(agents, "single copy");
+  symlinkSync(agents, join(dir, "alias.md"));
+  const cm = manager(dir, { instructions: ["alias.md"] });
+
+  assert.deepEqual(
+    [...cm.getInstructionSources(dir).entries()],
+    [[realpathSync(agents), "single copy"]],
+  );
+  const built = text(await cm.build(dir, []));
+  assert.equal(built.match(/single copy/g)?.length, 1);
+});
+
+// Contract: a missing configured entry is skipped with a warning and does not throw.
+test("a missing configured instruction entry is skipped with a warning", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-configured-missing-"));
+  const warnings: string[] = [];
+  const cm = manager(dir, {
+    instructions: ["missing.md"],
+    onInstructionWarning: (message) => warnings.push(message),
+  });
+
+  assert.doesNotThrow(() => cm.getInstructionTexts(dir));
+  assert.deepEqual(cm.getInstructionTexts(dir), []);
+  assert.deepEqual(warnings, ["instruction not found: missing.md"]);
+});
+
+// Contract: precedence is workspace files, configured files, discovered files, then URLs.
+test("instruction precedence is workspace files, configured files, discovered files, then URLs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-configured-order-"));
+  mkdirSync(join(dir, "sub"));
+  writeFileSync(join(dir, "AGENTS.md"), "workspace agents");
+  writeFileSync(join(dir, "CLAUDE.md"), "workspace claude");
+  writeFileSync(join(dir, "MEMORY.md"), "workspace memory");
+  writeFileSync(join(dir, "configured.md"), "configured rules");
+  writeFileSync(join(dir, "sub", "AGENTS.md"), "discovered rules");
+  const url = "https://example.com/remote.md";
+  const cm = manager(dir, {
+    instructions: ["configured.md", url],
+    instructionUrlContent: new Map([[url, "remote rules"]]),
+    instructionHomeDir: dir,
+  });
+  cm.noteDiscoveredInstructions([join(dir, "sub", "AGENTS.md")]);
+
+  assert.deepEqual(
+    [...cm.getInstructionSources(dir).entries()].map(([key]) => key),
+    [
+      join(dir, "AGENTS.md"),
+      join(dir, "CLAUDE.md"),
+      join(dir, "MEMORY.md"),
+      join(dir, "configured.md"),
+      join(dir, "sub", "AGENTS.md"),
+      url,
+    ],
+  );
+  assert.deepEqual(cm.getInstructionTexts(dir), [
+    `Instructions from: ${join(dir, "AGENTS.md")}\nworkspace agents`,
+    `Instructions from: ${join(dir, "CLAUDE.md")}\nworkspace claude`,
+    `Instructions from: ${join(dir, "MEMORY.md")}\nworkspace memory`,
+    `Instructions from: ${join(dir, "configured.md")}\nconfigured rules`,
+    `Instructions from: ${join(dir, "sub", "AGENTS.md")}\ndiscovered rules`,
+    `Instructions from: ${url}\nremote rules`,
+  ]);
+});
+
+// Contract: MEMORY.md stays uncapped while other sources honour maxProjectInstructionBytes.
+test("configured instructions are capped while MEMORY.md stays whole", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-configured-cap-"));
+  writeFileSync(join(dir, "AGENTS.md"), "A".repeat(50));
+  writeFileSync(join(dir, "MEMORY.md"), "M".repeat(50));
+  writeFileSync(join(dir, "rules.md"), "R".repeat(50));
+  const cm = manager(dir, {
+    maxProjectInstructionBytes: 10,
+    instructions: ["rules.md"],
+  });
+
+  assert.deepEqual(
+    [...cm.getInstructionSources(dir).entries()],
+    [
+      [join(dir, "AGENTS.md"), "A".repeat(10)],
+      [join(dir, "MEMORY.md"), "M".repeat(50)],
+      [join(dir, "rules.md"), "R".repeat(10)],
+    ],
+  );
+});
+
+// Contract: an empty configured file contributes no source and no message.
+test("an empty configured instruction file is ignored", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-configured-empty-"));
+  writeFileSync(join(dir, "empty.md"), "");
+  const cm = manager(dir, { instructions: ["empty.md"] });
+
+  assert.deepEqual(cm.getInstructionTexts(dir), []);
+  assert.deepEqual([...cm.getInstructionSources(dir).entries()], []);
+  assert.doesNotMatch(text(await cm.build(dir, [])), /Instructions from:/);
 });
