@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## Unreleased
+
+### Added
+
+- `runtime`: bash-only mode, toggled by `/bash-only [on|off|toggle|status]` in the terminal UI or seeded from user config `runtime.bashOnly` (default `false`; project config cannot enable it). While on, the model is offered only `bash` in every Code Mode surface, the Code Mode catalog is suppressed, every other tool call is refused by the tool executor (including alias-resolved calls, MCP/extension tools, session tools, `task`, and Code Mode inner calls), and every request carries a bash-only instruction in the dynamic tail context. The command refuses mid-turn changes, updates the `bash-only` status-line indicator, and never writes config; `/new` and resumed sessions start from the config value.
+- `commands`: built-in `/bash-only [on|off|toggle|status]` (bare `/bash-only` toggles) in the Safety category.
+- `config`: user-config-only `runtime.bashOnly` (boolean, default `false`) starts sessions in bash-only mode; project config is ignored with a warning.
+- `cli`: `bash-only` status-line indicator, independent of the `plan`/`yolo` mode indicator.
+
 ## v1.1.1 — 2026-12-22
 
 ### Changed

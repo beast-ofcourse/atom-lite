@@ -91,6 +91,10 @@ export interface CommandContext {
   startProviderSetup(profile: string): void;
   setVariant(variant: string): void;
   setCodeMode(arg: string): void;
+  /** Change bash-only mode for this runtime; the UI owns the status mirror. */
+  setBashOnly?(enabled: boolean): void;
+  /** Current bash-only state as shown by the UI. */
+  isBashOnly?(): boolean;
   setTheme(name: string): void;
   listSkills(): LoadedSkill[];
   loadSkill(name: string, extra: string): Promise<boolean>;
@@ -955,6 +959,44 @@ export function createCommandRegistry(
       ctx.appendLine(
         `approval mode: ${approvals.mode}\ntrusted this session: ${approvals.isTrusted()}`,
       );
+    },
+  });
+
+  registry.register({
+    name: "bash-only",
+    description: "restrict the model to the bash tool only",
+    category: "Safety",
+    argumentHint: "[on|off|toggle|status]",
+    run(ctx, args) {
+      const current = ctx.isBashOnly?.() === true;
+      const normalized = args.trim().toLowerCase();
+      if (normalized === "status") {
+        ctx.appendLine(`bash-only: ${current ? "on" : "off"}`);
+        return;
+      }
+      let next: boolean;
+      if (normalized === "" || normalized === "toggle") next = !current;
+      else if (normalized === "on") next = true;
+      else if (normalized === "off") next = false;
+      else {
+        ctx.appendLine("usage: /bash-only [on|off|toggle|status]");
+        return;
+      }
+      if (ctx.isTurnActive?.()) {
+        ctx.appendLine("cannot change bash-only while a turn is running");
+        return;
+      }
+      if (next === current) {
+        ctx.appendLine(`bash-only: ${next ? "on" : "off"} (unchanged)`);
+        return;
+      }
+      if (typeof ctx.setBashOnly !== "function") {
+        ctx.appendLine("bash-only unavailable on this surface");
+        return;
+      }
+      ctx.setBashOnly(next);
+      ctx.updateStatus();
+      ctx.appendLine(`bash-only: ${next ? "on" : "off"} — applies next turn`);
     },
   });
 

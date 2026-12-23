@@ -340,6 +340,15 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   }
 
   if (
+    ((projectRaw.runtime as Record<string, unknown> | undefined) ?? {})
+      .bashOnly !== undefined
+  ) {
+    warn(
+      "ignoring bashOnly from project config; bash-only mode is user-config only",
+    );
+  }
+
+  if (
     projectRaw.providers &&
     typeof projectRaw.providers === "object" &&
     Object.keys(projectRaw.providers as object).length > 0
@@ -527,6 +536,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     (userRaw.runtime as Record<string, unknown> | undefined) ?? {};
   const mergedRuntime = (merged.runtime as Record<string, unknown>) ?? {};
   mergedRuntime.mode = userRuntime.mode ?? "yolo";
+  mergedRuntime.bashOnly = userRuntime.bashOnly ?? false;
   mergedRuntime.maxTokensPerSession = userRuntime.maxTokensPerSession ?? null;
   mergedRuntime.maxTokensPerTurn = userRuntime.maxTokensPerTurn ?? null;
   // Persona selection is user-owned: an untrusted repository must not be able

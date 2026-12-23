@@ -471,6 +471,7 @@ export async function run(args: string[]): Promise<void> {
   let currentModelCapabilities: import("../types.js").ModelInfo | undefined;
   let currentLiveMetadata: unknown;
   let currentMode: "plan" | "yolo" = config.runtime.mode;
+  let currentBashOnly = config.runtime.bashOnly;
   let tuiReady = false;
   const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
   const modelCache = new Map<string, { models: string[]; at: number }>();
@@ -1140,6 +1141,7 @@ export async function run(args: string[]): Promise<void> {
     persona: configuredAgent.persona,
     goalReviewer,
     mode: config.runtime.mode,
+    bashOnly: config.runtime.bashOnly,
     web: config.web,
     shell: config.shell,
     formatter: config.formatter,
@@ -2726,6 +2728,7 @@ export async function run(args: string[]): Promise<void> {
       cwd: cwdLabel,
       variant: activeVariant ? `variant: ${activeVariant}` : undefined,
       mode: currentMode,
+      bashOnly: currentBashOnly,
       agent: runtime.getPersona()?.name ?? "default",
       activity: activity.text(),
       openTodos: runtime.openTodoCount(),
@@ -2745,6 +2748,11 @@ export async function run(args: string[]): Promise<void> {
       cacheHitRate: cum.cumulativeCacheHitRate,
     });
     tui.requestRender();
+  }
+
+  function resetBashOnly(): void {
+    currentBashOnly = config.runtime.bashOnly;
+    runtime.setBashOnly(currentBashOnly);
   }
 
   function showUsage(): void {
@@ -3649,6 +3657,7 @@ export async function run(args: string[]): Promise<void> {
       transcript.reset();
       runtime.resetContextUsage();
       runtime.resetSessionState(session);
+      resetBashOnly();
       syncGoalPanel();
     },
     updateStatus,
@@ -3760,6 +3769,11 @@ export async function run(args: string[]): Promise<void> {
     startProviderSetup,
     setVariant: setVariantTarget,
     setCodeMode: setCodeModeTarget,
+    isBashOnly: () => currentBashOnly,
+    setBashOnly: (enabled) => {
+      currentBashOnly = enabled;
+      runtime.setBashOnly(enabled);
+    },
     setTheme: setThemeTarget,
     listSkills: () =>
       cachedSkillRegistry()
@@ -3994,6 +4008,7 @@ export async function run(args: string[]): Promise<void> {
     session.appendEvent?.({ type: "session_resumed", from: previous.id });
     runtime.resetContextUsage();
     runtime.restoreSessionState(next);
+    resetBashOnly();
     syncGoalPanel();
     restoreTranscript(next);
     await restoreSessionSelection(true);
@@ -4044,6 +4059,7 @@ export async function run(args: string[]): Promise<void> {
       cwdLabel = headerLabel();
       runtime.resetContextUsage();
       runtime.restoreSessionState(next);
+      resetBashOnly();
       undoManager.clear(next);
       syncGoalPanel();
       restoreTranscript(next);

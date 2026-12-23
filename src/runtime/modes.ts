@@ -75,3 +75,24 @@ export function isPlanToolAllowedForCall(
 export function planModeBlockMessage(toolName: string): string {
   return `Plan mode is active. The "${toolName}" tool is disabled in plan mode. Press Tab to switch to yolo mode, then retry.`;
 }
+
+/** Registered shell tool name: `bash` wins over `shell` when both exist. */
+export function resolveShellToolName(
+  names: Iterable<string>,
+): string | undefined {
+  let fallback: string | undefined;
+  for (const name of names) {
+    if (name === "bash") return "bash";
+    if (name === "shell") fallback = "shell";
+  }
+  return fallback;
+}
+
+/** Tool result shown to the model when a non-shell tool is blocked in bash-only mode. */
+export function bashOnlyBlockMessage(toolName: string): string {
+  return `Bash-only mode is active. The "${toolName}" tool is disabled in bash-only mode. Use the "bash" tool for all work.`;
+}
+
+/** Instruction injected into every request while bash-only mode is active. */
+export const BASH_ONLY_INSTRUCTION =
+  'Bash-only mode is active. The only tool available is "bash"; every other tool is blocked. Do all work through bash: read with cat, search with grep/rg, edit with sed/heredocs/python, fetch with curl, and verify by running build/test commands. Pass cwd explicitly; cd does not persist between calls.';

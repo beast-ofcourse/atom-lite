@@ -8,6 +8,8 @@ export interface StatusLineParts {
   variant?: string;
   /** Current agent mode, rendered as "mode:<value>" in the top row. */
   mode?: string;
+  /** True while bash-only mode is active; rendered as "bash-only". */
+  bashOnly?: boolean;
   /** Active persona name, rendered as "agent:<value>" in the top row. */
   agent?: string;
   /** Animated agent state, rendered inline on the status row. Already styled. */
@@ -71,9 +73,11 @@ export class StatusLine implements Component {
       this.parts.openTodos === undefined || this.parts.openTodos === 0
         ? ""
         : tokens.accent(`todos:${this.parts.openTodos}`);
+    const bashOnlyPart = this.parts.bashOnly ? tokens.accent("bash-only") : "";
     const right = [
       agentPart,
       modePart,
+      bashOnlyPart,
       todoPart,
       this.parts.activity,
       this.parts.variant ? tokens.dim(this.parts.variant) : "",

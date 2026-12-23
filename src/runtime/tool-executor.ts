@@ -8,7 +8,12 @@ import {
   resolveToolAlias,
   withToolRepairNote,
 } from "./tool-input-repair.js";
-import { isPlanToolAllowedForCall, planModeBlockMessage } from "./modes.js";
+import {
+  bashOnlyBlockMessage,
+  isPlanToolAllowedForCall,
+  planModeBlockMessage,
+  resolveShellToolName,
+} from "./modes.js";
 import { checkApproval } from "./approvals.js";
 import {
   permissionInvocation,
@@ -209,6 +214,18 @@ export class ToolExecutor {
           ? { ...call, name: alias.name }
           : call;
         const tool = alias?.tool ?? toolMap.get(call.name);
+        if (
+          ctx.bashOnly === true &&
+          targetCall.name !== resolveShellToolName(toolMap.keys())
+        ) {
+          results[i] = {
+            toolCallId: call.id,
+            name: call.name,
+            content: bashOnlyBlockMessage(targetCall.name),
+            isError: true,
+          };
+          return;
+        }
         if (
           (ctx.mode as "plan" | "yolo" | undefined) === "plan" &&
           !isPlanToolAllowedForCall(

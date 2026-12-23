@@ -109,6 +109,8 @@ export const RuntimeConfigSchema = z
     maxBashTimeMs: z.number().int().positive().default(120_000),
     bashConcurrency: z.enum(["serial", "parallel"]).default("parallel"),
     mode: z.enum(["plan", "yolo"]).default("yolo"),
+    /** Start sessions with only the shell tool offered and every other tool blocked. User config only. */
+    bashOnly: z.boolean().default(false),
     /** Default primary persona applied at startup. User config only. */
     agent: z.string().min(1).optional(),
     maxTokensPerSession: z.number().int().positive().nullable().default(null),

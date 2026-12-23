@@ -205,6 +205,8 @@ export interface AgentRuntimeOptions {
   questions?: QuestionContext;
   /** Initial agent mode. Defaults to yolo for programmatic use. */
   mode?: "plan" | "yolo";
+  /** Start with only the shell tool offered and every other tool blocked. */
+  bashOnly?: boolean;
   /** Optional per-call usage ledger. Inert when absent. */
   usageLedger?: UsageLedger;
   /** Recent-tail token budget for a default context manager. */

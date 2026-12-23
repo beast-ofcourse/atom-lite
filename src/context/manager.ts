@@ -136,6 +136,8 @@ export interface ContextStaticState {
   time?: string | null;
   /** Rendered MCP server list for the direct surface; kept at the tail to preserve the cached prefix. */
   mcpServers?: string | null;
+  /** Rendered bash-only instruction; kept at the tail to preserve the cached prefix. */
+  bashOnly?: string | null;
   /** Structured source for the one-shot post-compaction instruction. */
   continuation?: {
     statement: string;
@@ -785,6 +787,12 @@ export class ContextManager {
       messages.push({
         role: "system",
         content: this.staticContext.mcpServers,
+      });
+    }
+    if (this.staticContext?.bashOnly) {
+      messages.push({
+        role: "system",
+        content: this.staticContext.bashOnly,
       });
     }
     return messages;

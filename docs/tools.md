@@ -158,6 +158,20 @@ A subagent never resumes. On restart a running subagent job is reported `lost` w
 
 `plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. The `task` actions `start`, `cancel`, `apply`, and `discard` are blocked in plan mode. Toggle with Tab or set `runtime.mode`.
 
+## Bash-only mode
+
+Bash-only mode restricts the model to the `bash` tool. It is an orthogonal runtime flag: it composes with `plan` and `yolo` mode and with approvals, and it is controlled by `/bash-only [on|off|toggle|status]` in the terminal UI or the user-config field `runtime.bashOnly` at startup. A session toggle never writes config; `/new` and resumed sessions start from `runtime.bashOnly`.
+
+While bash-only mode is on:
+
+- The model is offered exactly the registered shell tool (`bash`), in every Code Mode surface (`direct`, `hybrid`, and `execute`), regardless of tool exposure or tools loaded by `tool_search`. The Code Mode catalog is suppressed.
+- Every other tool call is refused by the tool executor with the error result `Bash-only mode is active. The "<tool>" tool is disabled in bash-only mode. Use the "bash" tool for all work.` This applies to direct calls, alias-resolved calls, MCP and extension tools, `task`, session tools (`todo`, `goal`, `question`), and Code Mode inner calls.
+- Every model request carries this instruction in the dynamic tail context (never stored in session history): `Bash-only mode is active. The only tool available is "bash"; every other tool is blocked. Do all work through bash: read with cat, search with grep/rg, edit with sed/heredocs/python, fetch with curl, and verify by running build/test commands. Pass cwd explicitly; cd does not persist between calls.`
+
+`bash` itself keeps its approval gate in `plan` mode and its persona permissions. Background shell jobs (`background: true`) still start and notify the session on completion. User-side slash commands (`/goal`, `/btw`, `/undo`, and others) are unaffected.
+
+Like plan mode, bash-only mode deliberately admits the shell: the workspace can still be changed through `bash`, and approvals and persona rules remain the guardrails outside `yolo`. Edits made through the shell are not tracked by the file-tool diff and undo machinery.
+
 ## Write and edit output
 
 `write` replaces a file's whole contents, creating it if needed, and `edit` makes a precise find-and-replace. Neither needs a prior read or a hash argument, so `write` can replace an existing file directly.

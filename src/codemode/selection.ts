@@ -1,4 +1,5 @@
 import { effectiveExposure, isLoadableExposure } from "../tools/exposure.js";
+import { resolveShellToolName } from "../runtime/modes.js";
 
 /** Code Mode surface modes. */
 export type CodeModeSurface = "direct" | "hybrid" | "execute";
@@ -63,6 +64,17 @@ export function selectProviderTools<T extends SelectableTool>(
       allowlist.has(tool.definition.name)
     );
   });
+}
+
+/** Tools offered while bash-only mode is active: exactly the registered shell tool. */
+export function selectBashOnlyTools<T extends SelectableTool>(
+  tools: readonly T[],
+): T[] {
+  const shellName = resolveShellToolName(
+    tools.map((tool) => tool.definition.name),
+  );
+  if (shellName === undefined) return [];
+  return tools.filter((tool) => tool.definition.name === shellName);
 }
 
 /** Tools hidden from the direct list but reachable from a script, for catalog rendering. */

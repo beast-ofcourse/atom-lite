@@ -47,6 +47,29 @@ test("status line shows the open todo count", () => {
   assert.ok(plain[0].trimEnd().endsWith("variant: medium"));
 });
 
+test("status line shows the bash-only indicator independently of the mode", () => {
+  const on = render(
+    { ...PLAIN, mode: "plan", bashOnly: true },
+    100,
+    darkTheme,
+  ).map(stripTerminalSequences);
+  assert.match(on[0], /mode:plan/);
+  assert.match(on[0], /bash-only/);
+
+  const off = render({ ...PLAIN, mode: "yolo" }, 100, darkTheme).map(
+    stripTerminalSequences,
+  );
+  assert.match(off[0], /mode:yolo/);
+  assert.doesNotMatch(off[0], /bash-only/);
+
+  const explicitlyOff = render(
+    { ...PLAIN, mode: "yolo", bashOnly: false },
+    100,
+    darkTheme,
+  ).map(stripTerminalSequences);
+  assert.doesNotMatch(explicitlyOff[0], /bash-only/);
+});
+
 test("status line keeps activity and cwd inline and hides empty todos", () => {
   const rows = render(
     {

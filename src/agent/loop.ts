@@ -25,6 +25,7 @@ import type {
 import { createCodeModeTool } from "../tools/codemode.js";
 import {
   normalizeCodeModeSurface,
+  selectBashOnlyTools,
   selectProviderTools,
   type CodeModeSurface,
 } from "../codemode/selection.js";
@@ -43,6 +44,7 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { executeToolBatch } from "../runtime/scheduler.js";
+import { BASH_ONLY_INSTRUCTION } from "../runtime/modes.js";
 import {
   repairToolInput,
   resolveToolAlias,
@@ -586,6 +588,8 @@ export class AgentRuntime {
   private formatter: AgentRuntimeOptions["formatter"];
   private readonly promptShell: string;
   private mode: "plan" | "yolo";
+  private bashOnly: boolean;
+  private codeModeCatalog: string | null = null;
   private maxTokensPerSession: number | null;
   private maxTokensPerTurn: number | null;
   private timeBudgetSec: number | null;
@@ -676,6 +680,7 @@ export class AgentRuntime {
       : defaultShell();
     this.codeModeOptionsValue = options.codeMode;
     this.mode = options.mode ?? "yolo";
+    this.bashOnly = options.bashOnly === true;
     this.maxTokensPerSession = options.maxTokensPerSession ?? null;
     this.maxTokensPerTurn = options.maxTokensPerTurn ?? null;
     this.timeBudgetSec = options.timeBudgetSec ?? null;
@@ -1021,6 +1026,19 @@ export class AgentRuntime {
     return this.mode;
   }
 
+  setBashOnly(enabled: boolean): void {
+    const next = enabled === true;
+    if (this.bashOnly === next) return;
+    this.bashOnly = next;
+    this.applyCodeModeCatalog();
+    this.pendingToolChangeDetail = "bash-only";
+    this.refreshToolTokenOverhead();
+  }
+
+  getBashOnly(): boolean {
+    return this.bashOnly;
+  }
+
   /**
    * Switch the active persona without touching conversation history. The next
    * context build picks up the recomposed system prompt, temperature, and
@@ -1068,7 +1086,14 @@ export class AgentRuntime {
 
   /** Code Mode catalog block appended to the system prompt (null clears it). */
   setCodeModeCatalog(text: string | null): void {
-    this.contextManager.setPromptSuffix(text);
+    this.codeModeCatalog = text;
+    this.applyCodeModeCatalog();
+  }
+
+  private applyCodeModeCatalog(): void {
+    this.contextManager.setPromptSuffix(
+      this.bashOnly ? null : this.codeModeCatalog,
+    );
   }
 
   getLoadedTools(): ReadonlySet<string> {
@@ -1228,11 +1253,12 @@ export class AgentRuntime {
     ) {
       return cache.tools;
     }
-    const tools = selectProviderTools(
-      this.tools,
-      surface,
-      this.loadedToolNames,
-    ).filter((tool) => this.toolAvailable(tool.definition.name));
+    const offered = this.bashOnly
+      ? selectBashOnlyTools(this.tools)
+      : selectProviderTools(this.tools, surface, this.loadedToolNames);
+    const tools = offered.filter((tool) =>
+      this.toolAvailable(tool.definition.name),
+    );
     this.providerToolsCache = {
       version: this.toolsetVersion,
       surface,
@@ -1663,7 +1689,10 @@ export class AgentRuntime {
   private refreshToolTokenOverhead(): void {
     let overhead = 0;
     let definitionTokens = 0;
-    for (const tool of this.tools ?? []) {
+    const counted = this.bashOnly
+      ? selectBashOnlyTools(this.tools ?? [])
+      : (this.tools ?? []);
+    for (const tool of counted) {
       const definition = tool.definition;
       if (definition != null) {
         try {
@@ -2265,6 +2294,7 @@ export class AgentRuntime {
       files,
       time: this.renderTimeBudget(),
       mcpServers: this.renderMcpServerList(),
+      bashOnly: this.bashOnly ? BASH_ONLY_INSTRUCTION : null,
       continuation: this.continuationInput(),
     });
   }
@@ -3253,6 +3283,7 @@ export class AgentRuntime {
         const ctx = {
           workspace: this.workspace,
           mode: this.mode,
+          bashOnly: this.bashOnly,
           web: this.web,
           shell: this.shell,
           formatter: this.formatter,
@@ -3645,11 +3676,14 @@ export class AgentRuntime {
     this.syncStaticContext(false, this.activeFiles(session));
 
     const tools = options?.tools ?? [];
-    const toolDefs = selectProviderTools(
-      tools,
-      this.codeModeSurface(),
-      this.loadedToolNames,
-    ).map((tool) => tool.definition);
+    const offered = this.bashOnly
+      ? selectBashOnlyTools(tools)
+      : selectProviderTools(
+          tools,
+          this.codeModeSurface(),
+          this.loadedToolNames,
+        );
+    const toolDefs = offered.map((tool) => tool.definition);
     this.captureRequestSettings(session, toolDefs);
 
     const sessionMessages = [...sessionContextMessages(session)];

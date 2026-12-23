@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG = {
     maxBashTimeMs: 120000,
     bashConcurrency: "parallel",
     mode: "yolo",
+    bashOnly: false,
     maxTokensPerSession: null as number | null,
     maxTokensPerTurn: null as number | null,
     codeMode: {

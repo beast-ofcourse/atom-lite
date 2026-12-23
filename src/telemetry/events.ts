@@ -140,6 +140,7 @@ export const BUILT_IN_COMMANDS = [
   "steer",
   "new",
   "approval",
+  "bash-only",
   "doctor",
   "update",
   "mcp",

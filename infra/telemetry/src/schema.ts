@@ -118,6 +118,7 @@ export const COMMANDS = [
   "steer",
   "new",
   "approval",
+  "bash-only",
   "doctor",
   "update",
   "mcp",
