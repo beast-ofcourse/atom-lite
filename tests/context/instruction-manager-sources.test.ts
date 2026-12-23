@@ -325,3 +325,74 @@ test("non-ENOENT read errors without prior content warn through onInstructionWar
   assert.match(warnings[0], /AGENTS\.md/);
   assert.match(warnings[0], /EISDIR/);
 });
+
+test("a configured-only file replaced by a directory preserves its last content without a removal", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-manager-configured-dir-"));
+  const file = join(dir, "configured.md");
+  writeFileSync(file, "configured guidance");
+  const warnings: string[] = [];
+  const cm = manager(dir, {
+    instructions: ["configured.md"],
+    onInstructionWarning: (message) => warnings.push(message),
+  });
+
+  assert.match(text(await cm.build(dir, [])), /configured guidance/);
+  rmSync(file);
+  mkdirSync(file);
+
+  const built = text(await cm.build(dir, []));
+  assert.match(built, /configured guidance/);
+  assert.doesNotMatch(built, /no longer apply/);
+  assert.deepEqual(
+    [...cm.getInstructionSources(dir).entries()],
+    [[file, "configured guidance"]],
+  );
+  assert.deepEqual(warnings, []);
+});
+
+test("instruction warnings are emitted at most once per unique message per manager", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-manager-warn-dedupe-"));
+  const warnings: string[] = [];
+  const cm = manager(dir, {
+    instructions: ["missing.md"],
+    onInstructionWarning: (message) => warnings.push(message),
+  });
+
+  assert.deepEqual(cm.getInstructionTexts(dir), []);
+  cm.invalidateCaches();
+  assert.deepEqual(cm.getInstructionTexts(dir), []);
+  assert.deepEqual(warnings, ["instruction not found: missing.md"]);
+});
+
+test("getInstructions returns sources and labelled texts together with a fresh source map", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-manager-get-instructions-"));
+  const file = join(dir, "AGENTS.md");
+  writeFileSync(file, "rules");
+  const cm = manager(dir);
+
+  const result = cm.getInstructions(dir);
+  assert.deepEqual([...result.sources.entries()], [[file, "rules"]]);
+  assert.deepEqual(result.texts, [`Instructions from: ${file}\nrules`]);
+  result.sources.set(join(dir, "fake.md"), "mutated");
+  assert.deepEqual(
+    [...cm.getInstructionSources(dir).entries()],
+    [[file, "rules"]],
+  );
+});
+
+test("discovered instructions are scoped to the workspace that discovered them", () => {
+  const dirA = mkdtempSync(join(tmpdir(), "atom-manager-scope-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "atom-manager-scope-b-"));
+  mkdirSync(join(dirA, "sub"));
+  mkdirSync(join(dirB, "sub"));
+  const nestedA = join(dirA, "sub", "AGENTS.md");
+  const nestedB = join(dirB, "sub", "AGENTS.md");
+  writeFileSync(nestedA, "A nested");
+  writeFileSync(nestedB, "B nested");
+  const cm = manager(dirA);
+
+  assert.equal(cm.noteDiscoveredInstructions([nestedA], dirA), true);
+  assert.equal(cm.noteDiscoveredInstructions([nestedB], dirB), true);
+  assert.deepEqual([...cm.getInstructionSources(dirA).keys()], [nestedA]);
+  assert.deepEqual([...cm.getInstructionSources(dirB).keys()], [nestedB]);
+});

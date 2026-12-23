@@ -378,6 +378,18 @@ function latestEvent(
   return undefined;
 }
 
+function parseInstructionLabel(
+  text: string,
+): { key: string; content: string } | undefined {
+  const prefix = "Instructions from: ";
+  if (!text.startsWith(prefix)) return undefined;
+  const newline = text.indexOf("\n");
+  if (newline === -1) return undefined;
+  const key = text.slice(prefix.length, newline);
+  if (key === "") return undefined;
+  return { key, content: text.slice(newline + 1) };
+}
+
 function isContextMarkerEntry(event: SessionEventLike): boolean {
   return (
     isBranchSummaryEntry(event as SessionEvent) ||
@@ -1030,7 +1042,10 @@ export class AgentRuntime {
   noteReadPath(readPath: string): void {
     try {
       const discovered = discoverInstructionPaths(this.workspace, readPath);
-      this.contextManager.noteDiscoveredInstructions(discovered);
+      this.contextManager.noteDiscoveredInstructions(
+        discovered,
+        this.workspace,
+      );
     } catch {
       // Discovery is best effort; a read must not fail because of it.
     }
@@ -1584,12 +1599,9 @@ export class AgentRuntime {
           }),
         });
       }
-      const foldedTexts = this.contextManager.getInstructionTexts(
-        this.workspace,
-      );
-      const foldedSources = Object.fromEntries(
-        this.contextManager.getInstructionSources(this.workspace),
-      );
+      const { sources: currentSources, texts: foldedTexts } =
+        this.contextManager.getInstructions(this.workspace);
+      const foldedSources = Object.fromEntries(currentSources);
       const stored = latestEvent(session, "instruction_baseline");
       const currentState =
         stored?.schemaVersion === 1 &&
@@ -2360,7 +2372,6 @@ export class AgentRuntime {
   /** Freeze the first instruction set, record later changes, and render state. */
   private syncInstructionBaseline(
     session: Pick<AgentSession, "events" | "appendEvent">,
-    texts?: string[],
   ): InstructionBaselineState {
     const seq = (session.events?.length ?? 0) + 1;
     const stored = latestEvent(session, "instruction_baseline");
@@ -2374,9 +2385,8 @@ export class AgentRuntime {
     // non-ENOENT read error preserves the frozen content instead of looking
     // like a removal, including after a process resume.
     this.contextManager.setInstructionState(state);
-    const sourceMap = this.contextManager.getInstructionSources(this.workspace);
-    const instructionTexts =
-      texts ?? this.contextManager.getInstructionTexts(this.workspace);
+    const { sources: sourceMap, texts: instructionTexts } =
+      this.contextManager.getInstructions(this.workspace);
     const sources = Object.fromEntries(sourceMap);
     if (!state) {
       const initial = initialBaseline(instructionTexts, seq, sources);
@@ -2388,10 +2398,18 @@ export class AgentRuntime {
     const knownSources = latestInstructionSources(state);
     const previous = new Map<string, string>();
     if (knownSources === undefined) {
-      const rendered = renderedInstructionTexts(state);
-      for (const [key, content] of sourceMap) {
-        if (content !== "" && rendered.some((text) => text.includes(content))) {
-          previous.set(key, content);
+      for (const text of renderedInstructionTexts(state)) {
+        const labelled = parseInstructionLabel(text);
+        if (labelled) {
+          if (labelled.content !== "") {
+            previous.set(labelled.key, labelled.content);
+          }
+          continue;
+        }
+        for (const [key, content] of sourceMap) {
+          if (content !== "" && content === text) {
+            previous.set(key, content);
+          }
         }
       }
     } else {
@@ -2771,12 +2789,9 @@ export class AgentRuntime {
               }),
             });
           }
-          const foldedTexts = this.contextManager.getInstructionTexts(
-            this.workspace,
-          );
-          const foldedSources = Object.fromEntries(
-            this.contextManager.getInstructionSources(this.workspace),
-          );
+          const { sources: currentSources, texts: foldedTexts } =
+            this.contextManager.getInstructions(this.workspace);
+          const foldedSources = Object.fromEntries(currentSources);
           const folded = foldInstructionBaseline(
             instructionState,
             foldedTexts,

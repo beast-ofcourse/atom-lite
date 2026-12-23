@@ -1,4 +1,7 @@
+import { renderInstructionSource } from "./instructions.js";
+
 const CONTEXT_LINES = 3;
+const MAX_LCS_CELLS = 4_000_000;
 
 type DiffOpKind = "equal" | "delete" | "insert";
 
@@ -90,11 +93,55 @@ function diffLines(previousLines: string[], currentLines: string[]): DiffOp[] {
 }
 
 function unifiedDiff(previous: string, current: string): string {
-  const ops = diffLines(splitLines(previous), splitLines(current));
+  const previousLines = splitLines(previous);
+  const currentLines = splitLines(current);
+  const minLength = Math.min(previousLines.length, currentLines.length);
+  let prefix = 0;
+  while (prefix < minLength && previousLines[prefix] === currentLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < minLength - prefix &&
+    previousLines[previousLines.length - 1 - suffix] ===
+      currentLines[currentLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const previousMiddle = previousLines.slice(
+    prefix,
+    previousLines.length - suffix,
+  );
+  const currentMiddle = currentLines.slice(
+    prefix,
+    currentLines.length - suffix,
+  );
+  if (previousMiddle.length === 0 && currentMiddle.length === 0) return "";
+  if (
+    (previousMiddle.length + 1) * (currentMiddle.length + 1) >
+    MAX_LCS_CELLS
+  ) {
+    return "";
+  }
+
+  const middleOps = diffLines(previousMiddle, currentMiddle);
+  const shownPrefix = Math.min(prefix, CONTEXT_LINES);
+  const shownSuffix = Math.min(suffix, CONTEXT_LINES);
+  const firstLine = prefix - shownPrefix + 1;
+  const suffixStart = previousLines.length - suffix;
+  const ops: DiffOp[] = [
+    ...previousLines
+      .slice(prefix - shownPrefix, prefix)
+      .map((line): DiffOp => ({ kind: "equal", line })),
+    ...middleOps,
+    ...previousLines
+      .slice(suffixStart, suffixStart + shownSuffix)
+      .map((line): DiffOp => ({ kind: "equal", line })),
+  ];
   const previousStarts: number[] = [];
   const currentStarts: number[] = [];
-  let previousLine = 1;
-  let currentLine = 1;
+  let previousLine = firstLine;
+  let currentLine = firstLine;
 
   for (const op of ops) {
     previousStarts.push(previousLine);
@@ -153,17 +200,23 @@ export function renderInstructionUpdate(
   const parts: string[] = [];
 
   for (const entry of diff.added) {
-    parts.push(`Instructions from: ${entry.key}\n${entry.content}`);
+    parts.push(renderInstructionSource(entry.key, entry.content));
   }
 
   for (const entry of diff.changed) {
+    const replacement = `The instructions changed:\n${renderInstructionSource(
+      entry.key,
+      entry.current,
+    )}`;
     const diffBody = unifiedDiff(entry.previous, entry.current);
-    const diffCandidate = `The instructions from ${entry.key} changed. Here's the diff:\n\`\`\`diff\n${diffBody}\n\`\`\``;
-    const replacementCandidate = `The instructions changed:\nInstructions from: ${entry.key}\n${entry.current}`;
+    const diffText =
+      diffBody === ""
+        ? undefined
+        : `The instructions from ${entry.key} changed. Here's the diff:\n\`\`\`diff\n${diffBody}\n\`\`\``;
     parts.push(
-      diffBody !== "" && diffCandidate.length < replacementCandidate.length
-        ? diffCandidate
-        : replacementCandidate,
+      diffText !== undefined && diffText.length < replacement.length
+        ? diffText
+        : replacement,
     );
   }
 

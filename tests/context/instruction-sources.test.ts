@@ -17,6 +17,7 @@ import { join } from "node:path";
 import {
   collectInstructionSources,
   collectInstructionSourcesAsync,
+  configuredInstructionUrls,
   fetchInstructionUrls,
   resolveConfiguredInstructionPatterns,
 } from "../../dist/context/instructions.js";
@@ -148,6 +149,87 @@ test("resolveConfiguredInstructionPatterns keeps http(s) URLs in config order an
     "http://example.com/a.md",
   ]);
   assert.deepEqual(resolved.paths, []);
+});
+
+test("configuredInstructionUrls keeps only unique http(s) URLs in config order", () => {
+  assert.deepEqual(
+    configuredInstructionUrls([
+      "https://example.com/b.md",
+      "missing.md",
+      "http://example.com/a.md",
+      "https://example.com/b.md",
+      "~/personal.md",
+      "http://example.com/a.md",
+    ]),
+    ["https://example.com/b.md", "http://example.com/a.md"],
+  );
+});
+
+test("resolveConfiguredInstructionPatterns keeps literal directories while globs match only files", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "atom-instr-literal-dir-"));
+  mkdirSync(join(workspace, "docs", "rules.md"), { recursive: true });
+  mkdirSync(join(workspace, "literal.md"));
+  const warnings: string[] = [];
+
+  const resolved = resolveConfiguredInstructionPatterns(
+    ["literal.md", "docs/*.md", "missing.md"],
+    workspace,
+    workspace,
+    (message) => warnings.push(message),
+  );
+
+  assert.deepEqual(resolved.paths, [join(workspace, "literal.md")]);
+  assert.deepEqual(warnings, [
+    "instruction not found: docs/*.md",
+    "instruction not found: missing.md",
+  ]);
+});
+
+test("resolveConfiguredInstructionPatterns swallows stderr write failures", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "atom-instr-stderr-fail-"));
+  const write = process.stderr.write;
+  process.stderr.write = (() => {
+    throw new Error("stderr closed");
+  }) as typeof process.stderr.write;
+  try {
+    assert.doesNotThrow(() =>
+      resolveConfiguredInstructionPatterns(
+        ["missing.md"],
+        workspace,
+        workspace,
+      ),
+    );
+  } finally {
+    process.stderr.write = write;
+  }
+});
+
+test("collectInstructionSources uses a pre-resolved configured list without re-globbing or warning", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "atom-instr-preconfigured-"));
+  mkdirSync(join(workspace, "docs"));
+  const file = join(workspace, "docs", "rules.md");
+  writeFileSync(file, "preconfigured rules");
+  const warnings: string[] = [];
+  const configured = resolveConfiguredInstructionPatterns(
+    ["docs/*.md"],
+    workspace,
+    workspace,
+    (message) => warnings.push(message),
+  );
+  const options = {
+    maxBytes: 30000,
+    configured,
+    configuredPatterns: ["missing.md"],
+    onWarning: (message: string) => warnings.push(message),
+  };
+
+  assert.deepEqual(collectInstructionSources(workspace, options), [
+    { key: file, content: "preconfigured rules", kind: "configured" },
+  ]);
+  assert.deepEqual(await collectInstructionSourcesAsync(workspace, options), [
+    { key: file, content: "preconfigured rules", kind: "configured" },
+  ]);
+  assert.deepEqual(warnings, []);
 });
 
 test("collectInstructionSources returns sources in priority order with kinds", () => {

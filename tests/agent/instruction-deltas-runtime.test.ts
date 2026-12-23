@@ -735,3 +735,217 @@ test("manual compaction folds current instruction sources into the baseline", as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a legacy baseline whose text contains the new content still records an update", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-instr-legacy-superstring-"));
+  try {
+    const file = join(dir, "AGENTS.md");
+    writeFileSync(file, "one");
+    const session = new InMemorySession("s-legacy-superstring", dir);
+    session.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "before" }],
+    });
+    session.appendEvent({
+      type: "instruction_baseline",
+      schemaVersion: 1,
+      baselineSeq: 1,
+      baseline: ["rule one two"],
+      updates: [],
+    });
+    const requests: ModelRequest[] = [];
+    const events: any[] = [];
+    const provider = recordingProvider(requests);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [],
+      codeMode: { enabled: false },
+      contextManager: contextManager(dir, provider),
+      onEvent: (event) => events.push(event),
+    });
+
+    await runtime.runAgentTurn(
+      "continue",
+      session,
+      new AbortController().signal,
+    );
+
+    assert.deepEqual(updateEvents(events), [
+      {
+        type: "instructions_updated",
+        added: [file],
+        changed: [],
+        removed: [],
+      },
+    ]);
+    const baselines = baselineEvents(session.events);
+    assert.equal(baselines.length, 2);
+    assert.equal(baselines[1].updates.length, 1);
+    assert.equal(
+      baselines[1].updates[0].text,
+      `Instructions from: ${file}\none`,
+    );
+    const request = systemText(requests[0]);
+    assert.ok(request.includes("rule one two"));
+    assert.ok(request.includes(`Instructions from: ${file}\none`));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a legacy labelled baseline detects shortened content instead of suppressing the update", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-instr-legacy-labelled-"));
+  try {
+    const file = join(dir, "AGENTS.md");
+    writeFileSync(file, "rule one");
+    const session = new InMemorySession("s-legacy-labelled", dir);
+    session.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "before" }],
+    });
+    session.appendEvent({
+      type: "instruction_baseline",
+      schemaVersion: 1,
+      baselineSeq: 1,
+      baseline: [`Instructions from: ${file}\nrule one two`],
+      updates: [],
+    });
+    const requests: ModelRequest[] = [];
+    const events: any[] = [];
+    const provider = recordingProvider(requests);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [],
+      codeMode: { enabled: false },
+      contextManager: contextManager(dir, provider),
+      onEvent: (event) => events.push(event),
+    });
+
+    await runtime.runAgentTurn(
+      "continue",
+      session,
+      new AbortController().signal,
+    );
+
+    assert.deepEqual(updateEvents(events), [
+      {
+        type: "instructions_updated",
+        added: [],
+        changed: [file],
+        removed: [],
+      },
+    ]);
+    const baselines = baselineEvents(session.events);
+    assert.equal(baselines.length, 2);
+    assert.equal(
+      baselines[1].updates[0].text,
+      `The instructions changed:\nInstructions from: ${file}\nrule one`,
+    );
+    assert.ok(
+      systemText(requests[0]).includes(
+        `The instructions changed:\nInstructions from: ${file}\nrule one`,
+      ),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("setWorkspace drops discovered instruction files from the old workspace and announces removal", async () => {
+  const dirA = mkdtempSync(join(tmpdir(), "atom-instr-cd-nested-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "atom-instr-cd-nested-b-"));
+  try {
+    const sub = join(dirA, "sub");
+    mkdirSync(sub);
+    const nested = join(sub, "AGENTS.md");
+    writeFileSync(nested, "nested A rule");
+    writeFileSync(join(sub, "file.txt"), "file");
+    const fileB = join(dirB, "AGENTS.md");
+    writeFileSync(fileB, "workspace B rule");
+    const requests: ModelRequest[] = [];
+    const events: any[] = [];
+    const provider = recordingProvider(requests);
+    const cm = contextManager(dirA, provider);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dirA,
+      tools: [],
+      codeMode: { enabled: false },
+      contextManager: cm,
+      onEvent: (event) => events.push(event),
+    });
+    const session = new InMemorySession("s-cd-nested", dirA);
+
+    runtime.noteReadPath(join(sub, "file.txt"));
+    await runtime.runAgentTurn("first", session, new AbortController().signal);
+    assert.ok(
+      systemText(requests[0]).includes(
+        `Instructions from: ${nested}\nnested A rule`,
+      ),
+    );
+
+    runtime.setWorkspace(dirB);
+    assert.deepEqual([...cm.getInstructionSources(dirB).keys()], [fileB]);
+
+    await runtime.runAgentTurn("second", session, new AbortController().signal);
+    const next = systemText(requests[1]);
+    assert.ok(next.includes(`Instructions from: ${fileB}\nworkspace B rule`));
+    assert.ok(
+      next.includes(`The instructions from ${nested} no longer apply.`),
+    );
+    assert.deepEqual(updateEvents(events), [
+      {
+        type: "instructions_updated",
+        added: [fileB],
+        changed: [],
+        removed: [nested],
+      },
+    ]);
+  } finally {
+    rmSync(dirA, { recursive: true, force: true });
+    rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
+test("a configured-only file replaced by a directory preserves its last known instructions without removal", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-instr-configured-dir-"));
+  try {
+    const file = join(dir, "configured.md");
+    writeFileSync(file, "configured guidance");
+    const requests: ModelRequest[] = [];
+    const events: any[] = [];
+    const provider = recordingProvider(requests);
+    const runtime = new AgentRuntime({
+      provider,
+      workspace: dir,
+      tools: [],
+      codeMode: { enabled: false },
+      contextManager: contextManager(dir, provider, {
+        instructions: ["configured.md"],
+      }),
+      onEvent: (event) => events.push(event),
+    });
+    const session = new InMemorySession("s-configured-dir", dir);
+
+    await runtime.runAgentTurn("first", session, new AbortController().signal);
+    assert.ok(
+      systemText(requests[0]).includes(
+        `Instructions from: ${file}\nconfigured guidance`,
+      ),
+    );
+
+    rmSync(file);
+    mkdirSync(file);
+    await runtime.runAgentTurn("second", session, new AbortController().signal);
+
+    const next = systemText(requests[1]);
+    assert.ok(next.includes(`Instructions from: ${file}\nconfigured guidance`));
+    assert.ok(!next.includes("no longer apply"));
+    assert.deepEqual(updateEvents(events), []);
+    assert.equal(baselineEvents(session.events).length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -343,3 +343,70 @@ test("a trailing newline does not add a spurious final empty line to the diff", 
     ].join("\n"),
   );
 });
+
+test("a large file with a small middle edit produces a correct diff", () => {
+  const previousLines = Array.from(
+    { length: 10000 },
+    (_, index) => `rule ${index + 1}`,
+  );
+  const currentLines = [...previousLines];
+  currentLines[4999] = "rule 5000 updated";
+
+  const output = renderInstructionUpdate({
+    added: [],
+    changed: [
+      {
+        key: "/repo/AGENTS.md",
+        previous: previousLines.join("\n"),
+        current: currentLines.join("\n"),
+      },
+    ],
+    removed: [],
+  });
+
+  assert.equal(
+    output,
+    [
+      "The instructions from /repo/AGENTS.md changed. Here's the diff:",
+      "```diff",
+      "@@ -4997,7 +4997,7 @@",
+      " rule 4997",
+      " rule 4998",
+      " rule 4999",
+      "-rule 5000",
+      "+rule 5000 updated",
+      " rule 5001",
+      " rule 5002",
+      " rule 5003",
+      "```",
+    ].join("\n"),
+  );
+});
+
+test("a huge completely changed pair falls back to the replacement quickly", () => {
+  const previous = Array.from(
+    { length: 10000 },
+    (_, index) => `old rule ${index + 1}`,
+  ).join("\n");
+  const current = Array.from(
+    { length: 10000 },
+    (_, index) => `new rule ${index + 1}`,
+  ).join("\n");
+
+  const startedAt = performance.now();
+  const output = renderInstructionUpdate({
+    added: [],
+    changed: [{ key: "/repo/MEMORY.md", previous, current }],
+    removed: [],
+  });
+  const elapsed = performance.now() - startedAt;
+
+  assert.equal(
+    output,
+    `The instructions changed:\nInstructions from: /repo/MEMORY.md\n${current}`,
+  );
+  assert.ok(
+    elapsed < 1000,
+    `expected the replacement fallback to be fast, took ${elapsed}ms`,
+  );
+});
