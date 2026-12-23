@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -120,11 +121,15 @@ test("getInstructionTextsAsync reflects a change and a discovered path", async (
   assert.deepEqual(await cm.getInstructionTextsAsync(dir), []);
 
   cm.noteDiscoveredInstructions([nested]);
-  assert.deepEqual(await cm.getInstructionTextsAsync(dir), ["nested one"]);
+  assert.deepEqual(await cm.getInstructionTextsAsync(dir), [
+    `Instructions from: ${realpathSync(nested)}\nnested one`,
+  ]);
 
   writeFileSync(nested, "nested two");
   touchFuture(nested);
-  assert.deepEqual(await cm.getInstructionTextsAsync(dir), ["nested two"]);
+  assert.deepEqual(await cm.getInstructionTextsAsync(dir), [
+    `Instructions from: ${realpathSync(nested)}\nnested two`,
+  ]);
 });
 
 test("statSignatureAsync matches the sync signature format", async () => {

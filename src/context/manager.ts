@@ -10,12 +10,15 @@ import type { ProviderAdapter } from "../providers/types.js";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import {
+  collectInstructionSources,
+  collectInstructionSourcesAsync,
   existingInstructionPaths,
   INSTRUCTION_NAMES,
-  loadProjectInstructions,
-  loadProjectInstructionsAsync,
+  resolveConfiguredInstructionPatterns,
   statSignature,
   statSignatureAsync,
+  type CollectInstructionSourcesOptions,
+  type InstructionSource,
 } from "./instructions.js";
 import {
   DefaultSkillRegistry,
@@ -42,6 +45,7 @@ import { summarizeCacheProfile } from "./cache-diagnostics.js";
 import { DEFAULT_CACHE_TTL_MS, resolveCacheTtlMs } from "../providers/cache.js";
 import { resolveCompactionPolicy } from "./compaction-policy.js";
 import {
+  latestInstructionSources,
   renderedInstructionTexts,
   type InstructionBaselineState,
 } from "./instruction-baseline.js";
@@ -75,6 +79,14 @@ export interface ContextManagerOptions {
   model: string;
   userInstructionsPath?: string;
   userMemoryPath?: string;
+  /** Configured instruction entries from config (paths, globs, or http(s) URLs). */
+  instructions?: string[];
+  /** Pre-fetched content for configured instruction URLs, keyed by URL. */
+  instructionUrlContent?: ReadonlyMap<string, string>;
+  /** Home directory used to expand `~/` in configured instructions; defaults to os.homedir(). */
+  instructionHomeDir?: string;
+  /** Receives non-fatal instruction warnings (missing files, read errors). */
+  onInstructionWarning?: (message: string) => void;
   compactEveryNTurns?: number;
   /** Optional cheaper summarizer model. Unset means use the active model. */
   compactionModel?: string | null;
@@ -224,9 +236,21 @@ const SUMMARIZER_TIMEOUT_MS = 120_000;
 // stat sweep at ~150 skills (2.1ms vs 3.6ms), so the per-build check uses it;
 // only a signature change pays for a registry rescan.
 
+interface InstructionPaths {
+  userPath: string;
+  userMemoryPath: string;
+  configuredPaths: string[];
+  configuredUrls: string[];
+  discovered: string[];
+  paths: string[];
+}
+
 export class ContextManager {
   private opts: ContextManagerOptions;
-  private instructionCache?: { signature: string; text: string[] };
+  private instructionCache?: {
+    signature: string;
+    sources: Map<string, string>;
+  };
   private discoveredInstructionPaths: string[] = [];
   private promptSuffix: string | null = null;
   /** Provider-bound messages of the current build, reused as the summary prefix. */
@@ -392,12 +416,11 @@ export class ContextManager {
     return added;
   }
 
-  private instructionPaths(workspace: string): {
-    userPath: string;
-    userMemoryPath: string;
-    discovered: string[];
-    paths: string[];
-  } {
+  private instructionHomeDir(): string {
+    return this.opts.instructionHomeDir ?? homedir();
+  }
+
+  private instructionPaths(workspace: string): InstructionPaths {
     const userDir = this.opts.userInstructionsPath
       ? dirname(this.opts.userInstructionsPath)
       : userConfigDir();
@@ -406,17 +429,102 @@ export class ContextManager {
     const userMemoryPath =
       this.opts.userMemoryPath ?? join(userDir, "MEMORY.md");
     const discovered = [...this.discoveredInstructionPaths];
+    // Source collection emits missing-pattern warnings; resolving here only
+    // feeds the cache signature and must not duplicate them.
+    const configured = resolveConfiguredInstructionPatterns(
+      this.opts.instructions ?? [],
+      workspace,
+      this.instructionHomeDir(),
+      () => undefined,
+    );
     return {
       userPath,
       userMemoryPath,
+      configuredPaths: configured.paths,
+      configuredUrls: configured.urls,
       discovered,
       paths: [
         userPath,
         userMemoryPath,
         ...INSTRUCTION_NAMES.map((name) => join(workspace, name)),
+        ...configured.paths,
         ...discovered,
       ],
     };
+  }
+
+  private instructionSignature(
+    workspace: string,
+    resolved: InstructionPaths,
+    stats: string,
+  ): string {
+    return JSON.stringify([
+      workspace,
+      this.opts.maxProjectInstructionBytes,
+      this.opts.instructions ?? [],
+      resolved.userPath,
+      resolved.userMemoryPath,
+      resolved.configuredPaths,
+      resolved.configuredUrls,
+      resolved.discovered,
+      [...(this.opts.instructionUrlContent?.entries() ?? [])],
+      stats,
+    ]);
+  }
+
+  private previousInstructionSources():
+    ReadonlyMap<string, string> | undefined {
+    const previous = new Map<string, string>();
+    const fromState = this.instructionState
+      ? latestInstructionSources(this.instructionState)
+      : undefined;
+    if (fromState) {
+      for (const [key, content] of Object.entries(fromState)) {
+        previous.set(key, content);
+      }
+    }
+    if (this.instructionCache) {
+      for (const [key, content] of this.instructionCache.sources) {
+        previous.set(key, content);
+      }
+    }
+    return previous.size === 0 ? undefined : previous;
+  }
+
+  private instructionCollectOptions(
+    resolved: InstructionPaths,
+  ): CollectInstructionSourcesOptions {
+    return {
+      maxBytes: this.opts.maxProjectInstructionBytes,
+      userInstructionsPath: resolved.userPath,
+      userMemoryPath: resolved.userMemoryPath,
+      discoveredPaths: resolved.discovered,
+      configuredPatterns: this.opts.instructions ?? [],
+      userDir: this.instructionHomeDir(),
+      urlContent: this.opts.instructionUrlContent,
+      previous: this.previousInstructionSources(),
+      onWarning: this.opts.onInstructionWarning,
+    };
+  }
+
+  private renderInstructionSources(
+    sources: ReadonlyMap<string, string>,
+  ): string[] {
+    return [...sources].map(
+      ([key, content]) => `Instructions from: ${key}\n${content}`,
+    );
+  }
+
+  private cacheInstructionSources(
+    signature: string,
+    sources: readonly InstructionSource[],
+  ): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const source of sources) {
+      map.set(source.key, source.content);
+    }
+    this.instructionCache = { signature, sources: map };
+    return map;
   }
 
   /** Instruction files that exist and load for `workspace`, in load order. */
@@ -424,45 +532,45 @@ export class ContextManager {
     return existingInstructionPaths(this.instructionPaths(workspace).paths);
   }
 
-  /** Current instruction text from disk, using the existing stat-signature cache. */
-  getInstructionTexts(workspace: string): string[] {
-    const { userPath, userMemoryPath, discovered, paths } =
-      this.instructionPaths(workspace);
-    const signature =
-      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
-      statSignature(paths);
-    if (this.instructionCache?.signature === signature) {
-      return this.instructionCache.text;
-    }
-    const text = loadProjectInstructions(
+  /** Current ordered instruction sources for `workspace`, cached by disk stat. */
+  getInstructionSources(workspace: string): Map<string, string> {
+    const resolved = this.instructionPaths(workspace);
+    const signature = this.instructionSignature(
       workspace,
-      this.opts.maxProjectInstructionBytes,
-      userPath,
-      discovered,
-      userMemoryPath,
+      resolved,
+      statSignature(resolved.paths),
     );
-    this.instructionCache = { signature, text };
-    return text;
+    if (this.instructionCache?.signature === signature) {
+      return new Map(this.instructionCache.sources);
+    }
+    const sources = collectInstructionSources(
+      workspace,
+      this.instructionCollectOptions(resolved),
+    );
+    return new Map(this.cacheInstructionSources(signature, sources));
+  }
+
+  /** Current instruction text from disk, labelled per source, cached by disk stat. */
+  getInstructionTexts(workspace: string): string[] {
+    return this.renderInstructionSources(this.getInstructionSources(workspace));
   }
 
   async getInstructionTextsAsync(workspace: string): Promise<string[]> {
-    const { userPath, userMemoryPath, discovered, paths } =
-      this.instructionPaths(workspace);
-    const signature =
-      `${workspace}|${this.opts.maxProjectInstructionBytes}|` +
-      (await statSignatureAsync(paths));
-    if (this.instructionCache?.signature === signature) {
-      return this.instructionCache.text;
-    }
-    const text = await loadProjectInstructionsAsync(
+    const resolved = this.instructionPaths(workspace);
+    const signature = this.instructionSignature(
       workspace,
-      this.opts.maxProjectInstructionBytes,
-      userPath,
-      discovered,
-      userMemoryPath,
+      resolved,
+      await statSignatureAsync(resolved.paths),
     );
-    this.instructionCache = { signature, text };
-    return text;
+    if (this.instructionCache?.signature === signature) {
+      return this.renderInstructionSources(this.instructionCache.sources);
+    }
+    const sources = await collectInstructionSourcesAsync(
+      workspace,
+      this.instructionCollectOptions(resolved),
+    );
+    const map = this.cacheInstructionSources(signature, sources);
+    return this.renderInstructionSources(map);
   }
 
   private async skillIndexAsync(workspace: string): Promise<string> {
