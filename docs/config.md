@@ -54,6 +54,7 @@ editor behaviour. The `shell` section is also user config only, and project
 | `subagents`           | object            | `{}`           | Subagent model roles. User config only.                             |
 | `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                              |
 | `context`             | object            | see below      | Context budget and compaction.                                      |
+| `instructions`        | string[]          | `[]`           | Extra instruction files, globs, and URLs to load.                   |
 | `web`                 | object            | see below      | Web search and fetch settings.                                      |
 | `sessions`            | object            | see below      | Session persistence.                                                |
 | `usage`               | object            | see below      | Per-call usage ledger and prices.                                   |
@@ -448,6 +449,20 @@ Atom-lite drops the tail and adds an omission note. When no definition fits, it
 falls back to a ranked list of workspace-relative file paths with the same
 note. The budget is measured against the final system message object with a
 small headroom, so the reported size matches token accounting.
+
+## `instructions`
+
+Extra instruction files to load in addition to the built-in `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` files. Entries are relative paths or globs searched from the workspace up to the project root, `~/` paths, absolute paths or globs, or `http(s)://` URLs.
+
+```json title=".atom-lite/config.json"
+{
+  "instructions": ["CONTRIBUTING.md", "docs/guidelines/*.md", "~/team-rules.md"]
+}
+```
+
+User config entries load before project config entries, and each list keeps its order. Configured files load after workspace `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md`, and before nested files discovered beside reads and configured URLs. Duplicates load once by resolved path.
+
+A missing file is skipped with a startup warning. URLs are fetched once at startup with a 5-second timeout; a failed fetch is skipped with a warning, or keeps its last fetched content. `MEMORY.md` injects whole, while every other instruction file is capped by `context.maxProjectInstructionBytes`.
 
 ## `web`
 
