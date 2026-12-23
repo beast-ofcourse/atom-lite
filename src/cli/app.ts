@@ -28,7 +28,6 @@ import {
   skillCacheSignature,
 } from "../skills/registry.js";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
 import {
   writeFileSync,
   readFileSync,
@@ -210,8 +209,8 @@ import {
   type ProviderPreset,
 } from "../providers/catalog.js";
 import {
+  configuredInstructionUrls,
   fetchInstructionUrls,
-  resolveConfiguredInstructionPatterns,
 } from "../context/instructions.js";
 import { ContextManager } from "../context/manager.js";
 
@@ -514,6 +513,15 @@ export async function run(args: string[]): Promise<void> {
     for (const message of configWarnings)
       process.stderr.write(`atom-lite: ${message}\n`);
   }
+  let refreshConfigWarning: (() => void) | undefined;
+  const reportInstructionWarning = (message: string): void => {
+    if (interactive) {
+      configWarnings.push(message);
+      refreshConfigWarning?.();
+    } else {
+      process.stderr.write(`atom-lite: ${message}\n`);
+    }
+  };
 
   // one-shot task from positional or stdin
   let stdinTask = "";
@@ -1000,13 +1008,12 @@ export async function run(args: string[]): Promise<void> {
   let startupSummary: InstanceType<typeof StartupSummary> | undefined;
   let startupSummaryReady = false;
 
-  const configuredInstructionUrls = resolveConfiguredInstructionPatterns(
-    config.instructions ?? [],
-    process.cwd(),
-    homedir(),
-  ).urls;
+  const configuredUrls = configuredInstructionUrls(config.instructions);
   const instructionUrlContent = await fetchInstructionUrls(
-    configuredInstructionUrls,
+    configuredUrls,
+    undefined,
+    undefined,
+    reportInstructionWarning,
   );
 
   const contextManager = new ContextManager({
@@ -1028,6 +1035,7 @@ export async function run(args: string[]): Promise<void> {
     userInstructionsPath: undefined,
     instructions: config.instructions,
     instructionUrlContent,
+    onInstructionWarning: reportInstructionWarning,
     usageLedger,
   });
 
@@ -1794,6 +1802,10 @@ export async function run(args: string[]): Promise<void> {
   const statusBar = new StatusLine(theme);
   const configWarning = new ConfigWarning(theme);
   configWarning.setMessages(configWarnings);
+  refreshConfigWarning = () => {
+    configWarning.setMessages(configWarnings);
+    tui.requestRender();
+  };
   const footer = new Footer(theme);
   const activity = new Activity({ theme, onChange: () => updateStatus() });
   tuiReady = true;

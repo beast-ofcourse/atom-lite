@@ -45,8 +45,29 @@ function isInstructionUrl(pattern: string): boolean {
   return pattern.startsWith("http://") || pattern.startsWith("https://");
 }
 
-function defaultWarning(message: string): void {
-  process.stderr.write(`atom-lite: ${message}\n`);
+export function renderInstructionSource(key: string, content: string): string {
+  return `Instructions from: ${key}\n${content}`;
+}
+
+export function configuredInstructionUrls(
+  patterns: readonly string[],
+): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const pattern of patterns) {
+    if (!isInstructionUrl(pattern) || seen.has(pattern)) continue;
+    seen.add(pattern);
+    urls.push(pattern);
+  }
+  return urls;
+}
+
+export function defaultWarning(message: string): void {
+  try {
+    process.stderr.write(`atom-lite: ${message}\n`);
+  } catch {
+    // Diagnostics must never break startup.
+  }
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -96,6 +117,10 @@ function matchingFiles(pattern: string): string[] {
       }
     })
     .sort();
+}
+
+function isGlobPattern(pattern: string): boolean {
+  return /[*?[\]{}]/.test(pattern);
 }
 
 function findProjectRoot(workspace: string): string {
@@ -150,9 +175,15 @@ export function resolveConfiguredInstructionPatterns(
     const searchPath = isAbsolute(expanded)
       ? [expanded]
       : searchDirectories(workspace).map((dir) => join(dir, expanded));
+    const glob = isGlobPattern(pattern);
     let matched = false;
     for (const candidate of searchPath) {
-      for (const match of matchingFiles(candidate)) {
+      const matches = glob
+        ? matchingFiles(candidate)
+        : existsSync(candidate)
+          ? [candidate]
+          : [];
+      for (const match of matches) {
         matched = true;
         const key = realpathOrResolved(match);
         if (seenPaths.has(key)) continue;
@@ -173,6 +204,7 @@ export interface CollectInstructionSourcesOptions {
   userMemoryPath?: string;
   discoveredPaths?: readonly string[];
   configuredPatterns?: readonly string[];
+  configured?: ConfiguredInstructions;
   userDir?: string;
   urlContent?: ReadonlyMap<string, string>;
   previous?: ReadonlyMap<string, string>;
@@ -270,12 +302,14 @@ export function collectInstructionSources(
   options: CollectInstructionSourcesOptions,
 ): InstructionSource[] {
   const warn = options.onWarning ?? defaultWarning;
-  const configured = resolveConfiguredInstructionPatterns(
-    options.configuredPatterns ?? [],
-    workspace,
-    options.userDir,
-    warn,
-  );
+  const configured =
+    options.configured ??
+    resolveConfiguredInstructionPatterns(
+      options.configuredPatterns ?? [],
+      workspace,
+      options.userDir,
+      warn,
+    );
   const sources: InstructionSource[] = [];
   const seen = new Set<string>();
   for (const candidate of instructionCandidates(
@@ -312,12 +346,14 @@ export async function collectInstructionSourcesAsync(
   options: CollectInstructionSourcesOptions,
 ): Promise<InstructionSource[]> {
   const warn = options.onWarning ?? defaultWarning;
-  const configured = resolveConfiguredInstructionPatterns(
-    options.configuredPatterns ?? [],
-    workspace,
-    options.userDir,
-    warn,
-  );
+  const configured =
+    options.configured ??
+    resolveConfiguredInstructionPatterns(
+      options.configuredPatterns ?? [],
+      workspace,
+      options.userDir,
+      warn,
+    );
   const sources: InstructionSource[] = [];
   const seen = new Set<string>();
   for (const candidate of instructionCandidates(

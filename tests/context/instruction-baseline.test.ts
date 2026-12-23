@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  currentInstructionTexts,
   foldInstructionBaseline,
   hashInstructions,
   initialBaseline,
@@ -282,4 +283,37 @@ test("repeated text across updates is not rendered twice", () => {
   state = recordInstructionChange(state, ["base", "new"], 2);
   state = recordInstructionChange(state, ["base", "new", "later"], 5);
   assert.deepEqual(renderedInstructionTexts(state), ["base", "new", "later"]);
+});
+
+test("currentInstructionTexts returns the latest update values deduped, else the rendered baseline", () => {
+  const baseline = initialBaseline(
+    ["Instructions from: /ws/AGENTS.md\nold"],
+    0,
+    { "/ws/AGENTS.md": "old" },
+  );
+  assert.deepEqual(currentInstructionTexts(baseline), [
+    "Instructions from: /ws/AGENTS.md\nold",
+  ]);
+
+  const updated = recordInstructionChange(
+    baseline,
+    [
+      "Instructions from: /ws/AGENTS.md\nnew",
+      "Instructions from: /ws/CLAUDE.md\nclaude",
+      "Instructions from: /ws/AGENTS.md\nnew",
+      "",
+    ],
+    3,
+    {
+      sources: {
+        "/ws/AGENTS.md": "new",
+        "/ws/CLAUDE.md": "claude",
+      },
+      text: "The instructions from /ws/AGENTS.md changed. Here's the diff:\n```diff\n@@ -1 +1 @@\n-old\n+new\n```",
+    },
+  );
+  assert.deepEqual(currentInstructionTexts(updated), [
+    "Instructions from: /ws/AGENTS.md\nnew",
+    "Instructions from: /ws/CLAUDE.md\nclaude",
+  ]);
 });

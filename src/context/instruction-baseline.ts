@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { renderInstructionSource } from "./instructions.js";
 
 export const INSTRUCTION_BASELINE_VERSION = 1;
 
@@ -109,7 +110,7 @@ export function renderedInstructionTexts(
       ? state.baseline
       : Object.entries(state.baselineSources)
           .filter(([, content]) => content !== "")
-          .map(([key, content]) => `Instructions from: ${key}\n${content}`);
+          .map(([key, content]) => renderInstructionSource(key, content));
   const result: string[] = [];
   const seen = new Set<string>();
   for (const value of [
@@ -118,6 +119,22 @@ export function renderedInstructionTexts(
       typeof u.text === "string" ? [u.text] : u.values,
     ),
   ]) {
+    if (value === "" || seen.has(value)) continue;
+    seen.add(value);
+    result.push(value);
+  }
+  return result;
+}
+
+/** Full current instruction texts: the latest update's values, else the rendered baseline. */
+export function currentInstructionTexts(
+  state: InstructionBaselineState,
+): string[] {
+  const latest = state.updates.at(-1);
+  if (!latest) return renderedInstructionTexts(state);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const value of latest.values) {
     if (value === "" || seen.has(value)) continue;
     seen.add(value);
     result.push(value);
