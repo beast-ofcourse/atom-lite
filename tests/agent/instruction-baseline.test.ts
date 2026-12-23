@@ -79,7 +79,8 @@ function textOf(messages: Message[]): string {
 
 test("first turn freezes instruction text into a versioned session event", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-ibl-"));
-  writeFileSync(join(dir, "AGENTS.md"), "frozen rule");
+  const file = join(dir, "AGENTS.md");
+  writeFileSync(file, "frozen rule");
   const provider = new Provider();
   const session = new Session();
   await runtime(dir, provider, manager(dir, provider)).runAgentTurn(
@@ -92,13 +93,17 @@ test("first turn freezes instruction text into a versioned session event", async
   );
   assert.equal(baselines.length, 1);
   assert.equal(baselines[0].schemaVersion, 1);
-  assert.deepEqual(baselines[0].baseline, ["frozen rule"]);
+  assert.deepEqual(baselines[0].baseline, [
+    `Instructions from: ${file}\nfrozen rule`,
+  ]);
+  assert.deepEqual(baselines[0].baselineSources, { [file]: "frozen rule" });
   assert.deepEqual(baselines[0].updates, []);
 });
 
 test("compaction folds current instruction text into a new baseline", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-ibl-fold-"));
-  writeFileSync(join(dir, "AGENTS.md"), "rule one");
+  const file = join(dir, "AGENTS.md");
+  writeFileSync(file, "rule one");
   const provider = new Provider([VALID_SUMMARY, "done"]);
   const cm = manager(dir, provider);
   cm.setForceCompact(true);
@@ -121,7 +126,8 @@ test("compaction folds current instruction text into a new baseline", async () =
   );
   assert.equal(baselines.length, 2);
   const folded = baselines[1];
-  assert.deepEqual(folded.baseline, ["rule one"]);
+  assert.deepEqual(folded.baseline, [`Instructions from: ${file}\nrule one`]);
+  assert.deepEqual(folded.baselineSources, { [file]: "rule one" });
   assert.deepEqual(folded.updates, []);
   assert.ok(folded.baselineSeq > baselines[0].baselineSeq);
   const summarizer = JSON.stringify(provider.requests[0].messages);

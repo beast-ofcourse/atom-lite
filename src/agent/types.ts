@@ -101,6 +101,12 @@ export type AgentEvent =
   | { type: "model_switched"; provider: string; model: string }
   | { type: "skill_loaded"; name: string }
   | {
+      type: "instructions_updated";
+      added: string[];
+      changed: string[];
+      removed: string[];
+    }
+  | {
       type: "budget_warning";
       scope: "turn" | "session";
       used: number;
@@ -203,6 +209,10 @@ export interface AgentRuntimeOptions {
   usageLedger?: UsageLedger;
   /** Recent-tail token budget for a default context manager. */
   keepTokens?: number;
+  /** Configured instruction entries for a default context manager. */
+  instructions?: string[];
+  /** Pre-fetched content for configured instruction URLs. */
+  instructionUrlContent?: ReadonlyMap<string, string>;
   /** Prepare summaries ahead of the trigger in a default context manager. */
   background?: boolean;
   /** Opt-in cache keep-alive settings; provider/model `cache.warming` overrides it. */
