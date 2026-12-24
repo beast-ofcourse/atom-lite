@@ -109,6 +109,56 @@ test("theme changes apply and ANSI theme emits no escape codes", () => {
   }
 });
 
+test("panel auto-hides when nothing is running and toggles explicitly", () => {
+  const panel = new SubagentPanel(ansiTheme);
+  panel.setState([views[1]]);
+  assert.equal(panel.isVisible, false);
+  assert.deepEqual(panel.render(34), []);
+
+  assert.equal(panel.toggle(), true);
+  assert.equal(panel.isFocused, true);
+  assert.match(plain(panel), /Audit tests/);
+
+  assert.equal(panel.toggle(), false);
+  assert.equal(panel.isFocused, false);
+  assert.deepEqual(panel.render(34), []);
+});
+
+test("an explicitly hidden panel stays hidden when a new subagent starts", () => {
+  const panel = new SubagentPanel(ansiTheme);
+  panel.setState([views[0]]);
+  assert.equal(panel.isVisible, true);
+  assert.equal(panel.toggle(), false);
+  panel.setState([views[0], views[1]]);
+  assert.equal(panel.isVisible, false);
+  assert.equal(panel.toggle(), true);
+  assert.equal(panel.isFocused, true);
+});
+
+test("focusing a finished-only roster shows the detail rows", () => {
+  const panel = new SubagentPanel(ansiTheme);
+  panel.setState([views[1]]);
+  assert.equal(panel.isVisible, false);
+  panel.focus();
+  assert.equal(panel.isVisible, true);
+  assert.equal(panel.isFocused, true);
+  panel.blur();
+  assert.equal(panel.isVisible, true);
+  assert.equal(panel.isFocused, false);
+});
+
+test("focused panel ignores keys when there are no views", () => {
+  const panel = new SubagentPanel(ansiTheme);
+  panel.focus();
+  assert.equal(panel.isFocused, false);
+  assert.equal(panel.isVisible, false);
+  assert.equal(panel.stopSelected(), false);
+  assert.equal(panel.stopAll(), false);
+  panel.setState([views[0]]);
+  assert.equal(panel.isVisible, true);
+  assert.equal(panel.isFocused, false);
+});
+
 test("long titles are truncated cleanly within the panel width", () => {
   const panel = new SubagentPanel(ansiTheme);
   panel.setState([views[1]]);

@@ -2346,8 +2346,8 @@ export async function run(args: string[]): Promise<void> {
 
   function focusSubagentPanel(): boolean {
     if (!interactive) return false;
-    subagentPanelFocused = true;
     subagentPanel.focus();
+    subagentPanelFocused = subagentPanel.isFocused;
     updateStatus();
     tui.requestRender();
     return true;
@@ -2355,13 +2355,10 @@ export async function run(args: string[]): Promise<void> {
 
   function toggleSubagentPanel(): void {
     if (!interactive) return;
-    if (subagentPanelFocused) {
-      subagentPanelFocused = false;
-      subagentPanel.blur();
-      subagentPanel.toggle();
-    } else {
-      focusSubagentPanel();
-    }
+    subagentPanel.toggle();
+    subagentPanelFocused = subagentPanel.isFocused;
+    updateStatus();
+    tui.requestRender();
   }
 
   function reportShadowedBuiltinTemplates(

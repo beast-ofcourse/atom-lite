@@ -47,7 +47,7 @@ export class SubagentPanel implements Component {
   private views: SubagentView[] = [];
   private selected = 0;
   private focused = false;
-  private userVisible = true;
+  private visibleOverride: boolean | null = null;
   private theme: Theme = darkTheme;
   private actions?: SubagentPanelActions;
   private cachedWidth = -1;
@@ -75,15 +75,19 @@ export class SubagentPanel implements Component {
   }
 
   toggle(): boolean {
-    this.userVisible = !this.userVisible;
-    if (!this.userVisible) this.blur();
+    if (this.isVisible) {
+      this.visibleOverride = false;
+      this.blur();
+    } else {
+      this.focus();
+    }
     this.invalidate();
     return this.isVisible;
   }
 
   focus(): void {
-    this.userVisible = true;
-    this.focused = true;
+    this.visibleOverride = true;
+    this.focused = this.views.length > 0;
     this.invalidate();
   }
 
@@ -93,7 +97,9 @@ export class SubagentPanel implements Component {
   }
 
   get isVisible(): boolean {
-    return this.userVisible && this.views.length > 0;
+    if (this.views.length === 0) return false;
+    if (this.visibleOverride !== null) return this.visibleOverride;
+    return this.views.some((view) => view.status === "running");
   }
 
   get isFocused(): boolean {
