@@ -8,10 +8,8 @@ import {
   readTool,
   writeTool,
   bashTool,
-  todoTool,
   taskTool,
 } from "../../dist/tools/index.js";
-import { TodoStore } from "../../dist/runtime/todos.js";
 import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
 import type { Tool } from "../../dist/tools/types.js";
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
@@ -609,23 +607,6 @@ test("cancelled background jobs do not inject steering notices", async () => {
     steering.some((s) => s.includes(quick.id) && s.includes("completed")),
     "completed jobs still notify",
   );
-});
-
-// Contract: plain user messages, however long or repeated, never populate the
-// ledger now that runtime capture is gone.
-test("repeated plain requests leave the task ledger empty", async () => {
-  const longInput = "x".repeat(250);
-  const provider = new FakeProvider([{ text: "done" }, { text: "done" }]);
-  const todoStore = new TodoStore();
-  const runtime = new AgentRuntime({
-    provider,
-    tools: [todoTool],
-    todoStore,
-  });
-  const session = new InMemorySession("s1", "/tmp/ws");
-  await runtime.runAgentTurn(longInput, session, new AbortController().signal);
-  await runtime.runAgentTurn(longInput, session, new AbortController().signal);
-  assert.equal(todoStore.list().length, 0);
 });
 
 test("a failed compaction does not double-summarize in one step", async () => {

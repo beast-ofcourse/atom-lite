@@ -99,7 +99,6 @@ export const BUILT_IN_TOOLS = [
   "grep",
   "glob",
   "task",
-  "todo",
   "goal",
   "question",
   "tool_search",

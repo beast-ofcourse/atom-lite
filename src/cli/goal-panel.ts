@@ -9,12 +9,7 @@ import {
   withBackground,
   type Color,
 } from "./panel.js";
-import {
-  criterionSatisfied,
-  formatGoalReviewLine,
-  type GoalState,
-} from "../runtime/goal.js";
-import type { TodoItem } from "../runtime/todos.js";
+import { formatGoalReviewLine, type GoalState } from "../runtime/goal.js";
 
 function wrap(text: string, width: number): string[] {
   if (width <= 0) return [];
@@ -35,10 +30,9 @@ function wrap(text: string, width: number): string[] {
   return lines;
 }
 
-/** Side panel showing the durable goal and its live task ledger. */
+/** Side panel showing the durable goal. */
 export class GoalPanel implements Component {
   private goal: GoalState | null = null;
-  private todos: TodoItem[] = [];
   private theme: Theme = darkTheme;
   private userVisible = true;
   private cachedWidth = -1;
@@ -48,9 +42,8 @@ export class GoalPanel implements Component {
     this.theme = theme;
   }
 
-  setState(goal: GoalState | null, todos: TodoItem[]): void {
+  setState(goal: GoalState | null): void {
     this.goal = goal;
-    this.todos = todos.map((todo) => ({ ...todo }));
     this.invalidate();
   }
 
@@ -59,7 +52,7 @@ export class GoalPanel implements Component {
     this.invalidate();
   }
 
-  /** Toggle user visibility; hidden state never discards goal or ledger data. */
+  /** Toggle user visibility; hidden state never discards goal data. */
   toggle(): boolean {
     this.userVisible = !this.userVisible;
     this.invalidate();
@@ -67,7 +60,7 @@ export class GoalPanel implements Component {
   }
 
   get isVisible(): boolean {
-    return this.userVisible && (this.goal !== null || this.todos.length > 0);
+    return this.userVisible && this.goal !== null;
   }
 
   invalidate(): void {
@@ -110,29 +103,12 @@ export class GoalPanel implements Component {
       if (this.goal.criteria.length) {
         push("Success criteria:");
         for (const criterion of this.goal.criteria) {
-          const mark =
-            this.goal?.status === "complete" ||
-            criterionSatisfied(criterion, this.todos)
-              ? "x"
-              : " ";
+          const mark = this.goal.status === "complete" ? "x" : " ";
           push(`  [${mark}] ${criterion}`);
         }
       }
       if (this.goal.constraints) {
         push(`Constraints: ${this.goal.constraints}`);
-      }
-    }
-
-    if (this.todos.length) {
-      push("Todos:");
-      for (const todo of this.todos) {
-        const mark =
-          todo.status === "completed"
-            ? "x"
-            : todo.status === "cancelled"
-              ? "-"
-              : " ";
-        push(`  [${mark}] ${todo.id}: ${todo.content}`);
       }
     }
 

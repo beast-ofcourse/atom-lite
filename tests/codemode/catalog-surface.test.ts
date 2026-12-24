@@ -92,9 +92,7 @@ test("execute mode offers only execute + session tools", async () => {
     names.join(","),
   );
   assert.ok(
-    names.every((n) =>
-      ["execute", "question", "task", "todo", "goal"].includes(n),
-    ),
+    names.every((n) => ["execute", "question", "task", "goal"].includes(n)),
     names.join(","),
   );
 });

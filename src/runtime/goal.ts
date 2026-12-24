@@ -1,5 +1,3 @@
-import type { TodoItem } from "./todos.js";
-
 export const GOAL_STATUSES = ["active", "paused", "complete"] as const;
 
 export type GoalStatus = (typeof GOAL_STATUSES)[number];
@@ -123,8 +121,7 @@ function normalizeStatus(value: unknown): GoalStatus {
  *
  * The goal is session state, independent of message history. It is owned by
  * the user through the `/goal` command; the model may only read it and mark it
- * complete with evidence. Keeping it separate from the task ledger is
- * deliberate: an anchor that can be edited like an ordinary todo drifts.
+ * complete with evidence.
  */
 export class GoalStore {
   private state: GoalState | null = null;
@@ -352,7 +349,7 @@ export class GoalStore {
 
 export interface CompletionCheck {
   complete: boolean;
-  /** Criteria with neither a completed todo nor supporting evidence. */
+  /** Criteria with no supporting evidence. */
   unmet: string[];
 }
 
@@ -361,41 +358,30 @@ function normalized(value: string): string {
 }
 
 /**
- * One criterion is satisfied by a completed todo that names it (in content or
- * verification) or by explicit evidence that names it. Shared by the goal
- * tool's completion gate and the TUI panel's progress markers.
+ * One criterion is satisfied by explicit evidence that names it. Shared by
+ * the goal tool's completion gate and the runtime's goal review gate.
  */
 export function criterionSatisfied(
   criterion: string,
-  todos: TodoItem[],
   evidence?: string,
 ): boolean {
   const needle = normalized(criterion);
   if (!needle) return false;
-  return (
-    todos.some(
-      (item) =>
-        item.status === "completed" &&
-        (normalized(item.content) === needle ||
-          normalized(item.verification ?? "").includes(needle)),
-    ) || normalized(evidence ?? "").includes(needle)
-  );
+  return normalized(evidence ?? "").includes(needle);
 }
 
 /**
- * Soft completion gate. A criterion is satisfied when a completed todo
- * describes it, that todo's verification names it, or the caller supplies
+ * Soft completion gate. A criterion is satisfied when the caller supplies
  * explicit evidence that names it. The gate blocks the completion call, not
  * the run.
  */
 export function checkGoalCompletion(
   goal: GoalState | null,
-  todos: TodoItem[],
   evidence?: string,
 ): CompletionCheck {
   if (!goal) return { complete: false, unmet: [] };
   const unmet = goal.criteria.filter(
-    (criterion) => !criterionSatisfied(criterion, todos, evidence),
+    (criterion) => !criterionSatisfied(criterion, evidence),
   );
   return { complete: unmet.length === 0, unmet };
 }

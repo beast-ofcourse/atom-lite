@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { GoalState, GoalReviewVerdict } from "./goal.js";
-import type { TodoItem } from "./todos.js";
 
 export interface GoalCriterionVerdict {
   criterion: string;
@@ -32,7 +31,6 @@ export interface GoalReviewPacket {
   criteria: string[];
   constraints?: string;
   finalClaim: string;
-  todos: TodoItem[];
   changeEvidence: string;
 }
 
@@ -64,7 +62,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function buildGoalReviewPacket(input: {
   goal: GoalState;
   finalClaim: string;
-  todos: TodoItem[];
   changeEvidence: string;
 }): GoalReviewPacket {
   return {
@@ -72,7 +69,6 @@ export function buildGoalReviewPacket(input: {
     criteria: [...input.goal.criteria],
     ...(input.goal.constraints ? { constraints: input.goal.constraints } : {}),
     finalClaim: input.finalClaim,
-    todos: input.todos.map((todo) => ({ ...todo })),
     changeEvidence: input.changeEvidence,
   };
 }

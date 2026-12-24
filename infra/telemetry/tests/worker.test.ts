@@ -217,6 +217,15 @@ test("accepts other for unlisted tool and command names", async () => {
   assert.equal(countRows(db, "events"), batch.events.length);
 });
 
+test("accepts legacy todo tool events from older clients", async () => {
+  const { db, env } = createHarness();
+  const batch = cloneValidBatch();
+  (batch.events[4]!.props as Record<string, unknown>).tool = "todo";
+  const res = await handler.fetch(postEvents(batch), env);
+  assert.equal(res.status, 204);
+  assert.equal(countRows(db, "events"), batch.events.length);
+});
+
 function postDelete(body: unknown): Request {
   return new Request("http://worker.test/v1/delete", {
     method: "POST",

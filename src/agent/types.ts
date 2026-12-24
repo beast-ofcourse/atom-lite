@@ -119,11 +119,6 @@ export type AgentEvent =
       exitCode: number | null;
     }
   | {
-      type: "task_ledger_open";
-      pending: number;
-      todos: import("../runtime/todos.js").TodoItem[];
-    }
-  | {
       type: "stop_gate_nudge";
       round: number;
       tool: string;
@@ -142,11 +137,6 @@ export type AgentEvent =
       reason?: string;
       findings?: import("../runtime/goal-review.js").GoalFinding[];
       exhausted?: boolean;
-    }
-  | {
-      type: "ledger_state";
-      todos: import("../runtime/todos.js").TodoItem[];
-      open: number;
     }
   | { type: "compaction_continuation"; text: string }
   | {
@@ -285,8 +275,6 @@ export interface AgentRuntimeOptions {
   };
   /** Shared lock manager for cross-batch tool exclusion (defaults to a new one). */
   lockManager?: LockManager;
-  /** Task ledger override (defaults to a new in-memory store). */
-  todoStore?: import("../runtime/todos.js").TodoStore;
   /** Goal store override (defaults to a new in-memory store). */
   goalStore?: import("../runtime/goal.js").GoalStore;
   /** Independent goal reviewer; absent keeps legacy goal completion. */

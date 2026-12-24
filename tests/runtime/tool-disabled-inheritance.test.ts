@@ -271,7 +271,6 @@ test("the goal reviewer never receives user-disabled tools", async () => {
         statement: "Ship it",
         criteria: ["c"],
         finalClaim: "done",
-        todos: [],
         changeEvidence: "",
       },
       new AbortController().signal,

@@ -2,7 +2,6 @@ export { readTool } from "./read.js";
 export { writeTool } from "./write.js";
 export { editTool } from "./edit.js";
 export { bashTool, createBashTool } from "./bash.js";
-export { todoTool } from "./todo.js";
 export { goalTool } from "./goal.js";
 export { questionTool } from "./question.js";
 export {

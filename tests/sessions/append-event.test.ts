@@ -36,15 +36,15 @@ test("appendEvent is durable when it resolves and releases its lock", async () =
     const lockPath = join(dir, "s1.jsonl.lock");
 
     const event = await store.appendEvent("s1", {
-      type: "todos_updated",
-      todos: [],
+      type: "goal_updated",
+      goal: null,
     });
-    assert.equal(event?.type, "todos_updated");
+    assert.equal(event?.type, "goal_updated");
     assert.equal(existsSync(lockPath), false, "lock file drained");
 
     const onDisk = parseJsonlEvents(join(dir, "s1.jsonl"));
     assert.ok(
-      onDisk.some((ev) => ev.type === "todos_updated"),
+      onDisk.some((ev) => ev.type === "goal_updated"),
       "event on disk before appendEvent resolved",
     );
 

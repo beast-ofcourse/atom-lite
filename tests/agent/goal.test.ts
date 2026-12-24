@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
-import { readTool, todoTool, goalTool } from "../../dist/tools/index.js";
+import { readTool, goalTool } from "../../dist/tools/index.js";
 import { ContextManager } from "../../dist/context/manager.js";
 import { GoalStore } from "../../dist/runtime/goal.js";
 import { DEFAULT_SYSTEM_PROMPT } from "../../dist/agent/system-prompt.js";
@@ -130,19 +130,18 @@ test("resuming a session with no goal events starts with no goal", async () => {
   assert.doesNotMatch(text(provider.requests[0]), /## Current goal/);
 });
 
-test("resetSessionState clears the goal and ledger for a new session", async () => {
+test("resetSessionState clears the goal for a new session", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const session = new EventedSession();
   const provider = new RecordingProvider([{ text: "done" }]);
   const runtime = new AgentRuntime({
     provider,
     workspace: dir,
-    tools: [todoTool],
+    tools: [],
   });
   runtime.setGoal("Old goal", session as any);
   runtime.resetSessionState(session as any);
   assert.equal(runtime.getGoal(), null);
-  assert.equal(runtime.getTodos().length, 0);
   await runtime.runAgentTurn(
     "new work",
     session as any,
@@ -158,7 +157,7 @@ test("goal injection works in plan mode without enabling write tools", async () 
   const runtime = new AgentRuntime({
     provider,
     workspace: dir,
-    tools: [readTool, todoTool, goalTool],
+    tools: [readTool, goalTool],
     mode: "plan",
   });
   runtime.setGoal("Plan this", session as any);
@@ -253,7 +252,7 @@ test("pause during a tool batch finishes in-flight work then stops", async () =>
   const session = new EventedSession();
   const provider = new RecordingProvider([
     {
-      toolCalls: [{ id: "c1", name: "todo", arguments: { action: "read" } }],
+      toolCalls: [{ id: "c1", name: "goal", arguments: { action: "read" } }],
     },
     { text: "second iteration" },
   ]);
@@ -261,7 +260,7 @@ test("pause during a tool batch finishes in-flight work then stops", async () =>
   runtime = new AgentRuntime({
     provider,
     workspace: dir,
-    tools: [todoTool],
+    tools: [goalTool],
     onEvent: (event: any) => {
       if (event.type === "tool_call") runtime.pauseGoal(session as any);
     },
@@ -284,7 +283,7 @@ test("resume after a session switch continues from saved state", async () => {
   const runtime = new AgentRuntime({
     provider: new FakeProvider([]),
     workspace: dir,
-    tools: [todoTool],
+    tools: [goalTool],
   });
   runtime.setGoal("Ship it", original as any);
   runtime.setGoalCriteria(["tests pass"], original as any);
@@ -296,7 +295,7 @@ test("resume after a session switch continues from saved state", async () => {
   const next = new AgentRuntime({
     provider,
     workspace: dir,
-    tools: [todoTool],
+    tools: [goalTool],
   });
   next.restoreSessionState(resumed as any);
   assert.equal(next.getGoal()?.status, "paused");
@@ -397,37 +396,6 @@ test("clearing a paused goal removes the pause gate", async () => {
   );
   assert.equal(result, "done");
   assert.equal(provider.requests.length, 1);
-});
-
-test("ledger tool changes emit ledger state events", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ws-"));
-  const session = new EventedSession();
-  const events: any[] = [];
-  const provider = new RecordingProvider([
-    {
-      toolCalls: [
-        {
-          id: "t1",
-          name: "todo",
-          arguments: { action: "add", content: "new task" },
-        },
-      ],
-    },
-    { text: "done" },
-  ]);
-  const runtime = new AgentRuntime({
-    provider,
-    workspace: dir,
-    tools: [todoTool],
-    onEvent: (event: any) => events.push(event),
-  });
-  await runtime.runAgentTurn(
-    "work",
-    session as any,
-    new AbortController().signal,
-  );
-  const states = events.filter((e) => e.type === "ledger_state");
-  assert.equal(states[states.length - 1].open, 1);
 });
 
 test("recent tool-call file paths are injected as active-file context", async () => {

@@ -128,8 +128,6 @@ export interface ModelRequestObserver {
 export interface ContextStaticState {
   /** Rendered goal (statement, criteria, status, constraints). */
   goal?: string | null;
-  /** Rendered task ledger. */
-  ledger?: string | null;
   /** Active file paths from recent tool calls, kept across compaction. */
   files?: string | null;
   /** Rendered time-budget reminder for the current turn. */
@@ -144,7 +142,6 @@ export interface ContextStaticState {
   continuation?: {
     statement: string;
     criteria: string[];
-    currentTodo: string;
     nextAction: string;
   } | null;
 }
@@ -174,7 +171,6 @@ export function renderContinuation(
     "Continuation after compaction:",
     `Goal: ${input.statement || "(none)"}`,
     `Success criteria: ${input.criteria.length ? input.criteria.join("; ") : "(none declared)"}`,
-    `Current todo: ${input.currentTodo || "(none)"}`,
     `Next action: ${input.nextAction || input.statement || "(none)"}`,
     "Continue this work now. Do not redo completed work or re-ask requests that are already satisfied.",
   ].join("\n");
@@ -750,7 +746,7 @@ export class ContextManager {
     return failure;
   }
 
-  /** Replace the goal/ledger context injected into builds and summaries. */
+  /** Replace the goal context injected into builds and summaries. */
   setStaticContext(context: ContextStaticState | null): void {
     this.staticContext = context;
   }
@@ -772,9 +768,6 @@ export class ContextManager {
     const messages: Message[] = [];
     if (this.staticContext?.goal) {
       messages.push({ role: "system", content: this.staticContext.goal });
-    }
-    if (this.staticContext?.ledger) {
-      messages.push({ role: "system", content: this.staticContext.ledger });
     }
     if (this.staticContext?.files) {
       messages.push({
@@ -1089,7 +1082,6 @@ export class ContextManager {
     const retention = [
       instructionRetention,
       this.staticContext?.goal,
-      this.staticContext?.ledger,
       this.staticContext?.files
         ? `Active files:\n${this.staticContext.files}`
         : null,
@@ -1611,7 +1603,7 @@ export class ContextManager {
       // identical messages, and every step appends one tool result to history.
       // So only content that is stable for the whole session belongs before
       // history: project instructions and the skill index change when a file
-      // is edited, while the goal/ledger/file list change every step and cost
+      // is edited, while the goal/file list change every step and cost
       // one small uncached tail instead of invalidating the whole prefix.
       for (const m of instructionMessages) {
         messages.push(m);

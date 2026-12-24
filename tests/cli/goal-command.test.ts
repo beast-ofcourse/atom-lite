@@ -7,17 +7,14 @@ import {
   type CommandContext,
 } from "../../dist/cli/commands.js";
 import { GoalStore, checkGoalCompletion } from "../../dist/runtime/goal.js";
-import { TodoStore } from "../../dist/runtime/todos.js";
 
 function harness() {
   const lines: string[] = [];
   const calls: string[] = [];
   const goalStore = new GoalStore();
-  const todoStore = new TodoStore();
   const session = { id: "s1", workspace: "/w", provider: "fake", messages: [] };
   const runtime = {
     getGoal: () => goalStore.get(),
-    getTodos: () => todoStore.list(),
     setGoal: (statement: string) => goalStore.set(statement),
     setGoalCriteria: (criteria: string[]) => goalStore.setCriteria(criteria),
     setGoalConstraints: (value: string) => goalStore.setConstraints(value),
@@ -32,7 +29,7 @@ function harness() {
       const state = goalStore.get();
       if (!state) return { ok: false, unmet: [] as string[], goal: null };
       if (!opts?.force) {
-        const check = checkGoalCompletion(state, todoStore.list(), evidence);
+        const check = checkGoalCompletion(state, evidence);
         if (!check.complete)
           return { ok: false, unmet: check.unmet, goal: state };
       }
@@ -89,7 +86,6 @@ function harness() {
     lines,
     calls,
     goalStore,
-    todoStore,
   };
 }
 
@@ -117,7 +113,7 @@ test("goal set, criteria, and constraints update user-owned fields", async () =>
   assert.equal(h.goalStore.get()?.constraints, "no new dependencies");
 });
 
-test("bare invocation and status report statement, criteria, status, and todos", async () => {
+test("bare invocation and status report statement, criteria, and status", async () => {
   const h = await goal("set Ship the feature");
   await goal("criteria tests pass", h);
   const bare = await goal("", h);
@@ -125,7 +121,6 @@ test("bare invocation and status report statement, criteria, status, and todos",
   assert.match(output, /Goal: Ship the feature/);
   assert.match(output, /Status: active/);
   assert.match(output, /- tests pass/);
-  assert.match(output, /Todos: 0 open of 0/);
 });
 
 test("pause, resume, and clear change runtime state", async () => {

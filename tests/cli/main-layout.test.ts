@@ -18,14 +18,11 @@ const output: Component = {
 
 test("goal panel gets a fixed width so the transcript keeps the rest", () => {
   const panel = new GoalPanel(ansiTheme);
-  panel.setState(
-    {
-      statement: "Ship it",
-      criteria: [],
-      status: "active",
-    },
-    [],
-  );
+  panel.setState({
+    statement: "Ship it",
+    criteria: [],
+    status: "active",
+  });
   const row = createMainRow(output, panel);
   const node = (row as any)[LAYOUT_NODE]();
   assert.equal(node.type, "hstack");
@@ -42,11 +39,11 @@ test("goal panel gets a fixed width so the transcript keeps the rest", () => {
   assert.ok(sizes[0] >= 40, `transcript width ${sizes[0]}`);
 });
 
-test("panel visibility follows goal and todo state", () => {
+test("panel visibility follows goal state", () => {
   const panel = new GoalPanel(ansiTheme);
   const row = createMainRow(output, panel);
   const node = (row as any)[LAYOUT_NODE]();
   assert.equal(node.entries[1].visible({ width: 80, height: 24 }), false);
-  panel.setState({ statement: "Ship", criteria: [], status: "active" }, []);
+  panel.setState({ statement: "Ship", criteria: [], status: "active" });
   assert.equal(node.entries[1].visible({ width: 80, height: 24 }), true);
 });

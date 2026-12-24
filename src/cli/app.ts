@@ -192,7 +192,6 @@ import {
   grepTool,
   globTool,
   taskTool,
-  todoTool,
   goalTool,
   questionTool,
   toolSearchTool,
@@ -503,7 +502,6 @@ export async function run(args: string[]): Promise<void> {
         grepTool,
         globTool,
         taskTool,
-        todoTool,
         goalTool,
         questionTool,
         ...(config.runtime.toolSearch.enabled !== false
@@ -1853,7 +1851,7 @@ export async function run(args: string[]): Promise<void> {
 
   runtime.restoreSessionState(session);
   const goalPanel = new GoalPanel(theme);
-  goalPanel.setState(runtime.getGoal(), runtime.getTodos());
+  goalPanel.setState(runtime.getGoal());
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
@@ -1923,7 +1921,6 @@ export async function run(args: string[]): Promise<void> {
     mode: currentMode,
     agent: runtime.getPersona()?.name ?? "default",
     activity: activity.text(),
-    openTodos: runtime.openTodoCount(),
   });
   footer.setParts({ autoCompact: true });
 
@@ -2836,7 +2833,6 @@ export async function run(args: string[]): Promise<void> {
       bashOnly: currentBashOnly,
       agent: runtime.getPersona()?.name ?? "default",
       activity: activity.text(),
-      openTodos: runtime.openTodoCount(),
     });
     footer.setParts({
       used: usage.used,
@@ -2880,7 +2876,7 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function syncGoalPanel(): void {
-    goalPanel.setState(runtime.getGoal(), runtime.getTodos());
+    goalPanel.setState(runtime.getGoal());
     updateStatus();
     tui.requestRender();
   }
@@ -5306,7 +5302,7 @@ export async function run(args: string[]): Promise<void> {
         );
       }
       tui.requestRender();
-    } else if (e.type === "goal_state" || e.type === "ledger_state") {
+    } else if (e.type === "goal_state") {
       syncGoalPanel();
     } else if (e.type === "goal_review_started") {
       activity.setPhase("reviewing");
@@ -5351,12 +5347,6 @@ export async function run(args: string[]): Promise<void> {
       tui.requestRender();
     } else if (e.type === "context_compaction_failed") {
       appendLine(`compaction failed: ${e.reason}`, theme.tokens.warning);
-      tui.requestRender();
-    } else if (e.type === "task_ledger_open") {
-      appendLine(
-        `task ledger: ${e.pending} open item(s) remain`,
-        theme.tokens.warning,
-      );
       tui.requestRender();
     } else if (e.type === "stop_gate_nudge") {
       appendLine(

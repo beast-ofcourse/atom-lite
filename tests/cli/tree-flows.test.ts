@@ -124,10 +124,9 @@ test("hasTreeEntries ignores header and startup bookkeeping", () => {
   session.appendEvent?.({ type: "provider_selected", provider: "fake" });
   session.appendEvent?.({ type: "model_switched", provider: "fake" });
   assert.equal(hasTreeEntries(session.getEntries()), false);
-  // A fresh /new session records goal/todo state before any conversation;
+  // A fresh /new session records goal state before any conversation;
   // that bookkeeping alone still counts as an empty tree.
   session.appendEvent?.({ type: "goal_updated", goal: null });
-  session.appendEvent?.({ type: "todos_updated", todos: [] });
   assert.equal(hasTreeEntries(session.getEntries()), false);
   session.appendMessage({
     role: "user",

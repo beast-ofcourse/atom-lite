@@ -522,8 +522,8 @@ export function createCodeModeTool(
     }
     const intro =
       mode === "hybrid"
-        ? "Hybrid Code Mode is active: `execute`, `edit`, `write`, `bash`, `question`, `task`, `todo`, `goal`, `model-only` tools, and tools loaded by `tool_search` are offered directly; every tool below is callable only from a Code Mode script."
-        : "Catalog-first Code Mode is active: `execute`, `question`, `task`, `todo`, `goal`, `model-only` tools, and tools loaded by `tool_search` are offered directly; every tool below is callable only from a Code Mode script.";
+        ? "Hybrid Code Mode is active: `execute`, `edit`, `write`, `bash`, `question`, `task`, `goal`, `model-only` tools, and tools loaded by `tool_search` are offered directly; every tool below is callable only from a Code Mode script."
+        : "Catalog-first Code Mode is active: `execute`, `question`, `task`, `goal`, `model-only` tools, and tools loaded by `tool_search` are offered directly; every tool below is callable only from a Code Mode script.";
     runtime.setCodeModeCatalog(`${intro}\n\n${catalogMemo.text}`);
   }
   applyCatalog();

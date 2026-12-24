@@ -1,6 +1,6 @@
 // Ticket 04: runtime-derived state follows the active session-tree branch.
 // Pins compaction checkpoints/coverage, branch-summary context markers,
-// goal/todos/instruction baseline, and provider selection to the active
+// goal/instruction baseline, and provider selection to the active
 // root-to-leaf path through the public runtime/session seams.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -275,7 +275,7 @@ test("compaction coverage is recomputed in context coordinates when a branch mar
   }
 });
 
-test("goal, todos, instruction baseline, and selection follow the active path", async () => {
+test("goal, instruction baseline, and selection follow the active path", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-tree-state-"));
   try {
     const session = new InMemorySession("state1", dir);
@@ -284,10 +284,6 @@ test("goal, todos, instruction baseline, and selection follow the active path", 
 
     // Branch A snapshots.
     session.appendEvent({ type: "goal_updated", goal: goalJSON("Goal A") });
-    session.appendEvent({
-      type: "todos_updated",
-      todos: [{ id: "TA", content: "todo A", status: "pending" }],
-    });
     session.appendEvent({
       type: "instruction_baseline",
       schemaVersion: 1,
@@ -313,10 +309,6 @@ test("goal, todos, instruction baseline, and selection follow the active path", 
     // Branch B snapshots, diverging from the shared root.
     session.setLeafId(shared.id);
     session.appendEvent({ type: "goal_updated", goal: goalJSON("Goal B") });
-    session.appendEvent({
-      type: "todos_updated",
-      todos: [{ id: "TB", content: "todo B", status: "pending" }],
-    });
     session.appendEvent({
       type: "instruction_baseline",
       schemaVersion: 1,
@@ -345,10 +337,6 @@ test("goal, todos, instruction baseline, and selection follow the active path", 
     session.setLeafId(leafB);
     runtime.restoreSessionState(session);
     assert.equal(runtime.getGoal()?.statement, "Goal B");
-    assert.deepEqual(
-      runtime.getTodos().map((t) => t.content),
-      ["todo B"],
-    );
     assert.deepEqual(cm.getInstructionState()?.baseline, ["BASELINE_B_TEXT"]);
     assert.deepEqual(sessionSelectionForSession(session), {
       provider: "anthropic",
@@ -364,7 +352,6 @@ test("goal, todos, instruction baseline, and selection follow the active path", 
     );
     const requestB = requestText(provider.requests[0]);
     assert.match(requestB, /Goal B/);
-    assert.match(requestB, /todo B/);
     assert.match(requestB, /BASELINE_B_TEXT/);
     assert.doesNotMatch(requestB, /BASELINE_A_TEXT/);
 
@@ -372,10 +359,6 @@ test("goal, todos, instruction baseline, and selection follow the active path", 
     session.setLeafId(leafA);
     runtime.restoreSessionState(session);
     assert.equal(runtime.getGoal()?.statement, "Goal A");
-    assert.deepEqual(
-      runtime.getTodos().map((t) => t.content),
-      ["todo A"],
-    );
     assert.deepEqual(cm.getInstructionState()?.baseline, ["BASELINE_A_TEXT"]);
     assert.deepEqual(sessionSelectionForSession(session), {
       provider: "openai",
@@ -399,7 +382,6 @@ test("goal, todos, instruction baseline, and selection follow the active path", 
     session.setLeafId(shared.id);
     runtime.restoreSessionState(session);
     assert.equal(runtime.getGoal(), null);
-    assert.deepEqual(runtime.getTodos(), []);
     assert.equal(cm.getInstructionState(), null);
     assert.equal(cm.getSessionMemory(), null);
   } finally {

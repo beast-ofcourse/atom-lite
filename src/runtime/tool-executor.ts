@@ -35,8 +35,6 @@ function resourceKey(call: ToolCall, workspace: string): string {
 }
 
 function isMutation(call: ToolCall): boolean {
-  // Workspace mutations. The todo ledger is session state, not workspace
-  // state: it is serialized by its own lock key below.
   return call.name === "write" || call.name === "edit";
 }
 
@@ -149,11 +147,6 @@ export class ToolExecutor {
       }
       if (isRemote(call)) {
         return () => {};
-      }
-      if (call.name === "todo") {
-        // Serialize ledger writes without classifying them as workspace
-        // mutations (allowed in plan mode).
-        return lm.acquireWrite("__todo__", signal);
       }
       if (call.name === "question") {
         // A turn may request several questions at once. Only one prompt can

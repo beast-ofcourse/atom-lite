@@ -47,12 +47,6 @@ import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 // The workbench bundle (workbench, files, office/pdf/review/terminal panes)
 // and the @ mention picker load on demand via ensureWorkbench() /
 // ensureMentionPicker() below, so a chat-only session never parses them.
-import {
-  normalizeTodos,
-  todoCounts,
-  todoStatusLabel,
-  todosFromHistory,
-} from "./todos.js";
 
 const TOKEN = window.__ATOM_TOKEN__ || "";
 const transcriptEl = document.getElementById("transcript");
@@ -159,11 +153,8 @@ const imagePreview = document.getElementById("image-preview");
 const imageCaption = document.getElementById("image-caption");
 const micButton = document.getElementById("mic-button");
 const micIcon = micButton.querySelector("use");
-const todoPanel = document.getElementById("todo-panel");
-const todoToggle = document.getElementById("todo-toggle");
-const todoList = document.getElementById("todo-list");
-const todoSummary = document.getElementById("todo-summary");
-const todoCount = document.getElementById("todo-count");
+const goalPanel = document.getElementById("goal-panel");
+const goalToggle = document.getElementById("goal-toggle");
 const goalSection = document.getElementById("goal-section");
 const goalStatement = document.getElementById("goal-statement");
 const goalStatus = document.getElementById("goal-status");
@@ -184,7 +175,6 @@ const SIDEBAR_WIDTH_KEY = "atom-lite.web.sidebar-width";
 const SIDEBAR_DEFAULT_WIDTH = 260;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
-const TODO_KEY = "atom-lite.web.todos";
 const SUPPRESSED_KEY = "atom-lite.web.suppressed-chat";
 const MARKDOWN_CACHE_LIMIT = 300;
 const MARKDOWN_CACHE_MAX_CHARS = 20_000;
@@ -2542,7 +2532,6 @@ function applySession(message) {
   currentSessionId = message.sessionId;
   clearAttachments();
   renderHistory(message.history ?? []);
-  setTodos(todosFromHistory(message.history ?? []), { autoOpen: true });
   currentGoal = message.goal ?? null;
   renderGoal();
   renderSessions(sessionsCache);
@@ -2649,9 +2638,8 @@ bindPanelResizer({
     !isMobile() && !document.body.classList.contains("sidebar-collapsed"),
 });
 
-/* ---------------- task ledger ---------------- */
+/* ---------------- goal panel ---------------- */
 
-let todos = [];
 let currentGoal = null;
 let compactionNotice = null;
 let goalReviewNotice = null;
@@ -2729,129 +2717,19 @@ function bindPanelResizer({
   });
 }
 
-function tasksTabOpen() {
+function goalTabOpen() {
   return Boolean(
     workbench &&
     !workbench.element.hidden &&
-    workbench.activeTab?.kind === "tasks",
+    workbench.activeTab?.kind === "goal",
   );
 }
 
-function syncTodoToggleLabel() {
-  const counts = todoCounts(todos);
-  const open = tasksTabOpen();
-  const suffix = counts.open > 0 ? `, ${counts.open} open` : "";
-  todoToggle.setAttribute(
-    "aria-label",
-    `${open ? "Close" : "Open"} task ledger${suffix}`,
-  );
-  todoToggle.title = `${open ? "Close" : "Open"} tasks (Ctrl+J)`;
-}
-
-function syncTodoPanel() {
-  todoToggle.setAttribute("aria-expanded", String(tasksTabOpen()));
-  syncTodoToggleLabel();
-}
-
-function todoRow(todo) {
-  const row = document.createElement("div");
-  row.className = "todo-item";
-  row.dataset.status = todo.status;
-
-  const mark = document.createElement("span");
-  mark.className = "todo-mark";
-  mark.setAttribute("aria-hidden", "true");
-  if (todo.status === "completed") mark.append(icon("check", "icon"));
-
-  const copy = document.createElement("div");
-  copy.className = "todo-copy";
-
-  const text = document.createElement("span");
-  text.className = "todo-text";
-  text.textContent = todo.content;
-
-  const meta = document.createElement("span");
-  meta.className = "todo-meta";
-  const id = document.createElement("span");
-  id.className = "todo-id";
-  id.textContent = todo.id;
-  const status = document.createElement("span");
-  status.className = "todo-status";
-  status.textContent = todoStatusLabel(todo.status);
-  meta.append(id, status);
-  copy.append(text, meta);
-
-  if (todo.verification) {
-    const verify = document.createElement("span");
-    verify.className = "todo-verify";
-    verify.textContent = `Verify: ${todo.verification}`;
-    copy.append(verify);
-  }
-
-  row.append(mark, copy);
-  return row;
-}
-
-function renderTodos() {
-  const counts = todoCounts(todos);
-  todoSummary.textContent =
-    todos.length === 0
-      ? "No tasks yet"
-      : `${counts.open} open · ${counts.completed} done${
-          counts.cancelled ? ` · ${counts.cancelled} cancelled` : ""
-        }`;
-  todoCount.textContent = counts.open > 0 ? String(counts.open) : "";
-  todoCount.hidden = counts.open === 0;
-  syncTodoToggleLabel();
-
-  todoList.replaceChildren();
-  if (todos.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "todo-empty";
-    empty.append(icon("tasks", "icon"));
-    const body = document.createElement("p");
-    body.className = "todo-empty-body";
-    body.textContent =
-      "The agent records multi-step work here with the todo tool.";
-    empty.append(body);
-    todoList.append(empty);
-    return;
-  }
-
-  for (const todo of todos) todoList.append(todoRow(todo));
-}
-
-function setTodos(value, { autoOpen = false } = {}) {
-  todos = normalizeTodos(value);
-  renderTodos();
-  if (
-    autoOpen &&
-    todos.length > 0 &&
-    storageGet(TODO_KEY) === null &&
-    !tasksTabOpen()
-  ) {
-    storageSet(TODO_KEY, "opened");
-    openTasksTab();
-  }
-}
-
-function normalizedCriterion(value) {
-  return String(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
-
-/** Mirror the CLI goal panel's criterion marks from the durable ledger. */
-function criterionMet(criterion) {
-  const needle = normalizedCriterion(criterion);
-  if (!needle) return false;
-  return todos.some(
-    (item) =>
-      item.status === "completed" &&
-      (normalizedCriterion(item.content) === needle ||
-        normalizedCriterion(item.verification).includes(needle)),
-  );
+function syncGoalToggle() {
+  const open = goalTabOpen();
+  goalToggle.setAttribute("aria-expanded", String(open));
+  goalToggle.setAttribute("aria-label", open ? "Close goal" : "Open goal");
+  goalToggle.title = `${open ? "Close" : "Open"} goal (Ctrl+J)`;
 }
 
 function renderGoal() {
@@ -2866,13 +2744,13 @@ function renderGoal() {
     : [];
   goalCriteria.replaceChildren();
   for (const criterion of criteria) {
-    const met = currentGoal.status === "complete" || criterionMet(criterion);
+    const met = currentGoal.status === "complete";
     const row = document.createElement("li");
     row.className = "goal-criterion";
     row.dataset.status = met ? "completed" : "pending";
     row.setAttribute("aria-label", `${met ? "Met" : "Not met"}: ${criterion}`);
     const mark = document.createElement("span");
-    mark.className = "todo-mark";
+    mark.className = "goal-mark";
     mark.setAttribute("aria-hidden", "true");
     if (met) mark.append(icon("check", "icon"));
     const text = document.createElement("span");
@@ -2936,7 +2814,7 @@ function clearCompactionNotice() {
   renderCompactionNotice();
 }
 
-const todoInner = todoPanel.querySelector(".todo-inner");
+const goalInner = goalPanel.querySelector(".goal-inner");
 
 let workbenchPromise = null;
 
@@ -2959,10 +2837,10 @@ function ensureWorkbench() {
       pdf.registerPdfPreview(deps);
       review.registerReview(deps);
       terminal.registerTerminal(deps);
-      deps.registerTabType("tasks", createTasksPane);
+      deps.registerTabType("goal", createGoalPane);
       workbench.element
         .querySelector(".wb-tabs")
-        ?.addEventListener("click", syncTodoPanel);
+        ?.addEventListener("click", syncGoalToggle);
       return workbench;
     })().catch((error) => {
       workbenchPromise = null;
@@ -3000,44 +2878,38 @@ function ensureWorkbenchOpen() {
   if (workbench.element.hidden) workbench.toggleOpen();
 }
 
-function openTasksTab() {
+function openGoalTab() {
   if (!workbench) {
     void ensureWorkbench().then((wb) => {
-      if (wb) openTasksTab();
+      if (wb) openGoalTab();
     });
     return;
   }
   ensureWorkbenchOpen();
-  workbench.openTab({ id: "tasks", kind: "tasks", title: "Tasks" });
-  syncTodoPanel();
+  workbench.openTab({ id: "goal", kind: "goal", title: "Goal" });
+  syncGoalToggle();
 }
 
-function closeTasksTab() {
+function closeGoalTab() {
   const tab = workbench?.activeTab;
-  if (tab?.kind === "tasks") workbench.closeTab(tab.id);
-  syncTodoPanel();
+  if (tab?.kind === "goal") workbench.closeTab(tab.id);
+  syncGoalToggle();
 }
 
-function toggleTasksTab() {
-  if (tasksTabOpen()) closeTasksTab();
-  else openTasksTab();
+function toggleGoalTab() {
+  if (goalTabOpen()) closeGoalTab();
+  else openGoalTab();
 }
 
-function createTasksPane() {
+function createGoalPane() {
   const pane = document.createElement("div");
-  pane.className = "wb-tasks-pane";
-  pane.append(todoInner);
-  return {
-    element: pane,
-    focus() {
-      todoList.querySelector("button, [tabindex]")?.focus?.();
-    },
-  };
+  pane.className = "wb-goal-pane";
+  pane.append(goalInner);
+  return { element: pane };
 }
 
-renderTodos();
-syncTodoPanel();
-todoToggle.addEventListener("click", toggleTasksTab);
+syncGoalToggle();
+goalToggle.addEventListener("click", toggleGoalTab);
 
 /* ---------------- toast ---------------- */
 
@@ -4533,11 +4405,6 @@ function handleEvent(event) {
       if (card) finishToolCard(card, event);
       break;
     }
-    case "ledger_state":
-    case "task_ledger_open":
-      setTodos(event.todos, { autoOpen: true });
-      renderGoal();
-      break;
     case "goal_state":
       currentGoal = event.goal ?? null;
       renderGoal();
@@ -5849,7 +5716,7 @@ document.addEventListener("keydown", (event) => {
   ) {
     event.preventDefault();
     void ensureWorkbench().then((wb) => {
-      if (wb) openTasksTab();
+      if (wb) openGoalTab();
     });
     return;
   }

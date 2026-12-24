@@ -38,15 +38,6 @@ test("status line shows the active persona beside the mode", () => {
   assert.ok(plain[0].trimEnd().endsWith("variant: medium"));
 });
 
-// Contract: open-todo progress stays visible in the status bar when the panel
-// is hidden.
-test("status line shows the open todo count", () => {
-  const rows = render({ ...PLAIN, openTodos: 3 }, 100, darkTheme);
-  const plain = rows.map(stripTerminalSequences);
-  assert.match(plain[0], /todos:3/);
-  assert.ok(plain[0].trimEnd().endsWith("variant: medium"));
-});
-
 test("status line shows the bash-only indicator independently of the mode", () => {
   const on = render(
     { ...PLAIN, mode: "plan", bashOnly: true },
@@ -70,13 +61,12 @@ test("status line shows the bash-only indicator independently of the mode", () =
   assert.doesNotMatch(explicitlyOff[0], /bash-only/);
 });
 
-test("status line keeps activity and cwd inline and hides empty todos", () => {
+test("status line keeps activity and cwd inline", () => {
   const rows = render(
     {
       ...PLAIN,
       cwd: "~/repo:main",
       activity: "● ready",
-      openTodos: 0,
     },
     120,
   );
@@ -84,7 +74,6 @@ test("status line keeps activity and cwd inline and hides empty todos", () => {
   assert.equal(rows.length, 2);
   assert.match(plain[0], /kilo\/kilo-auto\/free \| ~\/repo:main/);
   assert.match(plain[0], /● ready/);
-  assert.doesNotMatch(plain[0], /todos:0/);
 });
 
 test("status line colours parts through semantic theme tokens", () => {

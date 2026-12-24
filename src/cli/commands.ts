@@ -723,11 +723,6 @@ export function createCommandRegistry(
         if (!goal) {
           ctx.appendLine("no goal set");
         } else {
-          const todos: any[] = runtime.getTodos?.() ?? [];
-          const open = todos.filter(
-            (item) =>
-              item.status === "pending" || item.status === "in_progress",
-          ).length;
           const lines = [
             `Goal: ${goal.statement}`,
             `Status: ${goal.status}`,
@@ -752,7 +747,6 @@ export function createCommandRegistry(
               "Review exhausted: /goal resume re-verifies, /goal complete accepts, /goal clear drops",
             );
           }
-          lines.push(`Todos: ${open} open of ${todos.length}`);
           ctx.appendLine(lines.join("\n"));
         }
       } else {

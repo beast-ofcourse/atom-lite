@@ -38,7 +38,7 @@ telemetry, or control plane, and without the harness becoming the product.
 The mechanism a neighboring coding agent could not truthfully copy: **a
 deliberately tiny core that gains surface area through Pi-compatible
 extensions.** Atom-lite ships one agent loop, one conversation, one registry,
-and thirteen built-in tools, then extends through unmodified Pi extensions (tools,
+and twelve built-in tools, then extends through unmodified Pi extensions (tools,
 commands, events), MCP servers, and skills. Providers are interchangeable
 adapters (OpenAI-compatible, Ollama, Gemini), so the model is a choice rather
 than a lock-in.
@@ -59,16 +59,15 @@ than a lock-in.
   `~/.config/atom-lite/credentials.json` (0600) or environment variables.
 - Sessions are append-only JSONL event logs, grouped by workspace and resumable.
 - Modes are `plan` (blocks write/edit/bash) and `yolo`, with optional
-  per-session and per-turn token budgets. The session task ledger stays
-  available in both modes because it does not mutate the workspace.
+  per-session and per-turn token budgets.
 - Extensions, MCP servers, and skills are discovered from the project and user
   directories; project extensions require explicit trust.
 - Published documentation is Markdown under `docs/`, with `docs/README.md` as the index. Architecture decision records are private and gitignored; issues and specs live under `.scratch/`.
 
 ## Capabilities and Constraints
 
-- **Thirteen built-in tools:** `read`, `write`, `edit`, `bash`, `grep`, `glob`,
-  `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, and `tool_search`.
+- **Twelve built-in tools:** `read`, `write`, `edit`, `bash`, `grep`, `glob`,
+  `webfetch`, `websearch`, `task`, `goal`, `question`, and `tool_search`.
   Everything else (tests, git, builds, package managers) runs through `bash`.
 - **One agent loop, no core sub-agents.** Parallelism lives inside a tool-call
   batch; the scheduler applies per-file read/write locks and a global `bash`
@@ -108,7 +107,7 @@ than a lock-in.
   (new built-in tools need strong justification against ADR 0001); local-first
   with no telemetry or hosted database (ADR 0004); the web server binds
   localhost only and is token-guarded against localhost CSRF.
-- **Decided:** the browser is an observe + steer surface for session state — goal, ledger, compaction, approvals, questions, and context meter — not a pixel-parity TUI (ADR 0024). ADR 0025 reverses the terminal-only deferral for the right-hand workbench: browser file editing and PTY terminals are in scope there, with approval at shell open. Extension widgets stay deferred.
+- **Decided:** the browser is an observe + steer surface for session state — goal, compaction, approvals, questions, and context meter — not a pixel-parity TUI (ADR 0024). ADR 0025 reverses the terminal-only deferral for the right-hand workbench: browser file editing and PTY terminals are in scope there, with approval at shell open. Extension widgets stay deferred.
 
 ## Brand Commitments
 

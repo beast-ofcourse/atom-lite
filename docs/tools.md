@@ -13,7 +13,6 @@ Atom-lite ships built-in tools. The model chooses which to call; the runtime val
 | `webfetch`    | Fetch a URL and convert HTML to markdown.                                                                                           |
 | `websearch`   | Search the web and return ranked results.                                                                                           |
 | `task`        | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                  |
-| `todo`        | Maintain the session task ledger.                                                                                                   |
 | `question`    | Ask you to choose an option or type an answer mid-turn.                                                                             |
 | `tool_search` | Search deferred and Code Mode tools with BM25 and load matches for the next call.                                                   |
 
@@ -95,11 +94,11 @@ The result text is honest about what happened: the final value as JSON; on failu
 
 ### Plan mode
 
-In plan mode `execute` is admitted, but every inner tool call is still gated by the same per-tool rules as direct calls: read-only tools (reads, searches, and `todo`) and `bash` run, while a mutating call (`write`, `edit`, or any tool not marked read-only) is refused with the plan-mode explanation naming the blocked tool and how to switch modes, which fails the script. A read-only script succeeds. `bash` keeps the approval gate it has outside yolo mode. Yolo mode is unchanged. Plan-mode behavior applies per inner call, not to `execute` as a whole.
+In plan mode `execute` is admitted, but every inner tool call is still gated by the same per-tool rules as direct calls: read-only tools (reads and searches) and `bash` run, while a mutating call (`write`, `edit`, or any tool not marked read-only) is refused with the plan-mode explanation naming the blocked tool and how to switch modes, which fails the script. A read-only script succeeds. `bash` keeps the approval gate it has outside yolo mode. Yolo mode is unchanged. Plan-mode behavior applies per inner call, not to `execute` as a whole.
 
 ### Surface mode
 
-`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) offers `direct` and `model-only` tools plus `execute`; `hidden` tools are never offered, and `deferred`/`codemode` tools are declared only after `tool_search` loads them. `"hybrid"` keeps `execute`, `edit`, `write`, `bash`, and the session tools direct, plus `model-only` tools and any `tool_search`-loaded tools; every other tool is callable only from a script. `"execute"` is catalog-first: the model is offered `execute`, `question`, `task`, `todo`, `goal`, `model-only` tools, and `tool_search`-loaded tools; every other tool is callable only from a script. In the catalog modes (`"hybrid"` and `"execute"`) the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each catalogued tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
+`runtime.codeMode.mode` selects the tool surface. `"direct"` (default) offers `direct` and `model-only` tools plus `execute`; `hidden` tools are never offered, and `deferred`/`codemode` tools are declared only after `tool_search` loads them. `"hybrid"` keeps `execute`, `edit`, `write`, `bash`, and the session tools direct, plus `model-only` tools and any `tool_search`-loaded tools; every other tool is callable only from a script. `"execute"` is catalog-first: the model is offered `execute`, `question`, `task`, `goal`, `model-only` tools, and `tool_search`-loaded tools; every other tool is callable only from a script. In the catalog modes (`"hybrid"` and `"execute"`) the system prompt carries a Code Mode catalog: a budgeted (~2000 token) list of each catalogued tool's TypeScript signature grouped by namespace, cached against the tool inventory and re-rendered when the inventory changes. Dotted names and `__` separators form nested namespaces; `search` finds tools not listed.
 
 ### Tool paths
 
@@ -156,7 +155,7 @@ A subagent never resumes. On restart a running subagent job is reported `lost` w
 
 ## Plan mode
 
-`plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `todo`, `goal`, and `question` tools stay available because they change session state or ask for input without touching the workspace. The `task` actions `start`, `cancel`, `apply`, and `discard` are blocked in plan mode. Toggle with Tab or set `runtime.mode`.
+`plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `write` and `edit` are blocked. `bash` can change the workspace, so plan mode no longer guarantees no mutation; it still goes through the approval gate described in [Safety](./safety.md#approvals) whenever approvals are present and the mode is not `yolo`, and non-interactive runs deny it. The `goal` and `question` tools stay available because they change session state or ask for input without touching the workspace. The `task` actions `start`, `cancel`, `apply`, and `discard` are blocked in plan mode. Toggle with Tab or set `runtime.mode`.
 
 ## Bash-only mode
 
@@ -165,7 +164,7 @@ Bash-only mode restricts the model to the `bash` tool. It is an orthogonal runti
 While bash-only mode is on:
 
 - The model is offered exactly the registered shell tool (`bash`), in every Code Mode surface (`direct`, `hybrid`, and `execute`), regardless of tool exposure or tools loaded by `tool_search`. The Code Mode catalog is suppressed.
-- Every other tool call is refused by the tool executor with the error result `Bash-only mode is active. The "<tool>" tool is disabled in bash-only mode. Use the "bash" tool for all work.` This applies to direct calls, alias-resolved calls, MCP and extension tools, `task`, session tools (`todo`, `goal`, `question`), and Code Mode inner calls.
+- Every other tool call is refused by the tool executor with the error result `Bash-only mode is active. The "<tool>" tool is disabled in bash-only mode. Use the "bash" tool for all work.` This applies to direct calls, alias-resolved calls, MCP and extension tools, `task`, session tools (`goal`, `question`), and Code Mode inner calls.
 - Every model request carries this instruction in the dynamic tail context (never stored in session history): `Bash-only mode is active. The only tool available is "bash"; every other tool is blocked. Do all work through bash: read with cat, search with grep/rg, edit with sed/heredocs/python, fetch with curl, and verify by running build/test commands. Pass cwd explicitly; cd does not persist between calls.`
 
 `bash` itself keeps its approval gate in `plan` mode and its persona permissions. Background shell jobs (`background: true`) still start and notify the session on completion. User-side slash commands (`/goal`, `/btw`, `/undo`, and others) are unaffected.
@@ -209,10 +208,6 @@ Before a tool runs, the runtime repairs the model's arguments against the tool's
 Already-valid inputs are returned untouched (same object identity), and repair never throws. Extension tools still run their own coercion and validation after repair.
 
 Tool-name aliases repair `bash`/`Bash` to `shell` only when no tool named `bash` exists and a tool named `shell` does. The call then runs as `shell`, and the result starts with a `<tool-repair>` note telling the model which tool actually ran (`There is no "bash" tool, so this ran as "shell". Call "shell" next time.`, or the Code Mode wording when the alias is resolved inside `execute`).
-
-## Task ledger
-
-The `todo` tool stores open and completed items as session state. It supports `read`, `write`, `update`, `add`, `complete`, `remove`, and `clear`. Identifiers are stable strings, so editing content does not retarget later updates. The ledger survives compaction and session resume.
 
 ## Questions
 

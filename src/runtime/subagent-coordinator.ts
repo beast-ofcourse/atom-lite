@@ -325,7 +325,7 @@ function withBashEvidence(
 function personaHasMutatingTool(persona: AgentPersona, tools: Tool[]): boolean {
   return tools.some((tool) => {
     const name = tool.definition.name;
-    if (name === "question" || name === "goal" || name === "todo") return false;
+    if (name === "question" || name === "goal") return false;
     if (name === "task" || name === "execute") return false;
     if (toolIsReadOnly(tool)) return false;
     return !personaDeniesToolOutright(persona, name);

@@ -5,7 +5,6 @@ import type { SubagentIsolation } from "./subagent-contract.js";
 export const CHILD_EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "question",
   "goal",
-  "todo",
   "task",
   "execute",
   "tool_search",

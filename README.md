@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  One agent loop. Thirteen built-in tools. Subagents, Code Mode, durable JSONL sessions,<br>
+  One agent loop. Twelve built-in tools. Subagents, Code Mode, durable JSONL sessions,<br>
   and explicit safety boundaries. No cloud account or control plane required.
 </p>
 
@@ -68,7 +68,7 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 ## Features
 
 - **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch. The model chooses the next step; the runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely.
-- **Thirteen built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `todo`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools.
+- **Twelve built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools.
 - **Subagents.** Delegate one bounded job to a `mode: subagent` persona through the `task` tool. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
 - **Agent personas and skills.** Named personas set role instructions, temperature, and tool permissions. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
 - **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call. Choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
@@ -80,7 +80,7 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 - **Goal continuity.** A durable statement, success criteria, and a pause gate that survives compaction and session resume.
 - **Local-first providers.** 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers. The default `kilo` preset needs no API key.
 - **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `?`.
-- **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the session task ledger in a resizable side panel and selectable agent profiles. `--serve --share` binds on the LAN and prints a QR code for phone access.
+- **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the goal panel in a resizable side panel and selectable agent profiles. `--serve --share` binds on the LAN and prints a QR code for phone access.
 
 ## Privacy and safety
 

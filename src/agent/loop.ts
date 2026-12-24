@@ -91,7 +91,6 @@ import {
 import { defaultShell, shellDisplayName } from "../security/process.js";
 import { BackgroundTaskManager } from "../runtime/background-tasks.js";
 import { formatSubagentCompletionNotice } from "../runtime/subagent-envelope.js";
-import { TodoStore } from "../runtime/todos.js";
 import {
   GoalStore,
   checkGoalCompletion,
@@ -646,13 +645,11 @@ export class AgentRuntime {
     AgentSession,
     "appendMessage" | "appendEvent" | "id" | "parentSession"
   >;
-  private todoStore: TodoStore;
   private goalStore: GoalStore;
   private goalReviewer: GoalReviewerSpawner | undefined;
   private turnChangedPaths = new Set<string>();
   private turnBashCommands: string[] = [];
   private turnIndex = 0;
-  private todoStoreInjected: boolean;
   private goalStoreInjected: boolean;
   private warmer: CacheWarmer | null = null;
   private lastRequestSettings: RequestSettingsSnapshot | null = null;
@@ -782,8 +779,6 @@ export class AgentRuntime {
     this.usageAttribution = options.usageAttribution;
     this.contextWindow = options.contextWindow;
     this.supportsVision = options.supportsVision;
-    this.todoStore = options.todoStore ?? new TodoStore();
-    this.todoStoreInjected = options.todoStore !== undefined;
     this.goalStore = options.goalStore ?? new GoalStore();
     this.goalStoreInjected = options.goalStore !== undefined;
     this.goalReviewer = options.goalReviewer;
@@ -1604,7 +1599,7 @@ export class AgentRuntime {
     signal?: AbortSignal,
   ): Promise<string | null> {
     this.restoreContextMemory(session);
-    this.syncStaticContext(false, this.activeFiles(session));
+    this.syncStaticContext(this.activeFiles(session));
     this.contextManager.setSummaryShape(
       this.summaryRequestShape(
         session,
@@ -1779,27 +1774,6 @@ export class AgentRuntime {
     return this.effort;
   }
 
-  private restoreTodos(session: unknown): void {
-    const latest = latestEvent(session, "todos_updated") as
-      { todos?: unknown } | undefined;
-    if (!latest) return;
-    if (this.todoStoreInjected) {
-      // Keep the caller-supplied store (and its identity) while seeding it
-      // from the resumed session.
-      this.todoStore.replace(Array.isArray(latest.todos) ? latest.todos : []);
-      return;
-    }
-    this.todoStore = TodoStore.fromJSON(latest.todos);
-  }
-
-  private persistTodos(session: EventSession): void {
-    if (typeof session.appendEvent !== "function") return;
-    session.appendEvent({
-      type: "todos_updated",
-      todos: this.todoStore.toJSON(),
-    });
-  }
-
   private restoreGoal(session: unknown): void {
     const latest = latestEvent(session, "goal_updated") as
       { goal?: unknown } | undefined;
@@ -1820,14 +1794,6 @@ export class AgentRuntime {
     this.onEvent?.({ type: "goal_state", goal: this.goalStore.get() });
   }
 
-  private emitLedgerState(): void {
-    this.onEvent?.({
-      type: "ledger_state",
-      todos: this.todoStore.list(),
-      open: this.todoStore.openCount(),
-    });
-  }
-
   private commitGoal(session?: EventSession): GoalState | null {
     if (session) this.persistGoal(session);
     this.emitGoalState();
@@ -1836,14 +1802,6 @@ export class AgentRuntime {
 
   getGoal(): GoalState | null {
     return this.goalStore.get();
-  }
-
-  getTodos(): import("../runtime/todos.js").TodoItem[] {
-    return this.todoStore.list();
-  }
-
-  openTodoCount(): number {
-    return this.todoStore.openCount();
   }
 
   setGoal(statement: string, session?: EventSession): GoalState {
@@ -1888,12 +1846,6 @@ export class AgentRuntime {
     this.commitGoal(session);
   }
 
-  clearLedger(session?: EventSession): void {
-    this.todoStore.replace([]);
-    if (session) this.persistTodos(session);
-    this.emitLedgerState();
-  }
-
   completeGoal(
     evidence?: string,
     session?: EventSession,
@@ -1906,7 +1858,7 @@ export class AgentRuntime {
     const goal = this.goalStore.get();
     if (!goal) return { ok: false, unmet: [], goal: null };
     if (!opts?.force) {
-      const check = checkGoalCompletion(goal, this.todoStore.list(), evidence);
+      const check = checkGoalCompletion(goal, evidence);
       if (!check.complete) {
         return { ok: false, unmet: check.unmet, goal };
       }
@@ -1947,7 +1899,6 @@ export class AgentRuntime {
 
     const local = checkGoalCompletion(
       goal,
-      this.todoStore.list(),
       review.pendingEvidence ?? finalText,
     );
     if (!local.complete) {
@@ -2040,7 +1991,6 @@ export class AgentRuntime {
       const packet = buildGoalReviewPacket({
         goal,
         finalClaim: finalText,
-        todos: this.todoStore.list(),
         changeEvidence: this.buildChangeEvidence(),
       });
       const raw = await spawner(packet, signal);
@@ -2162,32 +2112,21 @@ export class AgentRuntime {
 
   /**
    * Explicit state refresh when the CLI switches sessions or navigates
-   * the session tree: goal, todos, compaction memory, instruction
-   * baseline, and variant selection all rebuild from the active path.
-   * A saved model on the current provider is applied directly; switching
-   * providers stays with the caller, which owns provider construction —
-   * use `sessionSelectionForSession` for that decision.
+   * the session tree: goal, compaction memory, instruction baseline, and
+   * variant selection all rebuild from the active path. A saved model on the
+   * current provider is applied directly; switching providers stays with the
+   * caller, which owns provider construction — use
+   * `sessionSelectionForSession` for that decision.
    */
   restoreSessionState(session: unknown): void {
     const goalEvent = latestEvent(session, "goal_updated") as
       { goal?: unknown } | undefined;
-    const ledgerEvent = latestEvent(session, "todos_updated") as
-      { todos?: unknown } | undefined;
     if (this.goalStoreInjected) {
       this.goalStore.replace(goalEvent?.goal ?? null);
     } else {
       this.goalStore = goalEvent
         ? GoalStore.fromJSON(goalEvent.goal)
         : new GoalStore();
-    }
-    if (this.todoStoreInjected) {
-      this.todoStore.replace(
-        Array.isArray(ledgerEvent?.todos) ? ledgerEvent!.todos : [],
-      );
-    } else {
-      this.todoStore = ledgerEvent
-        ? TodoStore.fromJSON(ledgerEvent.todos)
-        : new TodoStore();
     }
     const selection = sessionSelectionForSession(session);
     const hasProjection = activeSessionEvents(session) !== undefined;
@@ -2219,7 +2158,6 @@ export class AgentRuntime {
       );
     }
     this.emitGoalState();
-    this.emitLedgerState();
   }
 
   /** Rebuild footer totals from persisted usage events after a session switch. */
@@ -2282,34 +2220,20 @@ export class AgentRuntime {
     this.emitContextUsage();
   }
 
-  /** Clear both stores for `/new`. */
+  /** Clear the goal for `/new`. */
   resetSessionState(session?: EventSession): void {
     this.goalStore.clear();
-    this.todoStore.replace([]);
-    if (session) {
-      this.persistGoal(session);
-      this.persistTodos(session);
-    }
+    if (session) this.persistGoal(session);
     this.emitGoalState();
-    this.emitLedgerState();
   }
 
   private continuationInput(): import("../context/manager.js").ContextStaticState["continuation"] {
     const goal = this.goalStore.get();
-    const open = this.todoStore
-      .list()
-      .filter(
-        (item) => item.status === "pending" || item.status === "in_progress",
-      );
-    if (!goal && open.length === 0) return null;
-    const current = open[0];
+    if (!goal) return null;
     return {
-      statement: goal?.statement ?? "",
-      criteria: goal?.criteria ?? [],
-      currentTodo: current ? current.content : "",
-      nextAction: current
-        ? `Work on todo ${current.id}: ${current.content}`
-        : (goal?.statement ?? ""),
+      statement: goal.statement,
+      criteria: goal.criteria,
+      nextAction: goal.statement,
     };
   }
 
@@ -2338,14 +2262,10 @@ export class AgentRuntime {
     return files.length ? files.map((file) => `- ${file}`).join("\n") : null;
   }
 
-  /** Supply the goal/ledger state used by both the build and the summarizer. */
-  private syncStaticContext(
-    completionCheck: boolean,
-    files: string | null,
-  ): void {
+  /** Supply the goal state used by both the build and the summarizer. */
+  private syncStaticContext(files: string | null): void {
     this.contextManager.setStaticContext({
       goal: this.goalStore.renderForPrompt(),
-      ledger: this.todoStore.renderForPrompt({ completionCheck }),
       files,
       time: this.renderTimeBudget(),
       mcpServers: this.renderMcpServerList(),
@@ -2661,7 +2581,6 @@ export class AgentRuntime {
     // without (or with) a checkpoint neither loses nor inherits coverage.
     this.restoreContextMemory(session);
     this.restoreLoadedTools(session);
-    this.restoreTodos(session);
     this.restoreGoal(session);
     const repaired = repairDanglingToolCalls(session.messages);
     if (repaired.changed) {
@@ -2744,7 +2663,6 @@ export class AgentRuntime {
     });
 
     await this.dispatchExtension("turn_start", { type: "turn_start" });
-    let completionNudges = 0;
     let stopGateNudges = 0;
     let lastStopGateSignature: string | null = null;
     let pendingToolFailure: {
@@ -2752,9 +2670,6 @@ export class AgentRuntime {
       evidence: string;
       signature: string;
     } | null = null;
-    const maxCompletionNudges = 3;
-    const maxCompletionNudgesPerTurn = 12;
-    let totalCompletionNudges = 0;
     const goalReviewBudget = { localNudges: 0 };
     let overflowRetries = 0;
     const maxOverflowRetries = 1;
@@ -2818,10 +2733,7 @@ export class AgentRuntime {
         }
 
         instructionState = syncInstructions();
-        this.syncStaticContext(
-          completionNudges > 0 && this.todoStore.openCount() > 0,
-          this.activeFiles(session),
-        );
+        this.syncStaticContext(this.activeFiles(session));
         if (firstBuildStartedAt === null) {
           firstBuildStartedAt = Date.now();
           if (reportedPreflightMs === undefined) {
@@ -3256,23 +3168,6 @@ export class AgentRuntime {
             extensionContinuations++;
             continue;
           }
-          // Task ledger completion gate: nudge a bounded number of times
-          // so an unresolvable item cannot loop forever.
-          if (
-            this.toolMap.has("todo") &&
-            completionNudges < maxCompletionNudges &&
-            totalCompletionNudges < maxCompletionNudgesPerTurn &&
-            this.todoStore.openCount() > 0
-          ) {
-            completionNudges += 1;
-            totalCompletionNudges += 1;
-            this.onEvent?.({
-              type: "task_ledger_open",
-              pending: this.todoStore.openCount(),
-              todos: this.todoStore.list(),
-            });
-            continue;
-          }
           // Stop gate: a final answer right after a failed tool result is
           // usually premature. Feed the failure back, bounded, and never for
           // the same evidence twice.
@@ -3353,7 +3248,6 @@ export class AgentRuntime {
           formatter: this.formatter,
           supportsVision: this.supportsVision,
           backgroundTasks: this.backgroundTasks,
-          todos: this.todoStore,
           goal: this.goalStore,
           goalReviewConfigured: this.goalReviewer !== undefined,
           signal,
@@ -3594,9 +3488,6 @@ export class AgentRuntime {
         overflowRetries = 0;
         streamRetries = 0;
         errorRetries = 0;
-        // A tool batch is progress: a later premature stop deserves its own
-        // completion nudge, and the ledger stops carrying the nudge line.
-        completionNudges = 0;
 
         const diagnosticTargets = execResults.flatMap((r) => {
           const call = toolCalls.find((c) => c.id === r.toolCallId);
@@ -3668,13 +3559,6 @@ export class AgentRuntime {
         }
 
         if (
-          execResults.some((result: any) => result?.name === "todo") &&
-          this.toolMap.has("todo")
-        ) {
-          this.persistTodos(session);
-          this.emitLedgerState();
-        }
-        if (
           goalStatusBeforeTools !== this.goalStore.status ||
           goalReviewBeforeTools !==
             JSON.stringify(this.goalStore.get()?.review ?? null)
@@ -3732,7 +3616,6 @@ export class AgentRuntime {
   ): Promise<string> {
     this.restoreContextMemory(session);
     this.restoreLoadedTools(session);
-    this.restoreTodos(session);
     this.restoreGoal(session);
 
     const requestId = (options?.requestId ?? "").trim() || randomUUID();
@@ -3742,7 +3625,7 @@ export class AgentRuntime {
       this.usageAttribution,
     );
 
-    this.syncStaticContext(false, this.activeFiles(session));
+    this.syncStaticContext(this.activeFiles(session));
 
     const tools = options?.tools ?? [];
     const toolDefs = this.selectOfferedTools(tools, this.codeModeSurface())

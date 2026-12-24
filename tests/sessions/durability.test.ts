@@ -60,7 +60,7 @@ test("a fresh session creates no log file before its first persisted event", asy
       provider: "fake",
       id: "lazy",
     });
-    session.appendEvent({ type: "todos_updated", todos: [] });
+    session.appendEvent({ type: "goal_updated", goal: null });
     await session.flush();
     assert.equal(
       existsSync(join(dir, "lazy.jsonl")),

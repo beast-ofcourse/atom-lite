@@ -49,7 +49,7 @@ Both are built-in commands, not prompt files. They run through the same turn run
 | `/agent [name]`      | Open a picker, or switch to `name`. |
 | `/goal [subcommand]` | Read or control the session goal.   |
 
-Bare `/goal` prints the statement, criteria, status, and open-todo count.
+Bare `/goal` prints the statement, criteria, status, and constraints.
 
 | Subcommand                      | Example                                      |
 | ------------------------------- | -------------------------------------------- |
@@ -110,7 +110,7 @@ Select an entry to navigate:
 - A user or custom message moves the leaf to just before that message and puts its text in the editor. The editor text is set only when the editor is empty, so a draft you are typing is never overwritten. Selecting the current leaf when it is a user message follows the same rule, so you can edit and resend your latest prompt.
 - Any other entry moves the leaf to that entry.
 - Selecting the point that is already the current leaf does nothing and reports `Already at this point`.
-- A successful navigation reports `Navigated to selected point`, rerenders the transcript from the new active branch, and rebuilds the goal, todos, and provider and model selection from that branch. It also clears the undo and redo stacks.
+- A successful navigation reports `Navigated to selected point`, rerenders the transcript from the new active branch, and rebuilds the goal and provider and model selection from that branch. It also clears the undo and redo stacks.
 
 Before the leaf moves, navigation stops a running turn and restores queued messages to the editor. While a compaction is running, navigation is refused with a message that tells you to wait for the compaction or tree navigation to finish.
 
@@ -137,7 +137,7 @@ The selector shows this help row: `↑↓ move · ←/→ page · ctrl/alt+←/�
 
 Filter modes:
 
-- `default` hides bookkeeping and settings entries (labels, custom entries, provider, model, and variant selection, goal and todo updates, session info and renames, and context edits) and usage records. It also hides assistant messages with no text that contain only tool calls, unless that message is the current leaf. The current leaf is always shown in this view. Error and aborted assistant replies stay visible.
+- `default` hides bookkeeping and settings entries (labels, custom entries, provider, model, and variant selection, goal updates, session info and renames, and context edits) and usage records. It also hides assistant messages with no text that contain only tool calls, unless that message is the current leaf. The current leaf is always shown in this view. Error and aborted assistant replies stay visible.
 - `no-tools` is the default view without tool results.
 - `user-only` shows user messages only.
 - `labeled-only` shows entries that carry a label.

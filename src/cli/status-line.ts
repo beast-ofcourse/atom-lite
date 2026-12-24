@@ -16,8 +16,6 @@ export interface StatusLineParts {
   activity?: string;
   /** Workspace path and branch, rendered dim beside the model. */
   cwd?: string;
-  /** Number of open todos. Zero is hidden to keep the row short. */
-  openTodos?: number;
 }
 
 /**
@@ -69,16 +67,11 @@ export class StatusLine implements Component {
     const agentPart = this.parts.agent
       ? tokens.accent(`agent:${this.parts.agent}`)
       : "";
-    const todoPart =
-      this.parts.openTodos === undefined || this.parts.openTodos === 0
-        ? ""
-        : tokens.accent(`todos:${this.parts.openTodos}`);
     const bashOnlyPart = this.parts.bashOnly ? tokens.accent("bash-only") : "";
     const right = [
       agentPart,
       modePart,
       bashOnlyPart,
-      todoPart,
       this.parts.activity,
       this.parts.variant ? tokens.dim(this.parts.variant) : "",
     ]

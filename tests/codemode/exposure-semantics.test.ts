@@ -67,7 +67,7 @@ function names(tools: readonly { definition: { name: string } }[]): string[] {
 const selectionTools = [
   makeTool("execute"),
   makeTool("edit", "direct"),
-  makeTool("todo", "direct"),
+  makeTool("goal", "direct"),
   makeTool("read", "direct"),
   makeTool("model_only", "model-only"),
   makeTool("deferred_tool", "deferred"),
@@ -80,7 +80,7 @@ test("direct selection declares direct and model-only, defers deferred/codemode 
   assert.deepEqual(names(selectProviderTools(selectionTools, "direct")), [
     "execute",
     "edit",
-    "todo",
+    "goal",
     "read",
     "model_only",
   ]);
@@ -89,7 +89,7 @@ test("direct selection declares direct and model-only, defers deferred/codemode 
     [
       "execute",
       "edit",
-      "todo",
+      "goal",
       "read",
       "model_only",
       "deferred_tool",
@@ -104,7 +104,7 @@ test("hybrid selection keeps allowlisted direct tools, declares model-only, cata
   assert.deepEqual(names(selectProviderTools(selectionTools, "hybrid")), [
     "execute",
     "edit",
-    "todo",
+    "goal",
     "model_only",
   ]);
   assert.deepEqual(names(hiddenTools(selectionTools, "hybrid")), [
@@ -114,7 +114,7 @@ test("hybrid selection keeps allowlisted direct tools, declares model-only, cata
   ]);
   assert.deepEqual(
     names(selectProviderTools(selectionTools, "hybrid", loaded)),
-    ["execute", "edit", "todo", "model_only", "deferred_tool", "codemode_tool"],
+    ["execute", "edit", "goal", "model_only", "deferred_tool", "codemode_tool"],
   );
   assert.deepEqual(names(hiddenTools(selectionTools, "hybrid", loaded)), [
     "read",
@@ -125,7 +125,7 @@ test("execute selection keeps only CODE_MODE_DIRECT_TOOLS plus model-only and lo
   const loaded = new Set(["deferred_tool", "codemode_tool", "hidden_tool"]);
   assert.deepEqual(names(selectProviderTools(selectionTools, "execute")), [
     "execute",
-    "todo",
+    "goal",
     "model_only",
   ]);
   assert.deepEqual(names(hiddenTools(selectionTools, "execute")), [
@@ -136,7 +136,7 @@ test("execute selection keeps only CODE_MODE_DIRECT_TOOLS plus model-only and lo
   ]);
   assert.deepEqual(
     names(selectProviderTools(selectionTools, "execute", loaded)),
-    ["execute", "todo", "model_only", "deferred_tool", "codemode_tool"],
+    ["execute", "goal", "model_only", "deferred_tool", "codemode_tool"],
   );
   assert.deepEqual(names(hiddenTools(selectionTools, "execute", loaded)), [
     "edit",
@@ -271,7 +271,7 @@ test("execute mode: allowlisted direct and model-only declared; deferred/codemod
     const tools = [
       makeTool("edit", "direct"),
       makeTool("read", "direct"),
-      makeTool("todo", "direct"),
+      makeTool("goal", "direct"),
       makeTool("model_only", "model-only"),
       makeTool("deferred_tool", "deferred"),
       makeTool("codemode_tool", "codemode"),
@@ -291,7 +291,7 @@ test("execute mode: allowlisted direct and model-only declared; deferred/codemod
     const signal = new AbortController().signal;
 
     await runtime.runAgentTurn("one", session, signal);
-    assert.ok(captured[0]!.tools.includes("todo"));
+    assert.ok(captured[0]!.tools.includes("goal"));
     assert.ok(captured[0]!.tools.includes("model_only"));
     assert.ok(captured[0]!.tools.includes("execute"));
     for (const absent of [
@@ -320,7 +320,7 @@ test("execute mode: allowlisted direct and model-only declared; deferred/codemod
       );
     }
     for (const notCatalogued of [
-      "tools.todo",
+      "tools.goal",
       "tools.model_only",
       "tools.hidden_tool",
     ]) {

@@ -384,7 +384,6 @@ test("ContextManager appends mcpServers after existing static messages and skips
 
   cm.setStaticContext({
     goal: "GOAL",
-    ledger: "LEDGER",
     files: "a.txt",
     time: "TIME",
     mcpServers: "MCP servers:\n- mcp__app (deferred): App.",
@@ -396,7 +395,6 @@ test("ContextManager appends mcpServers after existing static messages and skips
       "STABLE SYSTEM PROMPT",
       "q",
       "GOAL",
-      "LEDGER",
       "Active files:\na.txt",
       "TIME",
       "MCP servers:\n- mcp__app (deferred): App.",

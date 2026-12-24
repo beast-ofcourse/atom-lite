@@ -9,7 +9,7 @@ A goal is a durable anchor for long work: one statement, success criteria, a lif
 /goal
 ```
 
-Bare `/goal` prints the statement, criteria, status, constraints, and open-todo count.
+Bare `/goal` prints the statement, criteria, status, and constraints.
 
 ## Fields
 
@@ -19,7 +19,6 @@ Bare `/goal` prints the statement, criteria, status, constraints, and open-todo 
 | Criteria    | User         | Short list. Set with `/goal criteria`; lines and `;` separate items.                     |
 | Constraints | User         | Optional. Set with `/goal constraints`.                                                  |
 | Status      | User or tool | `active`, `paused`, or `complete`.                                                       |
-| Todos       | Model        | Session task ledger, maintained with the `todo` tool.                                    |
 | Review      | Runtime      | Attempts, last verdict, and completion provenance (reviewed, user-completed, or forced). |
 
 The model can read the goal through the `goal` tool but cannot rewrite the statement, criteria, or constraints.
@@ -39,11 +38,11 @@ The model can read the goal through the `goal` tool but cannot rewrite the state
 
 ## Pause
 
-Pause is a goal status, not plan mode and not the escape-key abort. The runtime checks it between model iterations: in-flight tools and the current iteration finish, then no new iteration starts. Resume continues from the saved goal and ledger without restating the task. A paused goal survives session resume.
+Pause is a goal status, not plan mode and not the escape-key abort. The runtime checks it between model iterations: in-flight tools and the current iteration finish, then no new iteration starts. Resume continues from the saved goal without restating the task. A paused goal survives session resume.
 
 ## Completion gate
 
-Completion has two gates. First, a cheap local check: every criterion must be backed by a completed todo whose text names it, a completed todo's verification note, or explicit evidence. The model requests completion with the `goal` tool:
+Completion has two gates. First, a cheap local check: every criterion must be named by explicit evidence. The model requests completion with the `goal` tool:
 
 ```jsonc title="tool call"
 { "action": "complete", "evidence": "CI green and README updated" }
@@ -55,7 +54,7 @@ Second, when the agent stops to finish a turn with an active goal, a hidden revi
 
 If the budget runs out, the answer is delivered with a "Goal not verified" warning and the goal stays active. Run `/goal resume` to rearm the review, `/goal complete` to accept the work yourself, or `/goal clear` to drop the goal. Aborting during review cancels the reviewer, consumes no attempt, and leaves the goal active.
 
-> **Note:** The reviewer does not run your tests or builds. It judges criteria against the evidence in the workspace and the packet it receives (goal, criteria, constraints, the agent's final claim, the todo ledger, and change evidence), with the agent's claims labelled untrusted. Goals with no declared criteria are judged on the statement and constraints only; `status` warns about this.
+> **Note:** The reviewer does not run your tests or builds. It judges criteria against the evidence in the workspace and the packet it receives (goal, criteria, constraints, the agent's final claim, and change evidence), with the agent's claims labelled untrusted. Goals with no declared criteria are judged on the statement and constraints only; `status` warns about this.
 
 Your own `/goal complete` is always available and skips the reviewer. It stays subject to the local criteria gate unless you add `--force`. Both paths record how the goal closed — reviewed, user-completed, or forced — in the panel and status output. Turns without an active goal are unchanged.
 
@@ -65,6 +64,6 @@ Independent of goals, a final answer that comes right after a failed `bash`, `wr
 
 ## Interface
 
-The goal panel opens beside the transcript whenever a goal or todos exist. It shows the statement, status, review state (attempts, last verdict, provenance), criteria, constraints, and todo statuses. `ctrl+j` toggles it. With the panel hidden, the status line still shows `todos:<count>`. The browser shows the same goal state in its right-hand panel and accepts the same `/goal` subcommands; criteria may be separated by `;` or `,`, and constraints require a value. Mutators there are refused for read-only viewers and while a turn runs.
+The goal panel opens beside the transcript whenever a goal exists. It shows the statement, status, review state (attempts, last verdict, provenance), criteria, and constraints. `ctrl+j` toggles it. The browser shows the same goal state in its right-hand panel and accepts the same `/goal` subcommands; criteria may be separated by `;` or `,`, and constraints require a value. Mutators there are refused for read-only viewers and while a turn runs.
 
-After each compaction, one continuation instruction is injected into model context and mirrored into the transcript. It names the goal, criteria, current todo, and next action, and tells the agent to continue without redoing completed work.
+After each compaction, one continuation instruction is injected into model context and mirrored into the transcript. It names the goal, criteria, and next action, and tells the agent to continue without redoing completed work.

@@ -36,7 +36,6 @@ const BUILTIN_TOOLS = [
   toolsIndex.grepTool,
   toolsIndex.globTool,
   toolsIndex.taskTool,
-  toolsIndex.todoTool,
   toolsIndex.goalTool,
   toolsIndex.questionTool,
 ];

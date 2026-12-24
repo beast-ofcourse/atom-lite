@@ -63,19 +63,19 @@ test("permission invocation picks the meaningful tool argument", () => {
     "https://x.dev",
   );
   assert.equal(permissionInvocation("edit", { path: "src/a.ts" }), "src/a.ts");
-  assert.equal(permissionInvocation("todo", { items: [] }), "");
+  assert.equal(permissionInvocation("question", { questions: [] }), "");
 });
 
 test("persona body replaces default role instructions and keeps policy", () => {
   const base =
-    "You are Atom-lite.\n\nDefault role: always explain first.\n\nTask discipline:\n- keep the ledger\n\nTool policy:\n- use read before edit";
+    "You are Atom-lite.\n\nDefault role: always explain first.\n\nTask discipline:\n- verify before claiming done\n\nTool policy:\n- use read before edit";
   const prompt = composePersonaSystemPrompt(base, {
     name: "reviewer",
     body: "Review for correctness.",
   });
   assert.equal(
     prompt,
-    "You are Atom-lite.\n\nActive persona: reviewer\n\nReview for correctness.\n\nTask discipline:\n- keep the ledger\n\nTool policy:\n- use read before edit",
+    "You are Atom-lite.\n\nActive persona: reviewer\n\nReview for correctness.\n\nTask discipline:\n- verify before claiming done\n\nTool policy:\n- use read before edit",
   );
   assert.ok(!prompt.includes("Default role"));
   assert.equal(composePersonaSystemPrompt(base, undefined), base);

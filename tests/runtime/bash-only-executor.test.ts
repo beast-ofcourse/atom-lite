@@ -54,7 +54,6 @@ test("bash-only blocks every non-shell tool and admits bash", async () => {
     ["edit", fakeTool("edit")],
     ["mcp__srv__lookup", fakeTool("mcp__srv__lookup")],
     ["task", fakeTool("task")],
-    ["todo", fakeTool("todo")],
   ]);
   const names = [...toolMap.keys()];
   const results = await new ToolExecutor().run(

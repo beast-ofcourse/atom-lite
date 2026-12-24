@@ -27,7 +27,7 @@ The composer's bulb button, or `Shift+Tab` while the slash menu is closed, rewri
 
 The mic button beside the send control dictates into the composer with the browser's speech recognition. Dictated text is inserted at the caret, interim results appear live, and typing in the composer stops recognition while keeping everything typed so far. Clicking the mic button again, sending, or switching sessions also stops it. In a browser without `SpeechRecognition` support the button stays visible but disabled, with a tooltip saying voice input is unavailable; read-only viewers cannot dictate. Atom-lite sends no audio anywhere: recognition is handled by the browser's speech service (in Chromium-based browsers, typically the vendor's cloud service), so only dictate where that is acceptable to you.
 
-Your most recent message carries an **Edit** button while no turn is running and you control the session. **Save and rerun** rewinds that turn — its file changes are reverted and the turn leaves the conversation and the persisted session log — then sends the edited text as the new prompt. `Ctrl+Enter` saves and `Escape` cancels. Only the last prompt can be edited this way. If the last turn cannot be rewound (for example, it finished before this server process started), saving shows a notice and nothing changes. Task-ledger and goal changes made by the undone turn are not rewound, and the undone turn cannot be redone after an edit.
+Your most recent message carries an **Edit** button while no turn is running and you control the session. **Save and rerun** rewinds that turn — its file changes are reverted and the turn leaves the conversation and the persisted session log — then sends the edited text as the new prompt. `Ctrl+Enter` saves and `Escape` cancels. Only the last prompt can be edited this way. If the last turn cannot be rewound (for example, it finished before this server process started), saving shows a notice and nothing changes. Goal changes made by the undone turn are not rewound, and the undone turn cannot be redone after an edit.
 
 A variant change goes through the guarded session-state mutation path: it is validated against the current model and refused for read-only viewers or while a turn runs. Legacy effort mutations map onto the same variant path. The context meter uses the resolved window from [Providers](./providers.md#context-window), shows `?` when no window is known, and reads the same as the terminal. The composer attaches files and turns into a Stop control while a turn runs. Escape and `/stop` also cancel the turn.
 
@@ -60,7 +60,7 @@ The dock keeps several tools open as tabs. Each tab shows a type icon and a titl
 | Shortcut           | Behavior                                                     |
 | ------------------ | ------------------------------------------------------------ |
 | `ctrl/cmd+shift+r` | Toggle the dock                                              |
-| `ctrl/cmd+j`       | Open the Tasks tab                                           |
+| `ctrl/cmd+j`       | Open the Goal tab                                            |
 | `ctrl/cmd+alt+p`   | Open a file tab and focus its filter                         |
 | `ctrl/cmd+alt+t`   | Open a terminal tab                                          |
 | `ctrl/cmd+alt+r`   | Open the Review tab                                          |
@@ -114,9 +114,9 @@ Select terminal text to raise a floating **Quote** action once the selection set
 
 Activating a terminal focuses the emulator's text area. Pointer-down in the pane takes control before focusing, and the cursor stops blinking when the pane loses focus. Closing a tab selects its neighbour and keeps focus on the tab strip when focus was there. With `prefers-reduced-motion: reduce`, tab cross-fades and the terminal overlays do not animate. Controls carry labels and visible focus rings, and failures are announced in the pane and as a toast.
 
-### Tasks and goals
+### Goal
 
-The task ledger and goal render in the Tasks tab, with no change to their behaviour. The ledger lists pending, in-progress, completed, and cancelled tasks with their verification notes, updates live as the agent works, and restores the durable ledger when you resume a session. The same tab shows the goal statement, status, criteria, and constraints, and a context notice reports compaction starting or failing. Goal state is restored on resume. `/goal` works in the browser with the same forms as the terminal; like other mutators, it is refused for read-only viewers and while a turn runs.
+The goal renders in the Goal tab. It shows the goal statement, status, criteria, and constraints, and a context notice reports compaction starting or failing. Goal state is restored on resume. `/goal` works in the browser with the same forms as the terminal; like other mutators, it is refused for read-only viewers and while a turn runs.
 
 ### File references
 
@@ -160,7 +160,7 @@ Share mode uses plain HTTP on the local network and relies on the token for acce
 
 ## Parity boundary
 
-The browser is an observe + steer surface for session state, not a pixel-parity TUI. State that already has an event and a controller guard is ported as it appears: goal, task ledger, compaction status, approvals, questions, the context meter, and the selected variant. The server broadcasts the active variant; the browser does not keep a private copy. Resuming or switching Sessions restores that Session's provider profile, model, and variant, and a notice appears only when the restored selection differs.
+The browser is an observe + steer surface for session state, not a pixel-parity TUI. State that already has an event and a controller guard is ported as it appears: goal, compaction status, approvals, questions, the context meter, and the selected variant. The server broadcasts the active variant; the browser does not keep a private copy. Resuming or switching Sessions restores that Session's provider profile, model, and variant, and a notice appears only when the restored selection differs.
 
 Browser terminal tabs run a screen-buffer emulator with interactive programs and persistent shells. Shell mode, extension widgets, tool-specific TUI chrome, and the visualizer remain terminal-only or deferred. The terminal remains the primary surface. See [CLI](./cli.md) and [Sessions](./sessions.md).
 

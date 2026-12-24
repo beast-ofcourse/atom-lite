@@ -464,24 +464,22 @@ test("orphan user and custom messages resolve to a null root leaf", () => {
   assert.equal(customTarget.newLeafId, null);
 });
 
-// Regression: /new records goal/todo state before any conversation, so a
-// fresh session carrying only that bookkeeping must not be cloneable.
-test("goal and todo bookkeeping alone do not make a session cloneable", async () => {
+// Regression: /new records goal state before any conversation, so a fresh
+// session carrying only that bookkeeping must not be cloneable.
+test("goal bookkeeping alone does not make a session cloneable", async () => {
   const { dir, store } = makeStore();
   try {
     const fresh = store.create({
       workspace: "/w",
       provider: "fake",
-      id: "goal-todo-empty",
+      id: "goal-empty",
     });
     fresh.appendEvent({ type: "goal_updated", goal: null });
-    fresh.appendEvent({ type: "todos_updated", todos: [] });
     await assert.rejects(() => store.cloneFrom(fresh), /Nothing to clone yet/);
     await assert.rejects(() => fresh.clone(), /Nothing to clone yet/);
 
     const mem = new InMemorySession("mem-goal-empty", "/w");
     mem.appendEvent?.({ type: "goal_updated", goal: null });
-    mem.appendEvent?.({ type: "todos_updated", todos: [] });
     assert.throws(() => mem.clone(), /Nothing to clone yet/);
 
     fresh.appendMessage(user("real prompt"));
@@ -493,6 +491,12 @@ test("goal and todo bookkeeping alone do not make a session cloneable", async ()
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("legacy todo ledger events remain hidden as bookkeeping", () => {
+  const mem = new InMemorySession("mem-legacy-todo", "/w");
+  mem.appendEvent?.({ type: "todos_updated", todos: [] });
+  assert.throws(() => mem.clone(), /Nothing to clone yet/);
 });
 
 test("large foreign-header logs list the active-branch count and lineage", () => {

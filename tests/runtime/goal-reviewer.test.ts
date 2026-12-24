@@ -40,14 +40,6 @@ function packet(overrides: Record<string, unknown> = {}) {
     criteria: ["a.txt contains hello", "a.txt exists"],
     constraints: "Do not modify other files",
     finalClaim: "I created a.txt with hello in it.",
-    todos: [
-      {
-        id: "1",
-        content: "Create a.txt",
-        status: "completed" as const,
-        verification: "wrote hello",
-      },
-    ],
     changeEvidence: "a.txt | 1 +",
     ...overrides,
   } as any;
@@ -63,7 +55,6 @@ test("filterReviewerTools keeps only read-only reviewer tools", () => {
     "bash",
     "write",
     "edit",
-    "todo",
     "goal",
     "task",
     "execute",
@@ -106,8 +97,6 @@ test("buildGoalReviewPrompt contains packet sections and verdict contract", () =
   assert.match(prompt, /PROMISE-DONE/);
   assert.match(prompt, /"verdict"/);
   assert.match(prompt, /Create a\.txt/);
-  assert.match(prompt, /completed/);
-  assert.match(prompt, /wrote hello/);
   assert.match(prompt, /a\.txt \| 1 \+/);
 });
 

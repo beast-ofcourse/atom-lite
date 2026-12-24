@@ -6,8 +6,7 @@ export const PLAN_BLOCKED_TOOLS = new Set(["write", "edit"]);
 
 /** Plan mode: built-ins admitted beyond read-only tools. `bash` is in, so
  * plan mode no longer guarantees no workspace mutation; the approval
- * prompt is the guardrail.
- * The todo ledger only changes session state, so it stays available too. */
+ * prompt is the guardrail. */
 export const PLAN_ALLOWED_TOOLS = new Set([
   "read",
   "grep",
@@ -16,7 +15,6 @@ export const PLAN_ALLOWED_TOOLS = new Set([
   "websearch",
   "bash",
   "task",
-  "todo",
   "question",
   // Code Mode `execute` is admitted; every inner call is gated per-tool.
   "execute",

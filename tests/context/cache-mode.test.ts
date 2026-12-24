@@ -50,7 +50,6 @@ test("automatic mode keeps the cached prefix identical when per-step context cha
 
   cm.setStaticContext({
     goal: "GOAL VERSION ONE",
-    ledger: "TASK ONE",
     files: "FILE A",
   });
   writeFileSync(join(dir, "AGENTS.md"), "INSTRUCTIONS VERSION ONE");
@@ -59,15 +58,14 @@ test("automatic mode keeps the cached prefix identical when per-step context cha
 
   cm.setStaticContext({
     goal: "A COMPLETELY DIFFERENT GOAL",
-    ledger: "TASK TWO",
     files: "FILE B",
   });
   cm.invalidateCaches();
   const second = await cm.build(dir, history);
 
-  // The goal, ledger, and active-file list change every step, so they sit in a
+  // The goal and active-file list change every step, so they sit in a
   // trailing tail that never invalidates the cached prefix.
-  const volatileCount = 3; // goal, ledger, active files
+  const volatileCount = 2; // goal, active files
   const prefix = (messages: Message[]) =>
     serialize(messages.slice(0, messages.length - volatileCount));
   assert.equal(prefix(first), prefix(second));
@@ -153,13 +151,13 @@ test("automatic mode keeps the prefix stable after compaction", async () => {
     { role: "user", content: [{ type: "text", text: "old two" }] },
   ];
 
-  cm.setStaticContext({ goal: "GOAL A", ledger: null, files: null });
+  cm.setStaticContext({ goal: "GOAL A", files: null });
   cm.setForceCompact(true);
   const compacted = await cm.build(dir, history);
 
-  cm.setStaticContext({ goal: "GOAL A", ledger: null, files: null });
+  cm.setStaticContext({ goal: "GOAL A", files: null });
   const settled = await cm.build(dir, history);
-  cm.setStaticContext({ goal: "GOAL B", ledger: null, files: null });
+  cm.setStaticContext({ goal: "GOAL B", files: null });
   const changed = await cm.build(dir, history);
 
   const volatileCount = 2; // goal + project instruction
@@ -190,9 +188,9 @@ test("ledger records report stable prefix size/hash and flag prefix drift", asyn
   });
   const session = new InMemorySession("sess-prefix", dir);
 
-  cm.setStaticContext({ goal: "GOAL ONE", ledger: null, files: null });
+  cm.setStaticContext({ goal: "GOAL ONE", files: null });
   await runtime.runAgentTurn("q1", session, new AbortController().signal);
-  cm.setStaticContext({ goal: "GOAL TWO", ledger: null, files: null });
+  cm.setStaticContext({ goal: "GOAL TWO", files: null });
   await runtime.runAgentTurn("q2", session, new AbortController().signal);
   assert.ok(records[0].prefix?.bytes > 0);
   assert.match(records[0].prefix.hash, /^[0-9a-f]{64}$/);
@@ -233,7 +231,7 @@ test("only the small per-step tail is sent uncached", async () => {
   );
   writeFileSync(join(dir, "AGENTS.md"), "PROJECT RULES");
   const cm = manager("explicit", dir);
-  cm.setStaticContext({ goal: "GOAL", ledger: "LEDGER", files: "FILES" });
+  cm.setStaticContext({ goal: "GOAL", files: "FILES" });
   const history: Message[] = [];
   for (let i = 0; i < 20; i++) {
     history.push({ role: "user", content: [{ type: "text", text: `q${i}` }] });
@@ -259,12 +257,11 @@ test("only the small per-step tail is sent uncached", async () => {
     ),
     "system",
     "system",
-    "system",
   ]);
 
   const tokens = (messages: Message[]) =>
     messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
-  const tail = tokens(built.slice(-3));
+  const tail = tokens(built.slice(-2));
   assert.ok(
     tail < tokens(built) * 0.05,
     `uncached tail ${tail} tokens of ${tokens(built)} total`,

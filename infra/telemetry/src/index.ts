@@ -9,6 +9,7 @@ import {
   ERROR_SOURCES,
   EVENT_NAMES,
   ISO_TS_RE,
+  LEGACY_TOOLS,
   PLATFORMS,
   PROPS_BY_EVENT,
   SEMVER_RE,
@@ -236,7 +237,7 @@ function validateProps(
       };
     }
     case "tool_run": {
-      const tool = stringIn(props.tool, TOOLS);
+      const tool = stringIn(props.tool, [...TOOLS, ...LEGACY_TOOLS]);
       const outcome = stringIn(props.outcome, TOOL_OUTCOMES);
       if (tool === null || outcome === null) return null;
       if (

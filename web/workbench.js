@@ -7,7 +7,7 @@ const TAB_KINDS = {
   pdf: { icon: "i-file", title: "PDF" },
   terminal: { icon: "i-terminal", title: "Terminal" },
   review: { icon: "i-diff", title: "Review" },
-  tasks: { icon: "i-tasks", title: "Tasks" },
+  goal: { icon: "i-goal", title: "Goal" },
   "new-tab": { icon: "i-plus", title: "New tab" },
 };
 
@@ -457,7 +457,7 @@ export function createWorkbench(deps) {
         paneHosts.get(existing.id)?._pane?.select?.(tab.path);
         return existing;
       }
-    } else if (kind === "review" || kind === "tasks") {
+    } else if (kind === "review" || kind === "goal") {
       const existing = tabs.find((item) => item.kind === kind);
       if (existing) {
         focusTab(existing.id);
@@ -533,16 +533,16 @@ export function createWorkbench(deps) {
     persist();
   }
 
-  function openTasks() {
-    const existing = tabs.find((tab) => tab.kind === "tasks");
+  function openGoal() {
+    const existing = tabs.find((tab) => tab.kind === "goal");
     if (existing) {
       focusTab(existing.id);
       setOpen(true);
       return;
     }
-    if (!registry.has("tasks")) return;
+    if (!registry.has("goal")) return;
     setOpen(true);
-    openTab({ kind: "tasks", title: "Tasks" });
+    openTab({ kind: "goal", title: "Goal" });
   }
 
   function openAction(action) {
@@ -820,18 +820,25 @@ export function createWorkbench(deps) {
         return true;
       })
       .slice(0, 40)
-      .map((tab) => ({
-        id: tab.id,
-        kind: tab.kind,
-        title: typeof tab.title === "string" ? tab.title : "",
-        ...(typeof tab.path === "string" ? { path: tab.path } : {}),
-        ...(typeof tab.terminalId === "string"
-          ? { terminalId: tab.terminalId }
-          : {}),
-        ...(tab.state && typeof tab.state === "object"
-          ? { state: tab.state }
-          : {}),
-      }));
+      .map((tab) => {
+        const legacyGoal = tab.kind === "tasks";
+        return {
+          id: tab.id,
+          kind: legacyGoal ? "goal" : tab.kind,
+          title: legacyGoal
+            ? "Goal"
+            : typeof tab.title === "string"
+              ? tab.title
+              : "",
+          ...(typeof tab.path === "string" ? { path: tab.path } : {}),
+          ...(typeof tab.terminalId === "string"
+            ? { terminalId: tab.terminalId }
+            : {}),
+          ...(tab.state && typeof tab.state === "object"
+            ? { state: tab.state }
+            : {}),
+        };
+      });
   }
 
   async function fileExists(path, kind) {
@@ -1042,7 +1049,7 @@ export function createWorkbench(deps) {
     }
     if (modifier && !event.shiftKey && !event.altKey && key === "j") {
       event.preventDefault();
-      openTasks();
+      openGoal();
       return;
     }
     if (modifier && !event.shiftKey && !event.altKey && key === "\\") {

@@ -9,7 +9,6 @@ permission:
   read: allow
   glob: allow
   grep: allow
-  todo: allow
   edit: deny
   write: deny
 ---
@@ -43,8 +42,6 @@ Restate the topic as a concrete research question. Identify:
 - What counts as a useful answer.
 
 Ask a brief clarifying question only when the topic is too broad to investigate or the intended outcome is genuinely ambiguous. Otherwise proceed.
-
-Use `todo` to track subquestions when the investigation has several parts.
 
 ## 2. Broad survey
 

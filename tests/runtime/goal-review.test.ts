@@ -317,23 +317,14 @@ test("parseGoalVerdict extracts the verdict object amid prose", () => {
   assert.deepEqual(parseGoalVerdict('{"note":"only"}'), { note: "only" });
 });
 
-test("buildGoalReviewPacket copies goal, todos, and evidence", () => {
+test("buildGoalReviewPacket copies goal and evidence", () => {
   const store = new GoalStore();
   store.set("Ship it");
   store.setCriteria(["tests pass"]);
   store.setConstraints("no new dependencies");
-  const todos = [
-    {
-      id: "T1",
-      content: "run tests",
-      status: "completed" as const,
-      verification: "tests pass",
-    },
-  ];
   const packet = buildGoalReviewPacket({
     goal: store.get()!,
     finalClaim: "all done",
-    todos,
     changeEvidence: "src/x.ts changed",
   });
   assert.equal(packet.statement, "Ship it");
@@ -342,9 +333,7 @@ test("buildGoalReviewPacket copies goal, todos, and evidence", () => {
   assert.equal(packet.finalClaim, "all done");
   assert.equal(packet.changeEvidence, "src/x.ts changed");
   packet.criteria.push("extra");
-  packet.todos[0]!.content = "changed";
   assert.deepEqual(store.get()?.criteria, ["tests pass"]);
-  assert.equal(todos[0]?.content, "run tests");
 });
 
 test("work fingerprint is stable and content-sensitive outside git", () => {

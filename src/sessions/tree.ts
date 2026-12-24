@@ -381,6 +381,7 @@ const BOOKKEEPING_ENTRY_TYPES = new Set([
   "skill_loaded",
   "tool_loaded",
   "goal_updated",
+  // Legacy task-ledger snapshots remain hidden in older session logs.
   "todos_updated",
   "instruction_baseline",
   "goal_review",
@@ -398,7 +399,7 @@ export function isBookkeepingEntry(entry: SessionEvent): boolean {
 /**
  * A leaf is cloneable only when its active path contains something besides
  * bookkeeping. Fresh sessions (startup already recorded selection and
- * goal/todo state) and sessions truncated to zero messages therefore report
+ * goal state) and sessions truncated to zero messages therefore report
  * "Nothing to clone yet".
  */
 export function hasCloneablePath(

@@ -13,8 +13,7 @@ import type { ProviderAdapter } from "../../dist/providers/types.js";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
-import { readTool, todoTool } from "../../dist/tools/index.js";
-import { TodoStore } from "../../dist/runtime/todos.js";
+import { readTool } from "../../dist/tools/index.js";
 
 function workspace(): string {
   const dir = mkdtempSync(join(tmpdir(), "loop-recovery-"));
@@ -252,33 +251,6 @@ test("resumed history gets synthetic results for dangling tool calls", async () 
   assert.equal(synthetic.name, "read");
   assert.equal(synthetic.isError, true);
   assert.match(synthetic.content, /INTERRUPTED/);
-});
-
-test("todo completion gate does not require todoTouchedThisTurn", async () => {
-  const dir = workspace();
-  const todoStore = new TodoStore([
-    { content: "open task", status: "pending" },
-  ]);
-  const provider = new FakeProvider([
-    { text: "one" },
-    { text: "two" },
-    { text: "three" },
-    { text: "four" },
-  ]);
-  const runtime = new AgentRuntime({
-    provider,
-    workspace: dir,
-    tools: [todoTool],
-    todoStore,
-  });
-  const result = await runtime.runAgentTurn(
-    "go",
-    session(dir),
-    new AbortController().signal,
-  );
-
-  assert.equal(result, "four");
-  assert.equal(provider.calls, 4);
 });
 
 test("extension continue requests are capped", async () => {

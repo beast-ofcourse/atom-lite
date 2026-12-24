@@ -78,7 +78,6 @@ export const TOOLS = [
   "grep",
   "glob",
   "task",
-  "todo",
   "goal",
   "question",
   "tool_search",
@@ -88,6 +87,10 @@ export const TOOLS = [
   "lsp_symbols",
   "other",
 ] as const;
+
+// Accepted from older clients after the todo tool was removed; new clients
+// never emit it.
+export const LEGACY_TOOLS = ["todo"] as const;
 
 export const COMMANDS = [
   "help",

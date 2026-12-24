@@ -123,7 +123,7 @@ test("a new session stays in memory until its first message", async () => {
       provider: "fake",
       id: "lazy",
     });
-    created.appendEvent({ type: "todos_updated", todos: [] });
+    created.appendEvent({ type: "goal_updated", goal: null });
     await created.flush();
 
     assert.equal(store.resume("lazy"), undefined);
@@ -139,7 +139,7 @@ test("a new session stays in memory until its first message", async () => {
     assert.ok(resumed);
     assert.deepEqual(
       resumed.events.map((event) => event.type),
-      ["session_started", "todos_updated", "user_message"],
+      ["session_started", "goal_updated", "user_message"],
     );
     assert.equal(store.list().length, 1);
   });

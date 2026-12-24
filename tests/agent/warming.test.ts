@@ -582,7 +582,6 @@ test("the goal reviewer child runtime never creates or starts a warmer", async (
       statement: "create a.txt",
       criteria: ["a.txt exists"],
       finalClaim: "created a.txt",
-      todos: [],
       changeEvidence: "a.txt | 1 +",
     } as any,
     new AbortController().signal,

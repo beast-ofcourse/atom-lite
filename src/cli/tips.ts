@@ -4,7 +4,7 @@ export const STARTUP_TIPS: readonly string[] = [
   "Ctrl+P opens the fuzzy command palette",
   "Ctrl+O expands or collapses tool output",
   "Ctrl+T toggles thinking blocks",
-  "Ctrl+J toggles the goal and todo panel",
+  "Ctrl+J toggles the goal panel",
   "Ctrl+B jumps to the bottom of the transcript",
   "Ctrl+N starts a new session",
   "Ctrl+F searches sessions in this workspace",

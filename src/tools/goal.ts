@@ -23,7 +23,7 @@ export const goalTool: Tool = {
   definition: {
     name: "goal",
     description:
-      "Read the session goal or request completion with evidence. The statement, criteria, status, and constraints are user-owned; this tool cannot change them. Completion is approved only when every success criterion is backed by a completed todo or by the evidence you supply, and — when an independent reviewer is configured — only after that review returns PROMISE-DONE at the end of the turn.",
+      "Read the session goal or request completion with evidence. The statement, criteria, status, and constraints are user-owned; this tool cannot change them. Completion is approved only when every success criterion is backed by the evidence you supply, and — when an independent reviewer is configured — only after that review returns PROMISE-DONE at the end of the turn.",
     parameters: {
       type: "object",
       properties: {
@@ -64,11 +64,7 @@ export const goalTool: Tool = {
       };
     }
 
-    const check = checkGoalCompletion(
-      goal,
-      ctx.todos?.list() ?? [],
-      parsed.data.evidence,
-    );
+    const check = checkGoalCompletion(goal, parsed.data.evidence);
     if (!check.complete) {
       return {
         toolCallId: call.id,

@@ -75,7 +75,7 @@ test("a failed append rejects flush once and the queue keeps running", async () 
 
 test("a healthy session flushes cleanly and replays its backlog in order", async () => {
   await withSession(async (session, filePath) => {
-    session.appendEvent({ type: "todos_updated", todos: [] });
+    session.appendEvent({ type: "goal_updated", goal: null });
     session.appendDurableEvent({
       type: "extension_entry",
       entry: { id: "e1" },
@@ -87,7 +87,7 @@ test("a healthy session flushes cleanly and replays its backlog in order", async
     const events = parseJsonlEvents(filePath);
     assert.deepEqual(
       events.map((event) => event.type),
-      ["session_started", "todos_updated", "extension_entry"],
+      ["session_started", "goal_updated", "extension_entry"],
     );
   });
 });

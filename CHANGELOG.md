@@ -16,6 +16,10 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 - `config`: user-config-only `runtime.bashOnly` (boolean, default `false`) starts sessions in bash-only mode. Project config is ignored with a warning.
 - `cli`: `bash-only` status-line indicator, independent of the `plan`/`yolo` mode indicator.
 
+### Removed
+
+- `tools`: the `todo` tool and the session task ledger (`TodoStore`, `todos_updated`, `ledger_state`, `task_ledger_open`, the TUI todo panel/status counter, and the web Tasks ledger). Goal completion now relies on explicit evidence, and the CLI and web panels show goal state only. Old `todos_updated` session events and `todo` telemetry events from earlier clients remain readable.
+
 ## v1.1.1 — 2026-12-22
 
 ### Changed

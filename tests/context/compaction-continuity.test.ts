@@ -1,4 +1,4 @@
-// Contract: compaction feeds goal, ledger, and active files to the summarizer,
+// Contract: compaction feeds goal and active files to the summarizer,
 // injects one continuation instruction, honors the compaction model, and
 // bounds noisy tool output without dropping the retention set.
 import { test } from "node:test";
@@ -63,31 +63,24 @@ test("static context appears in the final build and the summarizer input", async
   const { manager, requests } = harness();
   manager.setStaticContext({
     goal: "## Current goal\nStatement: Ship it\nSuccess criteria:\n- tests pass",
-    ledger: "## Task ledger\n- [pending] T1: write code",
   });
   manager.setForceCompact(true);
   const messages = await manager.build("/tmp/ws", history());
   assert.ok(messages.some((m: any) => String(m.content).includes("Ship it")));
-  assert.ok(
-    messages.some((m: any) => String(m.content).includes("write code")),
-  );
   const prompt = JSON.stringify(requests[0].messages);
   assert.match(prompt, /Ship it/);
   assert.match(prompt, /tests pass/);
-  assert.match(prompt, /write code/);
 });
 
-test("exactly one continuation follows compaction and names todo and next action", async () => {
+test("exactly one continuation follows compaction and names the next action", async () => {
   const { manager } = harness();
   const continuation = {
     statement: "Ship it",
     criteria: ["tests pass", "docs updated"],
-    currentTodo: "write code",
-    nextAction: "Work on todo T1: write code",
+    nextAction: "Ship it",
   };
   manager.setStaticContext({
     goal: "## Current goal\nStatement: Ship it",
-    ledger: "## Task ledger\n- [pending] T1: write code",
     continuation,
   });
   manager.setForceCompact(true);
@@ -99,13 +92,12 @@ test("exactly one continuation follows compaction and names todo and next action
   const rendered = renderContinuation(continuation);
   assert.match(textOf(continuationMessages[0]), /Goal: Ship it/);
   assert.match(textOf(continuationMessages[0]), /tests pass; docs updated/);
-  assert.match(textOf(continuationMessages[0]), /Current todo: write code/);
-  assert.match(textOf(continuationMessages[0]), /Work on todo T1: write code/);
+  assert.match(textOf(continuationMessages[0]), /Next action: Ship it/);
   assert.equal(manager.consumeCompactionContinuation(), rendered);
   assert.equal(manager.consumeCompactionContinuation(), null);
 });
 
-test("no continuation is injected when no goal or ledger exists", async () => {
+test("no continuation is injected when no goal exists", async () => {
   const { manager } = harness();
   manager.setForceCompact(true);
   const messages = await manager.build("/tmp/ws", history());
@@ -174,7 +166,6 @@ test("active file paths remain in the compacted context and summarizer input", a
   const { manager, requests } = harness();
   manager.setStaticContext({
     goal: "## Current goal\nStatement: Ship it",
-    ledger: "## Task ledger\n- [pending] T1: write code",
     files: "- src/agent/loop.ts\n- src/runtime/goal.ts",
   });
   manager.setForceCompact(true);
@@ -185,17 +176,15 @@ test("active file paths remain in the compacted context and summarizer input", a
   assert.match(JSON.stringify(requests[0].messages), /src\/agent\/loop\.ts/);
 });
 
-test("goal and ledger remain in the compacted context", async () => {
+test("goal remains in the compacted context", async () => {
   const { manager } = harness();
   manager.setStaticContext({
     goal: "## Current goal\nStatement: Ship it\nSuccess criteria:\n- tests pass",
-    ledger: "## Task ledger\n- [pending] T1: write code",
   });
   manager.setForceCompact(true);
   const messages = await manager.build("/tmp/ws", history());
   const joined = messages.map((m) => textOf(m)).join("\n");
   assert.match(joined, /Ship it/);
   assert.match(joined, /tests pass/);
-  assert.match(joined, /write code/);
   assert.match(joined, /Context summary:/);
 });

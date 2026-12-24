@@ -26,7 +26,6 @@ import {
   webfetchTool,
   websearchTool,
   taskTool,
-  todoTool,
   goalTool,
 } from "../tools/index.js";
 import {
@@ -79,7 +78,6 @@ const BUILTIN_TOOLS = [
   webfetchTool,
   websearchTool,
   taskTool,
-  todoTool,
   goalTool,
 ];
 

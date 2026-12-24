@@ -78,8 +78,6 @@ export interface ToolContext {
   questions?: import("../runtime/questions.js").QuestionContext;
   /** Background task manager, if available. */
   backgroundTasks?: import("../runtime/background-tasks.js").BackgroundTaskManager;
-  /** Session task ledger, if available. */
-  todos?: import("../runtime/todos.js").TodoStore;
   /** Session goal, if available. */
   goal?: import("../runtime/goal.js").GoalStore;
   toolSearch?: ToolSearch;

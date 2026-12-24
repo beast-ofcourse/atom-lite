@@ -10,12 +10,7 @@ export function normalizeCodeModeSurface(mode: unknown): CodeModeSurface {
 }
 
 /** Session/UI tools that stay directly callable even in catalog-first mode. */
-export const CODE_MODE_DIRECT_TOOLS = new Set([
-  "question",
-  "task",
-  "todo",
-  "goal",
-]);
+export const CODE_MODE_DIRECT_TOOLS = new Set(["question", "task", "goal"]);
 
 /** Mutation/process tools that stay direct in hybrid mode; bulk read tools go script-only. */
 export const HYBRID_DIRECT_TOOLS = new Set([

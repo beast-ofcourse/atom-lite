@@ -460,8 +460,7 @@ test("default view hides Atom-lite bookkeeping entries, all view shows them", ()
     assistant("a1", "g1", "first reply"),
     ev("skill_loaded", "sk1", "a1", { name: "demo" }),
     ev("approval_requested", "ap1", "sk1", {}),
-    ev("todos_updated", "td1", "ap1", { todos: [] }),
-    ev("config_change", "cc1", "td1", {}),
+    ev("config_change", "cc1", "ap1", {}),
     user("u2", "cc1", "second prompt"),
   ];
   const nodes = buildTree(entries, "u2");
@@ -486,7 +485,6 @@ test("default view hides Atom-lite bookkeeping entries, all view shows them", ()
     "a1",
     "sk1",
     "ap1",
-    "td1",
     "cc1",
     "u2",
   ]);

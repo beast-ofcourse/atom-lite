@@ -17,7 +17,7 @@ A new session stays in memory until its first message, so creating one and quitt
 | ------------------------------------------------------------ | --------------------------------------------------------------------- |
 | `/sessions [all]`                                            | Resume a session from this workspace, or all workspaces.              |
 | `/search <query>`                                            | Match titles, content, and workspace paths, ranking title hits first. |
-| `/new`                                                       | Start a new session and clear goal and ledger state.                  |
+| `/new`                                                       | Start a new session and clear goal state.                             |
 | `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                                |
 
 `--list-sessions` and `--search-sessions` print stable tab-separated rows for scripts.
@@ -36,7 +36,7 @@ New logs start with a versioned `session_started` header entry. The header carri
 
 The leaf is runtime state. It is not stored in the log. On load, the leaf is the last entry in file order, so a resumed session reopens at its most recently appended entry. Moving the leaf without appending an entry is not persisted across a restart. Sending a message, adding a label, or adding a branch summary on the new branch appends an entry there, and that branch becomes the leaf on the next load. Label changes and branch summaries append through the normal durable write queue, so a crash does not lose a completed action. An entry whose parent is missing is an orphan. Orphans appear as extra roots in the tree. No entry is dropped for a missing parent.
 
-The active branch is the path from a root to the leaf. The transcript, the model context, the web view, and extension session views show that path. Goal, todo, instruction baseline, and provider and model selection also rebuild from that path when you navigate or resume. Title, rename, workspace, creation time, and the parent link belong to the whole session, not to one branch. Rename events apply whichever branch they were appended on.
+The active branch is the path from a root to the leaf. The transcript, the model context, the web view, and extension session views show that path. Goal, instruction baseline, and provider and model selection also rebuild from that path when you navigate or resume. Title, rename, workspace, creation time, and the parent link belong to the whole session, not to one branch. Rename events apply whichever branch they were appended on.
 
 Listing, search, and retention read the stored log. Search covers every entry in the log, including abandoned branches, so content you explored but did not continue stays findable. The message count in the session list and picker counts the active branch only. Forked and cloned sessions appear as normal sessions. Each one is its own file with its own retention and deletion lifecycle. A session created for a subagent carries `role: subagent` in its header and a `parentSession` link to the session that started it. It stays inspectable by id or file path, but the top-level list, search, and resume picker omit it.
 
@@ -82,7 +82,7 @@ While a session is open, a sibling `<sessionId>.jsonl.lock` file records the own
 
 ## Compaction
 
-The context manager estimates tokens and summarizes older history before the context budget is exceeded. The full transcript stays on disk. Goal, ledger, success criteria, active file paths, and a bounded recent tail are injected alongside the summary.
+The context manager estimates tokens and summarizes older history before the context budget is exceeded. The full transcript stays on disk. Goal, success criteria, active file paths, and a bounded recent tail are injected alongside the summary.
 
 The model window is resolved from catalog and provider metadata and stays fixed for the session; see [Providers](./providers.md#context-window). When a request exceeds it, compaction reduces the context; Atom-lite does not grow the window to fit. After a compaction the footer shows context occupancy as `?` until the next response supplies real usage, and a window no source can resolve also shows `?`. The browser context meter uses the same wording. Run `/usage` to see token and cost totals grouped by the models that answered in this session.
 
@@ -100,7 +100,7 @@ A provider that advertises native compaction can store an encrypted checkpoint o
 
 The runtime emits `context_compaction_started` and `context_compaction_failed` as terminal activity events. The session log records the completed `context_compacted` event with the schema version, summary, covered count and tokens, kept count, model, strategy, and usage. Old events without the extra fields still restore.
 
-After a compaction, one continuation message names the goal, criteria, current todo, and next action. It is mirrored into the transcript and survives session resume. See [Goals](./goals.md).
+After a compaction, one continuation message names the goal, criteria, and next action. It is mirrored into the transcript and survives session resume. See [Goals](./goals.md).
 
 Compaction settings live under `context` in [Config](./config.md#context): `compactAtPercent`, `keepTokens`, `buffer`, `compactEveryNTurns`, `reserveOutputTokens`, and `compactionModel`.
 
@@ -116,7 +116,7 @@ Every model request re-sends the conversation, so what stays inside it decides t
 
 Tool arguments follow the same age: a string argument above 200 characters in a call whose result was trimmed keeps its first 120 characters, so a written file body stops being re-sent while its path and every short argument stay. Image attachments on tool results follow it too: only the newest results keep them, and an older one is replaced by a one-line note. The band boundary is quantized: the policy is applied as if the history ended at the last multiple of a small batch of tool results, and the newer tail is sent verbatim. Between batches the provider-bound prefix is byte-identical, so the provider's prompt cache survives; each batch crossing re-bills the suffix once instead of every step. Between compactions a message that was trimmed once stays trimmed, and the full output of every trimmed result remains in the session log.
 
-Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal, ledger, and active-file list change every step and form a small trailing section instead. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
+Instructions and the skill index are placed ahead of the conversation history so a provider's prefix cache covers them for the whole session; the goal and active-file list change every step and form a small trailing section instead. Token estimates count only what adapters send, so a reasoning block or a display diff never triggers compaction early.
 
 #### Stable prefix and tool declaration
 

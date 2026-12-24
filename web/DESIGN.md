@@ -109,7 +109,7 @@ All values live in `styles.css` as custom properties on `:root` (dark) with a
 | `--diff-del-fg`    | `#f0b8b4`                                                      | `#8f2b22`                                                            | removed diff text                 |
 | `--overlay`        | `rgba(0,0,0,.5)`                                               | `rgba(0,0,0,.4)`                                                     | modal and drawer scrim            |
 | `--shadow`         | `0 8px 32px rgba(0,0,0,.4)`                                    | `0 8px 32px rgba(0,0,0,.14)`                                         | floating elevation only           |
-| `--glass-side`     | `rgba(23,23,23,.72)`                                           | `rgba(249,249,249,.74)`                                              | sidebar, ledger, dock ground      |
+| `--glass-side`     | `rgba(23,23,23,.72)`                                           | `rgba(249,249,249,.74)`                                              | sidebar, goal, dock ground        |
 | `--glass-main`     | `rgba(33,33,33,.55)`                                           | `rgba(255,255,255,.58)`                                              | main column ground                |
 | `--glass-card`     | `rgba(47,47,47,.62)`                                           | `rgba(244,244,244,.66)`                                              | composer, tool cards, bubbles     |
 | `--glass-edge`     | `rgba(255,255,255,.14)`                                        | `rgba(13,13,13,.12)`                                                 | glass panel borders               |
@@ -191,7 +191,7 @@ collapse.
 - The page is a full-viewport grid, `100dvh`, with the sidebar as its own
   column. Only the transcript scrolls; header and composer never cover content.
 - An optional workbench docks to the right of the transcript. It carries tabs
-  for files, PDFs, Review, terminals, the task ledger, and a new-tab page. It
+  for files, PDFs, Review, terminals, the goal panel, and a new-tab page. It
   is a user-toggled work pane, not a dashboard column; the transcript keeps its
   single reading column when it is closed.
 - On a new conversation the composer sits in the optical center with the
@@ -243,27 +243,14 @@ picker — and the agent chip, which names the active primary persona. Right:
 role chip with a status dot (`controlling` green, `read-only viewer` amber).
 The role chip is the only place control state is written.
 
-### Task ledger panel
+### Goal panel
 
-A right-docked panel carries the session `todo` ledger. It starts collapsed;
-the header checklist button and `Ctrl/Cmd+J` toggle it, and the choice persists
-in `localStorage` under `atom-lite.web.todos`. When no explicit preference
-exists, the first non-empty ledger opens it once.
-
-Rows follow the TUI GoalPanel order: a status mark (hollow pending, amber dot in
-progress, filled check done, dash cancelled), the task text, then the `id` and a
-state label, so status never depends on colour alone. Verification evidence sits
-under the text in faint 11px. The header summarizes open/done counts, and the
-toggle carries the open count. The empty state teaches the surface: “The agent
-records multi-step work here with the todo tool.”
-
-The panel is 300px by default and can be dragged from its left edge between 240
-and 480px; the keyboard separator supports arrows, Shift+arrows, Home, and
-double-click resets to the default. Width persists under
-`atom-lite.web.todos-width`. Live `ledger_state` / `task_ledger_open` events
-update it; a reconnect seeds it from the latest durable `todos_updated` event in
-session history. At `≤1024px` the panel becomes a right drawer over the scrim
-and the resizer is hidden.
+A right-docked Goal panel carries the session goal. The header checklist button
+and `Ctrl/Cmd+J` open the Goal tab in the workbench. The panel shows the goal
+statement, status, criteria, constraints, review state, and review summary from
+live `goal_state` events and durable `goal_updated` history. Criteria show an
+empty mark until the goal is complete, then a filled check; colour is never the
+only signal.
 
 ### Transcript and messages
 
@@ -564,7 +551,7 @@ they produce a toast pointing to `/help`. `/search` filters the sidebar,
 ### Right-hand workbench
 
 The header workbench toggle or `Ctrl/Cmd+Shift+R` opens a right dock;
-`Ctrl/Cmd+J` selects its Tasks tab. It starts at 520px, resizes by drag or arrow
+`Ctrl/Cmd+J` selects its Goal tab. It starts at 520px, resizes by drag or arrow
 keys between 280 and 900px, and persists width and tab layout per workspace in
 browser storage. At `≤1024px` it becomes a drawer over a scrim. The tab strip
 uses the shared 52px header rhythm, hairline separators, 10px radii, and
@@ -741,10 +728,10 @@ real screen-buffer emulator without a separate asset or build step.
 - Tool output stays monospace and unwrapped from markdown: logs are data.
 - Status is text plus colour, never colour alone.
 - The transcript is one reading column at every width; the only side pane is
-  the user-toggled task ledger on the right, never a dashboard grid.
-- Client-owned preferences (theme, sidebar state, task-panel state and width)
+  the user-toggled goal panel on the right, never a dashboard grid.
+- Client-owned preferences (theme, sidebar state, goal-panel state and width)
   live in `localStorage`; server-owned state (model, agent profile, workspace,
-  sessions, approvals, task ledger) is remote and broadcast to every tab.
+  sessions, approvals, goal) is remote and broadcast to every tab.
 - Scrolling and streaming rendering are coalesced into one animation frame;
   the sidebar is rebuilt only on session data changes, never on control
   changes or every keystroke.
@@ -864,15 +851,14 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   refreshed, connected `github`, and disconnected `filesystem`, with state and
   tool counts updating in place. The 390px header fits the icon-only agent chip
   without overflow.
-- **Side panels (2026-11-17):** the task ledger rendered in dark and light at
+- **Side panels (2026-11-17):** the goal panel rendered in dark and light at
   1440×900 and as a right drawer at 390×844 with no horizontal overflow. The
   header toggle and `Ctrl/Cmd+J` opened and closed it; arrow-key resizing moved
   it from 300px to 332px and persisted the width. The left sidebar resized from
-  260px to 276px with the same keyboard contract and persisted width. The task
-  panel seeded from durable history on load and from live ledger events during
-  a turn. The detector returned no primary findings at 1440×900 or 390×844;
-  composer placeholder contrast is 6.4:1 dark and 6.6:1 light, and task
-  metadata is 12px.
+  260px to 276px with the same keyboard contract and persisted width. Goal
+  state seeded from durable history on load and from live events during a turn.
+  The detector returned no primary findings at 1440×900 or 390×844; composer
+  placeholder contrast is 6.4:1 dark and 6.6:1 light, and goal metadata is 12px.
 - **Composer cleanup (2026-11-18):** the four suggestion chips and the
   `Atom-lite can make mistakes` line were removed from markup, styles, and event
   wiring. In the browser the home state is just the heading above the composer,
@@ -920,7 +906,7 @@ and the fake provider, dark and light, 1440×900 and 390×844.
 
 - **Glass islands (2026-12-15):** the V2 direction from the `temp/` depth
   playground was promoted into `web/styles.css` and `web/workbench.css`:
-  aurora page ground, frosted sidebar/main/ledger/dock shells, glass
+  aurora page ground, frosted sidebar/main/goal/dock shells, glass
   composer, tool cards, user bubbles, role chip, and attachment chips,
   with directional separation shadows on flush panel edges. Verified in
   Chromium against the real server at 1440×900 (dark and light) and

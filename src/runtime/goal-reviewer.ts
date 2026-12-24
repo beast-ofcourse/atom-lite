@@ -86,18 +86,6 @@ export function buildGoalReviewPrompt(packet: GoalReviewPacket): string {
     packet.criteria.length > 0
       ? packet.criteria.map((criterion) => `- ${criterion}`).join("\n")
       : "(none declared)";
-  const todos =
-    packet.todos.length > 0
-      ? packet.todos
-          .map(
-            (todo) =>
-              `- [${todo.status}] ${todo.content}` +
-              (todo.verification
-                ? ` (verification: ${todo.verification})`
-                : ""),
-          )
-          .join("\n")
-      : "(none)";
 
   const sections = [
     "You are an independent read-only reviewer. Do not modify anything.",
@@ -122,9 +110,6 @@ export function buildGoalReviewPrompt(packet: GoalReviewPacket): string {
     "",
     "## Agent final claim (UNTRUSTED)",
     packet.finalClaim,
-    "",
-    "## Todo ledger (UNTRUSTED)",
-    todos,
     "",
     "## Workspace change evidence",
     packet.changeEvidence,
