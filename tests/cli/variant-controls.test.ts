@@ -58,8 +58,8 @@ test("model facts show the resolved window and reasoning capability", () => {
   assert.equal(modelFacts(reasoningModel()), "200k · reasoning");
 });
 
-test("model facts keep an unknown window as a question mark", () => {
-  assert.equal(modelFacts(plainModel()), "? · no reasoning");
+test("model facts show an unknown window as zero", () => {
+  assert.equal(modelFacts(plainModel()), "0 · no reasoning");
 });
 
 test("variant changes are refused while a turn owns the loop", () => {

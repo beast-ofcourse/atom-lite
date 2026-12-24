@@ -29,7 +29,7 @@ test("footer renders context percentage against the window", () => {
   assert.ok(plain[1].includes("0.1%/1.0M (auto)"));
 });
 
-test("footer renders unknown context as question mark", () => {
+test("footer renders unknown context as zero", () => {
   const rows = render(
     {
       pwd: "/tmp",
@@ -42,14 +42,29 @@ test("footer renders unknown context as question mark", () => {
     80,
   );
   const plain = rows.map(stripTerminalSequences);
-  assert.ok(plain[1].includes("?/1M (auto)"));
+  assert.ok(plain[1].includes("0/1M (auto)"));
 });
 
-test("footer does not invent a zero window for unknown context", () => {
+test("footer renders an unknown window as zero", () => {
+  const rows = render(
+    {
+      pwd: "/tmp",
+      used: 1234,
+      window: undefined,
+      percent: null,
+      model: "p/m",
+      autoCompact: true,
+    },
+    80,
+  );
+  const plain = rows.map(stripTerminalSequences);
+  assert.ok(plain[1].includes("1.2k/0 (auto)"));
+});
+
+test("footer renders an entirely unknown context as zero", () => {
   const rows = render({ model: "p/m", autoCompact: true }, 80);
   const plain = rows.map(stripTerminalSequences);
-  assert.ok(plain[0].includes("? (auto)"));
-  assert.ok(!plain[0].includes("0"));
+  assert.ok(plain[0].includes("0/0 (auto)"));
 });
 
 test("footer shows the active variant for a reasoning model", () => {

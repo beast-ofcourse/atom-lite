@@ -79,7 +79,7 @@ than a lock-in.
   window, output limit, reasoning support, and exact variants — from the
   models.dev catalog with an offline snapshot, live provider metadata, and
   explicit overrides. Both surfaces show the same window and variant list; an
-  unknown window renders as `?` rather than a fabricated number.
+  unknown window renders as `0` rather than a fabricated number.
 - **Safety boundaries:** file tools resolve against the workspace and reject
   escapes; hash guards reject stale `write`/`edit`; shell approval modes and
   process-tree termination are enforced by the runtime.

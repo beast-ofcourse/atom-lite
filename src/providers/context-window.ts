@@ -143,23 +143,17 @@ export function formatTokenCount(count: number): string {
 
 /**
  * Render `used/window`, matching the compact peer style (`1.2k/256k`).
- * Unknown values are shown as `?` rather than a fake number.
+ * Unknown values are shown as `0`.
  */
 export function formatContextUsage(
   used: number | undefined,
   window: number | undefined,
 ): string {
   const usedText =
-    used !== undefined && used > 0
-      ? formatTokenCount(used)
-      : used === 0
-        ? "0"
-        : "?";
-  if (window === undefined || window <= 0) {
-    if (used === undefined) return "?";
-    return `${usedText}/?`;
-  }
-  return `${usedText}/${formatTokenCount(window)}`;
+    used !== undefined && used > 0 ? formatTokenCount(used) : "0";
+  const windowText =
+    window !== undefined && window > 0 ? formatTokenCount(window) : "0";
+  return `${usedText}/${windowText}`;
 }
 
 /** Guess a context window from the model id when no metadata is available. */

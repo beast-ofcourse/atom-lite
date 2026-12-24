@@ -42,12 +42,12 @@ test("formatTokenCount uses compact peer-style units", () => {
   assert.equal(formatTokenCount(1_500_000), "1.5M");
 });
 
-test("formatContextUsage shows used over window and unknown values honestly", () => {
+test("formatContextUsage shows used over window with zero placeholders", () => {
   assert.equal(formatContextUsage(1234, 1_000_000), "1.2k/1M");
   assert.equal(formatContextUsage(0, 256_000), "0/256k");
-  assert.equal(formatContextUsage(undefined, 256_000), "?/256k");
-  assert.equal(formatContextUsage(1234, undefined), "1.2k/?");
-  assert.equal(formatContextUsage(undefined, undefined), "?");
+  assert.equal(formatContextUsage(undefined, 256_000), "0/256k");
+  assert.equal(formatContextUsage(1234, undefined), "1.2k/0");
+  assert.equal(formatContextUsage(undefined, undefined), "0/0");
 });
 
 test("knownContextWindow covers common hosted model families", () => {

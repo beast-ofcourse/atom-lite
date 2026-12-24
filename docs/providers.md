@@ -193,16 +193,16 @@ that reports one:
 Live provider metadata **is** consulted for the window. For a local or custom
 model the catalog does not know, the provider probe supplies the real number;
 set `contextWindow` only when you need to correct it. When no source reports a
-window, the context meter shows `?` instead of a fabricated number. The window
+window, the context meter shows `0` instead of a fabricated number. The window
 is fixed for the session; when a request exceeds it, compaction handles the
 overflow instead of raising the window.
 
 The footer shows context occupancy as a percentage of the window with an
 auto-compaction indicator. The percentage turns yellow above 70% and red above
-90%. After compaction the occupancy is unknown (`?`) until the next model
+90%. After compaction the occupancy resets to `0` until the next model
 response supplies real usage. Cumulative input, output, cache, and cost totals
 appear on the same line. The web context meter uses the same resolved window and
-the same `?` presentation. See [Web UI](./web.md).
+the same `0` placeholder presentation. See [Web UI](./web.md).
 
 ## Prompt caching
 

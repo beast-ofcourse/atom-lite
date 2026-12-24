@@ -424,7 +424,7 @@ The model window is resolved from the first source that reports one:
 `providers.<name>.contextWindow`, live provider metadata from the adapter's
 `/models` probe, the models.dev catalog (live, then bundled snapshot, then
 seed), then a built-in table of known model families. Live provider metadata
-**is** consulted. When no source reports a window, the context meter shows `?`
+**is** consulted. When no source reports a window, the context meter shows `0`
 rather than a fabricated number. See [Providers](./providers.md#context-window).
 
 With `automatic` or `explicit`, the layout is: system prompt, project

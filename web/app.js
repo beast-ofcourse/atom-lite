@@ -1541,10 +1541,7 @@ function renderContextUsage() {
   const rawPercent =
     knownUsed && knownWindow ? (contextUsed / contextWindow) * 100 : null;
   const percent = rawPercent === null ? null : Math.min(100, rawPercent);
-  contextValueEl.textContent =
-    !knownUsed && !knownWindow
-      ? "?"
-      : `${knownUsed ? formatTokenCount(contextUsed) : "?"}/${knownWindow ? formatTokenCount(contextWindow) : "?"}`;
+  contextValueEl.textContent = `${knownUsed ? formatTokenCount(contextUsed) : "0"}/${knownWindow ? formatTokenCount(contextWindow) : "0"}`;
   contextFillEl.style.width = percent === null ? "0%" : `${percent}%`;
   contextNoteEl.textContent =
     rawPercent !== null

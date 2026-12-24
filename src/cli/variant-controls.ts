@@ -46,6 +46,6 @@ export function variantStatus(
 export function modelFacts(model: ModelInfo | undefined): string {
   const window = model?.contextWindow;
   const context =
-    typeof window === "number" && window > 0 ? formatTokenCount(window) : "?";
+    typeof window === "number" && window > 0 ? formatTokenCount(window) : "0";
   return `${context} · ${model?.reasoning ? "reasoning" : "no reasoning"}`;
 }
