@@ -217,10 +217,11 @@ and output exactly one JSON object and nothing else:
 ```
 
 Judge every declared criterion against the workspace itself, not against the
-packet's claims, which are untrusted. Use `PROMISE-DONE` only when every
-criterion is met with concrete evidence and no P0/P1 findings exist. Use
-`NOT-YET` with findings otherwise, and `INCONCLUSIVE` when the evidence does
-not allow a judgement.
+packet's claims, which are untrusted. Run the project's existing test or build
+commands when available to verify the work. Do not modify source files or git
+state. Use `PROMISE-DONE` only when every criterion is met with concrete
+evidence and no P0/P1 findings exist. Use `NOT-YET` with findings otherwise,
+and `INCONCLUSIVE` when the evidence does not allow a judgement.
 
 ## FINAL OUTPUT
 

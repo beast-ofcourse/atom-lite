@@ -1,6 +1,6 @@
 # Goals
 
-A goal is a durable anchor for long work: one statement, success criteria, a lifecycle status, and optional constraints. It is session state, so it survives compaction and session resume and is cleared by `/new`. When the agent tries to finish, an independent read-only reviewer audits the work against the goal before completion is accepted.
+A goal is a durable anchor for long work: one statement, success criteria, a lifecycle status, and optional constraints. It is session state, so it survives compaction and session resume and is cleared by `/new`. When the agent tries to finish, an independent reviewer audits the work against the goal before completion is accepted.
 
 ```text
 /goal set Ship the login fix
@@ -50,11 +50,11 @@ Completion has two gates. First, a cheap local check: every criterion must be na
 
 Otherwise the call returns `GOAL_CRITERIA_UNMET` with the unmet criteria named, and the model keeps working.
 
-Second, when the agent stops to finish a turn with an active goal, a hidden reviewer agent audits the workspace in a fresh session with read-only tools (`read`, `grep`, `glob`, web search/fetch, and read-only `git status`/`diff`/`log`). The transcript shows an animated "Background reviewer agent running — do not interrupt" indicator while it runs. The reviewer returns a structured verdict; only `PROMISE-DONE` — every criterion met with concrete evidence and no blocking findings — completes the goal. A `NOT-YET` verdict sends its findings back to the agent, which fixes the work and is reviewed again. At most two review rounds run per episode, and a second round only runs when the work changed. Unparseable or contradictory verdicts count as inconclusive and never pass.
+Second, when the agent stops to finish a turn with an active goal, a hidden reviewer agent audits the workspace in a fresh session with `read`, `grep`, `glob`, web search and fetch, and guarded `bash`. It runs the project's existing test, typecheck, or build commands when they exist, and uses reading and static inspection otherwise. Destructive and state-changing commands are blocked. The transcript shows an animated "Background reviewer agent running — do not interrupt" indicator while it runs. The reviewer returns a structured verdict; only `PROMISE-DONE` — every criterion met with concrete evidence and no blocking findings — completes the goal. A `NOT-YET` verdict sends its findings back to the agent, which fixes the work and is reviewed again. At most two review rounds run per episode, and a second round only runs when the work changed. Unparseable or contradictory verdicts count as inconclusive and never pass.
 
 If the budget runs out, the answer is delivered with a "Goal not verified" warning and the goal stays active. Run `/goal resume` to rearm the review, `/goal complete` to accept the work yourself, or `/goal clear` to drop the goal. Aborting during review cancels the reviewer, consumes no attempt, and leaves the goal active.
 
-> **Note:** The reviewer does not run your tests or builds. It judges criteria against the evidence in the workspace and the packet it receives (goal, criteria, constraints, the agent's final claim, and change evidence), with the agent's claims labelled untrusted. Goals with no declared criteria are judged on the statement and constraints only; `status` warns about this.
+> **Note:** The reviewer judges criteria against command results, the workspace, and the packet it receives (goal, criteria, constraints, the agent's final claim, and change evidence). The agent's claims are untrusted. Tests and builds can write generated files, so `bash` access is guarded but is not a sandbox. Goals with no declared criteria are judged on the statement and constraints only. `status` warns about this.
 
 Your own `/goal complete` is always available and skips the reviewer. It stays subject to the local criteria gate unless you add `--force`. Both paths record how the goal closed — reviewed, user-completed, or forced — in the panel and status output. Turns without an active goal are unchanged.
 
