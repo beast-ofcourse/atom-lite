@@ -980,7 +980,9 @@ export class BackgroundTaskManager {
     return this.cancelMatching((t) => t.type !== kind);
   }
 
-  private cancelMatching(match: (t: InternalTask) => boolean): BackgroundTask[] {
+  private cancelMatching(
+    match: (t: InternalTask) => boolean,
+  ): BackgroundTask[] {
     return [...this.tasks.values()]
       .filter((t) => t.status === "running" && match(t))
       .map((t) => this.cancelTask(t));

@@ -409,7 +409,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function terminalId(value: unknown): string | null {
+function shortId(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 128
     ? value
     : null;
@@ -473,7 +473,7 @@ export function parseClientMessage(raw: string): ClientParseResult {
     case "list_subagents":
       return { message: { type: "list_subagents" } };
     case "stop_subagent": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "stop_subagent needs an id" };
       return { message: { type: "stop_subagent", id } };
     }
@@ -750,7 +750,7 @@ export function parseClientMessage(raw: string): ClientParseResult {
         },
       };
     case "terminal_open": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_open needs an id" };
       const cols = value.cols === undefined ? null : terminalSize(value.cols);
       const rows = value.rows === undefined ? null : terminalSize(value.rows);
@@ -770,7 +770,7 @@ export function parseClientMessage(raw: string): ClientParseResult {
       };
     }
     case "terminal_input": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_input needs an id" };
       if (typeof value.data !== "string") {
         return { error: "terminal_input data must be a string" };
@@ -778,7 +778,7 @@ export function parseClientMessage(raw: string): ClientParseResult {
       return { message: { type: "terminal_input", id, data: value.data } };
     }
     case "terminal_resize": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_resize needs an id" };
       const cols = terminalSize(value.cols);
       const rows = terminalSize(value.rows);
@@ -790,14 +790,14 @@ export function parseClientMessage(raw: string): ClientParseResult {
       return { message: { type: "terminal_resize", id, cols, rows } };
     }
     case "terminal_close": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_close needs an id" };
       return { message: { type: "terminal_close", id } };
     }
     case "terminal_attach": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_attach needs an id" };
-      const attachmentId = terminalId(value.attachmentId);
+      const attachmentId = shortId(value.attachmentId);
       if (!attachmentId) {
         return { error: "terminal_attach needs an attachmentId" };
       }
@@ -810,18 +810,18 @@ export function parseClientMessage(raw: string): ClientParseResult {
       return { message: { type: "terminal_attach", id, attachmentId, cursor } };
     }
     case "terminal_detach": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_detach needs an id" };
-      const attachmentId = terminalId(value.attachmentId);
+      const attachmentId = shortId(value.attachmentId);
       if (!attachmentId) {
         return { error: "terminal_detach needs an attachmentId" };
       }
       return { message: { type: "terminal_detach", id, attachmentId } };
     }
     case "terminal_takeover": {
-      const id = terminalId(value.id);
+      const id = shortId(value.id);
       if (!id) return { error: "terminal_takeover needs an id" };
-      const attachmentId = terminalId(value.attachmentId);
+      const attachmentId = shortId(value.attachmentId);
       if (!attachmentId) {
         return { error: "terminal_takeover needs an attachmentId" };
       }

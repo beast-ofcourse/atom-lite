@@ -26,8 +26,10 @@ test("subagent panel keybinding defaults to ctrl+g and can be disabled", () => {
     "ctrl+g",
   );
   assert.equal(
-    findRow(buildShortcutRows({ toggleSubagentPanel: null }), "Focus subagent panel")
-      ?.disabled,
+    findRow(
+      buildShortcutRows({ toggleSubagentPanel: null }),
+      "Focus subagent panel",
+    )?.disabled,
     true,
   );
 });

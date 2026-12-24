@@ -17,12 +17,17 @@ export interface SubagentView {
 
 export const MAX_SUBAGENT_VIEWS = 8;
 
-export function subagentView(task: BackgroundTask, now = Date.now()): SubagentView {
+export function subagentView(
+  task: BackgroundTask,
+  now = Date.now(),
+): SubagentView {
   const envelope = task.envelope;
   return {
     id: task.id,
     ...(task.title !== undefined ? { title: task.title } : {}),
-    ...(task.description !== undefined ? { description: task.description } : {}),
+    ...(task.description !== undefined
+      ? { description: task.description }
+      : {}),
     ...(task.agent !== undefined ? { agent: task.agent } : {}),
     ...(task.model !== undefined ? { model: task.model } : {}),
     status: task.status,
@@ -35,7 +40,7 @@ export function subagentView(task: BackgroundTask, now = Date.now()): SubagentVi
       ? { worktreeState: envelope.worktree.state }
       : {}),
     ...(envelope?.summary ? { summary: envelope.summary } : {}),
-    ...(envelope?.error?.code ?? task.error
+    ...((envelope?.error?.code ?? task.error)
       ? { errorCode: envelope?.error?.code ?? task.error }
       : {}),
   };
@@ -44,7 +49,6 @@ export function subagentView(task: BackgroundTask, now = Date.now()): SubagentVi
 export function subagentViews(
   tasks: BackgroundTask[],
   now = Date.now(),
-  limit = MAX_SUBAGENT_VIEWS,
 ): SubagentView[] {
   const running: BackgroundTask[] = [];
   const finished: BackgroundTask[] = [];
@@ -55,6 +59,6 @@ export function subagentViews(
   running.sort((a, b) => a.startedAt - b.startedAt);
   finished.sort((a, b) => b.startedAt - a.startedAt);
   return [...running, ...finished]
-    .slice(0, limit)
+    .slice(0, MAX_SUBAGENT_VIEWS)
     .map((task) => subagentView(task, now));
 }

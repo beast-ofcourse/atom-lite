@@ -609,20 +609,20 @@ rm -rf ~/.config/atom-lite/checkpoints
 
 Keyboard shortcut overrides. All fields are nullable; set a field to `null` to disable its shortcut.
 
-| Key                | Type           | Default       | Description                                     |
-| ------------------ | -------------- | ------------- | ----------------------------------------------- |
-| `jumpBottom`       | string or null | `"ctrl+b"`    | Jump to bottom.                                 |
-| `newSession`       | string or null | `"ctrl+n"`    | Start a new session.                            |
-| `searchSessions`   | string or null | `"ctrl+f"`    | Search sessions.                                |
-| `scrollUp`         | string or null | `"ctrl+up"`   | Scroll up.                                      |
-| `scrollDown`       | string or null | `"ctrl+down"` | Scroll down.                                    |
-| `toggleThinking`   | string or null | `"ctrl+t"`    | Toggle thinking display.                        |
-| `cycleVariant`     | string or null | `null`        | Cycle to the next variant of the current model. |
-| `cycleThinking`    | string or null | `null`        | Legacy alias for `cycleVariant`.                |
-| `toggleGoalPanel`  | string or null | `"ctrl+j"`    | Toggle the goal panel.                          |
-| `toggleSubagentPanel` | string or null | `"ctrl+g"` | Focus or hide the subagent panel.             |
-| `inputHistoryUp`   | string or null | `"up"`        | Previous input history.                         |
-| `inputHistoryDown` | string or null | `"down"`      | Next input history.                             |
+| Key                   | Type           | Default       | Description                                     |
+| --------------------- | -------------- | ------------- | ----------------------------------------------- |
+| `jumpBottom`          | string or null | `"ctrl+b"`    | Jump to bottom.                                 |
+| `newSession`          | string or null | `"ctrl+n"`    | Start a new session.                            |
+| `searchSessions`      | string or null | `"ctrl+f"`    | Search sessions.                                |
+| `scrollUp`            | string or null | `"ctrl+up"`   | Scroll up.                                      |
+| `scrollDown`          | string or null | `"ctrl+down"` | Scroll down.                                    |
+| `toggleThinking`      | string or null | `"ctrl+t"`    | Toggle thinking display.                        |
+| `cycleVariant`        | string or null | `null`        | Cycle to the next variant of the current model. |
+| `cycleThinking`       | string or null | `null`        | Legacy alias for `cycleVariant`.                |
+| `toggleGoalPanel`     | string or null | `"ctrl+j"`    | Toggle the goal panel.                          |
+| `toggleSubagentPanel` | string or null | `"ctrl+g"`    | Focus or hide the subagent panel.               |
+| `inputHistoryUp`      | string or null | `"up"`        | Previous input history.                         |
+| `inputHistoryDown`    | string or null | `"down"`      | Next input history.                             |
 
 ### Editor keybindings (fixed)
 

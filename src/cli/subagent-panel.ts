@@ -1,4 +1,5 @@
 import { stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { formatElapsed } from "./activity.js";
 import { darkTheme, type Theme } from "./theme.js";
 import {
   panelBackground,
@@ -25,16 +26,10 @@ const STATUS_GLYPH: Record<SubagentView["status"], string> = {
   lost: "?",
 };
 
-function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  if (minutes < 60) return `${minutes}m${seconds}s`;
-  return `${Math.floor(minutes / 60)}h${minutes % 60}m`;
-}
-
-function statusColor(status: SubagentView["status"], tokens: Theme["tokens"]): Color {
+function statusColor(
+  status: SubagentView["status"],
+  tokens: Theme["tokens"],
+): Color {
   switch (status) {
     case "running":
       return tokens.accent;
@@ -84,11 +79,6 @@ export class SubagentPanel implements Component {
     if (!this.userVisible) this.blur();
     this.invalidate();
     return this.isVisible;
-  }
-
-  show(): void {
-    this.userVisible = true;
-    this.invalidate();
   }
 
   focus(): void {
@@ -162,21 +152,25 @@ export class SubagentPanel implements Component {
 
     const tokens = this.theme.tokens;
     const border: Color = tokens.border;
-    const running = this.views.filter((view) => view.status === "running").length;
-    const rows: string[] = [panelTop(`Subagents (${running} running)`, w, border)];
+    const running = this.views.filter(
+      (view) => view.status === "running",
+    ).length;
+    const rows: string[] = [
+      panelTop(`Subagents (${running} running)`, w, border),
+    ];
 
     this.views.forEach((view, index) => {
       const selected = this.focused && index === this.selected;
       const marker = selected ? "›" : " ";
       const glyph = statusColor(view.status, tokens)(STATUS_GLYPH[view.status]);
       const name = view.agent ?? "agent";
-      const elapsed = formatElapsed(view.elapsedMs);
+      const elapsed = formatElapsed(
+        view.status === "running"
+          ? Math.max(view.elapsedMs, Date.now() - view.startedAt)
+          : view.elapsedMs,
+      );
       rows.push(
-        panelRow(
-          `${marker}${glyph} ${name} ${tokens.dim(elapsed)}`,
-          w,
-          border,
-        ),
+        panelRow(`${marker}${glyph} ${name} ${tokens.dim(elapsed)}`, w, border),
       );
       const detail = view.title ?? view.description ?? view.id;
       rows.push(panelRow(tokens.dim(`  ${detail}`), w, border));

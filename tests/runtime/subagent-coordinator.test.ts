@@ -1241,10 +1241,10 @@ test("stopping one subagent preserves its worktree and leaves a sibling running"
     let worktreePath: string | undefined;
     while (!worktreePath || !existsSync(join(worktreePath, "changed.txt"))) {
       worktreePath = mgr.get(a.id)?.metadata?.worktreePath as
-        | string
-        | undefined;
+        string | undefined;
       if (worktreePath && existsSync(join(worktreePath, "changed.txt"))) break;
-      if (Date.now() > deadline) throw new Error("worker A never wrote its file");
+      if (Date.now() > deadline)
+        throw new Error("worker A never wrote its file");
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
 

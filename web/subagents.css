@@ -81,6 +81,12 @@
 .sa-stop,
 .sa-stop-all {
   flex: none;
+  width: auto;
+  padding: 3px 8px;
+  gap: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
   cursor: pointer;
 }
 

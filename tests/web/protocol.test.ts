@@ -5677,17 +5677,13 @@ test("subagent protocol parses list, stop-one, and stop-all messages", () => {
   assert.deepEqual(parseClientMessage('{"type":"list_subagents"}'), {
     message: { type: "list_subagents" },
   });
-  assert.deepEqual(
-    parseClientMessage('{"type":"stop_subagent","id":"bg-1"}'),
-    { message: { type: "stop_subagent", id: "bg-1" } },
-  );
+  assert.deepEqual(parseClientMessage('{"type":"stop_subagent","id":"bg-1"}'), {
+    message: { type: "stop_subagent", id: "bg-1" },
+  });
   assert.deepEqual(parseClientMessage('{"type":"stop_subagents"}'), {
     message: { type: "stop_subagents" },
   });
-  assert.equal(
-    "error" in parseClientMessage('{"type":"stop_subagent"}'),
-    true,
-  );
+  assert.equal("error" in parseClientMessage('{"type":"stop_subagent"}'), true);
   assert.equal(
     "error" in parseClientMessage('{"type":"stop_subagent","id":""}'),
     true,

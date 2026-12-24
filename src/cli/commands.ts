@@ -1262,7 +1262,9 @@ export function createCommandRegistry(
     category: "Tools",
     run(ctx) {
       if (!ctx.openSubagentsPanel?.()) {
-        ctx.appendLine("subagents panel is only available in the interactive TUI");
+        ctx.appendLine(
+          "subagents panel is only available in the interactive TUI",
+        );
       }
     },
   });

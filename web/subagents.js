@@ -17,13 +17,21 @@ function elapsed(ms) {
   return `${Math.floor(minutes / 60)}h${minutes % 60}m`;
 }
 
+function elapsedFor(view) {
+  const ms =
+    view.status === "running"
+      ? Math.max(view.elapsedMs, Date.now() - view.startedAt)
+      : view.elapsedMs;
+  return elapsed(ms);
+}
+
 export function setSubagentViews(views) {
   currentViews = Array.isArray(views) ? views : [];
   for (const listener of listeners) listener(currentViews);
 }
 
-export function getSubagentViews() {
-  return currentViews;
+export function refreshSubagents() {
+  for (const listener of listeners) listener(currentViews);
 }
 
 export function subscribeSubagents(listener) {
@@ -69,22 +77,21 @@ export function createSubagentsPane(deps) {
     item.dataset.status = view.status;
 
     const main = element("div", "sa-row-main");
-    const dot = element("span", `tool-status ${view.status === "running" ? "running" : view.status === "completed" ? "done" : "error"}`);
+    const dot = element(
+      "span",
+      `tool-status ${view.status === "running" ? "running" : view.status === "completed" ? "done" : "error"}`,
+    );
     dot.setAttribute("aria-hidden", "true");
     const body = element("div", "sa-row-body");
+    const meta = element("div", "sa-row-meta");
+    const metaParts = [view.agent, view.model, view.status].filter(Boolean);
+    if (metaParts.length > 0) {
+      meta.append(document.createTextNode(`${metaParts.join(" · ")} · `));
+    }
+    meta.append(element("span", "sa-row-elapsed", elapsedFor(view)));
     body.append(
-      element(
-        "div",
-        "sa-row-title",
-        view.title || view.description || view.id,
-      ),
-      element(
-        "div",
-        "sa-row-meta",
-        [view.agent, view.model, view.status, elapsed(view.elapsedMs)]
-          .filter(Boolean)
-          .join(" · "),
-      ),
+      element("div", "sa-row-title", view.title || view.description || view.id),
+      meta,
     );
     main.append(dot, body);
 
@@ -109,7 +116,8 @@ export function createSubagentsPane(deps) {
       ...(view.errorCode ? [`error: ${view.errorCode}`] : []),
       ...(view.summary ? [`summary: ${view.summary}`] : []),
     ];
-    for (const line of lines) details.append(element("div", "sa-detail-line", line));
+    for (const line of lines)
+      details.append(element("div", "sa-detail-line", line));
     item.append(details);
 
     main.addEventListener("click", () => {
@@ -132,5 +140,20 @@ export function createSubagentsPane(deps) {
   }
 
   const unsubscribe = subscribeSubagents(render);
-  return { element: root, destroy: unsubscribe };
+  const ticker = setInterval(() => {
+    for (const view of currentViews) {
+      if (view.status !== "running") continue;
+      const node = list.querySelector(
+        `.sa-row[data-id="${CSS.escape(view.id)}"] .sa-row-elapsed`,
+      );
+      if (node) node.textContent = elapsedFor(view);
+    }
+  }, 1000);
+  return {
+    element: root,
+    destroy: () => {
+      unsubscribe();
+      clearInterval(ticker);
+    },
+  };
 }

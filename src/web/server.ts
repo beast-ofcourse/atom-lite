@@ -37,6 +37,7 @@ import {
 import type { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent } from "../agent/types.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
+import type { BackgroundTask } from "../runtime/background-tasks.js";
 import {
   InMemorySession,
   type JsonlSessionStore,
@@ -196,8 +197,8 @@ export interface WebServerOptions {
   /** Shared subagent roster and per-agent stop control. */
   subagents?: {
     list(): SubagentView[];
-    cancel(id: string): unknown;
-    cancelSubagents(): unknown;
+    cancel(id: string): BackgroundTask | undefined;
+    cancelSubagents(): BackgroundTask[];
     subscribe(listener: (views: SubagentView[]) => void): () => void;
   };
 }
@@ -1094,11 +1095,13 @@ export async function startWebServer(
     if (client.readyState === 1) client.send(JSON.stringify(message));
   };
 
+  let lastSubagentsPayload = JSON.stringify(options.subagents?.list() ?? []);
   const broadcastSubagents = (): void => {
-    broadcast({
-      type: "subagents",
-      subagents: options.subagents?.list() ?? [],
-    });
+    const subagents = options.subagents?.list() ?? [];
+    const payload = JSON.stringify(subagents);
+    if (payload === lastSubagentsPayload) return;
+    lastSubagentsPayload = payload;
+    broadcast({ type: "subagents", subagents });
   };
   const unsubscribeSubagents = options.subagents?.subscribe(() => {
     broadcastSubagents();
@@ -3053,7 +3056,10 @@ export async function startWebServer(
         activeAbort.abort();
         return;
       case "list_subagents":
-        broadcastSubagents();
+        sendTo(client, {
+          type: "subagents",
+          subagents: options.subagents?.list() ?? [],
+        });
         return;
       case "stop_subagent":
         if (!requireController(client)) return;

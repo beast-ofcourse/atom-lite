@@ -166,7 +166,7 @@ Press `Escape` twice in quick succession, within 500 ms, on an empty editor to o
 | `/tools toggle <name>` / `/tools <name>` | Flip one tool.                                                                  |
 | `/tools reset`                           | Re-enable every user-disabled tool.                                             |
 | `/lsp [on\|off\|toggle\|status]`         | Enable or disable LSP and save the choice to your user config.                  |
-| `/subagents`                             | Focus the subagent panel to select and stop workers.                           |
+| `/subagents`                             | Focus the subagent panel to select and stop workers.                            |
 
 `/tools` with no arguments opens a searchable picker. The picker lists every tool the runtime knows about: built-in, extension, and MCP. Rows are ordered by origin and each row names its origin. Type to filter. Up/Down and Page Up/Page Down scroll. **Space** toggles the highlighted tool and keeps the picker open. Enter closes the picker and Escape cancels.
 

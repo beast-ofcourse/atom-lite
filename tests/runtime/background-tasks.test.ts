@@ -834,13 +834,28 @@ test("cancelSubagents and cancelExcept scope cancellation by job kind", () => {
     registerCancel(fields.cancel);
     return new Promise<string>(() => {});
   });
-  const a = mgr.startProducedJob("subagent", {}, { cancel: () => cancelled.push("a") });
-  const b = mgr.startProducedJob("subagent", {}, { cancel: () => cancelled.push("b") });
-  const image = mgr.startProducedJob("image", {}, { cancel: () => cancelled.push("image") });
+  const a = mgr.startProducedJob(
+    "subagent",
+    {},
+    { cancel: () => cancelled.push("a") },
+  );
+  const b = mgr.startProducedJob(
+    "subagent",
+    {},
+    { cancel: () => cancelled.push("b") },
+  );
+  const image = mgr.startProducedJob(
+    "image",
+    {},
+    { cancel: () => cancelled.push("image") },
+  );
   const shell = mgr.startJob({ kind: "shell", command: "sleep", run: never });
 
   const stopped = mgr.cancelSubagents();
-  assert.deepEqual(stopped.map((t) => t.id), [a.id, b.id]);
+  assert.deepEqual(
+    stopped.map((t) => t.id),
+    [a.id, b.id],
+  );
   assert.ok(stopped.every((t) => t.status === "cancelled"));
   assert.equal(mgr.get(image.id)?.status, "running");
   assert.equal(mgr.get(shell.id)?.status, "running");
@@ -848,7 +863,10 @@ test("cancelSubagents and cancelExcept scope cancellation by job kind", () => {
   assert.deepEqual(mgr.cancelSubagents(), []);
 
   const rest = mgr.cancelExcept("subagent");
-  assert.deepEqual(rest.map((t) => t.id), [image.id, shell.id]);
+  assert.deepEqual(
+    rest.map((t) => t.id),
+    [image.id, shell.id],
+  );
   assert.ok(rest.every((t) => t.status === "cancelled"));
   assert.deepEqual(cancelled.sort(), ["a", "b", "image"]);
   assert.deepEqual(mgr.cancelExcept("subagent"), []);

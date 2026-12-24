@@ -2318,16 +2318,31 @@ export async function run(args: string[]): Promise<void> {
   }
 
   let subagentPanelFocused = false;
+  let subagentTicker: NodeJS.Timeout | undefined;
+  const syncSubagentPanel = (views: ReturnType<typeof subagentViews>): void => {
+    subagentPanel.setState(views);
+    if (views.some((view) => view.status === "running")) {
+      if (!subagentTicker) {
+        subagentTicker = setInterval(() => {
+          subagentPanel.invalidate();
+          tui.requestRender();
+        }, 1000);
+        subagentTicker.unref?.();
+      }
+    } else if (subagentTicker) {
+      clearInterval(subagentTicker);
+      subagentTicker = undefined;
+    }
+    updateStatus();
+    tui.requestRender();
+  };
   subagentPanel.setActions({
     stop: (id) => backgroundTasks.cancel(id),
     stopAll: () => backgroundTasks.cancelSubagents(),
     status: (message) => appendLine(message, theme.tokens.dim),
   });
-  backgroundTasks.subscribe((views) => {
-    subagentPanel.setState(views);
-    updateStatus();
-    tui.requestRender();
-  });
+  backgroundTasks.subscribe(syncSubagentPanel);
+  syncSubagentPanel(subagentViews(backgroundTasks.list()));
 
   function focusSubagentPanel(): boolean {
     if (!interactive) return false;
@@ -2336,6 +2351,17 @@ export async function run(args: string[]): Promise<void> {
     updateStatus();
     tui.requestRender();
     return true;
+  }
+
+  function toggleSubagentPanel(): void {
+    if (!interactive) return;
+    if (subagentPanelFocused) {
+      subagentPanelFocused = false;
+      subagentPanel.blur();
+      subagentPanel.toggle();
+    } else {
+      focusSubagentPanel();
+    }
   }
 
   function reportShadowedBuiltinTemplates(
@@ -5267,13 +5293,7 @@ export async function run(args: string[]): Promise<void> {
         return { consume: true };
       }
       if (matchesBinding("toggleSubagentPanel")) {
-        if (subagentPanelFocused) {
-          subagentPanelFocused = false;
-          subagentPanel.blur();
-        } else {
-          focusSubagentPanel();
-        }
-        tui.requestRender();
+        toggleSubagentPanel();
         return { consume: true };
       }
       if (matchesBinding("cycleVariant") || matchesBinding("cycleThinking")) {

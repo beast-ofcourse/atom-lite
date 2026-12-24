@@ -47,6 +47,7 @@ import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 import {
   createSubagentsPane,
+  refreshSubagents,
   registerSubagents,
   setSubagentViews,
 } from "./subagents.js";
@@ -2843,10 +2844,12 @@ function ensureWorkbench() {
       terminal.registerTerminal(deps);
       deps.registerTabType("goal", createGoalPane);
       deps.registerTabType("subagents", createSubagentsPane);
-      workbench.element.querySelector(".wb-tabs")?.addEventListener("click", () => {
-        syncGoalToggle();
-        syncSubagentsToggle();
-      });
+      workbench.element
+        .querySelector(".wb-tabs")
+        ?.addEventListener("click", () => {
+          syncGoalToggle();
+          syncSubagentsToggle();
+        });
       return workbench;
     })().catch((error) => {
       workbenchPromise = null;
@@ -2920,8 +2923,8 @@ goalToggle.addEventListener("click", toggleGoalTab);
 function subagentsTabOpen() {
   return Boolean(
     workbench &&
-      !workbench.element.hidden &&
-      workbench.activeTab?.kind === "subagents",
+    !workbench.element.hidden &&
+    workbench.activeTab?.kind === "subagents",
   );
 }
 
@@ -2932,8 +2935,9 @@ function syncSubagentsToggle() {
     "aria-label",
     open ? "Close subagents" : "Open subagents",
   );
-  subagentsToggle &&
-    (subagentsToggle.title = `${open ? "Close" : "Open"} subagents (Ctrl+G)`);
+  if (subagentsToggle) {
+    subagentsToggle.title = `${open ? "Close" : "Open"} subagents (Ctrl+G)`;
+  }
 }
 
 function openSubagentsTab() {
@@ -4556,6 +4560,7 @@ function setReadOnly(next) {
   syncSendState();
   updateSessionControls();
   refreshLastPromptEdit();
+  refreshSubagents();
 }
 
 function handleMessage(message) {

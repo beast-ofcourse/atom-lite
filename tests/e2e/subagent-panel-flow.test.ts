@@ -222,6 +222,8 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
       "stopped subagent model request was aborted",
     );
 
+    proc.write("\x1b");
+    await sleep(150);
     proc.write("still alive\r");
     await waitFor("PARENT-3", raw.length, "parent turn remains usable");
     assert.ok(stub.parentPrompts.length > parentPromptsAfterStop);

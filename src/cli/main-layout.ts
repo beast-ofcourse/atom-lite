@@ -1,9 +1,6 @@
 import { HStack, type Component } from "@earendil-works/pi-tui";
 import type { GoalPanel } from "./goal-panel.js";
-import {
-  SUBAGENT_PANEL_WIDTH,
-  type SubagentPanel,
-} from "./subagent-panel.js";
+import { SUBAGENT_PANEL_WIDTH, type SubagentPanel } from "./subagent-panel.js";
 
 /** Fixed width for the goal panel in the main horizontal split. */
 export const GOAL_PANEL_WIDTH = 34;
