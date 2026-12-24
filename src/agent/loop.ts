@@ -1575,6 +1575,8 @@ export class AgentRuntime {
     await this.dispatchExtension("tool_result", resultPayload);
     result.content = resultPayload.content ?? result.content;
     result.isError = resultPayload.isError ?? result.isError;
+    result.structuredContent =
+      resultPayload.structuredContent ?? result.structuredContent;
     await emitInnerEnd(
       {
         content: result.content,
@@ -1589,6 +1591,9 @@ export class AgentRuntime {
     }
     if (result.isError) {
       throw new Error(result.content);
+    }
+    if (result.structuredContent !== undefined) {
+      return result.structuredContent;
     }
     try {
       return JSON.parse(result.content);
@@ -2278,6 +2283,7 @@ export class AgentRuntime {
       files,
       time: this.renderTimeBudget(),
       mcpServers: this.renderMcpServerList(),
+      mcpInstructions: this.renderMcpInstructions(),
       bashOnly: this.bashOnly ? BASH_ONLY_INSTRUCTION : null,
       disabledTools: this.renderDisabledTools(),
       continuation: this.continuationInput(),
@@ -2334,6 +2340,47 @@ export class AgentRuntime {
       lines.push(`- mcp__${name} (${mechanisms.join(", ")}): ${description}.`);
     }
     return lines.length > 0 ? `MCP servers:\n${lines.join("\n")}` : null;
+  }
+
+  /**
+   * Full MCP server instructions for servers with at least one reachable
+   * tool, with the Code Mode path hint for script-reachable servers.
+   */
+  private renderMcpInstructions(): string | null {
+    const servers = new Map<
+      string,
+      { instructions: string; codeModePath?: string }
+    >();
+    for (const tool of this.tools) {
+      const metadata = tool.mcpServer;
+      if (!metadata?.instructions) continue;
+      const exposure = effectiveExposure(tool);
+      if (exposure === "hidden") continue;
+      const entry = servers.get(metadata.name) ?? {
+        instructions: metadata.instructions,
+      };
+      if (
+        entry.codeModePath === undefined &&
+        (exposure === "codemode" || exposure === "deferred")
+      ) {
+        const segments = tool.definition.name.split(/\.|__/).filter(Boolean);
+        if (segments.length >= 3) {
+          entry.codeModePath = `tools.${segments.join(".")}`;
+        }
+      }
+      servers.set(metadata.name, entry);
+    }
+    if (servers.size === 0) return null;
+    const ordered = [...servers.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    const blocks = ordered.map(([name, entry]) => {
+      const hint = entry.codeModePath
+        ? `\nCall its tools through execute at ${entry.codeModePath}.`
+        : "";
+      return `<server name="${name}">\n<instructions>\n${entry.instructions}\n</instructions>${hint}\n</server>`;
+    });
+    return `<mcp_instructions>\n${blocks.join("\n")}\n</mcp_instructions>`;
   }
 
   private armTimeBudget(): void {

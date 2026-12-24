@@ -9,13 +9,62 @@ import {
 import { dirname } from "node:path";
 import { defaultCredentialsPath } from "./paths.js";
 
+export interface McpOAuthRecord {
+  /** Normalized remote MCP server URL the record belongs to. */
+  serverUrl: string;
+  accessToken?: string;
+  refreshToken?: string;
+  tokenType?: string;
+  /** Epoch ms when the access token expires. */
+  expiresAt?: number;
+  clientId?: string;
+  clientSecret?: string;
+  authorizationServer?: string;
+  tokenEndpoint?: string;
+  registrationEndpoint?: string;
+  scope?: string;
+  codeVerifier?: string;
+}
+
 export interface Credentials {
   /** Provider profile name -> raw API key. */
   apiKeys: Record<string, string>;
+  /** MCP server name -> stored OAuth record. Absent when never used. */
+  mcpOAuth?: Record<string, McpOAuthRecord>;
 }
 
 function emptyCredentials(): Credentials {
   return { apiKeys: {} };
+}
+
+function loadMcpOAuth(raw: unknown): Record<string, McpOAuthRecord> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, McpOAuthRecord> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const record = value as Record<string, unknown>;
+    if (typeof record.serverUrl !== "string" || !record.serverUrl) continue;
+    const entry: McpOAuthRecord = { serverUrl: record.serverUrl };
+    for (const key of [
+      "accessToken",
+      "refreshToken",
+      "tokenType",
+      "clientId",
+      "clientSecret",
+      "authorizationServer",
+      "tokenEndpoint",
+      "registrationEndpoint",
+      "scope",
+      "codeVerifier",
+    ] as const) {
+      const field = record[key];
+      if (typeof field === "string" && field) entry[key] = field;
+    }
+    if (typeof record.expiresAt === "number")
+      entry.expiresAt = record.expiresAt;
+    out[name] = entry;
+  }
+  return out;
 }
 
 /**
@@ -28,20 +77,27 @@ export function loadCredentials(path = defaultCredentialsPath()): Credentials {
     const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
     if (!raw || typeof raw !== "object") return emptyCredentials();
     const apiKeys = (raw as { apiKeys?: unknown }).apiKeys;
-    if (!apiKeys || typeof apiKeys !== "object") return emptyCredentials();
+    const mcpOAuth = loadMcpOAuth((raw as { mcpOAuth?: unknown }).mcpOAuth);
     const out: Record<string, string> = {};
-    for (const [name, value] of Object.entries(
-      apiKeys as Record<string, unknown>,
-    )) {
-      if (typeof value === "string" && value) out[name] = value;
+    if (apiKeys && typeof apiKeys === "object") {
+      for (const [name, value] of Object.entries(
+        apiKeys as Record<string, unknown>,
+      )) {
+        if (typeof value === "string" && value) out[name] = value;
+      }
     }
-    return { apiKeys: out };
+    const credentials: Credentials = { apiKeys: out };
+    if (Object.keys(mcpOAuth).length > 0) credentials.mcpOAuth = mcpOAuth;
+    return credentials;
   } catch {
     return emptyCredentials();
   }
 }
 
 function writeCredentials(creds: Credentials, path: string): void {
+  if (creds.mcpOAuth && Object.keys(creds.mcpOAuth).length === 0) {
+    delete creds.mcpOAuth;
+  }
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(creds, null, 2) + "\n", {
@@ -73,6 +129,35 @@ export function removeApiKey(
 ): void {
   const creds = loadCredentials(path);
   delete creds.apiKeys[profile];
+  writeCredentials(creds, path);
+}
+
+/** Stored OAuth record for one MCP server, or null when its URL differs. */
+export function getMcpOAuth(
+  server: string,
+  serverUrl: string,
+  path = defaultCredentialsPath(),
+): McpOAuthRecord | null {
+  const record = loadCredentials(path).mcpOAuth?.[server];
+  return record && record.serverUrl === serverUrl ? record : null;
+}
+
+export function saveMcpOAuth(
+  server: string,
+  record: McpOAuthRecord,
+  path = defaultCredentialsPath(),
+): void {
+  const creds = loadCredentials(path);
+  creds.mcpOAuth = { ...(creds.mcpOAuth ?? {}), [server]: record };
+  writeCredentials(creds, path);
+}
+
+export function removeMcpOAuth(
+  server: string,
+  path = defaultCredentialsPath(),
+): void {
+  const creds = loadCredentials(path);
+  if (creds.mcpOAuth) delete creds.mcpOAuth[server];
   writeCredentials(creds, path);
 }
 

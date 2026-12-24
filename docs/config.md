@@ -46,27 +46,27 @@ project `formatter` settings apply only when the project is trusted.
 
 ## Top level
 
-| Key                   | Type              | Default        | Description                                                         |
-| --------------------- | ----------------- | -------------- | ------------------------------------------------------------------- |
-| `defaultProvider`     | string            | `"kilo"`       | Profile used when `--provider` is omitted.                          |
-| `providers`           | object            | `kilo` profile | Named provider profiles.                                            |
-| `modelOverrides`      | object            | `{}`           | Per-model capability overrides keyed by `provider/model`.           |
-| `modelVariants`       | object            | `{}`           | Default variant per `provider/model`.                               |
-| `modelThinkingLevels` | object            | `{}`           | Legacy thinking levels, migrated to `modelVariants`.                |
-| `subagents`           | object            | `{}`           | Subagent model roles. User config only.                             |
-| `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                              |
-| `context`             | object            | see below      | Context budget and compaction.                                      |
-| `instructions`        | string[]          | `[]`           | Extra instruction files, globs, and URLs to load.                   |
-| `web`                 | object            | see below      | Web search and fetch settings.                                      |
-| `sessions`            | object            | see below      | Session persistence.                                                |
-| `usage`               | object            | see below      | Per-call usage ledger and prices.                                   |
-| `lsp`                 | object            | see below      | Optional language server integration.                               |
-| `ui`                  | object            | see below      | Theme and editor preferences. User config only.                     |
-| `keybindings`         | object            | see below      | Keyboard shortcut overrides.                                        |
-| `mcpServers`          | object            | `{}`           | Stdio MCP server definitions. User config only.                     |
-| `extensions`          | object            | see below      | Extension trust settings and installed declarations.                |
-| `shell`               | object            | `{}`           | Shell executable and command prefix. User config only.              |
-| `formatter`           | boolean \| object | `false`        | Formatters run after `write`/`edit`. Project config requires trust. |
+| Key                   | Type              | Default        | Description                                                           |
+| --------------------- | ----------------- | -------------- | --------------------------------------------------------------------- |
+| `defaultProvider`     | string            | `"kilo"`       | Profile used when `--provider` is omitted.                            |
+| `providers`           | object            | `kilo` profile | Named provider profiles.                                              |
+| `modelOverrides`      | object            | `{}`           | Per-model capability overrides keyed by `provider/model`.             |
+| `modelVariants`       | object            | `{}`           | Default variant per `provider/model`.                                 |
+| `modelThinkingLevels` | object            | `{}`           | Legacy thinking levels, migrated to `modelVariants`.                  |
+| `subagents`           | object            | `{}`           | Subagent model roles. User config only.                               |
+| `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                                |
+| `context`             | object            | see below      | Context budget and compaction.                                        |
+| `instructions`        | string[]          | `[]`           | Extra instruction files, globs, and URLs to load.                     |
+| `web`                 | object            | see below      | Web search and fetch settings.                                        |
+| `sessions`            | object            | see below      | Session persistence.                                                  |
+| `usage`               | object            | see below      | Per-call usage ledger and prices.                                     |
+| `lsp`                 | object            | see below      | Optional language server integration.                                 |
+| `ui`                  | object            | see below      | Theme and editor preferences. User config only.                       |
+| `keybindings`         | object            | see below      | Keyboard shortcut overrides.                                          |
+| `mcpServers`          | object            | `{}`           | Local stdio and remote HTTP MCP server definitions. User config only. |
+| `extensions`          | object            | see below      | Extension trust settings and installed declarations.                  |
+| `shell`               | object            | `{}`           | Shell executable and command prefix. User config only.                |
+| `formatter`           | boolean \| object | `false`        | Formatters run after `write`/`edit`. Project config requires trust.   |
 
 ## `providers.<name>`
 
@@ -636,24 +636,30 @@ without Kitty keyboard-protocol support use the legacy defaults `ctrl+w` /
 
 User-owned only. Project config entries are ignored with a warning
 (`ignoring mcpServers from project config; MCP servers are user-config only`).
-Each entry declares a stdio MCP server.
+Each entry declares one MCP server: a local stdio server with `command`, or a
+remote Streamable HTTP server with `url`. Exactly one of the two is required;
+an entry with both or neither is rejected.
 
-| Key                | Type                                                     | Default      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ------------------ | -------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `command`          | string                                                   | required     | Executable to launch.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `args`             | string[]                                                 | `[]`         | Arguments passed to the command.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `env`              | object                                                   | `{}`         | Environment variables added to the minimal inherited set.                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `cwd`              | string                                                   | process cwd  | Working directory for the server.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `enabled`          | boolean                                                  | `true`       | Whether the server may be connected.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `disable`          | boolean                                                  | unset        | Opt out. `true` disables the server and overrides `enabled`.                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `disabled`         | boolean                                                  | unset        | Legacy spelling of `disable`; accepted for compatibility.                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `requiresApproval` | boolean                                                  | `false`      | Route every tool call through approval.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `startupTimeoutMs` | number                                                   | `10000`      | Handshake timeout.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `callTimeoutMs`    | number                                                   | `60000`      | Per-call timeout.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `codemode`         | boolean                                                  | `true`       | Legacy toggle used only when `exposure` is omitted: `true` is equivalent to `exposure: "codemode"` and `false` is equivalent to `exposure: "direct"`. When `exposure` is set it wins and this field has no effect.                                                                                                                                                                                                                                                         |
-| `exposure`         | `"direct"` \| `"codemode"` \| `"deferred"` \| `"hidden"` | `"codemode"` | Default exposure for the server's tools; see [Exposure](./extensions.md#exposure) for the full surface table. `direct` tools are declared in `direct` mode; `deferred` tools stay hidden until loaded by `tool_search` and are searchable and script-callable; `codemode` tools are callable from scripts and searchable; `hidden` tools are never reachable by the model. Explicit `exposure` wins over `codemode`; when both are set and disagree, a warning is emitted. |
-| `toolExposure`     | object                                                   | `{}`         | Per-tool exposure overrides keyed by remote tool name or a `*` wildcard pattern. Exact names win; otherwise the first matching wildcard pattern in declaration order wins (`*` matches any substring); unmatched tools use the server exposure.                                                                                                                                                                                                                            |
-| `description`      | string                                                   | unset        | Server description shown to the model and used for search. Falls back to the first line of the server's MCP `initialize` instructions when connected.                                                                                                                                                                                                                                                                                                                      |
+| Key                | Type                                                     | Default                | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------ | -------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`          | string                                                   | one of `command`/`url` | Executable to launch (local stdio server).                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `args`             | string[]                                                 | `[]`                   | Arguments passed to the command.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `env`              | object                                                   | `{}`                   | Environment variables added to the minimal inherited set.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `cwd`              | string                                                   | process cwd            | Working directory for the server.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `url`              | string                                                   | one of `command`/`url` | Absolute `http(s)` URL of a remote Streamable HTTP MCP server. URLs with embedded credentials are rejected.                                                                                                                                                                                                                                                                                                                                                                |
+| `headers`          | object                                                   | `{}`                   | HTTP headers sent to a remote server (for example `Authorization: Bearer …`). Never forwarded to a different origin on redirect.                                                                                                                                                                                                                                                                                                                                           |
+| `oauth`            | object \| `false`                                        | enabled                | OAuth settings for a remote server; omit to use OAuth, set `false` for header-only auth. See [Remote servers and OAuth](#remote-servers-and-oauth).                                                                                                                                                                                                                                                                                                                        |
+| `protocol`         | `"legacy"` \| `"auto"` \| `"2026-07-28"`                 | `"auto"`               | Protocol negotiation: `legacy` uses the initialize handshake through `2025-11-25` and never probes the modern revision; `auto` negotiates `2026-07-28` when offered and otherwise falls back to legacy; `"2026-07-28"` requires that revision and fails clearly otherwise.                                                                                                                                                                                                 |
+| `enabled`          | boolean                                                  | `true`                 | Whether the server may be connected.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `disable`          | boolean                                                  | unset                  | Opt out. `true` disables the server and overrides `enabled`.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `disabled`         | boolean                                                  | unset                  | Legacy spelling of `disable`; accepted for compatibility.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `requiresApproval` | boolean                                                  | `false`                | Route every tool call through approval.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `startupTimeoutMs` | number                                                   | `10000`                | Handshake timeout.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `callTimeoutMs`    | number                                                   | `60000`                | Per-call timeout.                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `codemode`         | boolean                                                  | `true`                 | Legacy toggle used only when `exposure` is omitted: `true` is equivalent to `exposure: "codemode"` and `false` is equivalent to `exposure: "direct"`. When `exposure` is set it wins and this field has no effect.                                                                                                                                                                                                                                                         |
+| `exposure`         | `"direct"` \| `"codemode"` \| `"deferred"` \| `"hidden"` | `"codemode"`           | Default exposure for the server's tools; see [Exposure](./extensions.md#exposure) for the full surface table. `direct` tools are declared in `direct` mode; `deferred` tools stay hidden until loaded by `tool_search` and are searchable and script-callable; `codemode` tools are callable from scripts and searchable; `hidden` tools are never reachable by the model. Explicit `exposure` wins over `codemode`; when both are set and disagree, a warning is emitted. |
+| `toolExposure`     | object                                                   | `{}`                   | Per-tool exposure overrides keyed by remote tool name or a `*` wildcard pattern. Exact names win; otherwise the first matching wildcard pattern in declaration order wins (`*` matches any substring); unmatched tools use the server exposure.                                                                                                                                                                                                                            |
+| `description`      | string                                                   | unset                  | Server description shown to the model and used for search. Falls back to the first line of the server's MCP `initialize` instructions when connected.                                                                                                                                                                                                                                                                                                                      |
 
 `disable` and `disabled` are aliases. When present, either one overrides `enabled`; use one spelling only. `/mcp` writes `disable` and removes `disabled` from the entry when you toggle a server.
 
@@ -668,6 +674,100 @@ first matching wildcard pattern in declaration order, else the server exposure.
 Server processes inherit a minimal environment (`PATH`, `HOME`, `USER`, `LANG`,
 `LC_*`, `TMPDIR`, and platform equivalents) plus declared `env`. Provider API
 keys are not inherited unless declared. Tools appear as `mcp__<server>__<tool>`.
+
+A local example:
+
+```json
+{
+  "mcpServers": {
+    "docs": { "command": "node", "args": ["docs-server.js"] }
+  }
+}
+```
+
+### Remote servers and OAuth
+
+A remote example with header authentication:
+
+```json
+{
+  "mcpServers": {
+    "hosted": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "X-Api-Key": "…" },
+      "oauth": false
+    }
+  }
+}
+```
+
+When `oauth` is omitted, remote servers authenticate with OAuth: Atom-lite
+discovers the authorization server from the protected-resource metadata, uses
+PKCE, opens the sign-in URL in your browser, and accepts the callback on a
+loopback listener. Over SSH or in a container you can instead run
+`/mcp auth <server>` headlessly and paste the callback URL. Optional `oauth`
+fields: `clientId`, `clientSecret`, `scope`, `callbackPort`, `redirectUri`, and
+`authorizationServerMetadataUrl`. Without a configured `clientId`, Atom-lite
+uses Client ID Metadata Documents when supported, then dynamic registration.
+
+Tokens, refresh tokens, and client registration data live in
+`credentials.json` (mode `0600`) under the `mcpOAuth` section, keyed by server
+name — never in config, session files, or logs. Access tokens refresh
+automatically before expiry. A server that needs sign-in shows the `needs auth`
+state; run `/mcp auth <server>` to sign in and `/mcp logout <server>` to remove
+its stored credentials. Disabling a server keeps its credentials; only logout
+removes them.
+
+When a remote server's effective exposure is `codemode` (the default) and its
+URL has no `codemode` query parameter, Atom-lite appends `codemode=false` so
+the server returns raw tools for Atom-lite's own Code Mode instead of nesting
+two Code Modes. Loopback URLs are never rewritten. If the server rejects the
+parameter with HTTP 400 or 404, Atom-lite retries the configured URL once. Set
+`exposure: "direct"` or `codemode: false` to opt out entirely.
+
+### Capabilities beyond tools
+
+- **Instructions.** A server's full `initialize.instructions` are injected
+  into the model context in an `<mcp_instructions>` block whenever the server
+  has a reachable tool, with the `tools.mcp.<server>.<tool>` path hint for
+  Code Mode servers. The configured `description` still wins for status and
+  search; instructions are only its fallback.
+- **Results.** Text is returned verbatim, `structuredContent` is preserved
+  (and is the value a Code Mode inner call returns), images surface as image
+  content, text resources inline, and binary or audio payloads are saved to
+  files under the system temp directory and reported by path. `isError`
+  results fail the call naming the server and tool. Oversized text is capped
+  at `runtime.maxToolOutputBytes` with an explicit truncation notice.
+- **Resources.** `list_mcp_resources({ server? })` and
+  `read_mcp_resource({ server, uri })` expose servers that advertise the
+  resources capability. They are read-only and follow the usual exposure,
+  disabled-tool, persona, and plan-mode gates.
+- **Prompts.** Each advertised prompt becomes a slash command
+  `/<server>:<prompt>`. Arguments fill in declared order (quote values with
+  spaces, for example `/docs:greet "Ada Lovelace" !`), and the prompt's text
+  starts a normal turn. Names that collide with existing commands are skipped
+  with a warning.
+- **Elicitation and roots.** Form elicitation is mapped onto the interactive
+  question UI (enum fields become choices, arrays of enums multi-select,
+  anything else free text); dismissal declines, abort cancels, and
+  non-interactive runs decline immediately. URL elicitation shows the URL and
+  opens it only after confirmation. `roots/list` returns the active workspace
+  directory. Sampling is never advertised and is rejected.
+
+### Lifecycle and status
+
+Server states are `disabled`, `idle`, `connecting`, `needs auth`, `ready`,
+`failed`, and `closed`; `/mcp`, `/doctor`, and the startup summary report the
+transport (`stdio` or `http`), negotiated protocol version, tool count, and
+last error. Starting a turn waits at most two seconds for servers still
+connecting, then proceeds without them. Transient failures (408, 429, 5xx
+except 501, network errors) retry twice with a short backoff; an expired
+legacy HTTP session reconnects and retries the call once. An unexpected server
+exit clears its tools, resources, and prompts and is reported — the server is
+not silently respawned, because replaying a process can repeat side effects.
+Use `/mcp reconnect [server]` to retry. `tools/list_changed`,
+`resources/list_changed`, and `prompts/list_changed` refresh only the affected
+catalog.
 
 ## `extensions`
 

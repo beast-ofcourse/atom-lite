@@ -56,8 +56,14 @@ function mcpStateLabel(status: McpServerStatus): string {
 }
 
 function mcpLine(status: McpServerStatus): string {
-  let line = `${status.name} · ${mcpStateLabel(status)}`;
-  if (status.state === "failed" && status.lastError) {
+  const label =
+    status.state === "needs_auth" ? "needs auth" : mcpStateLabel(status);
+  let line = `${status.name} · ${label}`;
+  if (status.transport) line += ` · ${status.transport}`;
+  if (status.protocolVersion) line += ` · ${status.protocolVersion}`;
+  if (status.state === "needs_auth") {
+    line += status.lastError ? ` · ${status.lastError}` : " · run /mcp auth";
+  } else if (status.state === "failed" && status.lastError) {
     line += ` · ${status.lastError}`;
   } else if (status.state === "ready") {
     line += ` · ${status.toolCount} tool${status.toolCount === 1 ? "" : "s"}`;
@@ -207,7 +213,9 @@ export function formatStartupSummary(
       lines.push(
         status.state === "failed"
           ? theme.tokens.error(`  ${line}`)
-          : theme.tokens.dim(`  ${line}`),
+          : status.state === "needs_auth"
+            ? theme.tokens.warning(`  ${line}`)
+            : theme.tokens.dim(`  ${line}`),
       );
       if (expanded && status.tools.length > 0) {
         lines.push(theme.tokens.dim(`    ${status.tools.join(", ")}`));

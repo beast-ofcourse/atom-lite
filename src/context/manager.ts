@@ -134,6 +134,8 @@ export interface ContextStaticState {
   time?: string | null;
   /** Rendered MCP server list for the direct surface; appended to the per-request tail to preserve the cached prefix. */
   mcpServers?: string | null;
+  /** Full MCP server instructions; appended to the per-request tail. */
+  mcpInstructions?: string | null;
   /** Rendered bash-only instruction; appended to the per-request tail to preserve the cached prefix. */
   bashOnly?: string | null;
   /** Model-facing hint naming user-disabled tools (/tools); appended to the per-request tail and never stored in history. */
@@ -777,6 +779,12 @@ export class ContextManager {
     }
     if (this.staticContext?.time) {
       messages.push({ role: "system", content: this.staticContext.time });
+    }
+    if (this.staticContext?.mcpInstructions) {
+      messages.push({
+        role: "system",
+        content: this.staticContext.mcpInstructions,
+      });
     }
     if (this.staticContext?.mcpServers) {
       messages.push({

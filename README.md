@@ -53,15 +53,15 @@ Other methods and the default provider are in [Install](./docs/install.md).
 
 ## Quick start
 
-| Command | What it does |
-| --- | --- |
-| `atom-lite` | Start an interactive session in the current directory |
-| `atom-lite "task"` | Run a one-shot task, then exit |
-| `atom-lite --continue` | Resume the most recent session here |
-| `atom-lite --serve` | Open the browser UI on localhost |
-| `atom-lite --json "task"` | Machine-readable JSON output for scripts and CI |
-| `echo "summarize this repo" \| atom-lite` | Pipe a task through stdin |
-| `atom-lite --help` | List every flag |
+| Command                                   | What it does                                          |
+| ----------------------------------------- | ----------------------------------------------------- |
+| `atom-lite`                               | Start an interactive session in the current directory |
+| `atom-lite "task"`                        | Run a one-shot task, then exit                        |
+| `atom-lite --continue`                    | Resume the most recent session here                   |
+| `atom-lite --serve`                       | Open the browser UI on localhost                      |
+| `atom-lite --json "task"`                 | Machine-readable JSON output for scripts and CI       |
+| `echo "summarize this repo" \| atom-lite` | Pipe a task through stdin                             |
+| `atom-lite --help`                        | List every flag                                       |
 
 See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 
@@ -72,7 +72,7 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 - **Subagents.** Delegate one bounded job to a `mode: subagent` persona through the `task` tool. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
 - **Agent personas and skills.** Named personas set role instructions, temperature, and tool permissions. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
 - **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call. Choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
-- **Extensions and MCP.** Hosts Pi coding-agent extensions in-process, and connects stdio MCP servers declared in `mcpServers`; their tools appear as `mcp__<server>__<tool>`.
+- **Extensions and MCP.** Hosts Pi coding-agent extensions in-process, and connects local stdio and remote Streamable HTTP MCP servers declared in `mcpServers` (with OAuth, resources, prompts, and elicitation); their tools appear as `mcp__<server>__<tool>`.
 - **Optional LSP tools.** With `lsp.enabled`, the model gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`.
 - **Durable sessions.** Append-only JSONL event logs, resumable across restarts, grouped by workspace.
 - **Context management.** Token estimation and compaction before the budget is exceeded; the full transcript stays on disk.
@@ -92,11 +92,11 @@ Atom-lite is local-first. It needs no cloud account and no control plane. Usage 
 
 SubQ Savant 1.4 at low reasoning effort, one sample per task:
 
-| Benchmark                           | Result                               | Notes                                                                                                                                                 |
-| ----------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Terminal-Bench 2.1                | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
-| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved                       | `raman-fitting` is the known flaky task.                                                                                                            |
-| SWE-bench Lite                     | 258 of 300 resolved (86.0%)         | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%]. Run 1 had 133 instances rate-limited; those were re-run. Of the 42 unresolved: 38 wrong patches, 4 empty patches, 0 harness or grading errors. |
+| Benchmark                         | Result                              | Notes                                                                                                                                                                                                    |
+| --------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Terminal-Bench 2.1                | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers.              |
+| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved                       | `raman-fitting` is the known flaky task.                                                                                                                                                                 |
+| SWE-bench Lite                    | 258 of 300 resolved (86.0%)         | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%]. Run 1 had 133 instances rate-limited; those were re-run. Of the 42 unresolved: 38 wrong patches, 4 empty patches, 0 harness or grading errors. |
 
 Terminal-Bench 2.1 was run with the [harness in this repository](./evals/terminal-bench/README.md); SWE-bench Lite with the official `swebench` harness through the [SWE-bench pipeline](./evals/swe-bench/).
 
@@ -124,17 +124,17 @@ Unresolved (42): `astropy__astropy-14365` `django__django-10924` `django__django
 
 Start at the [documentation index](./docs/README.md).
 
-| Topic                   | Page                                                                                                                 |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Topic                 | Page                                                                                                                 |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Install and providers | [Install](./docs/install.md) · [Providers](./docs/providers.md)                                                      |
-| Daily use              | [Quick start](./docs/quickstart.md) · [CLI](./docs/cli.md) · [Commands](./docs/commands.md)                          |
-| Configuration           | [Config](./docs/config.md)                                                                                           |
+| Daily use             | [Quick start](./docs/quickstart.md) · [CLI](./docs/cli.md) · [Commands](./docs/commands.md)                          |
+| Configuration         | [Config](./docs/config.md)                                                                                           |
 | Tools and safety      | [Tools](./docs/tools.md) · [Code Mode](./docs/codemode.md) · [Safety](./docs/safety.md)                              |
 | Sessions and goals    | [Sessions](./docs/sessions.md) · [Goals](./docs/goals.md)                                                            |
-| Extensions              | [Agent personas](./docs/agents.md) · [Extensions](./docs/extensions.md) · [CLI extensions](./docs/cli.md#extensions) |
-| Surfaces                | [Web UI](./docs/web.md)                                                                                              |
+| Extensions            | [Agent personas](./docs/agents.md) · [Extensions](./docs/extensions.md) · [CLI extensions](./docs/cli.md#extensions) |
+| Surfaces              | [Web UI](./docs/web.md)                                                                                              |
 | Harness quality       | [Evals](./docs/eval.md)                                                                                              |
-| Help                    | [Troubleshooting](./docs/troubleshooting.md) · [Contributing](./CONTRIBUTING.md)                                     |
+| Help                  | [Troubleshooting](./docs/troubleshooting.md) · [Contributing](./CONTRIBUTING.md)                                     |
 
 Architecture decision records are private to maintainers and are not published in this repository.
 

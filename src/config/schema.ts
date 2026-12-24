@@ -335,12 +335,46 @@ export const MCP_EXPOSURES = [
 
 export type McpExposure = (typeof MCP_EXPOSURES)[number];
 
+export const MCP_PROTOCOLS = ["legacy", "auto", "2026-07-28"] as const;
+
+export type McpProtocolMode = (typeof MCP_PROTOCOLS)[number];
+
+export const McpOAuthConfigSchema = z
+  .object({
+    clientId: z.string().min(1).optional(),
+    clientSecret: z.string().optional(),
+    scope: z.string().optional(),
+    callbackPort: z.number().int().min(1).max(65535).optional(),
+    redirectUri: z.string().url().optional(),
+    authorizationServerMetadataUrl: z.string().url().optional(),
+  })
+  .strict();
+
+export type McpOAuthConfig = z.infer<typeof McpOAuthConfigSchema>;
+
+function isValidRemoteUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const McpServerConfigSchema = z
   .object({
-    command: z.string().min(1),
+    command: z.string().min(1).optional(),
     args: z.array(z.string()).default([]),
     env: z.record(z.string(), z.string()).default({}),
     cwd: z.string().optional(),
+    url: z.string().min(1).optional(),
+    headers: z.record(z.string(), z.string()).default({}),
+    oauth: z.union([z.literal(false), McpOAuthConfigSchema]).optional(),
+    protocol: z.enum(MCP_PROTOCOLS).default("auto"),
     enabled: z.boolean().default(true),
     /** Opt-out aliases for enabled. When present they take precedence. */
     disable: z.boolean().optional(),
@@ -353,7 +387,27 @@ export const McpServerConfigSchema = z
     toolExposure: z.record(z.string(), z.enum(MCP_EXPOSURES)).default({}),
     description: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const hasCommand =
+      typeof value.command === "string" && value.command.length > 0;
+    const hasUrl = typeof value.url === "string" && value.url.length > 0;
+    if (hasCommand === hasUrl) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "exactly one of command (local stdio) or url (remote) is required",
+        path: hasCommand ? ["url"] : ["command"],
+      });
+    }
+    if (hasUrl && !isValidRemoteUrl(value.url!)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "url must be an absolute http(s) URL without credentials",
+        path: ["url"],
+      });
+    }
+  });
 
 export const McpServersConfigSchema = z
   .record(z.string(), McpServerConfigSchema)

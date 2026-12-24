@@ -1127,9 +1127,9 @@ export function createCommandRegistry(
 
   registry.register({
     name: "mcp",
-    description: "enable or disable MCP servers",
+    description: "manage MCP servers (auth, logout, reconnect)",
     category: "System",
-    argumentHint: "[reconnect [server]]",
+    argumentHint: "[reconnect [server]|auth <server>|logout <server>]",
     async run(ctx, args) {
       await ctx.runMcp(args);
     },

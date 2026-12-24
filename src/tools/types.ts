@@ -44,6 +44,8 @@ export type ToolSearch = (
 export interface McpServerMetadata {
   name: string;
   description?: string;
+  /** Full `initialize.instructions` text from the server. */
+  instructions?: string;
 }
 
 export interface Tool {

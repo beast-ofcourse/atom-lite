@@ -3610,6 +3610,8 @@ function mcpStateLabel(state) {
   switch (state) {
     case "ready":
       return "connected";
+    case "needs_auth":
+      return "needs auth";
     case "idle":
     case "disabled":
       return "disconnected";
@@ -3675,9 +3677,11 @@ function renderMcp(servers) {
       main.append(title, description);
       const meta = document.createElement("span");
       meta.className = "overlay-item-meta";
-      meta.textContent = `${mcpStateLabel(server.state)} · ${server.toolCount} tool${
-        server.toolCount === 1 ? "" : "s"
-      }`;
+      meta.textContent = `${mcpStateLabel(server.state)}${
+        server.transport ? ` · ${server.transport}` : ""
+      }${server.protocolVersion ? ` · ${server.protocolVersion}` : ""} · ${
+        server.toolCount
+      } tool${server.toolCount === 1 ? "" : "s"}`;
       item.append(state, main, meta, mcpAction(server));
       mcpList.append(item);
     }

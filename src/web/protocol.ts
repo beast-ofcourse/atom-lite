@@ -151,6 +151,8 @@ export interface WebMcpServer {
   toolCount: number;
   tools: string[];
   lastError?: string;
+  transport?: string;
+  protocolVersion?: string;
 }
 
 /** One tool in the shared inventory, as reported to the Web UI. */

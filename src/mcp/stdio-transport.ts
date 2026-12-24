@@ -95,7 +95,7 @@ export class StdioTransport implements McpTransport {
       let settled = false;
       let child: ChildProcessWithoutNullStreams;
       try {
-        child = spawn(this.config.command, this.config.args ?? [], {
+        child = spawn(this.config.command!, this.config.args ?? [], {
           cwd: this.config.cwd,
           env: buildMcpEnv(this.config.env ?? {}),
           stdio: ["pipe", "pipe", "pipe"],

@@ -1,10 +1,13 @@
 import type {
   JsonRpcId,
   JsonRpcMessage,
+  McpRemotePrompt,
+  McpRemoteResource,
   McpRemoteTool,
   McpTransport,
 } from "./types.js";
 import type { JsonValue } from "../types.js";
+import type { McpProtocolMode } from "../config/schema.js";
 
 import { VERSION } from "../version.js";
 
@@ -12,9 +15,18 @@ export const SUPPORTED_PROTOCOL_VERSIONS = [
   "2024-11-05",
   "2025-03-26",
   "2025-06-18",
+  "2025-11-25",
 ] as const;
 
-export const PREFERRED_PROTOCOL_VERSION = "2025-06-18";
+export const MODERN_PROTOCOL_VERSION = "2026-07-28";
+
+export const PREFERRED_PROTOCOL_VERSION = "2025-11-25";
+
+export type McpElicitationHandler = (
+  params: unknown,
+) => Promise<unknown> | unknown;
+
+export type McpRootsHandler = () => unknown;
 
 export class McpError extends Error {
   readonly code?: number;
@@ -48,6 +60,14 @@ export interface McpClientOptions {
   clientVersion?: string;
   /** Called when the transport closes unexpectedly (not via close()). */
   onClose?: (info: { code?: number | null; signal?: string | null }) => void;
+  /** Protocol negotiation mode; defaults to `auto`. */
+  protocolMode?: McpProtocolMode;
+  /** Display name used in protocol errors. */
+  serverName?: string;
+  /** Answer server-initiated `elicitation/create` requests. */
+  elicitationHandler?: McpElicitationHandler;
+  /** Answer server-initiated `roots/list` requests. */
+  rootsHandler?: McpRootsHandler;
 }
 
 export interface McpRequestOptions {
@@ -108,6 +128,10 @@ export class McpClient {
   private readonly clientName: string;
   private readonly clientVersion: string;
   private readonly onClose?: McpClientOptions["onClose"];
+  private readonly protocolMode: McpProtocolMode;
+  private readonly serverName?: string;
+  private readonly elicitationHandler?: McpElicitationHandler;
+  private readonly rootsHandler?: McpRootsHandler;
   private nextId = 1;
   private pending = new Map<JsonRpcId, PendingRequest>();
   private notificationHandlers = new Map<
@@ -128,6 +152,10 @@ export class McpClient {
     this.clientName = options.clientName ?? "atom-lite";
     this.clientVersion = options.clientVersion ?? VERSION;
     this.onClose = options.onClose;
+    this.protocolMode = options.protocolMode ?? "auto";
+    this.serverName = options.serverName;
+    this.elicitationHandler = options.elicitationHandler;
+    this.rootsHandler = options.rootsHandler;
     transport.setHandlers({
       onMessage: (message) => this.handleMessage(message),
       onError: (error) => this.handleTransportError(error),
@@ -183,36 +211,60 @@ export class McpClient {
       await this.startPromise;
     }
 
-    const result = await this.request(
-      "initialize",
-      {
-        protocolVersion: PREFERRED_PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: {
-          name: this.clientName,
-          version: this.clientVersion,
+    const capabilities: Record<string, unknown> = {
+      roots: { listChanged: false },
+      elicitation: {},
+    };
+    const initialize = (protocolVersion: string) =>
+      this.request(
+        "initialize",
+        {
+          protocolVersion,
+          capabilities,
+          clientInfo: {
+            name: this.clientName,
+            version: this.clientVersion,
+          },
         },
-      },
-      {
-        timeoutMs: options.startupTimeoutMs,
-        signal: options.signal,
-      },
-    );
+        {
+          timeoutMs: options.startupTimeoutMs,
+          signal: options.signal,
+        },
+      );
+
+    let result: unknown;
+    if (this.protocolMode === "legacy") {
+      result = await initialize(PREFERRED_PROTOCOL_VERSION);
+    } else {
+      try {
+        result = await initialize(MODERN_PROTOCOL_VERSION);
+      } catch (error) {
+        if (this.protocolMode !== "auto") throw error;
+        result = await initialize(PREFERRED_PROTOCOL_VERSION);
+      }
+    }
 
     if (!isRecord(result)) {
       throw new McpError("MCP initialize returned an invalid result");
     }
     const protocolVersion =
       typeof result.protocolVersion === "string" ? result.protocolVersion : "";
+    const isLegacy = (
+      SUPPORTED_PROTOCOL_VERSIONS as readonly string[]
+    ).includes(protocolVersion);
+    const isModern = protocolVersion === MODERN_PROTOCOL_VERSION;
     if (
-      !(SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(
-        protocolVersion,
-      )
+      (this.protocolMode === "legacy" && !isLegacy) ||
+      (this.protocolMode === "2026-07-28" && !isModern) ||
+      (!isLegacy && !isModern)
     ) {
+      const who = this.serverName ? ` from MCP server ${this.serverName}` : "";
       throw new McpError(
-        `Unsupported MCP protocol version: ${protocolVersion || "(missing)"}`,
+        `Unsupported MCP protocol version${who}: ${protocolVersion || "(missing)"} ` +
+          `(supported modes: legacy ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}; ${MODERN_PROTOCOL_VERSION} via auto or 2026-07-28)`,
       );
     }
+    this.transport.setProtocolVersion?.(protocolVersion);
 
     this.protocolVersion = protocolVersion;
     this.serverInfo = result.serverInfo;
@@ -250,6 +302,9 @@ export class McpClient {
         if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name) {
           continue;
         }
+        if (raw.inputSchema !== undefined && !isRecord(raw.inputSchema)) {
+          continue;
+        }
         tools.push({
           name: raw.name,
           description:
@@ -269,6 +324,120 @@ export class McpClient {
       }
     }
     return tools;
+  }
+
+  private async listPaged(
+    method: string,
+    key: string,
+    options: McpRequestOptions,
+  ): Promise<Array<Record<string, unknown>>> {
+    const items: Array<Record<string, unknown>> = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const result = await this.request(
+        method,
+        cursor ? { cursor } : {},
+        options,
+      );
+      if (!isRecord(result)) {
+        throw new McpError(`${method} returned an invalid result`);
+      }
+      const list = Array.isArray(result[key]) ? result[key] : [];
+      for (const raw of list) {
+        if (isRecord(raw)) items.push(raw);
+      }
+      if (typeof result.nextCursor === "string" && result.nextCursor) {
+        cursor = result.nextCursor;
+      } else {
+        break;
+      }
+    }
+    return items;
+  }
+
+  async listResources(
+    options: McpRequestOptions = {},
+  ): Promise<McpRemoteResource[]> {
+    const raw = await this.listPaged("resources/list", "resources", options);
+    return raw.map((entry) => ({
+      ...(typeof entry.name === "string" ? { name: entry.name } : {}),
+      ...(typeof entry.uri === "string" ? { uri: entry.uri } : {}),
+      ...(typeof entry.description === "string"
+        ? { description: entry.description }
+        : {}),
+      ...(typeof entry.mimeType === "string"
+        ? { mimeType: entry.mimeType }
+        : {}),
+    }));
+  }
+
+  async listResourceTemplates(
+    options: McpRequestOptions = {},
+  ): Promise<McpRemoteResource[]> {
+    const raw = await this.listPaged(
+      "resources/templates/list",
+      "resourceTemplates",
+      options,
+    );
+    return raw.map((entry) => ({
+      ...(typeof entry.name === "string" ? { name: entry.name } : {}),
+      ...(typeof entry.uriTemplate === "string"
+        ? { uriTemplate: entry.uriTemplate }
+        : {}),
+      ...(typeof entry.description === "string"
+        ? { description: entry.description }
+        : {}),
+      ...(typeof entry.mimeType === "string"
+        ? { mimeType: entry.mimeType }
+        : {}),
+    }));
+  }
+
+  async readResource(
+    uri: string,
+    options: McpRequestOptions = {},
+  ): Promise<unknown> {
+    return this.request("resources/read", { uri }, options);
+  }
+
+  async listPrompts(
+    options: McpRequestOptions = {},
+  ): Promise<McpRemotePrompt[]> {
+    const raw = await this.listPaged("prompts/list", "prompts", options);
+    const prompts: McpRemotePrompt[] = [];
+    for (const entry of raw) {
+      if (typeof entry.name !== "string" || !entry.name) continue;
+      const args = Array.isArray(entry.arguments)
+        ? entry.arguments.filter(
+            (arg): arg is Record<string, unknown> =>
+              isRecord(arg) && typeof arg.name === "string",
+          )
+        : [];
+      prompts.push({
+        name: entry.name,
+        ...(typeof entry.description === "string"
+          ? { description: entry.description }
+          : {}),
+        arguments: args.map((arg) => ({
+          name: arg.name as string,
+          ...(typeof arg.description === "string"
+            ? { description: arg.description }
+            : {}),
+          ...(typeof arg.required === "boolean"
+            ? { required: arg.required }
+            : {}),
+        })),
+      });
+    }
+    return prompts;
+  }
+
+  async getPrompt(
+    name: string,
+    args: Record<string, string>,
+    options: McpRequestOptions = {},
+  ): Promise<unknown> {
+    return this.request("prompts/get", { name, arguments: args }, options);
   }
 
   async callTool(
@@ -431,17 +600,52 @@ export class McpClient {
       return;
     }
 
-    // Server-initiated request. Atom-lite does not advertise roots, sampling,
-    // or elicitation, so reject unknown requests with JSON-RPC method-not-found.
+    // Server-initiated request. Elicitation and roots are answered when
+    // handlers are configured; everything else (including sampling, which is
+    // never advertised) is rejected with JSON-RPC method-not-found.
     if ("id" in message && typeof message.method === "string") {
-      try {
-        this.transport.send({
-          jsonrpc: "2.0",
-          id: message.id,
-          error: { code: -32601, message: "Method not found" },
-        });
-      } catch {
-        // Ignore.
+      const method = message.method;
+      const id = message.id;
+      const respond = (result: unknown): void => {
+        try {
+          this.transport.send({ jsonrpc: "2.0", id, result });
+        } catch {
+          // Ignore.
+        }
+      };
+      const reject = (): void => {
+        try {
+          this.transport.send({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32601, message: "Method not found" },
+          });
+        } catch {
+          // Ignore.
+        }
+      };
+      if (method === "elicitation/create" && this.elicitationHandler) {
+        void Promise.resolve()
+          .then(() => this.elicitationHandler!(message.params))
+          .then(respond, () => {
+            try {
+              this.transport.send({
+                jsonrpc: "2.0",
+                id,
+                result: { action: "decline" },
+              });
+            } catch {
+              // Ignore.
+            }
+          });
+      } else if (method === "roots/list" && this.rootsHandler) {
+        try {
+          respond(this.rootsHandler());
+        } catch {
+          reject();
+        }
+      } else {
+        reject();
       }
       return;
     }

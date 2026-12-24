@@ -615,12 +615,17 @@ export async function run(args: string[]): Promise<void> {
     | "setEnabled"
     | "reconnect"
     | "close"
+    | "authenticate"
+    | "logout"
+    | "prompts"
+    | "invokePromptCommand"
   > & { onToolsChanged?: McpManager["onToolsChanged"] };
   let mcpManager: McpManagerLike;
   if (Object.keys(mcpServers).length > 0) {
     mcpApi = await import("../mcp/index.js");
     mcpManager = new mcpApi.McpManager({
       servers: mcpServers as any,
+      workspace: () => process.cwd(),
       onEvent: (event) => {
         try {
           (session as any)?.appendEvent?.(event);
@@ -642,6 +647,16 @@ export async function run(args: string[]): Promise<void> {
       reconnect: async (name?: string) => {
         if (name !== undefined) throw new Error(`Unknown MCP server: ${name}`);
         return [];
+      },
+      authenticate: async (name: string) => {
+        throw new Error(`Unknown MCP server: ${name}`);
+      },
+      logout: async (name: string) => {
+        throw new Error(`Unknown MCP server: ${name}`);
+      },
+      prompts: () => [],
+      invokePromptCommand: async (server: string) => {
+        throw new Error(`Unknown MCP server: ${server}`);
       },
       close: async () => {},
     };
@@ -921,7 +936,10 @@ export async function run(args: string[]): Promise<void> {
     // the no-servers stub cannot be; the stub path never reaches it
     // because mcpApi is undefined then.
     includeMcp && mcpApi
-      ? mcpApi.createMcpTools(mcpManager as unknown as McpManager)
+      ? [
+          ...mcpApi.createMcpTools(mcpManager as unknown as McpManager),
+          ...mcpApi.createMcpResourceTools(mcpManager as unknown as McpManager),
+        ]
       : [];
   const currentTools = (includeMcp: boolean) =>
     resolveModelTools({
@@ -1328,6 +1346,11 @@ export async function run(args: string[]): Promise<void> {
   mcpManager.onToolsChanged = () => {
     runtime.setTools(currentTools(true));
     refreshStartupSummary();
+    try {
+      refreshCommandRegistry(true);
+    } catch {
+      // The interactive registry may not exist yet on the headless path.
+    }
   };
 
   await extensionDispatch("session_start", {
@@ -1718,6 +1741,47 @@ export async function run(args: string[]): Promise<void> {
         });
         if (jsonMode) emitJsonResult(output, session.id);
         else process.stdout.write(output + "\n");
+      } else if (
+        parsedOneShot &&
+        mcpManager
+          .prompts()
+          .some((prompt) => prompt.commandName === parsedOneShot.name)
+      ) {
+        const prompt = mcpManager
+          .prompts()
+          .find((entry) => entry.commandName === parsedOneShot.name)!;
+        const text = await mcpManager.invokePromptCommand(
+          prompt.server,
+          prompt.remoteName,
+          parsedOneShot.args,
+        );
+        const result = await runtime.runAgentTurn(
+          text,
+          session,
+          controller.signal,
+        );
+        if (jsonMode) emitJsonResult(result, session.id);
+        else process.stdout.write(result + "\n");
+      } else if (parsedOneShot?.name.toLowerCase() === "mcp") {
+        const output = await executeMcpCommand(parsedOneShot.args, {
+          say: (line) => process.stderr.write(line + "\n"),
+          readCallbackUrl: async () => {
+            const readline = await import("node:readline");
+            const rl = readline.createInterface({
+              input: process.stdin,
+              output: process.stderr,
+            });
+            try {
+              return await new Promise<string>((resolve) =>
+                rl.question("Paste the OAuth callback URL: ", resolve),
+              );
+            } finally {
+              rl.close();
+            }
+          },
+        });
+        if (jsonMode) emitJsonResult(output, session.id);
+        else process.stdout.write(output + "\n");
       } else {
         const result = await runtime.runAgentTurn(
           oneShot || " ",
@@ -1979,11 +2043,13 @@ export async function run(args: string[]): Promise<void> {
     ],
     isProjectTrusted(process.cwd()),
   );
+  const warnedMcpPromptCollisions = new Set<string>();
   let commandRegistry = createCommandRegistry({
     skills: skillReg.list(),
     extensionCommands: collectExtensionCommands(),
     promptTemplates,
   });
+  registerMcpPromptCommands(commandRegistry);
 
   function buildStartupSummaryData() {
     const issues: Array<{
@@ -2014,6 +2080,13 @@ export async function run(args: string[]): Promise<void> {
           path: server.name,
           message: server.lastError,
           level: "error",
+        });
+      } else if (server.state === "needs_auth") {
+        issues.push({
+          path: server.name,
+          message:
+            server.lastError ?? `needs auth: run /mcp auth ${server.name}`,
+          level: "warning",
         });
       }
     }
@@ -2046,6 +2119,44 @@ export async function run(args: string[]): Promise<void> {
   }
 
   let registrySkillSignature = skillSignature;
+  function registerMcpPromptCommands(registry: typeof commandRegistry): void {
+    for (const prompt of mcpManager.prompts()) {
+      if (registry.get(prompt.commandName)) {
+        if (!warnedMcpPromptCollisions.has(prompt.commandName)) {
+          warnedMcpPromptCollisions.add(prompt.commandName);
+          try {
+            appendLine(
+              `warning: MCP prompt command /${prompt.commandName} skipped: name already in use`,
+              theme.tokens.warning,
+            );
+          } catch {
+            // The transcript may not exist yet during early startup.
+          }
+        }
+        continue;
+      }
+      registry.register({
+        name: prompt.commandName,
+        description:
+          prompt.description ??
+          `MCP prompt ${prompt.remoteName} from ${prompt.server}`,
+        category: "MCP prompts",
+        argumentHint:
+          prompt.arguments.length > 0
+            ? prompt.arguments.map((arg) => `<${arg.name}>`).join(" ")
+            : undefined,
+        async run(ctx, args) {
+          const text = await mcpManager.invokePromptCommand(
+            prompt.server,
+            prompt.remoteName,
+            args,
+          );
+          if (ctx.isTurnActive?.()) await ctx.steer(text);
+          else await ctx.runTurn(text);
+        },
+      });
+    }
+  }
   function refreshCommandRegistry(force = false): void {
     const sig = skillCacheSignature(process.cwd());
     if (!force && sig === registrySkillSignature) return;
@@ -2062,6 +2173,7 @@ export async function run(args: string[]): Promise<void> {
       extensionCommands: collectExtensionCommands(),
       promptTemplates: refreshedTemplates,
     });
+    registerMcpPromptCommands(commandRegistry);
     reportShadowedBuiltinTemplates(refreshedTemplates);
     registrySkillSignature = sig;
     input.setAutocompleteProvider(
@@ -5456,8 +5568,16 @@ export async function run(args: string[]): Promise<void> {
     return mcpManager.status().map((status) => ({
       value: status.name,
       label: `${status.enabled ? "[on]" : "[off]"} ${status.name}`,
-      description: `${status.enabled ? status.state : "disabled"}${
-        status.toolCount ? ` · ${status.toolCount} tools` : ""
+      description: `${
+        status.enabled
+          ? status.state === "needs_auth"
+            ? "needs auth"
+            : status.state
+          : "disabled"
+      }${status.transport ? ` · ${status.transport}` : ""}${
+        status.protocolVersion ? ` · ${status.protocolVersion}` : ""
+      }${status.toolCount ? ` · ${status.toolCount} tools` : ""}${
+        status.lastError ? ` · ${status.lastError}` : ""
       } · space to ${status.enabled ? "disable" : "enable"}`,
     }));
   }
@@ -5559,31 +5679,71 @@ export async function run(args: string[]): Promise<void> {
     return true;
   }
 
-  async function runMcp(args: string): Promise<void> {
+  async function executeMcpCommand(
+    args: string,
+    deps: {
+      say?: (line: string) => void;
+      readCallbackUrl?: () => Promise<string>;
+    } = {},
+  ): Promise<string> {
     const trimmed = (args ?? "").trim();
+    if (!trimmed) return formatMcpStatus(mcpManager.status());
     if (trimmed === "reconnect" || trimmed.startsWith("reconnect ")) {
       const server = trimmed.slice("reconnect".length).trim();
       try {
         if (server) await mcpManager.reconnect(server);
         else await mcpManager.reconnect();
       } catch (e) {
-        appendLine(
-          `mcp reconnect failed: ${e instanceof Error ? e.message : String(e)}`,
-        );
-        return;
+        return `mcp reconnect failed: ${e instanceof Error ? e.message : String(e)}`;
       }
       if (useTools) {
         await mcpManager.syncTools();
         runtime.setTools(currentTools(true));
       }
-      appendLine(formatMcpStatus(mcpManager.status()));
+      return formatMcpStatus(mcpManager.status());
+    }
+    const authMatch = /^auth\s+(\S+)$/.exec(trimmed);
+    if (authMatch) {
+      const name = authMatch[1];
+      try {
+        await mcpManager.authenticate(name, {
+          openUrl: (url) => {
+            deps.say?.(`sign-in URL for ${name}: ${url}`);
+            openUrl(url);
+          },
+          readCallbackUrl: deps.readCallbackUrl,
+        });
+      } catch (e) {
+        return `mcp auth failed for ${name}: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      if (useTools) runtime.setTools(currentTools(true));
+      return formatMcpStatus(mcpManager.status());
+    }
+    const logoutMatch = /^logout\s+(\S+)$/.exec(trimmed);
+    if (logoutMatch) {
+      const name = logoutMatch[1];
+      try {
+        await mcpManager.logout(name);
+      } catch (e) {
+        return `mcp logout failed for ${name}: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      if (useTools) runtime.setTools(currentTools(true));
+      return formatMcpStatus(mcpManager.status());
+    }
+    return "usage: /mcp [reconnect [server]|auth <server>|logout <server>]";
+  }
+
+  async function runMcp(args: string): Promise<void> {
+    const trimmed = (args ?? "").trim();
+    if (!trimmed) {
+      openMcpPicker();
       return;
     }
-    if (trimmed) {
-      appendLine("usage: /mcp [reconnect [server]]");
-      return;
-    }
-    openMcpPicker();
+    appendLine(
+      await executeMcpCommand(trimmed, {
+        say: (line) => appendLine(line),
+      }),
+    );
   }
 
   async function runExport(args: string): Promise<void> {
