@@ -609,6 +609,7 @@ export class AgentRuntime {
   private baseSystemPrompt: string;
   private persona: AgentPersona | undefined;
   private onEvent: AgentRuntimeOptions["onEvent"];
+  private streamToolDiffs: boolean;
   private tools: AgentRuntimeOptions["tools"];
   private effort: string;
   private reasoning: string;
@@ -696,6 +697,7 @@ export class AgentRuntime {
     this.timeBudgetSec = options.timeBudgetSec ?? null;
     this.totalTokensUsed = 0;
     this.onEvent = options.onEvent;
+    this.streamToolDiffs = options.streamToolDiffs === true;
     this.tools = options.tools;
     this.effort = options.effort ?? "medium";
     this.reasoning = options.reasoning ?? options.effort ?? "medium";
@@ -1471,7 +1473,12 @@ export class AgentRuntime {
       });
     };
     const emitInnerEnd = async (
-      result: { content: string; isError?: boolean; details?: unknown },
+      result: {
+        content: string;
+        isError?: boolean;
+        diff?: string[];
+        details?: unknown;
+      },
       isError: boolean,
     ) => {
       this.onEvent?.({
@@ -1480,6 +1487,7 @@ export class AgentRuntime {
         name,
         content: result.content,
         isError,
+        diff: result.diff,
         details: result.details,
       });
       await this.dispatchExtension("tool_execution_end", {
@@ -1571,6 +1579,7 @@ export class AgentRuntime {
       {
         content: result.content,
         isError: result.isError,
+        diff: result.diff,
         details: result.details,
       },
       result.isError === true,
@@ -3320,6 +3329,21 @@ export class AgentRuntime {
             pendingUpdates.push(updateDispatch);
             updateDispatch.catch(() => {});
           },
+          ...(this.streamToolDiffs
+            ? {
+                onToolDiff: (
+                  call: { id: string; name: string },
+                  lines: string[],
+                ) => {
+                  this.onEvent?.({
+                    type: "tool_diff",
+                    toolCallId: call.id,
+                    name: call.name,
+                    lines,
+                  });
+                },
+              }
+            : {}),
         };
         this.codeModeContext = ctx;
 

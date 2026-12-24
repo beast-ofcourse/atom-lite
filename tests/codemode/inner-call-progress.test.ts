@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
-import { readTool } from "../../dist/tools/index.js";
+import { readTool, writeTool } from "../../dist/tools/index.js";
 import type { AgentEvent } from "../../dist/agent/types.js";
 
 function dirWithFiles(files: Record<string, string>): string {
@@ -127,4 +127,53 @@ test("model-supplied args emitted, not rewritten args", async () => {
     { args: unknown } | undefined;
   assert.ok(start);
   assert.deepEqual(start.args, { path: "a.txt" }, "model-supplied args");
+});
+
+test("inner write streams diff chunks and keeps the final inner diff", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cm-diff-"));
+  const content =
+    Array.from({ length: 24 }, (_, i) => `line ${i}`).join("\n") + "\n";
+  const events: AgentEvent[] = [];
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "e1",
+          name: "execute",
+          arguments: {
+            code: `await tools.write({ path: 'new.txt', content: ${JSON.stringify(content)} }); return 'ok';`,
+          },
+        },
+      ],
+    },
+    { text: "done" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [writeTool],
+    streamToolDiffs: true,
+    onEvent: (e) => events.push(e),
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  const diffEvents = events.filter((e) => e.type === "tool_diff") as Array<{
+    toolCallId: string;
+    lines: string[];
+  }>;
+  assert.ok(diffEvents.length > 1, "expected multiple inner diff chunks");
+  for (const event of diffEvents) {
+    assert.ok(event.toolCallId.startsWith("e1::inner::"), event.toolCallId);
+  }
+  const innerResult = events.find(
+    (e) =>
+      e.type === "tool_result" &&
+      (e as { toolCallId: string }).toolCallId !== "e1",
+  ) as { diff?: string[] } | undefined;
+  assert.ok(innerResult);
+  assert.deepEqual(
+    diffEvents.flatMap((e) => e.lines),
+    innerResult.diff,
+  );
 });

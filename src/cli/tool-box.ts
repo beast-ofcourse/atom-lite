@@ -201,6 +201,15 @@ export function formatToolArgs(
   return json === "{}" ? "" : json;
 }
 
+function diffPath(
+  args: Record<string, unknown> | undefined,
+): string | undefined {
+  if (typeof args?.path === "string") return args.path;
+  if (typeof args?.file === "string") return args.file;
+  if (typeof args?.file_path === "string") return args.file_path;
+  return undefined;
+}
+
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
@@ -295,18 +304,27 @@ export class ToolBox implements Component {
         lines: this.diffLines,
         theme: this.theme,
         background: this.background(),
-        path:
-          typeof this.args?.path === "string"
-            ? this.args.path
-            : typeof this.args?.file === "string"
-              ? this.args.file
-              : typeof this.args?.file_path === "string"
-                ? this.args.file_path
-                : undefined,
+        path: diffPath(this.args),
       });
     } else {
       this.diffView = undefined;
     }
+    this.renderVersion++;
+  }
+
+  appendDiff(lines: readonly string[]): void {
+    if (this.status !== "running" || lines.length === 0) return;
+    if (!this.diffLines || !this.diffView) {
+      this.diffLines = [];
+      this.diffView = new DiffView({
+        lines: [],
+        theme: this.theme,
+        background: this.background(),
+        path: diffPath(this.args),
+      });
+    }
+    this.diffLines.push(...lines);
+    this.diffView.appendLines(lines);
     this.renderVersion++;
   }
 
@@ -366,7 +384,7 @@ export class ToolBox implements Component {
       lines.push(fill(""));
     }
 
-    if (this.status === "running" && !this.liveBuffer) {
+    if (this.status === "running" && !this.liveBuffer && !this.diffLines) {
       lines.push(fill(` ${tokens.dim("waiting for output…")}`));
       lines.push(fill(""));
     }

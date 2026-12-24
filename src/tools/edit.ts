@@ -1,7 +1,7 @@
 import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
-import { renderDiff, renderRegionDiff } from "./diff.js";
+import { emitDiff, renderDiff, renderRegionDiff } from "./diff.js";
 import { matchAndReplace, normalizeForMatch } from "./edit-match.js";
 import { formatCommittedFile } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
@@ -176,6 +176,17 @@ export const editTool: Tool = {
     const finalText = formatted.content
       ? formatted.content.toString("utf8")
       : newText;
+    const diff =
+      count > 1 || finalText !== newText
+        ? renderDiff(text, finalText)
+        : renderRegionDiff(
+            text,
+            finalText,
+            first.start,
+            first.end - first.start,
+            finalText.length - text.length + (first.end - first.start),
+          );
+    await emitDiff(ctx, call, diff);
     return {
       toolCallId: call.id,
       name: "edit",
@@ -183,16 +194,7 @@ export const editTool: Tool = {
       ...(tier !== null && tier > 1
         ? { details: { matchTier: tier, matchCount: count } }
         : {}),
-      diff:
-        count > 1 || finalText !== newText
-          ? renderDiff(text, finalText)
-          : renderRegionDiff(
-              text,
-              finalText,
-              first.start,
-              first.end - first.start,
-              finalText.length - text.length + (first.end - first.start),
-            ),
+      diff,
     };
   },
 };

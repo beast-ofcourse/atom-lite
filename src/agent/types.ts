@@ -70,6 +70,12 @@ export type AgentEvent =
       text: string;
     }
   | {
+      type: "tool_diff";
+      toolCallId: string;
+      name: string;
+      lines: string[];
+    }
+  | {
       type: "tool_result";
       toolCallId: string;
       name: string;
@@ -288,6 +294,8 @@ export interface AgentRuntimeOptions {
     event: AtomEvent,
     payload: any,
   ) => Promise<any[]> | any[];
+  /** Stream incremental write/edit diff lines to the UI. */
+  streamToolDiffs?: boolean;
   /** Tool names the user disabled via /tools (initial snapshot). */
   disabledTools?: Iterable<string>;
   /** Live source of user-disabled tool names; overrides disabledTools when provided. */

@@ -79,3 +79,27 @@ test("DiffView truncates large diffs", () => {
   const rendered = view.render(60).join("\n");
   assert.match(rendered, /more lines truncated/);
 });
+
+test("DiffView keeps a 400-line diff plus its truncation marker", () => {
+  const lines = Array.from({ length: 400 }, (_, i) => `+ line ${i}`);
+  lines.push("... (10 more lines truncated)");
+  const view = new DiffView({ lines });
+  const rendered = view.render(60).join("\n");
+  assert.match(rendered, /\.\.\. \(10 more lines truncated\)/);
+  assert.ok(!rendered.includes("… 1 more lines truncated"));
+});
+
+test("DiffView.appendLines grows the diff, updates counts, and invalidates the cache", () => {
+  const view = new DiffView({ lines: ["+one"], path: "a.ts" });
+  const first = view.render(60);
+  assert.match(first.join("\n"), /\+1/);
+  assert.match(first.join("\n"), /-0/);
+
+  view.appendLines(["+two", "-old"]);
+  const second = view.render(60);
+  assert.notStrictEqual(second, first);
+  assert.match(second.join("\n"), /\+2/);
+  assert.match(second.join("\n"), /-1/);
+  assert.match(second.join("\n"), /\+two/);
+  assert.match(second.join("\n"), /-old/);
+});

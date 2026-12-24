@@ -93,6 +93,8 @@ export interface ToolContext {
     stream: "stdout" | "stderr",
     text: string,
   ) => void;
+  /** Incremental diff lines from a running write/edit, forwarded to the UI. */
+  onToolDiff?: (call: ToolCall, lines: string[]) => void;
   /**
    * Capture the immutable start context for a produced job at call time.
    * Forwarded to `BackgroundTaskManager.startProducedJob`.

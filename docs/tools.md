@@ -175,7 +175,7 @@ Like plan mode, bash-only mode deliberately admits the shell: the workspace can 
 
 `write` replaces a file's whole contents, creating it if needed, and `edit` makes a precise find-and-replace. Neither needs a prior read or a hash argument, so `write` can replace an existing file directly.
 
-`write` and `edit` results carry a display diff capped at 200 lines: a change region longer than that shows the first 100 removed and first 100 added lines with a truncation count, and a file over 200,000 characters shows `(diff too large to display)` instead of a diff.
+`write` and `edit` results carry a display diff capped at 400 lines: a change region longer than that shows the first 200 removed and first 200 added lines with a truncation count, and a file over 200,000 characters shows `(diff too large to display)` instead of a diff. In the interactive TUI, the diff block streams lines while the tool is running; the final box and saved session contain the complete capped diff.
 
 ### Edit matching
 

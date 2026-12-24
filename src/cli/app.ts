@@ -1159,6 +1159,7 @@ export async function run(args: string[]): Promise<void> {
     backgroundTasks,
     telemetry,
     tools: currentTools(false),
+    streamToolDiffs: interactive && !serveMode,
     disabledTools: disabledTools.list(),
     approvals,
     questions,
@@ -5386,6 +5387,13 @@ export async function run(args: string[]): Promise<void> {
       toolBoxes.push(box);
       toolBoxesById.set(box.id, box);
       tui.requestRender();
+    } else if (e.type === "tool_diff") {
+      const box = toolBoxesById.get(e.toolCallId);
+      if (box) {
+        activity.setPhase("working", e.name);
+        box.appendDiff(e.lines);
+        tui.requestRender();
+      }
     } else if (e.type === "tool_output") {
       const box = toolBoxesById.get(e.toolCallId);
       if (box) {

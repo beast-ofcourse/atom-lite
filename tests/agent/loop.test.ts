@@ -145,6 +145,81 @@ test("agent loop forwards streamed bash output and tool diffs", async () => {
   assert.deepEqual(writeResult.diff, ["+ hi"]);
 });
 
+test("agent loop streams write diff chunks before the final tool result", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const content =
+    Array.from({ length: 32 }, (_, i) => `line ${i}`).join("\n") + "\n";
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "w1",
+          name: "write",
+          arguments: { path: "new.txt", content },
+        },
+      ],
+    },
+    { text: "done" },
+  ]);
+  const events: any[] = [];
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [writeTool],
+    mode: "yolo",
+    streamToolDiffs: true,
+    onEvent: (e) => events.push(e),
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  const callIndex = events.findIndex(
+    (e) => e.type === "tool_call" && e.id === "w1",
+  );
+  const diffEvents = events.filter(
+    (e) => e.type === "tool_diff" && e.toolCallId === "w1",
+  );
+  const resultIndex = events.findIndex(
+    (e) => e.type === "tool_result" && e.toolCallId === "w1",
+  );
+  assert.ok(callIndex >= 0);
+  assert.ok(diffEvents.length > 1, `expected multiple diff chunks`);
+  assert.ok(resultIndex > callIndex);
+  assert.ok(events.indexOf(diffEvents[0]) > callIndex);
+  assert.ok(events.indexOf(diffEvents.at(-1)) < resultIndex);
+  assert.deepEqual(
+    diffEvents.flatMap((e) => e.lines),
+    events[resultIndex].diff,
+  );
+});
+
+test("streaming tool diffs is off by default", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "w1",
+          name: "write",
+          arguments: { path: "new.txt", content: "hi\n" },
+        },
+      ],
+    },
+    { text: "done" },
+  ]);
+  const events: any[] = [];
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [writeTool],
+    mode: "yolo",
+    onEvent: (e) => events.push(e),
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+  assert.ok(!events.some((e) => e.type === "tool_diff"));
+});
+
 test("agent loop proceeds after a failed compaction", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const contextManager = new ContextManager({

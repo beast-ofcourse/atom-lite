@@ -133,6 +133,41 @@ test("diff results render expanded coloured lines", () => {
   assert.equal(rows.at(-1), "", "plain separator follows the panel");
 });
 
+test("appendDiff streams lines into a running diff block before the result", () => {
+  const box = new ToolBox({ id: "1", name: "edit", args: { path: "a.ts" } });
+  box.appendDiff(["+one"]);
+  const first = box.render(60);
+  const firstText = first.join("\n");
+  assert.match(firstText, /edit · running/);
+  assert.match(firstText, /diff · a\.ts/);
+  assert.match(firstText, /\+one/);
+  assert.match(firstText, /\+1/);
+  assert.ok(!firstText.includes("waiting for output"));
+  assert.ok(
+    first
+      .find((row) => row.includes("diff · a.ts"))
+      ?.startsWith(darkTheme.backgrounds.toolPending),
+    "running diff header uses the pending surface",
+  );
+  assert.ok(
+    first
+      .find((row) => row.includes("+one"))
+      ?.startsWith(darkTheme.backgrounds.diffAdded),
+    "running diff keeps the added-line tint",
+  );
+
+  box.appendDiff(["+two", "-old"]);
+  const second = box.render(60).join("\n");
+  assert.match(second, /\+2/);
+  assert.match(second, /-1/);
+  assert.match(second, /-old/);
+
+  box.setResult("Edited a.ts", { diff: ["+one", "+two", "-old"] });
+  const done = box.render(60).join("\n");
+  assert.match(done, /✓ edit/);
+  assert.ok(done.includes(darkTheme.backgrounds.toolSuccess));
+});
+
 test("tool box honours light and no-colour themes", () => {
   const light = new ToolBox({
     id: "1",

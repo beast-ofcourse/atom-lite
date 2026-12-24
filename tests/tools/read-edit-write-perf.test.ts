@@ -191,6 +191,18 @@ test("edit diff matches renderDiff across shapes", async () => {
   }
 });
 
+test("renderDiff caps change regions at 400 lines", () => {
+  const oldText = Array.from({ length: 250 }, (_, i) => `old ${i}`).join("\n");
+  const newText = Array.from({ length: 250 }, (_, i) => `new ${i}`).join("\n");
+  const diff = renderDiff(oldText, newText);
+  assert.equal(diff.length, 401);
+  assert.equal(diff[0], "- old 0");
+  assert.equal(diff[199], "- old 199");
+  assert.equal(diff[200], "+ new 0");
+  assert.equal(diff[399], "+ new 199");
+  assert.equal(diff[400], "... (100 more lines truncated)");
+});
+
 // Contract: added-lines diffs are bounded by the same display caps as replacement diffs.
 test("write added-lines diff is bounded for large new files", async () => {
   assert.deepEqual(renderAddedLines("one\ntwo\n"), ["+ one", "+ two"]);
@@ -198,13 +210,17 @@ test("write added-lines diff is bounded for large new files", async () => {
   assert.deepEqual(renderAddedLines("x".repeat(200001)), [
     "(diff too large to display)",
   ]);
-  const many = renderAddedLines(
-    Array.from({ length: 250 }, (_, i) => `L${i}`).join("\n") + "\n",
+  const exact = renderAddedLines(
+    Array.from({ length: 400 }, (_, i) => `L${i}`).join("\n") + "\n",
   );
-  assert.equal(many.length, 201);
+  assert.equal(exact.length, 400);
+  const many = renderAddedLines(
+    Array.from({ length: 450 }, (_, i) => `L${i}`).join("\n") + "\n",
+  );
+  assert.equal(many.length, 401);
   assert.equal(many[0], "+ L0");
-  assert.equal(many[199], "+ L199");
-  assert.equal(many[200], "... (50 more lines truncated)");
+  assert.equal(many[399], "+ L399");
+  assert.equal(many[400], "... (50 more lines truncated)");
 
   const dir = mkdtempSync(join(tmpdir(), "write-large-diff-"));
   const r = await writeTool.execute(

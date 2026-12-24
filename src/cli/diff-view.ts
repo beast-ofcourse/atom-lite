@@ -23,7 +23,7 @@ export interface DiffViewOptions {
   background?: string;
 }
 
-const DEFAULT_MAX_LINES = 400;
+const DEFAULT_MAX_LINES = 401;
 
 export class DiffView implements Component {
   private lines: string[];
@@ -37,7 +37,7 @@ export class DiffView implements Component {
   private cachedLines: string[] | null = null;
 
   constructor(options: DiffViewOptions) {
-    this.lines = options.lines ?? [];
+    this.lines = [...(options.lines ?? [])];
     this.path = options.path;
     this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
     this.theme = options.theme ?? darkTheme;
@@ -56,7 +56,14 @@ export class DiffView implements Component {
   }
 
   setLines(lines: string[]): void {
-    this.lines = lines;
+    this.lines = [...lines];
+    this.recomputeStats();
+    this.invalidate();
+  }
+
+  appendLines(lines: readonly string[]): void {
+    if (lines.length === 0) return;
+    this.lines.push(...lines);
     this.recomputeStats();
     this.invalidate();
   }

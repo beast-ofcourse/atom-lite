@@ -2,9 +2,14 @@
  * Line diff used by write/edit so the CLI can render a diff without re-reading
  * files or diffing during a TUI frame.
  */
+import type { ToolCall } from "../types.js";
+import type { ToolContext } from "./types.js";
+
 const MAX_DIFF_CHARS = 200_000;
-const MAX_DIFF_LINES = 200;
+const MAX_DIFF_LINES = 400;
 const TOO_LARGE = "(diff too large to display)";
+const DIFF_STREAM_MAX_CHUNKS = 8;
+const DIFF_STREAM_FRAME_MS = 16;
 
 function renderMid(oldMid: string[], newMid: string[]): string[] {
   if (oldMid.length === 0 && newMid.length === 0) {
@@ -125,4 +130,27 @@ export function renderAddedLines(newText: string): string[] {
     return out;
   }
   return lines.map((l) => `+ ${l}`);
+}
+
+/** Emit a computed diff in bounded chunks so the TUI can paint it live. */
+export async function emitDiff(
+  ctx: Pick<ToolContext, "signal" | "onToolDiff">,
+  call: ToolCall,
+  lines: readonly string[],
+): Promise<void> {
+  const onToolDiff = ctx.onToolDiff;
+  if (!onToolDiff || lines.length === 0) return;
+  const chunkSize = Math.max(
+    1,
+    Math.ceil(lines.length / DIFF_STREAM_MAX_CHUNKS),
+  );
+  for (let i = 0; i < lines.length; i += chunkSize) {
+    if (ctx.signal?.aborted) return;
+    onToolDiff(call, lines.slice(i, i + chunkSize));
+    if (i + chunkSize < lines.length) {
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, DIFF_STREAM_FRAME_MS),
+      );
+    }
+  }
 }
