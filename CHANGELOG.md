@@ -6,19 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
-## Unreleased
+## v1.1.2 — 2026-12-24
 
 ### Added
 
-- `cli`: a random one-line feature tip beside the startup banner, chosen from a curated pool of undiscoverable TUI shortcuts, commands, and config capabilities. Hide it with user config `ui.startupTips: false` (default `true`).
-- `runtime`: bash-only mode, toggled by `/bash-only [on|off|toggle|status]` in the terminal UI or seeded from user config `runtime.bashOnly` (default `false`. Project config cannot enable it). While on, the model is offered only `bash` in every Code Mode surface, the Code Mode catalog is suppressed, every other tool call is refused by the tool executor (including alias-resolved calls, MCP and extension tools, session tools, `task`, and Code Mode inner calls), and every request carries a bash-only instruction in the dynamic tail context. The command refuses mid-turn changes, updates the `bash-only` status-line indicator, and never writes config. `/new` and resumed sessions start from the config value.
-- `commands`: built-in `/bash-only [on|off|toggle|status]` (bare `/bash-only` toggles) in the Safety category.
+- `mcp`: remote Streamable HTTP servers alongside local stdio servers. A remote entry declares `url`, optional `headers`, `oauth`, and `protocol` (`legacy`, `auto`, or `2026-07-28`; default `auto` negotiates the modern revision and falls back to legacy). Exactly one of `command` or `url` is required. When Atom-lite's Code Mode wraps a remote server's tools it requests raw tools with `codemode=false` (skipped for loopback URLs and direct exposure, retried against the configured URL on HTTP 400/404). MCP configuration stays user-config only, and stdio children keep their minimal environment allowlist.
+- `mcp`: OAuth sign-in for remote servers with PKCE, browser and manual callback flows, configured or dynamically registered clients, automatic token refresh, and owner-only credential storage in `credentials.json`. Servers needing sign-in report a distinct `needs auth` state; `/mcp auth <server>` signs in and `/mcp logout <server>` removes stored credentials without touching config.
+- `mcp`: the full server surface beyond tools — complete `initialize.instructions` in model context with Code Mode path hints, rich results (`structuredContent` preserved and returned inside Code Mode, images surfaced, text resources inlined, binary and audio payloads saved to files, `isError` failing the call, oversized text capped), `list_mcp_resources`/`read_mcp_resource` tools, prompts exposed as `/<server>:<prompt>` slash commands, form and URL elicitation through the question UI, and workspace `roots/list`. Sampling is rejected explicitly.
+- `mcp`: resilient lifecycle — bounded transient retries, expired legacy HTTP session recovery with one retry, unexpected exits clearing stale catalogs without silent respawn, a two-second startup grace so an unresponsive server cannot hold up a turn, and `tools`/`resources`/`prompts` list-change refresh. `/mcp`, `/doctor`, the startup summary, and the web overlay report transport, negotiated protocol, and auth state.
+- `context`: instruction deltas. A user-config `instructions` setting (typed sources with configured patterns and URL fetching) feeds labelled instruction sources; a keyed baseline freezes the first set per session and later changes render as compact add/change/remove deltas in the runtime, events, TUI, and CLI, so edited instruction files do not silently rewrite history assumptions.
+- `tools`: `/tools` inventory with per-tool toggles across built-in, extension, and MCP tools, persisted via `runtime.disabledTools`, with a model-facing hint naming disabled tools.
+- `runtime`: bash-only mode, toggled by `/bash-only [on|off|toggle|status]` in the terminal UI or seeded from user config `runtime.bashOnly` (default `false`). Project config cannot enable it. While on, the model is offered only `bash` in every Code Mode surface, the Code Mode catalog is suppressed, every other tool call is refused by the tool executor (including alias-resolved calls, MCP and extension tools, session tools, `task`, and Code Mode inner calls), and every request carries a bash-only instruction in the dynamic tail context. The command refuses mid-turn changes, updates the `bash-only` status-line indicator, and never writes config. `/new` and resumed sessions start from the config value.
+- `commands`: built-in `/bash-only [on|off|toggle|status]` (bare `/bash-only` toggles) in the Safety category, and `/lsp [on|off|toggle|status]` to toggle LSP tools from the TUI and headless runs.
 - `config`: user-config-only `runtime.bashOnly` (boolean, default `false`) starts sessions in bash-only mode. Project config is ignored with a warning.
 - `cli`: `bash-only` status-line indicator, independent of the `plan`/`yolo` mode indicator.
+- `cli`: a random one-line feature tip beside the startup banner, chosen from a curated pool of undiscoverable TUI shortcuts, commands, and config capabilities. Hide it with user config `ui.startupTips: false` (default `true`).
+- `tools`: `write` and `edit` stream their diffs live in the TUI while they run.
+
+### Changed
+
+- `docs`: README overhauled with TUI and Web UI screenshots and a clearer feature tour.
 
 ### Removed
 
 - `tools`: the `todo` tool and the session task ledger (`TodoStore`, `todos_updated`, `ledger_state`, `task_ledger_open`, the TUI todo panel/status counter, and the web Tasks ledger). Goal completion now relies on explicit evidence, and the CLI and web panels show goal state only. Old `todos_updated` session events and `todo` telemetry events from earlier clients remain readable.
+
+### Fixed
+
+- `context`: unknown usage values render as `0` instead of `?`.
+- `telemetry`: eval, test, and subagent runs stay out of usage telemetry.
 
 ## v1.1.1 — 2026-12-22
 
