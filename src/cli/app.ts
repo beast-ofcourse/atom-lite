@@ -49,6 +49,7 @@ import {
   createTaskStore,
 } from "../runtime/background-tasks.js";
 import { UndoManager, type UndoRecord } from "../runtime/undo.js";
+import { subagentViews } from "../runtime/subagent-view.js";
 import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import {
@@ -1524,6 +1525,12 @@ export async function run(args: string[]): Promise<void> {
     const server = await startWebServer({
       runtime,
       session,
+      subagents: {
+        list: () => subagentViews(backgroundTasks.list()),
+        cancel: (id) => backgroundTasks.cancel(id),
+        cancelSubagents: () => backgroundTasks.cancelSubagents(),
+        subscribe: (listener) => backgroundTasks.subscribe(listener),
+      },
       approvals,
       questions,
       providerName: provider.id,
@@ -1845,6 +1852,7 @@ export async function run(args: string[]): Promise<void> {
     { ConfigWarning },
     { Footer },
     { GoalPanel },
+    { SubagentPanel },
     { ToolBox, isCompactTool },
     { UserBox },
     { ApprovalPrompt },
@@ -1872,6 +1880,7 @@ export async function run(args: string[]): Promise<void> {
     import("./config-warning.js"),
     import("./footer.js"),
     import("./goal-panel.js"),
+    import("./subagent-panel.js"),
     import("./tool-box.js"),
     import("./user-box.js"),
     import("./approval-prompt.js"),
@@ -1917,6 +1926,7 @@ export async function run(args: string[]): Promise<void> {
   runtime.restoreSessionState(session);
   const goalPanel = new GoalPanel(theme);
   goalPanel.setState(runtime.getGoal());
+  const subagentPanel = new SubagentPanel(theme);
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
@@ -2239,7 +2249,7 @@ export async function run(args: string[]): Promise<void> {
     shrink: 0,
     visible: () => configWarning.hasMessages,
   });
-  const mainRow = createMainRow(output, goalPanel);
+  const mainRow = createMainRow(output, goalPanel, subagentPanel);
   // Keep fixed chrome (spacer, input, status, header, dropdown)
   // from being collapsed when the transcript grows; only the output region may
   // shrink.
@@ -2305,6 +2315,27 @@ export async function run(args: string[]): Promise<void> {
     streamText.finalize();
     transcript.add(new Text(style(text)));
     tui.requestRender();
+  }
+
+  let subagentPanelFocused = false;
+  subagentPanel.setActions({
+    stop: (id) => backgroundTasks.cancel(id),
+    stopAll: () => backgroundTasks.cancelSubagents(),
+    status: (message) => appendLine(message, theme.tokens.dim),
+  });
+  backgroundTasks.subscribe((views) => {
+    subagentPanel.setState(views);
+    updateStatus();
+    tui.requestRender();
+  });
+
+  function focusSubagentPanel(): boolean {
+    if (!interactive) return false;
+    subagentPanelFocused = true;
+    subagentPanel.focus();
+    updateStatus();
+    tui.requestRender();
+    return true;
   }
 
   function reportShadowedBuiltinTemplates(
@@ -2946,6 +2977,7 @@ export async function run(args: string[]): Promise<void> {
       bashOnly: currentBashOnly,
       agent: runtime.getPersona()?.name ?? "default",
       activity: activity.text(),
+      subagents: subagentPanel.getRunningCount(),
     });
     footer.setParts({
       used: usage.used,
@@ -3012,6 +3044,7 @@ export async function run(args: string[]): Promise<void> {
     statusBar.setTheme(theme);
     configWarning.setTheme(theme);
     goalPanel.setTheme(theme);
+    subagentPanel.setTheme(theme);
     activity.setTheme(theme);
     for (const box of toolBoxes) box.setTheme(theme);
     if (persist) {
@@ -3946,6 +3979,7 @@ export async function run(args: string[]): Promise<void> {
     toggleTool: toggleToolFromUi,
     resetTools: resetToolsFromUi,
     openToolsPicker: () => openToolsPickerFlow(),
+    openSubagentsPanel: () => focusSubagentPanel(),
     listExtensions: () => {
       const report = extensionLoader.report();
       if (report.length === 0) return "No extensions discovered.";
@@ -4791,6 +4825,10 @@ export async function run(args: string[]): Promise<void> {
 
   function openPalette(): void {
     if (uiModalOpen) return;
+    if (subagentPanelFocused) {
+      subagentPanelFocused = false;
+      subagentPanel.blur();
+    }
     refreshCommandRegistry();
     uiModalOpen = true;
     const palette = openCommandPalette({
@@ -5157,6 +5195,34 @@ export async function run(args: string[]): Promise<void> {
       return typeof key === "string" && matchesKey(data, key as any);
     };
 
+    if (uiModalOpen && subagentPanelFocused) {
+      subagentPanelFocused = false;
+      subagentPanel.blur();
+    }
+    if (subagentPanelFocused && !uiModalOpen) {
+      const up = matchesKey(data, Key.up) || matchesKey(data, "k");
+      const down = matchesKey(data, Key.down) || matchesKey(data, "j");
+      const stop = matchesKey(data, "s") || matchesKey(data, "x");
+      const stopAll = matchesKey(data, "a");
+      const escape = matchesKey(data, Key.escape);
+      if (!up && !down && !stop && !stopAll && !escape) {
+        subagentPanelFocused = false;
+        subagentPanel.blur();
+        tui.requestRender();
+      } else {
+        if (up) subagentPanel.move(-1);
+        else if (down) subagentPanel.move(1);
+        else if (stop) subagentPanel.stopSelected();
+        else if (stopAll) subagentPanel.stopAll();
+        else if (escape) {
+          subagentPanelFocused = false;
+          subagentPanel.blur();
+          tui.requestRender();
+        }
+        return { consume: true };
+      }
+    }
+
     if (!uiModalOpen) {
       // Home/End keep their editor meaning while the prompt has text.
       if (input.getText().length === 0) {
@@ -5197,6 +5263,16 @@ export async function run(args: string[]): Promise<void> {
       }
       if (matchesBinding("toggleGoalPanel")) {
         goalPanel.toggle();
+        tui.requestRender();
+        return { consume: true };
+      }
+      if (matchesBinding("toggleSubagentPanel")) {
+        if (subagentPanelFocused) {
+          subagentPanelFocused = false;
+          subagentPanel.blur();
+        } else {
+          focusSubagentPanel();
+        }
         tui.requestRender();
         return { consume: true };
       }
@@ -5391,7 +5467,11 @@ export async function run(args: string[]): Promise<void> {
         theme.tokens.dim,
       );
       tui.requestRender();
-      if (e.status !== "running" && !activeTurnController) {
+      if (
+        e.status !== "running" &&
+        e.status !== "cancelled" &&
+        !activeTurnController
+      ) {
         void runTurn("Continue with the background task result.").catch(
           (err) => {
             appendLine(

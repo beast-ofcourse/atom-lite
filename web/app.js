@@ -8,9 +8,10 @@
 //             | model_changed | runtime_state | models | notice
 //             | prompt_rewritten | prompt_rewrite_failed
 //             | agents | agent_changed | attachment | attachment_removed
-//             | skills | mcp | tools | directory | control | error
+//             | skills | mcp | tools | subagents | directory | control | error
 //             | terminal_started | terminal_output | terminal_exited
-//   client -> input | stop | approval | question_response | question_dismiss
+//   client -> input | stop | list_subagents | stop_subagent | stop_subagents
+//             | approval | question_response | question_dismiss
 //             | list_sessions | new_session | resume_session
 //             | rename_session | delete_session | switch_model | list_agents
 //             | switch_agent | pick_workspace | browse_directory
@@ -44,6 +45,11 @@ import {
 } from "./inline-preview.js";
 import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
+import {
+  createSubagentsPane,
+  registerSubagents,
+  setSubagentViews,
+} from "./subagents.js";
 // The workbench bundle (workbench, files, office/pdf/review/terminal panes)
 // and the @ mention picker load on demand via ensureWorkbench() /
 // ensureMentionPicker() below, so a chat-only session never parses them.
@@ -155,6 +161,7 @@ const micButton = document.getElementById("mic-button");
 const micIcon = micButton.querySelector("use");
 const goalPanel = document.getElementById("goal-panel");
 const goalToggle = document.getElementById("goal-toggle");
+const subagentsToggle = document.getElementById("subagents-toggle");
 const goalSection = document.getElementById("goal-section");
 const goalStatement = document.getElementById("goal-statement");
 const goalStatus = document.getElementById("goal-status");
@@ -2835,9 +2842,11 @@ function ensureWorkbench() {
       review.registerReview(deps);
       terminal.registerTerminal(deps);
       deps.registerTabType("goal", createGoalPane);
-      workbench.element
-        .querySelector(".wb-tabs")
-        ?.addEventListener("click", syncGoalToggle);
+      deps.registerTabType("subagents", createSubagentsPane);
+      workbench.element.querySelector(".wb-tabs")?.addEventListener("click", () => {
+        syncGoalToggle();
+        syncSubagentsToggle();
+      });
       return workbench;
     })().catch((error) => {
       workbenchPromise = null;
@@ -2907,6 +2916,52 @@ function createGoalPane() {
 
 syncGoalToggle();
 goalToggle.addEventListener("click", toggleGoalTab);
+
+function subagentsTabOpen() {
+  return Boolean(
+    workbench &&
+      !workbench.element.hidden &&
+      workbench.activeTab?.kind === "subagents",
+  );
+}
+
+function syncSubagentsToggle() {
+  const open = subagentsTabOpen();
+  subagentsToggle?.setAttribute("aria-expanded", String(open));
+  subagentsToggle?.setAttribute(
+    "aria-label",
+    open ? "Close subagents" : "Open subagents",
+  );
+  subagentsToggle &&
+    (subagentsToggle.title = `${open ? "Close" : "Open"} subagents (Ctrl+G)`);
+}
+
+function openSubagentsTab() {
+  if (!workbench) {
+    void ensureWorkbench().then((wb) => {
+      if (wb) openSubagentsTab();
+    });
+    return;
+  }
+  ensureWorkbenchOpen();
+  workbench.openTab({ id: "subagents", kind: "subagents", title: "Subagents" });
+  syncSubagentsToggle();
+}
+
+function closeSubagentsTab() {
+  const tab = workbench?.activeTab;
+  if (tab?.kind === "subagents") workbench.closeTab(tab.id);
+  syncSubagentsToggle();
+}
+
+function toggleSubagentsTab() {
+  if (subagentsTabOpen()) closeSubagentsTab();
+  else openSubagentsTab();
+}
+
+syncSubagentsToggle();
+registerSubagents();
+subagentsToggle?.addEventListener("click", toggleSubagentsTab);
 
 /* ---------------- toast ---------------- */
 
@@ -3967,6 +4022,13 @@ const COMMANDS = [
     },
   },
   {
+    name: "subagents",
+    description: "Show running subagents and stop selected workers",
+    run() {
+      openSubagentsTab();
+    },
+  },
+  {
     name: "stop",
     aliases: ["cancel"],
     description: "Stop the running turn",
@@ -4183,6 +4245,7 @@ const READ_ONLY_COMMANDS = [
   "skills",
   "mcp",
   "tools",
+  "subagents",
 ];
 
 function availableCommands() {
@@ -4532,6 +4595,10 @@ function handleMessage(message) {
       break;
     case "event":
       handleEvent(message.event);
+      break;
+    case "subagents":
+      setSubagentViews(message.subagents);
+      syncSubagentsToggle();
       break;
     case "replay":
       renderReplay(message);

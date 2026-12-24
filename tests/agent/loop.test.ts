@@ -684,6 +684,56 @@ test("cancelled background jobs do not inject steering notices", async () => {
   );
 });
 
+test("aborting the parent turn leaves subagents running and cancels other jobs", async () => {
+  const steering: string[] = [];
+  const events: any[] = [];
+  const tasks = new BackgroundTaskManager();
+  const provider = new FakeProvider([{ text: "unused" }]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: process.cwd(),
+    tools: [],
+    backgroundTasks: tasks,
+    steeringQueue: steering,
+    onEvent: (e) => events.push(e),
+  });
+  let finishSubagent!: (output: string) => void;
+  const subagent = tasks.startJob({
+    kind: "subagent",
+    title: "independent worker",
+    run: () => new Promise<string>((resolve) => (finishSubagent = resolve)),
+  });
+  const shell = tasks.startJob({
+    kind: "shell",
+    command: "sleep 60",
+    run: () => new Promise<string>(() => {}),
+  });
+  const controller = new AbortController();
+  const turn = runtime.runAgentTurn(
+    "abort",
+    new InMemorySession("s1", process.cwd()),
+    controller.signal,
+  );
+  controller.abort();
+  await assert.rejects(turn, /USER_CANCELLED/);
+  assert.equal(tasks.get(subagent.id)?.status, "running");
+  assert.equal(tasks.get(shell.id)?.status, "cancelled");
+  assert.equal(
+    steering.some((s) => s.includes(shell.id)),
+    false,
+    "cancelled shell job injects no notice",
+  );
+
+  finishSubagent("subagent done");
+  await tasks.wait(subagent.id, 5000);
+  const completed = events.find(
+    (e) => e.type === "background_task_complete" && e.id === subagent.id,
+  );
+  assert.equal(completed?.status, "completed");
+  assert.equal(completed?.kind, "subagent");
+  assert.ok(steering.some((s) => s.includes(subagent.id)));
+});
+
 test("a failed compaction does not double-summarize in one step", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-no-double-"));
   let summarizerCalls = 0;

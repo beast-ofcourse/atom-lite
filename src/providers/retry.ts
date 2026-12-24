@@ -62,6 +62,7 @@ export async function nextStreamChunk(
     }, idleMs);
     onAbort = () => {
       cleanup();
+      reader.cancel?.().catch(() => {});
       reject(signal?.reason ?? new Error("USER_CANCELLED"));
     };
     if (signal) signal.addEventListener("abort", onAbort, { once: true });

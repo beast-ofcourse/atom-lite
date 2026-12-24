@@ -127,6 +127,7 @@ export const COMMANDS = [
   "mcp",
   "tools",
   "lsp",
+  "subagents",
   "telemetry",
   "export",
   "theme",

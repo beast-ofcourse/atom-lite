@@ -8,6 +8,7 @@ const TAB_KINDS = {
   terminal: { icon: "i-terminal", title: "Terminal" },
   review: { icon: "i-diff", title: "Review" },
   goal: { icon: "i-goal", title: "Goal" },
+  subagents: { icon: "i-agent", title: "Subagents" },
   "new-tab": { icon: "i-plus", title: "New tab" },
 };
 
@@ -457,7 +458,7 @@ export function createWorkbench(deps) {
         paneHosts.get(existing.id)?._pane?.select?.(tab.path);
         return existing;
       }
-    } else if (kind === "review" || kind === "goal") {
+    } else if (kind === "review" || kind === "goal" || kind === "subagents") {
       const existing = tabs.find((item) => item.kind === kind);
       if (existing) {
         focusTab(existing.id);
@@ -543,6 +544,18 @@ export function createWorkbench(deps) {
     if (!registry.has("goal")) return;
     setOpen(true);
     openTab({ kind: "goal", title: "Goal" });
+  }
+
+  function openSubagents() {
+    const existing = tabs.find((tab) => tab.kind === "subagents");
+    if (existing) {
+      focusTab(existing.id);
+      setOpen(true);
+      return;
+    }
+    if (!registry.has("subagents")) return;
+    setOpen(true);
+    openTab({ kind: "subagents", title: "Subagents" });
   }
 
   function openAction(action) {
@@ -1050,6 +1063,11 @@ export function createWorkbench(deps) {
     if (modifier && !event.shiftKey && !event.altKey && key === "j") {
       event.preventDefault();
       openGoal();
+      return;
+    }
+    if (modifier && !event.shiftKey && !event.altKey && key === "g") {
+      event.preventDefault();
+      openSubagents();
       return;
     }
     if (modifier && !event.shiftKey && !event.altKey && key === "\\") {

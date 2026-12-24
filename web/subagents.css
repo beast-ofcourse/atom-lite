@@ -1,0 +1,131 @@
+.wb-subagents-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sa-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border, #2c303a);
+}
+
+.sa-summary {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.sa-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sa-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-dim, #8a90a2);
+  font-size: 12px;
+}
+
+.sa-row {
+  border: 1px solid var(--border, #2c303a);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface-alt, rgba(255, 255, 255, 0.02));
+}
+
+.sa-row[data-status="running"] {
+  border-color: var(--accent, #6ea8fe);
+}
+
+.sa-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.sa-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sa-row-title {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sa-row-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-dim, #8a90a2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sa-stop,
+.sa-stop-all {
+  flex: none;
+  cursor: pointer;
+}
+
+.sa-stop:disabled,
+.sa-stop-all:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sa-row-details {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #2c303a);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim, #8a90a2);
+  word-break: break-word;
+}
+
+.subagents-toggle {
+  position: relative;
+}
+
+.subagents-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  padding: 0 3px;
+  background: var(--accent, #6ea8fe);
+  color: var(--bg, #14161d);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+
+.subagents-toggle.has-running {
+  color: var(--accent, #6ea8fe);
+}
+
+@media (max-width: 720px) {
+  .sa-row-main {
+    flex-wrap: wrap;
+  }
+}

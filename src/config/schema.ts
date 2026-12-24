@@ -321,6 +321,7 @@ export const KeybindingsConfigSchema = z
     cycleVariant: z.string().nullable().default(null),
     cycleThinking: z.string().nullable().default(null),
     toggleGoalPanel: z.string().nullable().default("ctrl+j"),
+    toggleSubagentPanel: z.string().nullable().default("ctrl+g"),
     inputHistoryUp: z.string().nullable().default("up"),
     inputHistoryDown: z.string().nullable().default("down"),
   })

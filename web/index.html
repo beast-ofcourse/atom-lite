@@ -33,6 +33,7 @@
     <link rel="stylesheet" href="/pdf-view.css" />
     <link rel="stylesheet" href="/review.css" />
     <link rel="stylesheet" href="/terminal.css" />
+    <link rel="stylesheet" href="/subagents.css" />
     <link rel="stylesheet" href="/mention.css" />
   </head>
   <body class="is-empty">
@@ -414,6 +415,18 @@
             </svg>
           </button>
           <div class="head-right">
+            <button
+              class="icon-btn subagents-toggle"
+              id="subagents-toggle"
+              type="button"
+              aria-label="Open subagents"
+              title="Subagents (Ctrl+G)"
+            >
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-agent"></use>
+              </svg>
+              <span class="subagents-badge" id="subagents-badge" hidden></span>
+            </button>
             <button
               class="icon-btn goal-toggle"
               id="goal-toggle"

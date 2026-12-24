@@ -29,6 +29,7 @@ import {
   type SubagentEnvelope,
 } from "./subagent-envelope.js";
 import { errorCode, errorMessage } from "./error-info.js";
+import { subagentViews, type SubagentView } from "./subagent-view.js";
 
 const OUTPUT_DIR = join(tmpdir(), "atom-lite-task-output");
 
@@ -221,6 +222,7 @@ export class BackgroundTaskManager {
   private counter = 0;
   private completedQueue: string[] = [];
   private onComplete?: (task: BackgroundTask) => void;
+  private subscribers = new Set<(views: SubagentView[]) => void>();
   private store?: TaskStore;
   private recoverers = new Map<JobKind, JobRecoverer>();
   private producers = new Map<JobKind, JobProducer>();
@@ -234,6 +236,23 @@ export class BackgroundTaskManager {
 
   setOnComplete(callback: (task: BackgroundTask) => void): void {
     this.onComplete = callback;
+  }
+
+  subscribe(listener: (views: SubagentView[]) => void): () => void {
+    this.subscribers.add(listener);
+    return () => this.subscribers.delete(listener);
+  }
+
+  private notify(): void {
+    if (this.subscribers.size === 0) return;
+    const views = subagentViews(this.list());
+    for (const listener of this.subscribers) {
+      try {
+        listener(views);
+      } catch {
+        // Subscriber failures must never break the job that caused them.
+      }
+    }
   }
 
   registerRecovery(kind: JobKind, recoverer: JobRecoverer): void {
@@ -439,6 +458,7 @@ export class BackgroundTaskManager {
         .then(() => recoverer(descriptor))
         .then(resume, abandon);
     }
+    this.notify();
   }
 
   private recordRestored(record: BackgroundTask): void {
@@ -505,6 +525,7 @@ export class BackgroundTaskManager {
     this.attachSupervised(task, descriptor);
     const snapshot = this.snapshot(task);
     this.persist(snapshot);
+    this.notify();
     return snapshot;
   }
 
@@ -541,6 +562,7 @@ export class BackgroundTaskManager {
     this.attach(task, child, priorOutput);
     const snapshot = this.snapshot(task);
     this.persist(snapshot);
+    this.notify();
     return snapshot;
   }
 
@@ -583,6 +605,7 @@ export class BackgroundTaskManager {
     const outputPath = writeOutputFile("", id);
     task.outputPath = outputPath;
     this.persist(this.snapshot(task));
+    this.notify();
 
     let active = true;
     let timedOut = false;
@@ -844,6 +867,7 @@ export class BackgroundTaskManager {
     this.completedQueue.push(task.id);
     const settled = this.snapshot(task);
     this.persist(settled);
+    this.notify();
     const waiters = task.waiters;
     task.waiters = [];
     for (const waiter of waiters) waiter(settled);
@@ -924,6 +948,7 @@ export class BackgroundTaskManager {
     if (patch.path !== undefined) t.path = patch.path;
     const snapshot = this.snapshot(t);
     this.persist(snapshot);
+    this.notify();
     return snapshot;
   }
 
@@ -944,8 +969,20 @@ export class BackgroundTaskManager {
   }
 
   cancelAll(): BackgroundTask[] {
+    return this.cancelMatching(() => true);
+  }
+
+  cancelSubagents(): BackgroundTask[] {
+    return this.cancelMatching((t) => t.type === "subagent");
+  }
+
+  cancelExcept(kind: JobKind): BackgroundTask[] {
+    return this.cancelMatching((t) => t.type !== kind);
+  }
+
+  private cancelMatching(match: (t: InternalTask) => boolean): BackgroundTask[] {
     return [...this.tasks.values()]
-      .filter((t) => t.status === "running")
+      .filter((t) => t.status === "running" && match(t))
       .map((t) => this.cancelTask(t));
   }
 

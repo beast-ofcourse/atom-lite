@@ -20,6 +20,18 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+test("subagent panel keybinding defaults to ctrl+g and can be disabled", () => {
+  assert.equal(
+    findRow(buildShortcutRows({}), "Focus subagent panel")?.key,
+    "ctrl+g",
+  );
+  assert.equal(
+    findRow(buildShortcutRows({ toggleSubagentPanel: null }), "Focus subagent panel")
+      ?.disabled,
+    true,
+  );
+});
+
 // Contract: configurable actions show their resolved binding, with config
 // defaults when unset and (disabled) when explicitly null.
 test("rows reflect configured bindings, defaults, and disabled actions", () => {

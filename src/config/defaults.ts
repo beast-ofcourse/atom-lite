@@ -97,6 +97,7 @@ export const DEFAULT_CONFIG = {
     scrollDown: "ctrl+down",
     toggleThinking: "ctrl+t",
     toggleGoalPanel: "ctrl+j",
+    toggleSubagentPanel: "ctrl+g",
     inputHistoryUp: "up",
     inputHistoryDown: "down",
   },

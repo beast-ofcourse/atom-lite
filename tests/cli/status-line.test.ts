@@ -38,6 +38,20 @@ test("status line shows the active persona beside the mode", () => {
   assert.ok(plain[0].trimEnd().endsWith("variant: medium"));
 });
 
+test("status line shows running subagent count only when positive", () => {
+  const on = render(
+    { ...PLAIN, subagents: 2 },
+    100,
+    darkTheme,
+  ).map(stripTerminalSequences);
+  assert.match(on[0], /subagents:2/);
+
+  const off = render({ ...PLAIN, subagents: 0 }, 100, darkTheme).map(
+    stripTerminalSequences,
+  );
+  assert.doesNotMatch(off[0], /subagents:/);
+});
+
 test("status line shows the bash-only indicator independently of the mode", () => {
   const on = render(
     { ...PLAIN, mode: "plan", bashOnly: true },

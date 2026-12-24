@@ -19,6 +19,7 @@ import {
   BackgroundTaskManager,
   createTaskStore,
 } from "../../dist/runtime/background-tasks.js";
+import { subagentViews } from "../../dist/runtime/subagent-view.js";
 import {
   readSupervised,
   spawnSupervised,
@@ -780,4 +781,94 @@ test("a finished task with a pending worktree is not pruned", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("subscribe delivers sanitized subagent views on start, patch, settle, and cancel", async () => {
+  const mgr = new BackgroundTaskManager();
+  const snapshots: Array<ReturnType<typeof subagentViews>> = [];
+  const unsubscribe = mgr.subscribe((views) => snapshots.push(views));
+  const never = () => new Promise<string>(() => {});
+  const a = mgr.startJob({ kind: "subagent", title: "Alpha", run: never });
+  const shell = mgr.startJob({ kind: "shell", command: "sleep", run: never });
+  const b = mgr.startJob({ kind: "subagent", title: "Beta", run: never });
+
+  const latest = () => snapshots[snapshots.length - 1];
+  assert.ok(snapshots.length >= 3);
+  assert.deepEqual(
+    latest().map((v) => v.id),
+    [a.id, b.id],
+  );
+  assert.equal(latest()[0].title, "Alpha");
+  assert.equal(latest()[0].status, "running");
+  assert.ok(latest()[0].elapsedMs >= 0);
+  assert.equal("output" in latest()[0], false);
+  assert.equal("recovery" in latest()[0], false);
+  assert.equal("metadata" in latest()[0], false);
+
+  mgr.patchTask(b.id, { agent: "reviewer", model: "cheap" });
+  assert.equal(latest().find((v) => v.id === b.id)?.agent, "reviewer");
+  assert.equal(latest().find((v) => v.id === b.id)?.model, "cheap");
+
+  const beforeCancel = snapshots.length;
+  mgr.cancel(a.id);
+  assert.ok(snapshots.length > beforeCancel);
+  assert.equal(latest().find((v) => v.id === a.id)?.status, "cancelled");
+  assert.equal(mgr.get(shell.id)?.status, "running");
+
+  unsubscribe();
+  const afterUnsubscribe = snapshots.length;
+  mgr.cancel(b.id);
+  mgr.cancel(shell.id);
+  assert.equal(snapshots.length, afterUnsubscribe);
+});
+
+test("cancelSubagents and cancelExcept scope cancellation by job kind", () => {
+  const mgr = new BackgroundTaskManager();
+  const never = () => new Promise<string>(() => {});
+  const cancelled: string[] = [];
+  mgr.registerProducer("subagent", (_p, registerCancel, fields) => {
+    registerCancel(fields.cancel);
+    return new Promise<string>(() => {});
+  });
+  mgr.registerProducer("image", (_p, registerCancel, fields) => {
+    registerCancel(fields.cancel);
+    return new Promise<string>(() => {});
+  });
+  const a = mgr.startProducedJob("subagent", {}, { cancel: () => cancelled.push("a") });
+  const b = mgr.startProducedJob("subagent", {}, { cancel: () => cancelled.push("b") });
+  const image = mgr.startProducedJob("image", {}, { cancel: () => cancelled.push("image") });
+  const shell = mgr.startJob({ kind: "shell", command: "sleep", run: never });
+
+  const stopped = mgr.cancelSubagents();
+  assert.deepEqual(stopped.map((t) => t.id), [a.id, b.id]);
+  assert.ok(stopped.every((t) => t.status === "cancelled"));
+  assert.equal(mgr.get(image.id)?.status, "running");
+  assert.equal(mgr.get(shell.id)?.status, "running");
+  assert.deepEqual(cancelled.sort(), ["a", "b"]);
+  assert.deepEqual(mgr.cancelSubagents(), []);
+
+  const rest = mgr.cancelExcept("subagent");
+  assert.deepEqual(rest.map((t) => t.id), [image.id, shell.id]);
+  assert.ok(rest.every((t) => t.status === "cancelled"));
+  assert.deepEqual(cancelled.sort(), ["a", "b", "image"]);
+  assert.deepEqual(mgr.cancelExcept("subagent"), []);
+});
+
+test("stopping one subagent leaves its sibling running and frees its slot", async () => {
+  const mgr = new BackgroundTaskManager();
+  const never = () => new Promise<string>(() => {});
+  const a = mgr.startJob({ kind: "subagent", run: never });
+  const b = mgr.startJob({ kind: "subagent", run: never });
+  assert.equal(mgr.cancel(a.id)?.status, "cancelled");
+  assert.equal(mgr.cancel(a.id)?.status, "cancelled");
+  assert.equal(mgr.cancel("bg-missing"), undefined);
+  assert.equal(mgr.get(b.id)?.status, "running");
+  mgr.registerProducer("subagent", () => new Promise<string>(() => {}));
+  for (let i = 0; i < 3; i++) {
+    mgr.startProducedJob("subagent");
+  }
+  assert.throws(
+    () => mgr.startProducedJob("subagent"),
+    /too many background tasks/,
+  );
 });

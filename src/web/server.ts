@@ -36,6 +36,7 @@ import {
 } from "./terminal-process.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent } from "../agent/types.js";
+import type { SubagentView } from "../runtime/subagent-view.js";
 import {
   InMemorySession,
   type JsonlSessionStore,
@@ -192,6 +193,13 @@ export interface WebServerOptions {
   allowedHost?: string;
   /** Open the shell behind a browser terminal; replaceable to control timing. */
   openTerminal?: typeof openTerminalProcess;
+  /** Shared subagent roster and per-agent stop control. */
+  subagents?: {
+    list(): SubagentView[];
+    cancel(id: string): unknown;
+    cancelSubagents(): unknown;
+    subscribe(listener: (views: SubagentView[]) => void): () => void;
+  };
 }
 
 export interface WebServerHandle {
@@ -1086,6 +1094,16 @@ export async function startWebServer(
     if (client.readyState === 1) client.send(JSON.stringify(message));
   };
 
+  const broadcastSubagents = (): void => {
+    broadcast({
+      type: "subagents",
+      subagents: options.subagents?.list() ?? [],
+    });
+  };
+  const unsubscribeSubagents = options.subagents?.subscribe(() => {
+    broadcastSubagents();
+  });
+
   const emitEvent = (event: AgentEvent): void => {
     if (event.type === "usage") {
       turnOutputTokens += event.output ?? 0;
@@ -1113,7 +1131,7 @@ export async function startWebServer(
     }
     broadcast({ type: "event", event });
     if (event.type === "background_task_complete") {
-      if (!closing && !turnRunning) {
+      if (event.status !== "cancelled" && !closing && !turnRunning) {
         turnPromise = runTurn(
           "Continue with the background task result.",
         ).catch((err) => {
@@ -3034,6 +3052,25 @@ export async function startWebServer(
         denyPendingApprovals();
         activeAbort.abort();
         return;
+      case "list_subagents":
+        broadcastSubagents();
+        return;
+      case "stop_subagent":
+        if (!requireController(client)) return;
+        if (!options.subagents?.cancel(message.id)) {
+          sendTo(client, {
+            type: "error",
+            message: `TASK_NOT_FOUND: no subagent "${message.id}"`,
+          });
+          return;
+        }
+        broadcastSubagents();
+        return;
+      case "stop_subagents":
+        if (!requireController(client)) return;
+        options.subagents?.cancelSubagents();
+        broadcastSubagents();
+        return;
       case "list_sessions":
         sendTo(client, { type: "sessions", sessions: listSessions() });
         return;
@@ -3441,6 +3478,10 @@ export async function startWebServer(
         truncated: replayTruncated,
       });
     }
+    sendTo(ws, {
+      type: "subagents",
+      subagents: options.subagents?.list() ?? [],
+    });
     // A prompt that was pending when the previous client dropped is handed
     // to whoever controls the session now.
     sendPendingApprovals(ws);
@@ -3510,6 +3551,7 @@ export async function startWebServer(
       closePromise = (async () => {
         closing = true;
         clearInterval(heartbeatTimer);
+        unsubscribeSubagents?.();
         if (pendingTerminalOpens.size > 0) {
           await Promise.allSettled([...pendingTerminalOpens]);
         }

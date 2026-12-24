@@ -751,6 +751,7 @@ export class AgentRuntime {
       this.onEvent?.({
         type: "background_task_complete",
         id: t.id,
+        kind: t.type,
         status: t.status,
         exitCode: t.exitCode,
       });
@@ -2784,7 +2785,7 @@ export class AgentRuntime {
           }
         }
         if (signal.aborted) {
-          this.backgroundTasks?.cancelAll();
+          this.backgroundTasks?.cancelExcept("subagent");
           throw new Error("USER_CANCELLED");
         }
 
@@ -3666,7 +3667,7 @@ export class AgentRuntime {
       // The while(true) loop always returns or throws from inside; this line is unreachable but satisfies the return type.
       return "TASK_BUDGET_REACHED";
     } finally {
-      if (signal.aborted) this.backgroundTasks?.cancelAll();
+      if (signal.aborted) this.backgroundTasks?.cancelExcept("subagent");
       await drainPendingUpdates();
       const postTurnStartedAt = Date.now();
       try {

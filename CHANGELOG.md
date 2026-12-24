@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## Unreleased
+
+### Added
+
+- `subagents`: independent lifecycle and user-facing control in both interfaces. Stopping the parent turn leaves running subagents alive while still cancelling shell, image, and Code Mode jobs. The background task manager publishes sanitized subagent views on start, patch, settle, and cancel, and exposes scoped per-agent and stop-all operations. User-initiated cancellation aborts the child model turn and declared checks, preserves a pending worktree, and suppresses the parent auto-continue turn.
+- `cli`: `/subagents` and the default `ctrl+g` keybinding focus a compact subagent side panel with arrow-key selection, `s`/`x` stop selected, `a` stop all, and Escape to return focus. A `subagents:<n>` status-line count shows active workers when the panel is closed.
+- `web`: a Subagents workbench tab and header badge with a running count, live roster updates over WebSocket, expandable row details, per-row Stop and Stop all controls, `/subagents`, `ctrl/cmd+g`, and controller-only authorization for stop messages.
+- `config`: user-config `keybindings.toggleSubagentPanel` (default `"ctrl+g"`).
+
 ## v1.1.2 — 2026-12-24
 
 ### Added

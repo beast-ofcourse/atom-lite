@@ -12,6 +12,7 @@ import type { UsageAttribution, UsageLedger } from "../usage/ledger.js";
 import type { AtomEvent } from "../extensions/types.js";
 import type { LockManager } from "../runtime/locks.js";
 import type { CodeModeSurface } from "../codemode/selection.js";
+import type { JobKind } from "../runtime/background-tasks.js";
 
 /** Timing for one model call within a turn. Contains no prompt, tool, or answer text. */
 export interface TurnStepTiming {
@@ -121,6 +122,7 @@ export type AgentEvent =
   | {
       type: "background_task_complete";
       id: string;
+      kind: JobKind;
       status: string;
       exitCode: number | null;
     }

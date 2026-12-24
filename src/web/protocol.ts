@@ -3,6 +3,7 @@ import { clampVariantId } from "../providers/model-catalog.js";
 import type { QuestionPrompt } from "../runtime/questions.js";
 import type { SessionEvent, SessionSummary } from "../sessions/events.js";
 import type { ToolInventoryEntry } from "../tools/inventory.js";
+import type { SubagentView } from "../runtime/subagent-view.js";
 
 /**
  * The JSON protocol between the browser and `atom-lite --serve`. Kept in one
@@ -170,6 +171,9 @@ export type ClientMessage =
   | { type: "recall_input"; text?: string }
   | { type: "edit_last_prompt"; text: string }
   | { type: "stop" }
+  | { type: "list_subagents" }
+  | { type: "stop_subagent"; id: string }
+  | { type: "stop_subagents" }
   | {
       type: "approval";
       id: string;
@@ -283,6 +287,7 @@ export type ServerMessage =
       goal: import("../runtime/goal.js").GoalState | null;
     }
   | { type: "event"; event: AgentEvent }
+  | { type: "subagents"; subagents: SubagentView[] }
   | {
       type: "replay";
       turnId: number;
@@ -465,6 +470,15 @@ export function parseClientMessage(raw: string): ClientParseResult {
     }
     case "stop":
       return { message: { type: "stop" } };
+    case "list_subagents":
+      return { message: { type: "list_subagents" } };
+    case "stop_subagent": {
+      const id = terminalId(value.id);
+      if (!id) return { error: "stop_subagent needs an id" };
+      return { message: { type: "stop_subagent", id } };
+    }
+    case "stop_subagents":
+      return { message: { type: "stop_subagents" } };
     case "approval": {
       const decision = value.decision;
       if (

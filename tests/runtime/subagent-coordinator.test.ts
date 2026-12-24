@@ -1212,3 +1212,62 @@ test("checks are rejected when the persona denies bash", async () => {
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("stopping one subagent preserves its worktree and leaves a sibling running", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-stop-one-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    let workerACalls = 0;
+    const provider = new FakeProvider([], {
+      respond: (request) => {
+        const text = JSON.stringify(request.messages);
+        if (text.includes("WORKER-B")) return submit(undefined, "B done");
+        workerACalls++;
+        if (workerACalls === 1) {
+          return call("bash", { command: "echo changed > changed.txt" });
+        }
+        return { text: "still working" };
+      },
+    });
+    const { mgr, start } = harness({
+      workspace: parent,
+      provider,
+      worktreeService,
+    });
+    const a = start({ prompt: "WORKER-A" });
+    const b = start({ prompt: "WORKER-B" });
+    const deadline = Date.now() + 10_000;
+    let worktreePath: string | undefined;
+    while (!worktreePath || !existsSync(join(worktreePath, "changed.txt"))) {
+      worktreePath = mgr.get(a.id)?.metadata?.worktreePath as
+        | string
+        | undefined;
+      if (worktreePath && existsSync(join(worktreePath, "changed.txt"))) break;
+      if (Date.now() > deadline) throw new Error("worker A never wrote its file");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    assert.equal(mgr.cancel(a.id)?.status, "cancelled");
+    const stopped = await waitForEnvelope(
+      mgr,
+      a.id,
+      (entry) => entry.status === "cancelled",
+    );
+    assert.equal(stopped.error?.code, "USER_CANCELLED");
+    assert.equal(stopped.worktree?.state, "pending");
+    assert.ok(stopped.worktree?.patchPath);
+    assert.ok(existsSync(worktreePath!), "changed worktree preserved");
+    assert.equal(
+      readFileSync(join(worktreePath!, "changed.txt"), "utf8"),
+      "changed\n",
+    );
+
+    const sibling = await settled(mgr, b);
+    assert.equal(sibling?.status, "completed");
+    assert.equal(sibling?.envelope?.summary, "B done");
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});

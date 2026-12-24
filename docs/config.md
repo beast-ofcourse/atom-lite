@@ -620,6 +620,7 @@ Keyboard shortcut overrides. All fields are nullable; set a field to `null` to d
 | `cycleVariant`     | string or null | `null`        | Cycle to the next variant of the current model. |
 | `cycleThinking`    | string or null | `null`        | Legacy alias for `cycleVariant`.                |
 | `toggleGoalPanel`  | string or null | `"ctrl+j"`    | Toggle the goal panel.                          |
+| `toggleSubagentPanel` | string or null | `"ctrl+g"` | Focus or hide the subagent panel.             |
 | `inputHistoryUp`   | string or null | `"up"`        | Previous input history.                         |
 | `inputHistoryDown` | string or null | `"down"`      | Next input history.                             |
 

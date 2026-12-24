@@ -28,6 +28,8 @@ import {
   type Session,
 } from "../../dist/sessions/store.js";
 import { startWebServer, webThemeFor } from "../../dist/web/server.js";
+import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
+import { subagentViews } from "../../dist/runtime/subagent-view.js";
 import {
   clampVariant,
   legacyEffortVariant,
@@ -120,6 +122,7 @@ async function start(
     questions?: any;
     pickDirectory?: () => Promise<string | null>;
     allowedHost?: string;
+    subagents?: Parameters<typeof startWebServer>[0]["subagents"];
   } = {},
 ) {
   return startWebServer({
@@ -159,6 +162,7 @@ async function start(
     maxMessageBytes: extras.maxMessageBytes,
     maxReplayBytes: extras.maxReplayBytes,
     allowedHost: extras.allowedHost,
+    subagents: extras.subagents,
     port: 0,
     openBrowser: false,
   });
@@ -5665,6 +5669,106 @@ test("a new session applies the per-model default variant", async () => {
     );
   } finally {
     client.close();
+    await server.close();
+  }
+});
+
+test("subagent protocol parses list, stop-one, and stop-all messages", () => {
+  assert.deepEqual(parseClientMessage('{"type":"list_subagents"}'), {
+    message: { type: "list_subagents" },
+  });
+  assert.deepEqual(
+    parseClientMessage('{"type":"stop_subagent","id":"bg-1"}'),
+    { message: { type: "stop_subagent", id: "bg-1" } },
+  );
+  assert.deepEqual(parseClientMessage('{"type":"stop_subagents"}'), {
+    message: { type: "stop_subagents" },
+  });
+  assert.equal(
+    "error" in parseClientMessage('{"type":"stop_subagent"}'),
+    true,
+  );
+  assert.equal(
+    "error" in parseClientMessage('{"type":"stop_subagent","id":""}'),
+    true,
+  );
+});
+
+test("web subagent roster streams live updates and controller-gated stops", async () => {
+  const mgr = new BackgroundTaskManager();
+  const never = () => new Promise<string>(() => {});
+  const a = mgr.startJob({ kind: "subagent", title: "Worker A", run: never });
+  const subagents = {
+    list: () => subagentViews(mgr.list()),
+    cancel: (id: string) => mgr.cancel(id),
+    cancelSubagents: () => mgr.cancelSubagents(),
+    subscribe: (listener: (views: ReturnType<typeof subagentViews>) => void) =>
+      mgr.subscribe(listener),
+  };
+  const built = buildRuntime([{ text: "parent alive" }]);
+  const server = await start(built, { subagents });
+  const controller = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    const initial = await controller.waitFor("subagents");
+    assert.deepEqual(
+      initial.subagents.map((v: any) => v.id),
+      [a.id],
+    );
+    assert.equal(initial.subagents[0].title, "Worker A");
+    assert.equal(initial.subagents[0].status, "running");
+    assert.equal("output" in initial.subagents[0], false);
+
+    const b = mgr.startJob({ kind: "subagent", title: "Worker B", run: never });
+    const live = await controller.waitForMatchingFrom(
+      0,
+      (m) => m.type === "subagents" && m.subagents.length === 2,
+    );
+    assert.deepEqual(
+      live.subagents.map((v: any) => v.id),
+      [a.id, b.id],
+    );
+
+    const turn = built.runtime.runAgentTurn(
+      "parent turn",
+      built.session,
+      new AbortController().signal,
+    );
+    controller.send({ type: "stop_subagent", id: a.id });
+    const stoppedOne = await controller.waitForMatchingFrom(
+      0,
+      (m) =>
+        m.type === "subagents" &&
+        m.subagents.some((v: any) => v.id === a.id && v.status === "cancelled"),
+    );
+    assert.equal(
+      stoppedOne.subagents.find((v: any) => v.id === b.id).status,
+      "running",
+    );
+    assert.equal(mgr.get(a.id)?.status, "cancelled");
+    assert.equal(mgr.get(b.id)?.status, "running");
+
+    const viewer = new Client(server.wsUrl);
+    await viewer.open();
+    await viewer.waitFor("subagents");
+    viewer.send({ type: "stop_subagents" });
+    const denied = await viewer.waitForNext("error");
+    assert.match(denied.message, /read-only viewer/i);
+    assert.equal(mgr.get(b.id)?.status, "running");
+
+    controller.send({ type: "stop_subagents" });
+    const stoppedAll = await controller.waitForMatchingFrom(
+      0,
+      (m) =>
+        m.type === "subagents" &&
+        m.subagents.every((v: any) => v.status === "cancelled"),
+    );
+    assert.equal(stoppedAll.subagents.length, 2);
+    assert.equal(await turn, "parent alive");
+
+    viewer.close();
+  } finally {
+    controller.close();
     await server.close();
   }
 });

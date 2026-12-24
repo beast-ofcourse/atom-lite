@@ -97,6 +97,8 @@ export interface CommandContext {
   resetTools?(): string;
   /** Open the interactive tool picker; false when no picker is available. */
   openToolsPicker?(): boolean;
+  /** Focus the interactive subagent panel; false when not interactive. */
+  openSubagentsPanel?(): boolean;
   switchModel(target: string): void;
   startProviderSetup(profile: string): void;
   setVariant(variant: string): void;
@@ -1252,6 +1254,16 @@ export function createCommandRegistry(
     run(ctx, args) {
       const output = runToolsCommand(args, ctx);
       if (output !== undefined) ctx.appendLine(output);
+    },
+  });
+  registry.register({
+    name: "subagents",
+    description: "show running subagents and stop selected workers",
+    category: "Tools",
+    run(ctx) {
+      if (!ctx.openSubagentsPanel?.()) {
+        ctx.appendLine("subagents panel is only available in the interactive TUI");
+      }
     },
   });
   registry.register({

@@ -61,6 +61,7 @@ The dock keeps several tools open as tabs. Each tab shows a type icon and a titl
 | ------------------ | ------------------------------------------------------------ |
 | `ctrl/cmd+shift+r` | Toggle the dock                                              |
 | `ctrl/cmd+j`       | Open the Goal tab                                            |
+| `ctrl/cmd+g`       | Open the Subagents tab                                       |
 | `ctrl/cmd+alt+p`   | Open a file tab and focus its filter                         |
 | `ctrl/cmd+alt+t`   | Open a terminal tab                                          |
 | `ctrl/cmd+alt+r`   | Open the Review tab                                          |
@@ -117,6 +118,10 @@ Activating a terminal focuses the emulator's text area. Pointer-down in the pane
 ### Goal
 
 The goal renders in the Goal tab. It shows the goal statement, status, criteria, and constraints, and a context notice reports compaction starting or failing. Goal state is restored on resume. `/goal` works in the browser with the same forms as the terminal; like other mutators, it is refused for read-only viewers and while a turn runs.
+
+### Subagents
+
+The **Subagents** tab opens from the header button with a running-count badge, `/subagents`, or `ctrl/cmd+g`. It lists running workers first and recently finished ones below, capped at eight rows, with status, persona, model, title, and elapsed time. The server streams the roster on connect and on every state change. Select a row to expand its task id, child session id, worktree state, error code, and summary. Each running row has a **Stop** button, and the header offers **Stop all**; both stop only subagents and leave the active turn running. Read-only viewers can inspect the roster but cannot stop workers, and the server rejects their stop messages.
 
 ### File references
 

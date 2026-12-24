@@ -14,6 +14,8 @@ export interface StatusLineParts {
   agent?: string;
   /** Animated agent state, rendered inline on the status row. Already styled. */
   activity?: string;
+  /** Running subagent count, rendered when greater than zero. */
+  subagents?: number;
   /** Workspace path and branch, rendered dim beside the model. */
   cwd?: string;
 }
@@ -68,10 +70,15 @@ export class StatusLine implements Component {
       ? tokens.accent(`agent:${this.parts.agent}`)
       : "";
     const bashOnlyPart = this.parts.bashOnly ? tokens.accent("bash-only") : "";
+    const subagentsPart =
+      this.parts.subagents && this.parts.subagents > 0
+        ? tokens.accent(`subagents:${this.parts.subagents}`)
+        : "";
     const right = [
       agentPart,
       modePart,
       bashOnlyPart,
+      subagentsPart,
       this.parts.activity,
       this.parts.variant ? tokens.dim(this.parts.variant) : "",
     ]
