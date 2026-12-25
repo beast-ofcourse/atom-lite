@@ -1513,6 +1513,36 @@ body.sidebar-collapsed .sidebar-toggle-main,
   color: var(--text-faint);
 }
 
+/* ---------- math ---------- */
+
+.math-block {
+  margin: 0 0 1.25em;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.katex {
+  color: inherit;
+  font-size: 1.05em;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+.katex-error {
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.math-pending {
+  font-family: var(--font-mono);
+  opacity: 0.7;
+}
+
 /* ---------- inline HTML/XML/SVG previews ---------- */
 
 .html-preview-block,

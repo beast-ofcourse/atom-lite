@@ -298,6 +298,14 @@ bundle is loaded lazily on first use, uses `securityLevel: "strict"`, and is
 re-rendered on theme changes. If parsing or loading fails, the original source
 and Copy button remain usable with a quiet "preview unavailable" note.
 
+Math renders with KaTeX 0.19.1 through `web/math.js`, installed on both
+markdown-it instances so chat messages and Markdown file previews match.
+Inline `$...$` and `\(...\)`, display `$$...$$` and `\[...\]`, and fenced
+`math`, `latex`, or `tex` blocks render as display math. `trust: false` blocks
+link and raw-HTML TeX commands, and `throwOnError: false` leaves malformed TeX
+as escaped text. The streaming tail stays plain source until the block settles.
+Currency `$`, code spans, escaped `\$`, and unclosed delimiters stay plain text.
+
 Inline HTML and SVG previews: a fenced `html`/`xhtml`/`svg` block, or a
 standalone block of raw HTML in the message, becomes an `.html-preview-block`
 card reusing the code-head chrome with a Preview/Source toggle and Copy. The
@@ -692,9 +700,13 @@ chat opens a replacement before the old log is removed.
   (`vendor/LICENSE.mermaid.txt`), loaded lazily only when a mermaid fence exists
 - `vendor/pdf.min.js` and `vendor/pdf.worker.min.js` — PDF.js 6.5.438, Apache-2.0
   (`vendor/LICENSE.pdf.js.txt`), loaded lazily only when a PDF tab opens
+- `vendor/katex.min.js`, `vendor/katex.min.css`, and
+  `vendor/katex-KaTeX_*.woff2` — KaTeX 0.19.1, MIT
+  (`vendor/LICENSE.katex.txt`); CSS font URLs point at the flat
+  `/vendor/katex-*.woff2` files
 
-All three are served by the local server with the same per-run token as every
-other asset. There is no build step. Model text never executes in the host page:
+All of these are served by the local server with the same per-run token as
+every other asset. There is no build step. Model text never executes in the host page:
 chat HTML renders in an opaque sandboxed frame or as attribute-stripped
 allowlist tags, and file previews keep HTML disabled. Icons are
 authored inline SVG (24×24 viewBox, 1.75 stroke) in the page's sprite.

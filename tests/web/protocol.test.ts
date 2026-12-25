@@ -669,6 +669,36 @@ test("the page is served only with the run token", async () => {
     );
     assert.equal(vendor.status, 200);
     assert.match(vendor.headers.get("content-type") ?? "", /javascript/);
+
+    assert.match(
+      html,
+      /\/vendor\/katex\.min\.js\?token=/,
+      "vendored math renderer carries the token",
+    );
+    assert.match(
+      html,
+      /\/vendor\/katex\.min\.css\?token=/,
+      "vendored math styles carry the token",
+    );
+    const mathJs = await fetch(
+      `http://127.0.0.1:${server.port}/vendor/katex.min.js?token=${server.token}`,
+    );
+    assert.equal(mathJs.status, 200);
+    assert.match(mathJs.headers.get("content-type") ?? "", /javascript/);
+    const mathCss = await fetch(
+      `http://127.0.0.1:${server.port}/vendor/katex.min.css?token=${server.token}`,
+    );
+    assert.equal(mathCss.status, 200);
+    assert.match(mathCss.headers.get("content-type") ?? "", /text\/css/);
+    const nestedFont = await fetch(
+      `http://127.0.0.1:${server.port}/vendor/fonts/KaTeX_Main-Regular.woff2?token=${server.token}`,
+    );
+    assert.equal(nestedFont.status, 404);
+    const flatFont = await fetch(
+      `http://127.0.0.1:${server.port}/vendor/katex-KaTeX_Main-Regular.woff2?token=${server.token}`,
+    );
+    assert.equal(flatFont.status, 200);
+    assert.match(flatFont.headers.get("content-type") ?? "", /font\/woff2/);
   } finally {
     await server.close();
   }

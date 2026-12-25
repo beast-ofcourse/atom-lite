@@ -32,6 +32,7 @@
 
 import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
+import { installMath, isMathFence, renderMathBlock } from "./math.js";
 import { createPacedText, firstChangedBlock } from "./stream-text.js";
 import {
   PREVIEW_MAX_CHARS,
@@ -195,6 +196,7 @@ const MARKDOWN_CACHE_MAX_CHARS = 20_000;
 const HISTORY_PAGE_EVENTS = 80;
 
 const hljs = window.hljs ?? null;
+const katex = window.katex ?? null;
 const markdown = window.markdownit
   ? window.markdownit({
       html: false,
@@ -446,6 +448,9 @@ function renderFence(tokens, idx, options, env, chat = false) {
   const token = tokens[idx];
   const info = (token.info ?? "").trim().split(/\s+/)[0] ?? "";
   const language = info || "text";
+  if (isMathFence(info)) {
+    return renderMathBlock(katex, token.content, Boolean(env?.streamTail));
+  }
   const previewKind = chat ? classifyFenceLanguage(info) : null;
   if (
     previewKind &&
@@ -527,6 +532,8 @@ function configureMarkdown(md, chat) {
 
 configureMarkdown(markdown, false);
 configureMarkdown(chatMarkdown, true);
+installMath(markdown, katex);
+installMath(chatMarkdown, katex);
 
 function renderWithCache(text, md, cache) {
   if (text.length > MARKDOWN_CACHE_MAX_CHARS) {
