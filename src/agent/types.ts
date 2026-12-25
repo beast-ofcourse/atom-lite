@@ -127,6 +127,12 @@ export type AgentEvent =
       exitCode: number | null;
     }
   | {
+      type: "subagent_event";
+      taskId: string;
+      childSessionId?: string;
+      event: AgentEvent;
+    }
+  | {
       type: "stop_gate_nudge";
       round: number;
       tool: string;

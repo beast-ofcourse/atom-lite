@@ -110,6 +110,10 @@ export class SubagentPanel implements Component {
     return this.views[this.selected];
   }
 
+  listViews(): SubagentView[] {
+    return this.views;
+  }
+
   getRunningCount(): number {
     return this.views.filter((view) => view.status === "running").length;
   }

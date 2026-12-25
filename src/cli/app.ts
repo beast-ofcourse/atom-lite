@@ -50,6 +50,7 @@ import {
 } from "../runtime/background-tasks.js";
 import { UndoManager, type UndoRecord } from "../runtime/undo.js";
 import { subagentViews } from "../runtime/subagent-view.js";
+import { SubagentTranscriptService } from "../runtime/subagent-transcript.js";
 import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import {
@@ -1106,6 +1107,10 @@ export async function run(args: string[]): Promise<void> {
   const backgroundTasks = new BackgroundTaskManager({
     shell: config.shell,
   });
+  const subagentTranscripts = new SubagentTranscriptService({
+    statusOf: (id) => backgroundTasks.get(id)?.status,
+    sessionStore: store,
+  });
   const undoManager = new UndoManager();
 
   // Surface determines only the reported label; consent resolution is
@@ -1293,6 +1298,7 @@ export async function run(args: string[]): Promise<void> {
     sessionStore: store,
     usageLedger,
     telemetry,
+    transcript: subagentTranscripts,
   });
   registerSubagentCoordinator(backgroundTasks, subagentCoordinator);
 
@@ -1530,6 +1536,12 @@ export async function run(args: string[]): Promise<void> {
         cancel: (id) => backgroundTasks.cancel(id),
         cancelSubagents: () => backgroundTasks.cancelSubagents(),
         subscribe: (listener) => backgroundTasks.subscribe(listener),
+      },
+      transcripts: {
+        get: (taskId, childSessionId) =>
+          subagentTranscripts.get(taskId, childSessionId),
+        subscribeEvents: (listener) =>
+          subagentTranscripts.subscribeEvents(listener),
       },
       approvals,
       questions,
@@ -1853,6 +1865,7 @@ export async function run(args: string[]): Promise<void> {
     { Footer },
     { GoalPanel },
     { SubagentPanel },
+    { SubagentTranscriptView },
     { ToolBox, isCompactTool },
     { UserBox },
     { ApprovalPrompt },
@@ -1881,6 +1894,7 @@ export async function run(args: string[]): Promise<void> {
     import("./footer.js"),
     import("./goal-panel.js"),
     import("./subagent-panel.js"),
+    import("./subagent-transcript-view.js"),
     import("./tool-box.js"),
     import("./user-box.js"),
     import("./approval-prompt.js"),
@@ -2360,6 +2374,57 @@ export async function run(args: string[]): Promise<void> {
     updateStatus();
     tui.requestRender();
   }
+
+  let subagentTranscriptView:
+    InstanceType<typeof SubagentTranscriptView> | undefined;
+  let subagentTranscriptHandle: ReturnType<typeof tui.showOverlay> | undefined;
+
+  function openSubagentTranscript(taskId: string): void {
+    if (!interactive) return;
+    if (!subagentTranscriptView) {
+      subagentTranscriptView = new SubagentTranscriptView({
+        theme,
+        getRows: () => terminal.rows,
+        getViews: () => subagentPanel.listViews(),
+        getTranscript: (id, childSessionId) =>
+          subagentTranscripts.get(id, childSessionId),
+        stop: (id) => backgroundTasks.cancel(id),
+        stopAll: () => backgroundTasks.cancelSubagents(),
+        status: (message) => appendLine(message, theme.tokens.dim),
+        onClose: () => closeSubagentTranscript(),
+      });
+    }
+    subagentPanelFocused = false;
+    subagentPanel.blur();
+    subagentTranscriptView.open(taskId);
+    if (!subagentTranscriptHandle) {
+      subagentTranscriptHandle = tui.showOverlay(subagentTranscriptView, {
+        width: "100%",
+        maxHeight: "100%",
+        anchor: "top-left",
+        margin: 0,
+      });
+    }
+    tui.requestRender();
+  }
+
+  function closeSubagentTranscript(): void {
+    subagentTranscriptHandle?.hide();
+    subagentTranscriptHandle = undefined;
+    subagentPanelFocused = false;
+    updateStatus();
+    tui.requestRender();
+  }
+
+  subagentTranscripts.subscribe((transcript) => {
+    if (
+      subagentTranscriptView?.isOpen &&
+      subagentTranscriptView.activeTaskId === transcript.taskId
+    ) {
+      subagentTranscriptView.setTranscript(transcript);
+      tui.requestRender();
+    }
+  });
 
   function reportShadowedBuiltinTemplates(
     templates: readonly { name: string }[],
@@ -3068,6 +3133,7 @@ export async function run(args: string[]): Promise<void> {
     configWarning.setTheme(theme);
     goalPanel.setTheme(theme);
     subagentPanel.setTheme(theme);
+    subagentTranscriptView?.setTheme(theme);
     activity.setTheme(theme);
     for (const box of toolBoxes) box.setTheme(theme);
     if (persist) {
@@ -5179,6 +5245,11 @@ export async function run(args: string[]): Promise<void> {
     if (!inner) return false;
     const child = children[Number(inner.id.slice("content:".length))];
     if (!(child instanceof ToolBox)) return false;
+    const subagentTaskId = child.getSubagentTaskId();
+    if (subagentTaskId) {
+      openSubagentTranscript(subagentTaskId);
+      return true;
+    }
     child.toggleExpanded();
     return true;
   }
@@ -5190,7 +5261,8 @@ export async function run(args: string[]): Promise<void> {
     if (event.type === "wheel") return undefined;
     if (!mouseEnabled) return { consume: true };
     handleMouseEvent(event, {
-      isModalOpen: () => uiModalOpen,
+      isModalOpen: () =>
+        uiModalOpen || (subagentTranscriptView?.isOpen ?? false),
       scrollBy: (lines) => output.scrollBy(lines),
       focusInput: () => tui.setFocus(input),
       toggleToolBox: (screenY) => toggleToolBoxAtScreenRow(screenY),
@@ -5202,6 +5274,12 @@ export async function run(args: string[]): Promise<void> {
   tui.addInputListener((data: string) => {
     // Releases and repeats must not toggle modal shortcuts twice.
     if (isKeyRelease(data) || isKeyRepeat(data)) return undefined;
+
+    if (subagentTranscriptView?.isOpen) {
+      subagentTranscriptView.handleKey(data);
+      tui.requestRender();
+      return { consume: true };
+    }
 
     // Any key other than alt+d disarms the alt+d clear-all escalation.
     const altD = matchesKey(data, Key.alt("d"));
@@ -5228,7 +5306,8 @@ export async function run(args: string[]): Promise<void> {
       const stop = matchesKey(data, "s") || matchesKey(data, "x");
       const stopAll = matchesKey(data, "a");
       const escape = matchesKey(data, Key.escape);
-      if (!up && !down && !stop && !stopAll && !escape) {
+      const open = matchesKey(data, Key.enter);
+      if (!up && !down && !stop && !stopAll && !escape && !open) {
         subagentPanelFocused = false;
         subagentPanel.blur();
         tui.requestRender();
@@ -5237,7 +5316,10 @@ export async function run(args: string[]): Promise<void> {
         else if (down) subagentPanel.move(1);
         else if (stop) subagentPanel.stopSelected();
         else if (stopAll) subagentPanel.stopAll();
-        else if (escape) {
+        else if (open) {
+          const selected = subagentPanel.selectedView;
+          if (selected) openSubagentTranscript(selected.id);
+        } else if (escape) {
           subagentPanelFocused = false;
           subagentPanel.blur();
           tui.requestRender();
@@ -5616,6 +5698,16 @@ export async function run(args: string[]): Promise<void> {
         toolBoxes[toolBoxes.length - 1];
       if (last) {
         last.setResult(e.content, { isError: e.isError, diff: e.diff });
+        if (e.name === "task") {
+          try {
+            const parsed = JSON.parse(e.content);
+            if (typeof parsed?.task_id === "string") {
+              last.setSubagentTaskId(parsed.task_id);
+            }
+          } catch {
+            // A non-JSON task result carries no subagent link.
+          }
+        }
         activity.setPhase("working");
         tui.requestRender();
       }

@@ -24,6 +24,7 @@ import {
   type SubagentStartContext,
 } from "../../dist/runtime/subagent-coordinator.js";
 import { SubagentWorktreeService } from "../../dist/runtime/subagent-worktree.js";
+import { SubagentTranscriptService } from "../../dist/runtime/subagent-transcript.js";
 import { JsonlSessionStore } from "../../dist/sessions/store.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import type { FakeResponse } from "../../dist/providers/fake.js";
@@ -111,6 +112,7 @@ interface HarnessOptions {
   telemetry?: TelemetryEmitter;
   jobTimeoutMs?: number;
   shell?: SubagentStartContext["shell"];
+  transcript?: SubagentTranscriptService;
 }
 
 function harness(options: HarnessOptions) {
@@ -124,6 +126,7 @@ function harness(options: HarnessOptions) {
     sessionStore: options.sessionStore,
     usageLedger: options.ledger,
     telemetry: options.telemetry,
+    transcript: options.transcript,
   });
   registerSubagentCoordinator(mgr, coordinator);
   const ctx: SubagentStartContext = {
@@ -1266,6 +1269,104 @@ test("stopping one subagent preserves its worktree and leaves a sibling running"
     const sibling = await settled(mgr, b);
     assert.equal(sibling?.status, "completed");
     assert.equal(sibling?.envelope?.summary, "B done");
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("coordinator records child prompt, tool activity, and status in the shared transcript", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-transcript-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const transcript = new SubagentTranscriptService();
+    const { mgr, start } = harness({
+      workspace: parent,
+      worktreeService,
+      transcript,
+      responses: [
+        call("bash", { command: "echo hi" }),
+        submit(undefined, "all done"),
+      ],
+    });
+    const task = start({ prompt: "Inspect the repo" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    const snapshot = transcript.get(task.id);
+    assert.equal(snapshot.childSessionId, done?.childSessionID);
+    assert.equal(snapshot.status, "completed");
+    const entries = snapshot.entries as any[];
+    assert.equal(entries[0].kind, "user");
+    assert.equal(entries[0].text, "Inspect the repo");
+    const bash = entries.find((e) => e.kind === "tool" && e.name === "bash");
+    assert.ok(bash, JSON.stringify(entries));
+    assert.equal(bash.status, "done");
+    assert.match(bash.content, /hi/);
+    assert.ok(
+      entries.some((e) => e.kind === "tool" && e.name === "submit_result"),
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("stopping one subagent keeps its transcript readable with cancelled status", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-transcript-stop-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const transcript = new SubagentTranscriptService();
+    let workerACalls = 0;
+    const provider = new FakeProvider([], {
+      respond: (request) => {
+        const text = JSON.stringify(request.messages);
+        if (text.includes("WORKER-B")) return submit(undefined, "B done");
+        workerACalls++;
+        if (workerACalls === 1) {
+          return call("bash", { command: "echo changed > changed.txt" });
+        }
+        return { text: "still working" };
+      },
+    });
+    const { mgr, start } = harness({
+      workspace: parent,
+      provider,
+      worktreeService,
+      transcript,
+    });
+    const a = start({ prompt: "WORKER-A" });
+    const b = start({ prompt: "WORKER-B" });
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      if (
+        transcript
+          .get(a.id)
+          .entries.some((e: any) => e.kind === "tool" && e.status === "done")
+      )
+        break;
+      if (Date.now() > deadline)
+        throw new Error("worker A tool never finished");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(mgr.cancel(a.id)?.status, "cancelled");
+    const stopped = await waitForEnvelope(
+      mgr,
+      a.id,
+      (entry) => entry.status === "cancelled",
+    );
+    assert.equal(stopped.error?.code, "USER_CANCELLED");
+    const snapshot = transcript.get(a.id);
+    assert.equal(snapshot.status, "cancelled");
+    assert.equal(snapshot.entries[0].kind, "user");
+    assert.equal((snapshot.entries[0] as any).text, "WORKER-A");
+    assert.ok(
+      snapshot.entries.some((e: any) => e.kind === "tool" && e.name === "bash"),
+    );
+    const sibling = await settled(mgr, b);
+    assert.equal(sibling?.status, "completed");
+    assert.equal(transcript.get(b.id).status, "completed");
   } finally {
     rmSync(parent, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });

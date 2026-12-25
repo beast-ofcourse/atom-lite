@@ -37,6 +37,7 @@ import {
 import type { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent } from "../agent/types.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
+import type { SubagentTranscript } from "../runtime/subagent-transcript.js";
 import type { BackgroundTask } from "../runtime/background-tasks.js";
 import {
   InMemorySession,
@@ -200,6 +201,17 @@ export interface WebServerOptions {
     cancel(id: string): BackgroundTask | undefined;
     cancelSubagents(): BackgroundTask[];
     subscribe(listener: (views: SubagentView[]) => void): () => void;
+  };
+  /** Live subagent transcripts and their raw event stream. */
+  transcripts?: {
+    get(taskId: string, childSessionId?: string): SubagentTranscript;
+    subscribeEvents?(
+      listener: (
+        taskId: string,
+        childSessionId: string | undefined,
+        event: AgentEvent,
+      ) => void,
+    ): () => void;
   };
 }
 
@@ -1106,6 +1118,37 @@ export async function startWebServer(
   const unsubscribeSubagents = options.subagents?.subscribe(() => {
     broadcastSubagents();
   });
+
+  const transcriptFor = (taskId: string): SubagentTranscript => {
+    const view = options.subagents?.list().find((item) => item.id === taskId);
+    const existing = options.transcripts?.get(taskId, view?.childSessionID);
+    if (existing) return existing;
+    return {
+      taskId,
+      ...(view?.childSessionID ? { childSessionId: view.childSessionID } : {}),
+      ...(view?.status ? { status: view.status } : {}),
+      updatedAt: Date.now(),
+      entries: [],
+      truncated: false,
+    };
+  };
+
+  const sendTranscript = (client: WebSocket, taskId: string): void => {
+    sendTo(client, {
+      type: "subagents_transcript",
+      taskId,
+      transcript: transcriptFor(taskId),
+    });
+  };
+
+  const unsubscribeTranscriptEvents = options.transcripts?.subscribeEvents?.(
+    (taskId, childSessionId, event) => {
+      broadcast({
+        type: "event",
+        event: { type: "subagent_event", taskId, childSessionId, event },
+      });
+    },
+  );
 
   const emitEvent = (event: AgentEvent): void => {
     if (event.type === "usage") {
@@ -3061,6 +3104,9 @@ export async function startWebServer(
           subagents: options.subagents?.list() ?? [],
         });
         return;
+      case "list_subagent_transcript":
+        sendTranscript(client, message.taskId);
+        return;
       case "stop_subagent":
         if (!requireController(client)) return;
         if (!options.subagents?.cancel(message.id)) {
@@ -3484,10 +3530,12 @@ export async function startWebServer(
         truncated: replayTruncated,
       });
     }
+    const initialSubagents = options.subagents?.list() ?? [];
     sendTo(ws, {
       type: "subagents",
-      subagents: options.subagents?.list() ?? [],
+      subagents: initialSubagents,
     });
+    for (const view of initialSubagents) sendTranscript(ws, view.id);
     // A prompt that was pending when the previous client dropped is handed
     // to whoever controls the session now.
     sendPendingApprovals(ws);
@@ -3558,6 +3606,7 @@ export async function startWebServer(
         closing = true;
         clearInterval(heartbeatTimer);
         unsubscribeSubagents?.();
+        unsubscribeTranscriptEvents?.();
         if (pendingTerminalOpens.size > 0) {
           await Promise.allSettled([...pendingTerminalOpens]);
         }

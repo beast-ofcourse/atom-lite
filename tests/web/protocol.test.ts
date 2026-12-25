@@ -30,6 +30,7 @@ import {
 import { startWebServer, webThemeFor } from "../../dist/web/server.js";
 import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
 import { subagentViews } from "../../dist/runtime/subagent-view.js";
+import { SubagentTranscriptService } from "../../dist/runtime/subagent-transcript.js";
 import {
   clampVariant,
   legacyEffortVariant,
@@ -123,6 +124,7 @@ async function start(
     pickDirectory?: () => Promise<string | null>;
     allowedHost?: string;
     subagents?: Parameters<typeof startWebServer>[0]["subagents"];
+    transcripts?: Parameters<typeof startWebServer>[0]["transcripts"];
   } = {},
 ) {
   return startWebServer({
@@ -163,6 +165,7 @@ async function start(
     maxReplayBytes: extras.maxReplayBytes,
     allowedHost: extras.allowedHost,
     subagents: extras.subagents,
+    transcripts: extras.transcripts,
     port: 0,
     openBrowser: false,
   });
@@ -5765,6 +5768,102 @@ test("web subagent roster streams live updates and controller-gated stops", asyn
     viewer.close();
   } finally {
     controller.close();
+    await server.close();
+  }
+});
+
+test("subagent transcript protocol parses requests and rejects malformed ids", () => {
+  assert.deepEqual(
+    parseClientMessage('{"type":"list_subagent_transcript","taskId":"bg-1"}'),
+    { message: { type: "list_subagent_transcript", taskId: "bg-1" } },
+  );
+  assert.equal(
+    "error" in parseClientMessage('{"type":"list_subagent_transcript"}'),
+    true,
+  );
+  assert.equal(
+    "error" in
+      parseClientMessage('{"type":"list_subagent_transcript","taskId":""}'),
+    true,
+  );
+});
+
+test("web streams subagent transcripts, snapshots, and live child events", async () => {
+  const mgr = new BackgroundTaskManager();
+  const never = () => new Promise<string>(() => {});
+  const a = mgr.startJob({ kind: "subagent", title: "Worker A", run: never });
+  const transcripts = new SubagentTranscriptService();
+  transcripts.ensurePrompt(a.id, "Investigate A", "child-a");
+  transcripts.record(
+    a.id,
+    { type: "assistant_delta", text: "working on it" },
+    "child-a",
+  );
+  const subagents = {
+    list: () => subagentViews(mgr.list()),
+    cancel: (id: string) => mgr.cancel(id),
+    cancelSubagents: () => mgr.cancelSubagents(),
+    subscribe: (listener: (views: ReturnType<typeof subagentViews>) => void) =>
+      mgr.subscribe(listener),
+  };
+  const built = buildRuntime([{ text: "parent alive" }]);
+  const server = await start(built, {
+    subagents,
+    transcripts: {
+      get: (taskId, childSessionId) => transcripts.get(taskId, childSessionId),
+      subscribeEvents: (listener) => transcripts.subscribeEvents(listener),
+    },
+  });
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("subagents");
+    const snapshot = await client.waitFor("subagents_transcript");
+    assert.equal(snapshot.taskId, a.id);
+    assert.equal(snapshot.transcript.childSessionId, "child-a");
+    assert.deepEqual(
+      snapshot.transcript.entries.map((entry: any) => entry.kind),
+      ["user", "assistant"],
+    );
+    assert.equal(snapshot.transcript.entries[1].text, "working on it");
+
+    transcripts.record(
+      a.id,
+      {
+        type: "tool_call",
+        id: "t1",
+        name: "bash",
+        args: { command: "echo hi" },
+      },
+      "child-a",
+    );
+    const liveEvent = await client.waitForMatching(
+      (m) => m.type === "event" && m.event.type === "subagent_event",
+    );
+    assert.equal(liveEvent.event.taskId, a.id);
+    assert.equal(liveEvent.event.childSessionId, "child-a");
+    assert.equal(liveEvent.event.event.type, "tool_call");
+    assert.equal(liveEvent.event.event.name, "bash");
+
+    client.send({ type: "list_subagent_transcript", taskId: a.id });
+    const fetched = await client.waitForMatching(
+      (m) =>
+        m.type === "subagents_transcript" && m.transcript.entries.length === 3,
+    );
+    assert.equal(fetched.transcript.entries[2].toolCallId, "t1");
+
+    client.send({ type: "list_subagent_transcript", taskId: "" });
+    const error = await client.waitFor("error");
+    assert.match(error.message, /taskId/);
+
+    assert.equal(
+      client.messages.some(
+        (m) => m.type === "subagents_transcript" && m.transcript.truncated,
+      ),
+      false,
+    );
+  } finally {
+    client.close();
     await server.close();
   }
 });

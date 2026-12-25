@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { AgentRuntime } from "../agent/loop.js";
-import type { SubagentStartInfo } from "../agent/types.js";
+import type { AgentEvent, SubagentStartInfo } from "../agent/types.js";
 import type { AgentPersona, AgentRegistry } from "../agents/registry.js";
 import { resolveToolPermission } from "../agents/permissions.js";
 import type { WebConfig } from "../config/schema.js";
@@ -61,6 +61,7 @@ import {
   type SubagentWorktreeRecord,
 } from "./subagent-worktree.js";
 import { Snapshot } from "./snapshot.js";
+import type { SubagentTranscriptService } from "./subagent-transcript.js";
 
 const EVIDENCE_EXCERPT_BYTES = 2048;
 const MAX_EVIDENCE_COMMANDS = 50;
@@ -96,6 +97,7 @@ export interface SubagentCoordinatorDeps {
   sessionStore?: JsonlSessionStore;
   usageLedger?: UsageLedger;
   telemetry?: TelemetryEmitter;
+  transcript?: SubagentTranscriptService;
 }
 
 interface PreparedSubagent {
@@ -458,6 +460,7 @@ export class SubagentCoordinator {
   private readonly sessionStore?: JsonlSessionStore;
   private readonly usageLedger?: UsageLedger;
   private readonly telemetry?: TelemetryEmitter;
+  private readonly transcript?: SubagentTranscriptService;
 
   constructor(deps: SubagentCoordinatorDeps) {
     this.backgroundTasks = deps.backgroundTasks;
@@ -465,6 +468,7 @@ export class SubagentCoordinator {
     this.sessionStore = deps.sessionStore;
     this.usageLedger = deps.usageLedger;
     this.telemetry = deps.telemetry;
+    this.transcript = deps.transcript;
   }
 
   async prepare(
@@ -622,6 +626,12 @@ export class SubagentCoordinator {
 
         throwIfAborted(controller.signal);
         childSession = await this.createChildSession(ctx, plan, taskRoot);
+        const transcript = this.transcript;
+        if (transcript) {
+          transcript.ensurePrompt(taskId, contract.prompt, childSession.id);
+          transcript.attachSession(taskId, childSession);
+          transcript.setStatus(taskId, "running", childSession.id);
+        }
         this.backgroundTasks.patchTask(taskId, {
           agent: persona.name,
           model: model.model,
@@ -694,6 +704,13 @@ export class SubagentCoordinator {
             subagentTaskId: taskId,
             ...(ctx.session.id ? { parentSessionId: ctx.session.id } : {}),
           },
+          ...(transcript
+            ? {
+                onEvent: (event: AgentEvent) => {
+                  transcript.record(taskId, event, childSession?.id);
+                },
+              }
+            : {}),
         });
 
         const packet = buildTaskPacket(plan, ctx);
@@ -909,6 +926,11 @@ export class SubagentCoordinator {
       ...(terminalError ? { error: terminalError } : {}),
     };
     this.backgroundTasks.patchTask(taskId, { envelope });
+    this.transcript?.setStatus(
+      taskId,
+      record?.status && record.status !== "running" ? record.status : status,
+      childSession?.id,
+    );
     const output = formatSubagentTaskOutput(envelope);
     if (terminalError) {
       throw Object.assign(new Error(terminalError.message), {

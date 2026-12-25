@@ -8,10 +8,13 @@
 //             | model_changed | runtime_state | models | notice
 //             | prompt_rewritten | prompt_rewrite_failed
 //             | agents | agent_changed | attachment | attachment_removed
-//             | skills | mcp | tools | subagents | directory | control | error
+//             | skills | mcp | tools | subagents | subagents_transcript
+//             | directory | control | error
 //             | terminal_started | terminal_output | terminal_exited
-//   client -> input | stop | list_subagents | stop_subagent | stop_subagents
+//   client -> input | stop | list_subagents | list_subagent_transcript
+//             | stop_subagent | stop_subagents
 //             | approval | question_response | question_dismiss
+//   event -> ... | subagent_event
 //             | list_sessions | new_session | resume_session
 //             | rename_session | delete_session | switch_model | list_agents
 //             | switch_agent | pick_workspace | browse_directory
@@ -46,9 +49,12 @@ import {
 import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 import {
+  applySubagentEvent,
   createSubagentsPane,
   refreshSubagents,
   registerSubagents,
+  selectSubagent,
+  setSubagentTranscript,
   setSubagentViews,
 } from "./subagents.js";
 // The workbench bundle (workbench, files, office/pdf/review/terminal panes)
@@ -1924,6 +1930,7 @@ function toolCard(toolCallId, name, args, status = "running") {
   card.dataset.toolCallId = toolCallId;
   card.dataset.outputText = "";
   card.dataset.outputExtra = "";
+  card.dataset.toolName = name;
   card.dataset.toolPath = toolPath(args);
 
   const live = status === "running";
@@ -1960,6 +1967,10 @@ function toolCard(toolCallId, name, args, status = "running") {
   body.append(inner);
 
   head.addEventListener("click", () => {
+    if (card.dataset.subagentTaskId) {
+      openSubagentsTabFor(card.dataset.subagentTaskId);
+      return;
+    }
     const collapsed = card.classList.toggle("tool-collapsed");
     head.setAttribute("aria-expanded", String(!collapsed));
     if (!collapsed) renderToolOutput(card);
@@ -2116,6 +2127,19 @@ function finishToolCard(card, result) {
   renderToolOutput(card);
   if (Array.isArray(result.diff) && result.diff.length > 0) {
     appendToolDiff(card, result.diff);
+  }
+  if (card.dataset.toolName === "task" && typeof result.content === "string") {
+    try {
+      const parsed = JSON.parse(result.content);
+      if (parsed && typeof parsed.task_id === "string") {
+        card.dataset.subagentTaskId = parsed.task_id;
+        card.classList.add("tool-subagent-link");
+        const head = card.querySelector(".tool-head");
+        if (head) head.title = "Open subagent transcript";
+      }
+    } catch {
+      // A non-JSON task result carries no subagent link.
+    }
   }
   const status = card.querySelector(".tool-status");
   if (status) {
@@ -2950,6 +2974,11 @@ function openSubagentsTab() {
   ensureWorkbenchOpen();
   workbench.openTab({ id: "subagents", kind: "subagents", title: "Subagents" });
   syncSubagentsToggle();
+}
+
+function openSubagentsTabFor(taskId) {
+  if (typeof taskId === "string" && taskId) selectSubagent(taskId);
+  openSubagentsTab();
 }
 
 function closeSubagentsTab() {
@@ -4447,6 +4476,9 @@ function sendBinary(frame) {
 
 function handleEvent(event) {
   switch (event.type) {
+    case "subagent_event":
+      applySubagentEvent(event.taskId, event.childSessionId, event.event);
+      break;
     case "assistant_delta":
     case "assistant_text":
       appendAssistantText(event.text);
@@ -4603,6 +4635,10 @@ function handleMessage(message) {
       break;
     case "subagents":
       setSubagentViews(message.subagents);
+      syncSubagentsToggle();
+      break;
+    case "subagents_transcript":
+      setSubagentTranscript(message.transcript);
       syncSubagentsToggle();
       break;
     case "replay":

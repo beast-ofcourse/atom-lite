@@ -238,6 +238,7 @@ export class ToolBox implements Component {
   private diffLines: string[] | undefined;
   private diffView: DiffView | undefined;
   private liveBuffer = "";
+  private subagentTaskId?: string;
   private startedAt = Date.now();
   private finishedAt: number | undefined;
   /**
@@ -291,6 +292,14 @@ export class ToolBox implements Component {
 
   get isExpanded(): boolean {
     return this.expanded;
+  }
+
+  setSubagentTaskId(taskId: string): void {
+    this.subagentTaskId = taskId;
+  }
+
+  getSubagentTaskId(): string | undefined {
+    return this.subagentTaskId;
   }
 
   setResult(content: string, options: ToolResultOptions = {}): void {
