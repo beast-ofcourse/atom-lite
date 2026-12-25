@@ -39,6 +39,7 @@ import type { AgentEvent } from "../agent/types.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
 import type { SubagentTranscript } from "../runtime/subagent-transcript.js";
 import { FrameCoalescer } from "../runtime/frame-coalescer.js";
+import { STREAM_DELTA_EVENT_TYPES } from "../runtime/subagent-transcript.js";
 import type { BackgroundTask } from "../runtime/background-tasks.js";
 import {
   InMemorySession,
@@ -1211,15 +1212,9 @@ export async function startWebServer(
       });
     }
   };
-  const SUBAGENT_DELTA_EVENTS: ReadonlySet<AgentEvent["type"]> = new Set([
-    "assistant_delta",
-    "thinking_delta",
-    "tool_output",
-    "tool_diff",
-  ]);
   const unsubscribeTranscriptEvents = options.transcripts?.subscribeEvents?.(
     (taskId, childSessionId, event) => {
-      if (!SUBAGENT_DELTA_EVENTS.has(event.type)) {
+      if (!STREAM_DELTA_EVENT_TYPES.has(event.type)) {
         flushSubagentEvents();
         broadcast({
           type: "event",

@@ -309,9 +309,9 @@ Settings for delegated subagent work and the background job desk that runs it. T
 
 `isolation` values:
 
-- `worktree` — the worker runs in a private Git worktree; the parent workspace stays unchanged until `task apply` lands the patch or `task discard` drops it. Requires a Git workspace; outside Git the task fails with `ISOLATION_UNAVAILABLE` and suggests `isolation: "shared"`.
-- `shared` — the worker edits the parent workspace directly, with no worktree and no apply step. Declared checks are allowed in this mode.
-- `readonly` — the worker keeps read-only tools and cannot change the workspace. Declared checks are rejected with `CHECKS_NOT_ALLOWED_IN_READONLY`.
+- `worktree`: the worker runs in a private Git worktree. The parent workspace stays unchanged until `task apply` lands the patch or `task discard` drops it. This mode requires a Git workspace. Outside Git the task fails with `ISOLATION_UNAVAILABLE` and suggests `isolation: "shared"`.
+- `shared`: the worker edits the parent workspace directly. There is no worktree and no apply step. Declared checks are allowed in this mode.
+- `readonly`: the worker keeps read-only tools and cannot change the workspace. Declared checks are rejected with `CHECKS_NOT_ALLOWED_IN_READONLY`.
 
 A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project config cannot add or override these settings, because a repository must not redirect delegation to a provider or model it controls, change isolation, or change concurrency and timeout limits.
 

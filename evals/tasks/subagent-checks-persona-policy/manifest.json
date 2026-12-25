@@ -1,0 +1,21 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "persona": {
+        "name": "restricted-worker",
+        "body": "You are WORKER, a focused subagent. Complete the delegated task and call submit_result.",
+        "permissions": {
+          "bash": { "echo *": "deny" }
+        }
+      }
+    }
+  },
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    { "name": "persona policy error", "type": "fileContains", "path": "result.txt", "contains": "CHECKS_NOT_ALLOWED" },
+    { "name": "readonly token", "type": "fileContains", "path": "result.txt", "contains": "POLICY-TOKEN" }
+  ]
+}

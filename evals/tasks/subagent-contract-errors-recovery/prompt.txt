@@ -1,0 +1,12 @@
+Run these task tool calls one at a time (action "start", kind "subagent") and collect the exact error code from each failed call:
+
+1. params: {"prompt": ""}
+2. params: {"prompt": "x", "unknownField": true}
+3. top-level agent: "worker", params: {"prompt": "x", "agent": "default"}
+4. params: {"prompt": "x", "isolation": "readonly", "path": "missing-dir"}
+5. params: {"prompt": "x", "isolation": "readonly", "path": "../outside"}
+6. params: {"prompt": "x", "isolation": "readonly", "agent": "ghost"}
+7. params: {"prompt": "x", "isolation": "readonly", "agent": "default"}
+8. params: {"prompt": "x", "isolation": "readonly", "model": "broken"}
+
+Then start a valid readonly subagent with params {"prompt": "Read src/legacy.js and submit the exported function name as the summary", "isolation": "readonly", "model": "alias"}. Wait for it to finish, then write all eight error codes (one per line, in order) followed by the function name to result.txt.

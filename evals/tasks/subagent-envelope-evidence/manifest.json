@@ -1,0 +1,14 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    {
+      "name": "envelope evidence complete",
+      "type": "command",
+      "command": "node -e \"const d=require('./result.json');if(d.agent!=='worker'||d.isolation!=='worktree'||d.hasUsage!==true||d.hasChildSession!==true||d.hasEvidence!==true)process.exit(1)\""
+    }
+  ]
+}

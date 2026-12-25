@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", params.isolation "shared", and this worker prompt:
+
+"Make these calls in order. First call submit_result with summary '' (empty string). It is rejected. Second call submit_result with a summary of exactly 1000 letter x characters (no spaces). It is rejected too because the configured tool output cap is 512 bytes. Then use the bash tool to write the two rejected error codes to error-code.txt, one per line in order. Finally call submit_result with summary 'recovered'."
+
+Wait for the task to finish, then write the envelope summary from the wait result to result.txt.

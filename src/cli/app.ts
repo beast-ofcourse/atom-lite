@@ -55,6 +55,7 @@ import {
   type SubagentTranscript,
 } from "../runtime/subagent-transcript.js";
 import { FrameCoalescer } from "../runtime/frame-coalescer.js";
+import { StreamCoalescer } from "./stream-coalescer.js";
 import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import {
@@ -1972,25 +1973,16 @@ export async function run(args: string[]): Promise<void> {
     STREAM_SEAL_BATCH,
     markdownThemeFor(theme),
   );
-  const streamFrame = new FrameCoalescer();
-  let pendingStreamText = "";
-  const appendPendingStreamText = (): void => {
-    if (!pendingStreamText) return;
-    streamText.append(pendingStreamText);
-    pendingStreamText = "";
-  };
-  const flushPendingStreamText = (): void => {
-    streamFrame.clear();
-    if (!pendingStreamText) return;
-    appendPendingStreamText();
+  const streamCoalescer = new StreamCoalescer((text) => {
+    if (text) streamText.append(text);
     tui.requestRender();
+  });
+  const flushPendingStreamText = (): void => {
+    if (!streamCoalescer.hasPending) return;
+    streamCoalescer.flush();
   };
   const scheduleStreamRender = (): void => {
-    if (streamFrame.hasPending) return;
-    streamFrame.schedule(() => {
-      appendPendingStreamText();
-      tui.requestRender();
-    });
+    streamCoalescer.schedule();
   };
 
   function headerLabel(): string {
@@ -2452,7 +2444,20 @@ export async function run(args: string[]): Promise<void> {
 
   const transcriptFrame = new FrameCoalescer();
   let pendingTranscript: SubagentTranscript | undefined;
-  subagentTranscripts.subscribe((transcript) => {
+  const applyPendingTranscript = (): void => {
+    const next = pendingTranscript;
+    pendingTranscript = undefined;
+    if (
+      !next ||
+      !subagentTranscriptView?.isOpen ||
+      subagentTranscriptView.activeTaskId !== next.taskId
+    ) {
+      return;
+    }
+    subagentTranscriptView.setTranscript(next);
+    tui.requestRender();
+  };
+  subagentTranscripts.subscribe((transcript, change) => {
     if (
       !subagentTranscriptView?.isOpen ||
       subagentTranscriptView.activeTaskId !== transcript.taskId
@@ -2460,19 +2465,12 @@ export async function run(args: string[]): Promise<void> {
       return;
     }
     pendingTranscript = transcript;
-    transcriptFrame.schedule(() => {
-      const next = pendingTranscript;
-      pendingTranscript = undefined;
-      if (
-        !next ||
-        !subagentTranscriptView?.isOpen ||
-        subagentTranscriptView.activeTaskId !== next.taskId
-      ) {
-        return;
-      }
-      subagentTranscriptView.setTranscript(next);
-      tui.requestRender();
-    });
+    if (change?.structural) {
+      transcriptFrame.clear();
+      applyPendingTranscript();
+      return;
+    }
+    transcriptFrame.schedule(applyPendingTranscript);
   });
 
   function reportShadowedBuiltinTemplates(
@@ -2489,8 +2487,7 @@ export async function run(args: string[]): Promise<void> {
   reportShadowedBuiltinTemplates(promptTemplates);
 
   function appendDelta(delta: string): void {
-    pendingStreamText += delta;
-    scheduleStreamRender();
+    streamCoalescer.append(delta);
   }
 
   /** Review project-local extensions and agent personas once per decision. */

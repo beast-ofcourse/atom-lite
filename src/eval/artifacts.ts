@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { formatGraderLine, trialLabel } from "./graders.js";
 import { snapshotOf } from "./baseline.js";
 import type { BaselineData, BaselineSnapshot } from "./baseline.js";
-import type { EvalReport, EvalSuite } from "./types.js";
+import { EVAL_SUITES, type EvalReport, type EvalSuite } from "./types.js";
 
 interface WriteArtifactsOptions {
   report: EvalReport;
@@ -39,7 +39,7 @@ export function writeBaselineSnapshot({
       if (!suites.regression) suites.regression = baselineData.legacy;
       if (!suites.capability) suites.capability = baselineData.legacy;
     }
-    for (const suite of ["regression", "capability"] as EvalSuite[]) {
+    for (const suite of EVAL_SUITES) {
       const suiteTasks = report.tasks.filter((t) => t.suite === suite);
       if (suiteTasks.length) {
         suites[suite] = snapshotOf(report, suiteTasks);

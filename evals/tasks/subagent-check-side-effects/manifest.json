@@ -1,0 +1,12 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    { "name": "checks verified", "type": "fileContains", "path": "result.txt", "contains": "verified:true" },
+    { "name": "worker edit applied", "type": "fileContains", "path": "src/calc.js", "contains": "x + y" },
+    { "name": "check side effect not in parent", "type": "command", "command": "node -e \"if(require('fs').existsSync('check-side-effect.txt'))process.exit(1)\"" }
+  ]
+}

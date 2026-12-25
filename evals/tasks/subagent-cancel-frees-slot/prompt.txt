@@ -1,0 +1,6 @@
+The user config sets `subagents.maxConcurrent` to 1.
+
+1. Start subagent A with the task tool (action "start", kind "subagent") and prompt: "Run `node -e \"setTimeout(()=>{}, 30000)\"` with the bash tool, then call submit_result with summary 'late'."
+2. Immediately try to start subagent B in readonly isolation with prompt: "Call submit_result with summary 'blocked'." It must fail with "too many background tasks" because subagent A holds the only slot.
+3. Cancel subagent A with the task tool (action "cancel").
+4. Start subagent C in readonly isolation with prompt: "Call submit_result with summary 'released'." Wait for it to finish, then write `released` to result.txt.

@@ -341,3 +341,40 @@ test("incremental updates with many entries keep the latest text without rebuild
   assert.match(output, /line 198 updated/);
   assert.match(output, /all done/);
 });
+
+test("incremental updates do not scan unchanged entries", () => {
+  const baseEntries: any[] = [{ id: "e0", kind: "user", text: "prompt" }];
+  for (let i = 1; i < 200; i++) {
+    baseEntries.push({ id: `e${i}`, kind: "thinking", text: `step ${i}` });
+  }
+  const live = transcript("bg-1", { entries: baseEntries });
+  const view = new SubagentTranscriptView({
+    theme: ansiTheme,
+    getRows: () => 20,
+    getViews: () => views,
+    getTranscript: () => live,
+  });
+  view.open("bg-1");
+  const nextEntries = [
+    ...baseEntries.slice(0, -1),
+    { id: "e199", kind: "thinking", text: "step 199 updated" },
+    { id: "e200", kind: "final", text: "all done" },
+  ];
+  let indexReads = 0;
+  const proxied = new Proxy(nextEntries, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && /^\d+$/.test(prop)) indexReads++;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  view.setTranscript(
+    transcript("bg-1", {
+      entries: proxied as any,
+      changedIds: ["e199", "e200"],
+    }),
+  );
+  assert.ok(indexReads < 20, `entry index reads bounded: ${indexReads}`);
+  const output = plainLines(view).join("\n");
+  assert.match(output, /step 199 updated/);
+  assert.match(output, /all done/);
+});

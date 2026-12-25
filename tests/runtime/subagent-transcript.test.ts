@@ -385,3 +385,33 @@ test("structural events flush immediately and cancel a pending delta notificatio
     "no trailing delta notification after structural flush",
   );
 });
+
+test("structural notifications are immediate and delta trailing notifications are coalesced", async () => {
+  const service = new SubagentTranscriptService();
+  const events: Array<{ kinds: string; structural?: boolean }> = [];
+  service.subscribe((transcript: any, change: any) => {
+    events.push({
+      kinds: transcript.entries.map((e: any) => e.kind).join(","),
+      structural: change?.structural,
+    });
+  });
+  prompt(service, "bg-1", "prompt");
+  assert.equal(events.at(-1)?.structural, true);
+  service.record("bg-1", { type: "assistant_delta", text: "a" });
+  assert.equal(events.at(-1)?.structural, false);
+  service.record("bg-1", { type: "assistant_delta", text: "b" });
+  service.record("bg-1", {
+    type: "tool_call",
+    id: "t1",
+    name: "read",
+    args: {},
+  });
+  assert.equal(events.at(-1)?.structural, true);
+  assert.match(events.at(-1)?.kinds ?? "", /assistant,tool/);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(
+    events.filter((entry) => entry.structural === false).length,
+    1,
+    "structural event cancelled the trailing delta notification",
+  );
+});

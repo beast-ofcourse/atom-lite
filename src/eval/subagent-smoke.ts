@@ -17,8 +17,6 @@ export interface SubagentSmokeResult {
   ok: boolean;
   failures: string[];
   report: EvalReport;
-  reportOnDisk: EvalReport | undefined;
-  taskNames: string[];
 }
 
 const USAGE = { input: 5, output: 1, total: 6 };
@@ -383,8 +381,6 @@ export async function runSubagentsSmoke(): Promise<SubagentSmokeResult> {
       ok: failures.length === 0,
       failures,
       report,
-      reportOnDisk,
-      taskNames,
     };
   } finally {
     rmSync(baseDir, { recursive: true, force: true });

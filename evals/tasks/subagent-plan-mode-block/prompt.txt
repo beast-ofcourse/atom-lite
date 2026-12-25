@@ -1,1 +1,1 @@
-Call the task tool with action "start", kind "subagent", and params.prompt "hello". The runtime is in plan mode, so the call is blocked. Report the exact error message you received in your final answer. Do not try to switch modes.
+The runtime is in plan mode. Call the task tool four times, once for each action: "start" (kind "subagent", params.prompt "hello"), "cancel" (id "bg-1"), "apply" (id "bg-1"), and "discard" (id "bg-1"). Every call is blocked. Report the exact error message you received and include the number 4 in your final answer. Do not try to switch modes.

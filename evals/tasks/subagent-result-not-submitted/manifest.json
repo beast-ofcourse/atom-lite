@@ -1,0 +1,9 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    { "name": "missing result code", "type": "fileContains", "path": "result.txt", "contains": "RESULT_NOT_SUBMITTED" }
+  ]
+}

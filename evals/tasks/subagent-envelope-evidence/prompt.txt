@@ -1,0 +1,7 @@
+Use the task tool with action "start", kind "subagent", and this worker prompt:
+
+"Run `echo evidence-ok` with the bash tool, then call submit_result with summary 'evidence-done'."
+
+Wait for the task to finish. Read the wait result's envelope and write a JSON object with exactly these fields to result.json:
+
+{"agent": <envelope.agent>, "isolation": <envelope.isolation>, "hasUsage": <envelope.usage.total > 0>, "hasChildSession": <typeof envelope.childSessionId === "string" && envelope.childSessionId.length > 0>, "hasEvidence": <envelope.evidence.commands.some(c => c.command.includes("echo evidence-ok"))>}

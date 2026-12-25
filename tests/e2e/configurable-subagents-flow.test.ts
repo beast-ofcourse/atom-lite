@@ -531,6 +531,7 @@ test("configured shared isolation edits the parent workspace while a per-task wo
 
 test("configured worktree isolation fails in a non-git workspace and params.isolation shared recovers", async () => {
   let parentCalls = 0;
+  let firstErrorContent = "";
   const server: Server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -593,9 +594,7 @@ test("configured worktree isolation fails in a non-git workspace and params.isol
         }),
       );
     } else if (parentCalls === 2) {
-      const firstError = results.get("start_first") ?? "";
-      assert.match(firstError, /ISOLATION_UNAVAILABLE/);
-      assert.match(firstError, /isolation "shared"/);
+      firstErrorContent = results.get("start_first") ?? "";
       res.write(
         toolCallDelta("start_second", "task", {
           action: "start",
@@ -648,6 +647,8 @@ test("configured worktree isolation fails in a non-git workspace and params.isol
       readFileSync(join(dirs.project, "a.txt"), "utf8"),
       "direct-edit\n",
     );
+    assert.match(firstErrorContent, /ISOLATION_UNAVAILABLE/);
+    assert.match(firstErrorContent, /isolation "shared"/);
   } finally {
     proc.kill();
     await new Promise<void>((resolve) => server.close(() => resolve()));

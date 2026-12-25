@@ -3,7 +3,16 @@ import type { ProviderAdapter } from "../providers/types.js";
 import type { GraderResult } from "./graders.js";
 import type { EvalMetrics } from "./metrics.js";
 
-export type EvalSuite = "regression" | "capability" | "subagent";
+export const EVAL_SUITES = ["regression", "capability", "subagent"] as const;
+
+export type EvalSuite = (typeof EVAL_SUITES)[number];
+
+export function isEvalSuite(value: unknown): value is EvalSuite {
+  return (
+    typeof value === "string" &&
+    (EVAL_SUITES as readonly string[]).includes(value)
+  );
+}
 
 export interface EvalTaskResult {
   name: string;

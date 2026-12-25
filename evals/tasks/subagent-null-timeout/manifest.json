@@ -15,6 +15,12 @@
       "tool": "task"
     },
     {
+      "name": "default timeout fired",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "timed_out"
+    },
+    {
       "name": "null timeout completed",
       "type": "fileContains",
       "path": "result.txt",

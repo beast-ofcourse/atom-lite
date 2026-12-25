@@ -585,6 +585,7 @@ export function createCodeModeTool(
           kind: "codemode",
           title: "Code Mode script",
           command: "Code Mode script",
+          enforceCapacity: true,
           recovery: { kind: "codemode", id: "pending", params: { code } },
           cancel: () => controller.abort(),
           run: async () =>

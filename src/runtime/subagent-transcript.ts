@@ -45,12 +45,17 @@ export type SubagentEventListener = (
   event: AgentEvent,
 ) => void;
 
-const STREAM_DELTA_EVENTS: ReadonlySet<AgentEvent["type"]> = new Set([
-  "assistant_delta",
-  "thinking_delta",
-  "tool_output",
-  "tool_diff",
-]);
+export interface SubagentTranscriptChange {
+  structural: boolean;
+}
+
+export type SubagentTranscriptListener = (
+  transcript: SubagentTranscript,
+  change?: SubagentTranscriptChange,
+) => void;
+
+export const STREAM_DELTA_EVENT_TYPES: ReadonlySet<AgentEvent["type"]> =
+  new Set(["assistant_delta", "thinking_delta", "tool_output", "tool_diff"]);
 
 function textOf(message: Message | null): string {
   if (!message) return "";
@@ -70,9 +75,7 @@ export class SubagentTranscriptService {
   };
   private readonly records = new Map<string, TranscriptStateHandle>();
   private readonly attachedSessions = new Map<string, Session>();
-  private readonly subscribers = new Set<
-    (transcript: SubagentTranscript) => void
-  >();
+  private readonly subscribers = new Set<SubagentTranscriptListener>();
   private readonly eventListeners = new Set<SubagentEventListener>();
   private readonly pendingNotifications = new Map<string, FrameCoalescer>();
 
@@ -82,7 +85,7 @@ export class SubagentTranscriptService {
     this.sessionStore = options.sessionStore;
   }
 
-  subscribe(listener: (transcript: SubagentTranscript) => void): () => void {
+  subscribe(listener: SubagentTranscriptListener): () => void {
     this.subscribers.add(listener);
     return () => this.subscribers.delete(listener);
   }
@@ -117,8 +120,8 @@ export class SubagentTranscriptService {
   ): SubagentTranscript {
     const record = this.ensureRecord(taskId, childSessionId);
     const snapshot = record.ensurePrompt(prompt, childSessionId);
-    this.pendingNotifications.get(taskId)?.clear();
-    this.notify(this.snapshotWithStatus(record));
+    this.clearPending(taskId);
+    this.notify(this.snapshotWithStatus(record), { structural: true });
     return snapshot;
   }
 
@@ -129,8 +132,8 @@ export class SubagentTranscriptService {
   ): void {
     const record = this.ensureRecord(taskId, childSessionId);
     record.setStatus(status, childSessionId);
-    this.pendingNotifications.get(taskId)?.clear();
-    this.notify(this.snapshotWithStatus(record));
+    this.clearPending(taskId);
+    this.notify(this.snapshotWithStatus(record), { structural: true });
   }
 
   record(
@@ -149,36 +152,83 @@ export class SubagentTranscriptService {
       }
     }
     if (!record.recordEvent(event, childSessionId)) return undefined;
-    if (STREAM_DELTA_EVENTS.has(event.type)) {
+    const changedIds = this.changedIdsForEvent(record, event);
+    if (STREAM_DELTA_EVENT_TYPES.has(event.type)) {
       let coalescer = this.pendingNotifications.get(taskId);
       if (coalescer?.hasPending) return undefined;
       if (!coalescer) {
         coalescer = new FrameCoalescer();
         this.pendingNotifications.set(taskId, coalescer);
       }
-      const snapshot = this.snapshotWithStatus(record);
-      this.notify(snapshot);
+      const snapshot = this.snapshotWithStatus(record, changedIds);
+      this.notify(snapshot, { structural: false });
       coalescer.schedule(() => {
-        this.notify(this.snapshotWithStatus(record));
+        if (this.pendingNotifications.get(taskId) === coalescer) {
+          this.pendingNotifications.delete(taskId);
+        }
+        this.notify(this.snapshotWithStatus(record), { structural: false });
       });
       return snapshot;
     }
-    this.pendingNotifications.get(taskId)?.clear();
-    const snapshot = this.snapshotWithStatus(record);
-    this.notify(snapshot);
+    this.clearPending(taskId);
+    const snapshot = this.snapshotWithStatus(record, changedIds);
+    this.notify(snapshot, { structural: true });
     return snapshot;
+  }
+
+  private clearPending(taskId: string): void {
+    const coalescer = this.pendingNotifications.get(taskId);
+    if (!coalescer) return;
+    coalescer.clear();
+    this.pendingNotifications.delete(taskId);
   }
 
   private snapshotWithStatus(
     record: TranscriptStateHandle,
+    changedIds?: string[],
   ): SubagentTranscript {
-    return record.snapshot(this.statusOf?.(record.state.taskId));
+    const snapshot = record.snapshot(this.statusOf?.(record.state.taskId));
+    return changedIds && changedIds.length > 0
+      ? { ...snapshot, changedIds }
+      : snapshot;
   }
 
-  private notify(transcript: SubagentTranscript): void {
+  private changedIdsForEvent(
+    record: TranscriptStateHandle,
+    event: AgentEvent,
+  ): string[] | undefined {
+    switch (event.type) {
+      case "assistant_delta":
+      case "assistant_text":
+      case "thinking_delta":
+      case "final":
+      case "error": {
+        const entries = record.state.entries;
+        return entries.length > 0
+          ? [entries[entries.length - 1].id]
+          : undefined;
+      }
+      case "tool_call":
+      case "tool_output":
+      case "tool_diff":
+      case "tool_result": {
+        const toolCallId =
+          event.type === "tool_call" ? event.id : event.toolCallId;
+        const tool = record.state.tools.get(toolCallId);
+        return tool ? [tool.id] : undefined;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  private notify(
+    transcript: SubagentTranscript,
+    change: SubagentTranscriptChange = { structural: false },
+  ): void {
     for (const listener of this.subscribers) {
       try {
-        listener(transcript);
+        listener(transcript, change);
       } catch {
         // Subscriber failures must never break subagent execution.
       }

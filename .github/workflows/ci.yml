@@ -44,5 +44,8 @@ jobs:
       - name: Eval harness smoke (fake provider)
         run: npm run eval:smoke
 
+      - name: Eval subagent smoke (fake provider)
+        run: npm run eval:subagents:smoke
+
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high

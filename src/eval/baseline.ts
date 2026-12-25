@@ -1,4 +1,10 @@
-import type { EvalReport, EvalSuite, EvalTaskResult } from "./types.js";
+import {
+  EVAL_SUITES,
+  isEvalSuite,
+  type EvalReport,
+  type EvalSuite,
+  type EvalTaskResult,
+} from "./types.js";
 
 export const PINNED_PROVIDER = "subq";
 export const PINNED_MODEL = "subq-savant-1.4";
@@ -83,11 +89,7 @@ function toBaselineSnapshot(value: unknown): BaselineSnapshot | undefined {
       .map((t: any) => ({
         name: t.name,
         pass: t.pass,
-        ...(t.suite === "regression" ||
-        t.suite === "capability" ||
-        t.suite === "subagent"
-          ? { suite: t.suite as EvalSuite }
-          : {}),
+        ...(isEvalSuite(t.suite) ? { suite: t.suite } : {}),
         ...(typeof t.passRate === "number" ? { passRate: t.passRate } : {}),
         ...(typeof t.passAtK === "number" ? { passAtK: t.passAtK } : {}),
       })),
@@ -104,27 +106,17 @@ export function parseBaseline(value: unknown): BaselineData {
   if (!value || typeof value !== "object") return { suites: {} };
   const v = value as { suites?: unknown; suite?: unknown };
   if (v.suites && typeof v.suites === "object") {
-    const suites = v.suites as {
-      regression?: unknown;
-      capability?: unknown;
-      subagent?: unknown;
-    };
+    const suites = v.suites as Partial<Record<EvalSuite, unknown>>;
     const data: BaselineData = { suites: {} };
-    const regression = toBaselineSnapshot(suites.regression);
-    const capability = toBaselineSnapshot(suites.capability);
-    const subagent = toBaselineSnapshot(suites.subagent);
-    if (regression) data.suites.regression = regression;
-    if (capability) data.suites.capability = capability;
-    if (subagent) data.suites.subagent = subagent;
+    for (const suite of EVAL_SUITES) {
+      const snap = toBaselineSnapshot(suites[suite]);
+      if (snap) data.suites[suite] = snap;
+    }
     return data;
   }
   const snap = toBaselineSnapshot(value);
   if (!snap) return { suites: {} };
-  if (
-    v.suite === "regression" ||
-    v.suite === "capability" ||
-    v.suite === "subagent"
-  ) {
+  if (isEvalSuite(v.suite)) {
     return { suites: { [v.suite]: snap } };
   }
   return { suites: {}, legacy: snap };

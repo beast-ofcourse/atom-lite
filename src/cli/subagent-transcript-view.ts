@@ -78,7 +78,9 @@ export class SubagentTranscriptView implements Component {
   private textById = new Map<string, string>();
   private rawById = new Map<string, string>();
   private textComponents = new Map<string, TextComponent>();
+  private entryIndexById = new Map<string, number>();
   private tools = new Map<string, ToolRenderState>();
+  private runningTools = new Set<string>();
   private scrollTop = 0;
   private maxScroll = 0;
   private viewport = 10;
@@ -150,7 +152,9 @@ export class SubagentTranscriptView implements Component {
     this.textById.clear();
     this.rawById.clear();
     this.textComponents.clear();
+    this.entryIndexById.clear();
     this.tools.clear();
+    this.runningTools.clear();
   }
 
   setTranscript(transcript: SubagentTranscript): void {
@@ -161,22 +165,35 @@ export class SubagentTranscriptView implements Component {
   private applyTranscript(transcript: SubagentTranscript): void {
     this.transcript = transcript;
     const entries = transcript.entries;
+    // Snapshots are append-only with in-place updates to the last text entry
+    // and to running tool entries. Any prefix change forces a rebuild.
     const isPrefix =
       this.renderedIds.length <= entries.length &&
       (this.renderedIds.length === 0 ||
-        (entries[this.renderedIds.length - 1]?.id ===
-          this.renderedIds[this.renderedIds.length - 1] &&
-          entries[0]?.id === this.renderedIds[0]));
+        (entries[0]?.id === this.renderedIds[0] &&
+          entries[this.renderedIds.length - 1]?.id ===
+            this.renderedIds[this.renderedIds.length - 1]));
     if (!isPrefix) {
       this.resetBody();
     }
+    const changed = new Set<string>();
     for (let index = this.renderedIds.length; index < entries.length; index++) {
       const entry = entries[index];
       this.addEntry(entry);
       this.renderedIds.push(entry.id);
+      this.entryIndexById.set(entry.id, index);
+      changed.add(entry.id);
     }
-    for (const entry of entries) {
-      this.updateEntry(entry);
+    if (transcript.changedIds && transcript.changedIds.length > 0) {
+      for (const id of transcript.changedIds) changed.add(id);
+    } else {
+      for (const entry of entries) changed.add(entry.id);
+    }
+    for (const id of this.runningTools) changed.add(id);
+    for (const id of changed) {
+      const index = this.entryIndexById.get(id);
+      if (index === undefined || index >= entries.length) continue;
+      this.updateEntry(entries[index]);
     }
   }
 
@@ -198,26 +215,21 @@ export class SubagentTranscriptView implements Component {
       });
       return;
     }
-    const raw = this.rawEntryText(entry);
-    this.rawById.set(entry.id, raw);
+    this.rawById.set(entry.id, this.rawEntryText(entry));
     const component =
       entry.kind === "assistant" || entry.kind === "final"
         ? new Markdown(entry.text, 0, 0, markdownThemeFor(this.theme))
-        : new Text(this.styledEntryText(entry));
+        : new Text(formatEntryText(entry, this.theme.tokens));
     this.body.addChild(component);
     this.textComponents.set(entry.id, component);
   }
 
-  private rawEntryText(entry: SubagentTranscriptEntry): string {
+  private rawEntryText(
+    entry: Exclude<SubagentTranscriptEntry, { kind: "tool" }>,
+  ): string {
     return entry.kind === "truncated"
       ? `truncated:${entry.dropped}`
-      : entry.kind === "tool"
-        ? ""
-        : entry.text;
-  }
-
-  private styledEntryText(entry: SubagentTranscriptEntry): string {
-    return formatEntryText(entry, this.theme.tokens);
+      : entry.text;
   }
 
   private updateEntry(entry: SubagentTranscriptEntry): void {
@@ -230,7 +242,7 @@ export class SubagentTranscriptView implements Component {
     const raw = this.rawEntryText(entry);
     if (this.rawById.get(entry.id) === raw) return;
     this.rawById.set(entry.id, raw);
-    const text = this.styledEntryText(entry);
+    const text = formatEntryText(entry, this.theme.tokens);
     if (this.textById.get(entry.id) === text) return;
     if (isTextComponent(component)) component.setText(text);
     this.textById.set(entry.id, text);
@@ -239,6 +251,8 @@ export class SubagentTranscriptView implements Component {
   private updateTool(entry: SubagentToolEntry): void {
     const state = this.tools.get(entry.id);
     if (!state) return;
+    if (entry.status === "running") this.runningTools.add(entry.id);
+    else this.runningTools.delete(entry.id);
     if (entry.output !== state.output) {
       if (entry.output.startsWith(state.output)) {
         state.component.appendLive(entry.output.slice(state.output.length));

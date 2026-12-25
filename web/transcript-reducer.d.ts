@@ -41,6 +41,8 @@ export interface SubagentTranscript {
   updatedAt: number;
   entries: SubagentTranscriptEntry[];
   truncated: boolean;
+  /** Entry ids mutated since the previous snapshot, when known. */
+  changedIds?: string[];
 }
 
 export interface SubagentTranscriptLimits {

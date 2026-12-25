@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", and these declared `checks`:
+
+[{"command":"node -e \"require('fs').writeFileSync('check-side-effect.txt','dirty')\""}]
+
+Ask the worker to change src/calc.js so op returns `x + y`, then call submit_result with summary "updated". Wait for the task to finish, apply its worktree patch, then write `verified:<envelope.verified>` to result.txt. Do not edit src/calc.js yourself.

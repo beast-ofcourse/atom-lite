@@ -104,6 +104,8 @@ export interface StartJobInput {
   cancel?: (reason?: JobCancelReason) => void;
   /** Per-job wall-clock timeout; null disables it, undefined uses the manager default. */
   timeoutMs?: number | null;
+  /** Check the shared background job cap before creating the record. */
+  enforceCapacity?: boolean;
 }
 
 export type JobRecoverer = (descriptor: RecoveryDescriptor) => Promise<string>;
@@ -590,6 +592,7 @@ export class BackgroundTaskManager {
   }
 
   startJob(input: StartJobInput): BackgroundTask {
+    if (input.enforceCapacity) this.assertCapacity();
     this.prune();
     const id = input.id ?? `bg-${++this.counter}`;
     if (input.id && this.tasks.has(id)) {
@@ -602,6 +605,8 @@ export class BackgroundTaskManager {
     if (Number.isFinite(sequence) && sequence > this.counter) {
       this.counter = sequence;
     }
+    const timeoutMs =
+      input.timeoutMs === undefined ? this.jobTimeoutMs : input.timeoutMs;
     const task: InternalTask = {
       id,
       type: input.kind,
@@ -619,8 +624,7 @@ export class BackgroundTaskManager {
       agent: input.agent,
       description: input.description,
       metadata: input.metadata,
-      timeoutMs:
-        input.timeoutMs === undefined ? this.jobTimeoutMs : input.timeoutMs,
+      timeoutMs,
       recovery: input.recovery ? { ...input.recovery, id } : undefined,
       child: null,
       timer: null,
@@ -646,23 +650,20 @@ export class BackgroundTaskManager {
     };
     // Code Mode jobs have no wall-clock kill; they run until the script
     // ends, are cancelled, or the process stops.
-    if (input.kind !== "codemode" && task.timeoutMs !== null) {
-      task.timer = setTimeout(
-        () => {
+    if (input.kind !== "codemode" && timeoutMs !== null) {
+      task.timer = setTimeout(() => {
+        if (!active) return;
+        timedOut = true;
+        input.cancel?.("timeout");
+        // Give the producer a bounded window to abort its work and record a
+        // final envelope before the job settles as timed out.
+        timeoutFallback = setTimeout(() => {
           if (!active) return;
-          timedOut = true;
-          input.cancel?.("timeout");
-          // Give the producer a bounded window to abort its work and record a
-          // final envelope before the job settles as timed out.
-          timeoutFallback = setTimeout(() => {
-            if (!active) return;
-            active = false;
-            this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
-          }, TIMEOUT_SETTLE_GRACE_MS);
-          timeoutFallback.unref();
-        },
-        clampTimer(task.timeoutMs ?? this.jobTimeoutMs),
-      );
+          active = false;
+          this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+        }, TIMEOUT_SETTLE_GRACE_MS);
+        timeoutFallback.unref();
+      }, clampTimer(timeoutMs));
       task.timer.unref();
     }
 
@@ -742,14 +743,17 @@ export class BackgroundTaskManager {
   }
 
   private armTimeout(task: InternalTask, descriptor: SupervisedProcess): void {
-    task.timer = setTimeout(() => {
-      terminateSupervised(descriptor, "SIGTERM");
-      setTimeout(
-        () => terminateSupervised(descriptor, "SIGKILL"),
-        1000,
-      ).unref();
-      this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
-    }, this.jobTimeoutMs);
+    task.timer = setTimeout(
+      () => {
+        terminateSupervised(descriptor, "SIGTERM");
+        setTimeout(
+          () => terminateSupervised(descriptor, "SIGKILL"),
+          1000,
+        ).unref();
+        this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
+      },
+      clampTimer(task.timeoutMs ?? this.jobTimeoutMs),
+    );
     task.timer.unref();
   }
 
@@ -866,11 +870,14 @@ export class BackgroundTaskManager {
       this.settle(task, "failed", null, null, "COMMAND_FAILED");
     });
 
-    task.timer = setTimeout(() => {
-      terminateProcessTree(child, "SIGTERM");
-      setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
-      this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
-    }, this.jobTimeoutMs);
+    task.timer = setTimeout(
+      () => {
+        terminateProcessTree(child, "SIGTERM");
+        setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
+        this.settle(task, "timed_out", null, "SIGTERM", "TIMEOUT");
+      },
+      clampTimer(task.timeoutMs ?? this.jobTimeoutMs),
+    );
     task.timer.unref();
   }
 

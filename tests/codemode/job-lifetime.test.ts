@@ -106,3 +106,29 @@ test("simulated restart: running job is lost, record intact, never replayed, out
   // still inspectable through the manager (task tool reads this)
   assert.equal(mgr2.get(job.id)!.status, "lost");
 });
+
+test("capacity-enforced Code Mode jobs respect the background cap", async () => {
+  const btm = new BackgroundTaskManager({ maxConcurrent: 1 });
+  const gate = new Promise<string>(() => {});
+  const first = btm.startJob({
+    kind: "codemode",
+    enforceCapacity: true,
+    run: () => gate,
+  });
+  assert.throws(
+    () =>
+      btm.startJob({
+        kind: "codemode",
+        enforceCapacity: true,
+        run: () => gate,
+      }),
+    /too many background tasks/,
+  );
+  const internal = btm.startJob({
+    kind: "codemode",
+    run: () => gate,
+  });
+  assert.equal(first.status, "running");
+  assert.equal(internal.status, "running");
+  btm.cancelAll();
+});

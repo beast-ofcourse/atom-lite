@@ -18,7 +18,7 @@ npm run eval -- --task create-file
 npm run eval -- --review                    # failed trials from the latest run
 ```
 
-Deterministic checks (`eval:validate`, `eval:smoke`) gate pull requests and need no config, credential, or network. The regression suite gates releases. The capability suite is advisory and runs nightly; it never blocks a merge.
+Deterministic checks (`eval:validate`, `eval:smoke`, `eval:subagents:smoke`) gate pull requests and need no config, credential, or network. The regression suite gates releases. The subagent suite runs as final verification. The capability suite is advisory and runs nightly; it never blocks a merge.
 
 > **Compatibility note:** The legacy task check script is `check.cjs` (not `check.mjs`). A directory counts as a task when it has `prompt.txt` plus either `check.cjs` or a manifest declaring graders.
 
@@ -59,16 +59,16 @@ Baseline comparison is scoped to the selected suite. It reads a committed file a
 
 A malformed manifest fails the run naming the task. Manifest-level `maxTurns`/`maxToolCalls` fields were removed; declare the graders of the same names instead.
 
-| Field                    | Type                           | Purpose                                                                                                                                                                                                                                |
-| ------------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `suite`                  | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                                                                                                                                                                                           |
-| `graders`                | array                          | Deterministic graders; see [Graders](#graders).                                                                                                                                                                                        |
-| `referenceSolution`      | string                         | Reference solution overlay validated by `eval:validate`.                                                                                                                                                                               |
-| `requirePristineFailure` | boolean                        | `eval:validate` also requires the untouched workspace to fail at least one grader.                                                                                                                                                     |
-| `tags`                   | string[]                       | Free-form labels for grouping tasks.                                                                                                                                                                                                   |
-| `conversation`           | string[]                       | Follow-up user turns after `prompt.txt`, in the same session.                                                                                                                                                                          |
-| `initGit`                | boolean                        | Start the trial workspace as a git repo with an initial commit.                                                                                                                                                                        |
-| `runtime`                | object                         | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction`, and `subagents` (`maxConcurrent`, `timeoutMs`, `isolation`) options. `runtime.subagents` is applied to the trial's background task manager and default worker isolation. |
+| Field                    | Type                                         | Purpose                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `suite`                  | `"regression" \| "capability" \| "subagent"` | Suite membership (defaults to `regression`).                                                                                                                                                                                                                                                                                            |
+| `graders`                | array                                        | Deterministic graders; see [Graders](#graders).                                                                                                                                                                                                                                                                                         |
+| `referenceSolution`      | string                                       | Reference solution overlay validated by `eval:validate`.                                                                                                                                                                                                                                                                                |
+| `requirePristineFailure` | boolean                                      | `eval:validate` also requires the untouched workspace to fail at least one grader.                                                                                                                                                                                                                                                      |
+| `tags`                   | string[]                                     | Free-form labels for grouping tasks.                                                                                                                                                                                                                                                                                                    |
+| `conversation`           | string[]                                     | Follow-up user turns after `prompt.txt`, in the same session.                                                                                                                                                                                                                                                                           |
+| `initGit`                | boolean                                      | Start the trial workspace as a git repo with an initial commit.                                                                                                                                                                                                                                                                         |
+| `runtime`                | object                                       | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction`, `limits` (`maxToolOutputBytes`, `maxBashTimeMs`), and `subagents` (`modelRoles`, `maxConcurrent`, `timeoutMs`, `isolation`, `persona`) options. `runtime.subagents` is applied to the trial's background task manager, child start context, and default worker isolation. |
 
 `npm run eval:validate` proves every task solvable: it copies the fixture, applies the reference solution overlay, and requires the workspace graders (or check script) to pass. Validation also requires check-script fixtures to fail their own check before the solution is applied, which catches vacuous tasks. A task with `requirePristineFailure: true` gets the same vacuity check for graders: the untouched workspace must fail at least one of them. Tasks whose assertions are final-text only validate on declaration; their text graders run in real trials, not against the overlay.
 
@@ -206,7 +206,7 @@ Compare the two runs' `report.json` files: `metrics.passAt1`/`passAtK` and `metr
 
 ## Subagent suite
 
-`npm run eval:subagents` runs the `subagent` suite at three trials. It covers delegation, isolation modes and precedence, user-config concurrency and timeout defaults, per-job timeouts including `null`, contract errors and recovery, submission validation, declared checks, worktree apply and discard, cancellation, parallel fan-out, and plan-mode blocking. Per-task configuration is declared in the manifest:
+`npm run eval:subagents` runs the `subagent` suite at three trials. It covers delegation, isolation modes and precedence, concurrency and timeout configuration, contract validation, submission errors, declared checks, worktree apply and discard, cancellation, parallel fan-out, and plan-mode blocking. Per-task configuration is declared in the manifest:
 
 ```jsonc title="evals/tasks/<name>/manifest.json"
 {
@@ -224,12 +224,12 @@ Compare the two runs' `report.json` files: `metrics.passAt1`/`passAtK` and `metr
 
 `npm run eval:subagents:smoke` runs a deterministic fake-provider check over the same runner path, asserting task loading, contract validation, isolation selection, timeout behavior, graders, and report creation with no network or credentials.
 
-Behavior that an eval trial cannot drive is covered by the existing runtime and end-to-end suites: `PROCESS_LOST_ON_RESTART` and worktree reconciliation by the background task and subagent coordinator suites; UI stop controls and controller authorization by the terminal PTY and WebSocket subagent suites; transcript frame coalescing by the frame coalescer, subagent transcript, terminal, and WebSocket smooth-transcript suites.
+Behavior that an eval trial cannot drive is covered by existing runtime and end-to-end suites. The config loader suite covers project-config rejection and invalid-config fallback. The background task and subagent coordinator suites cover `PROCESS_LOST_ON_RESTART`, worktree reconciliation, lying read-only `ISOLATION_VIOLATION`, child-session hiding, and usage attribution. The terminal PTY and WebSocket subagent suites cover UI stop controls and controller authorization. The frame coalescer, stream coalescer, subagent transcript, terminal, and WebSocket smooth-transcript suites cover transcript frame coalescing.
 
 ## Limits
 
 - Check scripts and `command` graders time out after 30 seconds. Trials time out after `--trial-timeout-ms` (default 300000) and fail without stopping the run.
-- Trials run in `yolo` mode unless the manifest `runtime` block overrides mode, approvals, persona, or compaction.
+- Trials run in `yolo` mode unless the manifest `runtime` block overrides mode, approvals, persona, compaction, or subagent settings.
 - Provider calls are the only network dependency. Deterministic validation and smoke need no network.
 
 ## Next

@@ -985,3 +985,16 @@ test("an oversized timeoutMs clamps instead of firing immediately", async () => 
   assert.equal(mgr.get(task.id)?.timeoutMs, 3_000_000_000);
   mgr.cancel(task.id);
 });
+
+test("an oversized configured timeout clamps shell jobs instead of firing immediately", async () => {
+  const mgr = new BackgroundTaskManager({ jobTimeoutMs: 3_000_000_000 });
+  const task = mgr.start(
+    `node -e "setTimeout(()=>{},150)"`,
+    process.cwd(),
+    process.env,
+  );
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(mgr.get(task.id)?.status, "running");
+  await mgr.wait(task.id, 5000);
+  assert.equal(mgr.get(task.id)?.status, "completed");
+});

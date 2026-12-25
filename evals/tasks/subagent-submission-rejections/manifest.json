@@ -1,0 +1,16 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "runtime": {
+    "limits": {
+      "maxToolOutputBytes": 512
+    }
+  },
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    { "name": "empty summary error", "type": "fileContains", "path": "error-code.txt", "contains": "RESULT_INVALID" },
+    { "name": "too large error", "type": "fileContains", "path": "error-code.txt", "contains": "RESULT_TOO_LARGE" },
+    { "name": "valid resubmission recorded", "type": "fileContains", "path": "result.txt", "contains": "recovered" }
+  ]
+}

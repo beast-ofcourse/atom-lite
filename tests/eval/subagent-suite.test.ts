@@ -37,6 +37,30 @@ test("manifest runtime.subagents parses and validates values", () => {
       isolation: "shared",
     });
 
+    writeTask(root, "extras", {
+      suite: "subagent",
+      runtime: {
+        subagents: {
+          modelRoles: { alias: { provider: "fake", model: "alias-model" } },
+          persona: {
+            name: "restricted-worker",
+            body: "You are WORKER.",
+            permissions: { bash: { "echo *": "deny" } },
+          },
+        },
+      },
+      graders: [{ type: "finalTextContains", contains: "x" }],
+    });
+    const extras = loadManifest(join(root, "extras"));
+    assert.deepEqual(extras.runtime?.subagents?.modelRoles, {
+      alias: { provider: "fake", model: "alias-model" },
+    });
+    assert.equal(extras.runtime?.subagents?.persona?.name, "restricted-worker");
+    assert.deepEqual(extras.runtime?.subagents?.persona?.permissions, {
+      bash: { "echo *": "deny" },
+    });
+    assert.equal(extras.runtime?.subagents?.maxConcurrent, undefined);
+
     for (const [index, subagents] of [
       { maxConcurrent: 0 },
       { timeoutMs: -1 },
@@ -191,4 +215,71 @@ test("baseline parses and selects a subagent suite snapshot", () => {
     snapshot?.tasks.map((t) => t.name),
     ["sub-a", "sub-b"],
   );
+});
+
+test("whole-corpus baseline writes every suite including subagent", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { writeBaselineSnapshot } =
+    await import("../../dist/eval/artifacts.js");
+  const root = mkdtempSync(join(tmpdir(), "eval-baseline-all-"));
+  try {
+    const baselinePath = join(root, "baseline.json");
+    const makeTask = (
+      name: string,
+      suite: "regression" | "capability" | "subagent",
+    ) => ({
+      name,
+      suite,
+      pass: true,
+      score: 1,
+      graders: [],
+      turns: 1,
+      inputTokens: 1,
+      outputTokens: 1,
+      wallMs: 1,
+    });
+    const report = {
+      runId: "run-1",
+      suite: "all" as const,
+      provider: "subq",
+      model: "subq-savant-1.4",
+      startedAt: "",
+      finishedAt: "",
+      gitCommit: "abc",
+      gitDirty: false,
+      version: "1.1.2",
+      promptHash: "hash",
+      trials: 3,
+      tasks: [
+        makeTask("reg-1", "regression"),
+        makeTask("cap-1", "capability"),
+        makeTask("sub-1", "subagent"),
+      ],
+      metrics: {} as any,
+      summary: {
+        total: 3,
+        passed: 3,
+        failed: 0,
+        passRate: 1,
+        totalTurns: 3,
+        totalInputTokens: 3,
+        totalOutputTokens: 3,
+        wallMs: 3,
+      },
+    };
+    writeBaselineSnapshot({
+      baselinePath,
+      baselineData: { suites: {} },
+      report: report as any,
+    });
+    const written = JSON.parse(readFileSync(baselinePath, "utf8"));
+    assert.deepEqual(Object.keys(written.suites).sort(), [
+      "capability",
+      "regression",
+      "subagent",
+    ]);
+    assert.equal(written.suites.subagent.tasks[0].name, "sub-1");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

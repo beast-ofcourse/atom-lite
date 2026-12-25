@@ -152,6 +152,16 @@ test("default system prompt documents Code Mode mechanics", () => {
   assert.match(DEFAULT_SYSTEM_PROMPT, /never poll/);
 });
 
+test("default system prompt documents git and non-git subagent spawning", () => {
+  assert.match(DEFAULT_SYSTEM_PROMPT, /task start kind:"subagent"/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /"worktree" needs a git workspace/);
+  assert.match(
+    DEFAULT_SYSTEM_PROMPT,
+    /non-git workspace pass "shared" or "readonly"/,
+  );
+  assert.match(DEFAULT_SYSTEM_PROMPT, /timeoutMs/);
+});
+
 test("custom prompts without policy sections append the persona body", () => {
   const base = "Base tool policy.";
   const prompt = composePersonaSystemPrompt(base, {

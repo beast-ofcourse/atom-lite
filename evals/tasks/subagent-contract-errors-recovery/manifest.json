@@ -1,0 +1,25 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "modelRoles": {
+        "alias": { "provider": "fake", "model": "alias-model" },
+        "broken": { "provider": "missing-provider", "model": "m" }
+      }
+    }
+  },
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    { "name": "missing prompt", "type": "fileContains", "path": "result.txt", "contains": "CONTRACT_INVALID" },
+    { "name": "conflicting fields", "type": "fileContains", "path": "result.txt", "contains": "CONFLICTING_FIELDS" },
+    { "name": "path not directory", "type": "fileContains", "path": "result.txt", "contains": "PATH_NOT_DIRECTORY" },
+    { "name": "path outside workspace", "type": "fileContains", "path": "result.txt", "contains": "PATH_OUTSIDE_WORKSPACE" },
+    { "name": "agent not found", "type": "fileContains", "path": "result.txt", "contains": "AGENT_NOT_FOUND" },
+    { "name": "agent not subagent", "type": "fileContains", "path": "result.txt", "contains": "AGENT_NOT_SUBAGENT" },
+    { "name": "unknown model", "type": "fileContains", "path": "result.txt", "contains": "MODEL_UNKNOWN" },
+    { "name": "alias worker finding", "type": "fileContains", "path": "result.txt", "contains": "oldCalc" }
+  ]
+}

@@ -253,7 +253,31 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         usageLedger: subagentUsageLedger,
       });
       registerSubagentCoordinator(taskManager, subagentCoordinator);
-      const evalAgents = new DefaultAgentRegistry(tmp);
+      const baseAgents = new DefaultAgentRegistry(tmp);
+      const subagentPersonaDecl = rt?.subagents?.persona;
+      const customSubagentPersona = subagentPersonaDecl
+        ? {
+            name: subagentPersonaDecl.name,
+            description: "",
+            mode: "subagent" as const,
+            permissions: subagentPersonaDecl.permissions ?? {},
+            body: subagentPersonaDecl.body,
+            source: "bundled" as const,
+            path: "",
+            temperature: subagentPersonaDecl.temperature,
+          }
+        : undefined;
+      const evalAgents = customSubagentPersona
+        ? {
+            list: () => [...baseAgents.list(), customSubagentPersona],
+            get: (agentName: string) =>
+              agentName === customSubagentPersona.name
+                ? customSubagentPersona
+                : baseAgents.get(agentName),
+            primary: () => baseAgents.primary(),
+            untrusted: () => baseAgents.untrusted(),
+          }
+        : baseAgents;
       const runtime = new AgentRuntime({
         provider: options.provider,
         model,
@@ -281,21 +305,25 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
         compactionStrategy: rt?.compaction?.strategy,
         keepTokens: rt?.compaction?.keepTokens,
         buffer: rt?.compaction?.buffer,
-        limits: options.limits,
+        limits: { ...(options.limits ?? {}), ...(rt?.limits ?? {}) },
         systemPrompt: options.systemPrompt,
         formatter: options.formatter,
         backgroundTasks: taskManager,
-        subagentStartContext: (info) => ({
-          ...info,
-          profile: options.provider.id ?? "fake",
-          personas: evalAgents,
-          modelRoles: {},
-          ...(rt?.subagents?.isolation
-            ? { isolation: rt.subagents.isolation }
-            : {}),
-          providerExists: () => true,
-          providerFactory: () => options.provider,
-        }),
+        subagentStartContext: (info) => {
+          const modelRoles = rt?.subagents?.modelRoles ?? {};
+          const profile = options.provider.id ?? "fake";
+          return {
+            ...info,
+            profile,
+            personas: evalAgents,
+            modelRoles,
+            ...(rt?.subagents?.isolation
+              ? { isolation: rt.subagents.isolation }
+              : {}),
+            providerExists: (name: string) => name === profile,
+            providerFactory: () => options.provider,
+          };
+        },
         onEvent: (e: any) => {
           if (e?.type === "usage") {
             turns += 1;

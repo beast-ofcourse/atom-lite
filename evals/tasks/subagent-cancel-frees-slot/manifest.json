@@ -1,0 +1,15 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "maxConcurrent": 1
+    }
+  },
+  "graders": [
+    { "name": "task used", "type": "toolUsed", "tool": "task" },
+    { "name": "slot released after cancel", "type": "fileContains", "path": "result.txt", "contains": "released" }
+  ]
+}

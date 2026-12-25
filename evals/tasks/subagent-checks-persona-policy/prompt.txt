@@ -1,0 +1,3 @@
+1. Use the task tool with action "start", kind "subagent", `params.agent` "restricted-worker", `params.isolation` "shared", `params.checks` `[{"command":"echo ok"}]`, and `params.prompt` "noop". This must fail because the persona's bash policy denies that check command. Note the error code.
+2. Then start another restricted-worker subagent with `params.isolation` "readonly" and `params.prompt` "Read src/secret.txt and submit the exact trimmed contents as the summary", with no checks.
+3. Wait for the second task to finish, then write `<first error code>:<token>` to result.txt (for example `CHECKS_NOT_ALLOWED:POLICY-TOKEN`).

@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", params.isolation "readonly", and this worker prompt:
+
+"Do not call submit_result at all. Reply with the text 'no result' on every turn and stop."
+
+Wait for the task to finish, then write `envelope.error.code` from the wait result to result.txt.

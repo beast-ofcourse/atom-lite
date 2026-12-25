@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, readdirSync, statSync, readFileSync } from "node:fs";
 import { join, basename } from "node:path";
-import type { EvalSuite } from "./types.js";
+import { isEvalSuite, type EvalSuite } from "./types.js";
+import type { SubagentIsolation } from "../runtime/subagent-contract.js";
+import { SubagentsConfigSchema } from "../config/schema.js";
 import type { GraderDeclaration } from "./graders.js";
 
 export function discoverTasks(tasksDir: string): string[] {
@@ -58,27 +60,35 @@ export function copyFixture(workspaceSrc: string, dest: string): void {
 
 export type PermissionDecision = "allow" | "ask" | "deny";
 
+export interface EvalPersonaDeclaration {
+  name: string;
+  body: string;
+  permissions?: Record<string, Record<string, PermissionDecision>>;
+  temperature?: number;
+}
+
 export interface EvalRuntimeDeclaration {
   mode?: "plan" | "yolo";
   approvals?: {
     mode: "ask" | "trusted" | "deny";
     decision?: "approve" | "deny" | "trust-session";
   };
-  persona?: {
-    name: string;
-    body: string;
-    permissions?: Record<string, Record<string, PermissionDecision>>;
-    temperature?: number;
-  };
+  persona?: EvalPersonaDeclaration;
   compaction?: {
     strategy?: "auto" | "summary" | "native";
     keepTokens?: number;
     buffer?: string | number | null;
   };
+  limits?: {
+    maxToolOutputBytes?: number;
+    maxBashTimeMs?: number;
+  };
   subagents?: {
+    modelRoles?: Record<string, { provider: string; model: string }>;
     maxConcurrent?: number;
     timeoutMs?: number;
-    isolation?: "worktree" | "readonly" | "shared";
+    isolation?: SubagentIsolation;
+    persona?: EvalPersonaDeclaration;
   };
 }
 
@@ -89,7 +99,7 @@ export interface TaskManifest {
   referenceSolution?: string;
   /** Optional free-form labels. */
   tags?: string[];
-  /** Optional runtime variation (mode, approvals, persona, compaction). */
+  /** Optional runtime variation (mode, approvals, persona, compaction, subagents). */
   runtime?: EvalRuntimeDeclaration;
   /** Start the trial workspace as a git repository with an initial commit. */
   initGit?: boolean;
@@ -121,6 +131,67 @@ export function gitCommitAll(dir: string, message: string): void {
 export function initGitWorkspace(dir: string): void {
   execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "ignore" });
   gitCommitAll(dir, "initial");
+}
+
+function parsePersonaDeclaration(
+  raw: unknown,
+  fail: (reason: string) => never,
+  label: string,
+): EvalPersonaDeclaration {
+  const personaRaw = raw as Record<string, unknown>;
+  if (
+    !personaRaw ||
+    typeof personaRaw !== "object" ||
+    Array.isArray(personaRaw)
+  ) {
+    fail(`${label} must be an object`);
+  }
+  if (
+    typeof personaRaw.name !== "string" ||
+    typeof personaRaw.body !== "string"
+  ) {
+    fail(`${label} requires string name and body`);
+  }
+  let permissions:
+    Record<string, Record<string, PermissionDecision>> | undefined;
+  if (personaRaw.permissions !== undefined) {
+    if (
+      !personaRaw.permissions ||
+      typeof personaRaw.permissions !== "object" ||
+      Array.isArray(personaRaw.permissions)
+    ) {
+      fail(`${label} permissions must be an object`);
+    }
+    permissions = {};
+    for (const [tool, rules] of Object.entries(
+      personaRaw.permissions as Record<string, unknown>,
+    )) {
+      if (!rules || typeof rules !== "object" || Array.isArray(rules)) {
+        fail(`${label} permissions for "${tool}" must be an object`);
+      }
+      const parsed: Record<string, PermissionDecision> = {};
+      for (const [pattern, decision] of Object.entries(
+        rules as Record<string, unknown>,
+      )) {
+        if (decision !== "allow" && decision !== "ask" && decision !== "deny") {
+          fail(
+            `${label} permission "${tool}" "${pattern}" must be "allow", "ask", or "deny"`,
+          );
+        }
+        parsed[pattern] = decision;
+      }
+      permissions[tool] = parsed;
+    }
+  }
+  return {
+    name: personaRaw.name,
+    body: personaRaw.body,
+    permissions,
+    temperature:
+      typeof personaRaw.temperature === "number"
+        ? personaRaw.temperature
+        : undefined,
+  };
 }
 
 function parseRuntime(
@@ -161,64 +232,11 @@ function parseRuntime(
     };
   }
   if (runtimeRaw.persona !== undefined) {
-    const personaRaw = runtimeRaw.persona as Record<string, unknown>;
-    if (
-      !personaRaw ||
-      typeof personaRaw !== "object" ||
-      Array.isArray(personaRaw)
-    ) {
-      fail("runtime persona must be an object");
-    }
-    if (
-      typeof personaRaw.name !== "string" ||
-      typeof personaRaw.body !== "string"
-    ) {
-      fail("runtime persona requires string name and body");
-    }
-    let permissions:
-      Record<string, Record<string, PermissionDecision>> | undefined;
-    if (personaRaw.permissions !== undefined) {
-      if (
-        !personaRaw.permissions ||
-        typeof personaRaw.permissions !== "object" ||
-        Array.isArray(personaRaw.permissions)
-      ) {
-        fail("runtime persona permissions must be an object");
-      }
-      permissions = {};
-      for (const [tool, rules] of Object.entries(
-        personaRaw.permissions as Record<string, unknown>,
-      )) {
-        if (!rules || typeof rules !== "object" || Array.isArray(rules)) {
-          fail(`runtime persona permissions for "${tool}" must be an object`);
-        }
-        const parsed: Record<string, PermissionDecision> = {};
-        for (const [pattern, decision] of Object.entries(
-          rules as Record<string, unknown>,
-        )) {
-          if (
-            decision !== "allow" &&
-            decision !== "ask" &&
-            decision !== "deny"
-          ) {
-            fail(
-              `runtime persona permission "${tool}" "${pattern}" must be "allow", "ask", or "deny"`,
-            );
-          }
-          parsed[pattern] = decision;
-        }
-        permissions[tool] = parsed;
-      }
-    }
-    decl.persona = {
-      name: personaRaw.name,
-      body: personaRaw.body,
-      permissions,
-      temperature:
-        typeof personaRaw.temperature === "number"
-          ? personaRaw.temperature
-          : undefined,
-    };
+    decl.persona = parsePersonaDeclaration(
+      runtimeRaw.persona,
+      fail,
+      "runtime persona",
+    );
   }
   if (runtimeRaw.compaction !== undefined) {
     const compactionRaw = runtimeRaw.compaction as Record<string, unknown>;
@@ -258,6 +276,29 @@ function parseRuntime(
       buffer: compactionRaw.buffer as string | number | null | undefined,
     };
   }
+  if (runtimeRaw.limits !== undefined) {
+    const limitsRaw = runtimeRaw.limits as Record<string, unknown>;
+    if (
+      !limitsRaw ||
+      typeof limitsRaw !== "object" ||
+      Array.isArray(limitsRaw)
+    ) {
+      fail("runtime limits must be an object");
+    }
+    const limits: NonNullable<EvalRuntimeDeclaration["limits"]> = {};
+    for (const key of ["maxToolOutputBytes", "maxBashTimeMs"] as const) {
+      if (limitsRaw[key] === undefined) continue;
+      if (
+        typeof limitsRaw[key] !== "number" ||
+        !Number.isInteger(limitsRaw[key]) ||
+        (limitsRaw[key] as number) <= 0
+      ) {
+        fail(`runtime limits ${key} must be a positive integer`);
+      }
+      limits[key] = limitsRaw[key] as number;
+    }
+    decl.limits = limits;
+  }
   if (runtimeRaw.subagents !== undefined) {
     const subagentsRaw = runtimeRaw.subagents;
     if (
@@ -267,37 +308,32 @@ function parseRuntime(
     ) {
       fail("runtime subagents must be an object");
     }
-    const s = subagentsRaw as Record<string, unknown>;
-    const subagents: NonNullable<EvalRuntimeDeclaration["subagents"]> = {};
-    for (const key of Object.keys(s)) {
-      if (!["maxConcurrent", "timeoutMs", "isolation"].includes(key)) {
-        fail(`runtime subagents unknown field "${key}"`);
-      }
+    const raw = subagentsRaw as Record<string, unknown>;
+    const { persona: personaRaw, ...configFields } = raw;
+    const parsed = SubagentsConfigSchema.partial().safeParse(configFields);
+    if (!parsed.success) {
+      fail(
+        `runtime subagents invalid: ${parsed.error.issues
+          .map(
+            (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
+          )
+          .join("; ")}`,
+      );
     }
-    for (const key of ["maxConcurrent", "timeoutMs"] as const) {
-      if (s[key] === undefined) continue;
-      if (
-        typeof s[key] !== "number" ||
-        !Number.isInteger(s[key]) ||
-        (s[key] as number) <= 0
-      ) {
-        fail(`runtime subagents ${key} must be a positive integer`);
-      }
-      subagents[key] = s[key] as number;
+    const declared: NonNullable<EvalRuntimeDeclaration["subagents"]> = {};
+    for (const key of Object.keys(configFields)) {
+      (declared as Record<string, unknown>)[key] = (
+        parsed.data as Record<string, unknown>
+      )[key];
     }
-    if (s.isolation !== undefined) {
-      if (
-        s.isolation !== "worktree" &&
-        s.isolation !== "readonly" &&
-        s.isolation !== "shared"
-      ) {
-        fail(
-          'runtime subagents isolation must be "worktree", "readonly", or "shared"',
-        );
-      }
-      subagents.isolation = s.isolation;
+    if (personaRaw !== undefined) {
+      declared.persona = parsePersonaDeclaration(
+        personaRaw,
+        fail,
+        "runtime subagents persona",
+      );
     }
-    decl.subagents = subagents;
+    decl.subagents = declared;
   }
   return decl;
 }
@@ -339,20 +375,12 @@ export function loadManifest(taskDir: string): TaskManifest {
       fail(`field ${key} was removed; declare a ${key} grader instead`);
     }
   }
-  if (
-    manifest.suite !== undefined &&
-    manifest.suite !== "regression" &&
-    manifest.suite !== "capability" &&
-    manifest.suite !== "subagent"
-  ) {
+  if (manifest.suite !== undefined && !isEvalSuite(manifest.suite)) {
     fail(`suite must be "regression", "capability", or "subagent"`);
   }
-  const suite: EvalSuite =
-    manifest.suite === "capability"
-      ? "capability"
-      : manifest.suite === "subagent"
-        ? "subagent"
-        : "regression";
+  const suite: EvalSuite = isEvalSuite(manifest.suite)
+    ? manifest.suite
+    : "regression";
   let graders: GraderDeclaration[] = [];
   if (manifest.graders !== undefined) {
     if (!Array.isArray(manifest.graders)) fail("graders must be an array");
