@@ -260,6 +260,11 @@ test("TUI child view streams subagent transcript, switches workers, and stops th
     const beforeStop = raw.length;
     proc.write("s");
     await waitFor("cancelled", beforeStop, "worker A cancelled status");
+    await waitFor(
+      "stopped subagent",
+      beforeStop,
+      "stop confirmation in child view",
+    );
 
     const abortDeadline = Date.now() + 5000;
     while (stub.abortedWorkers.length === 0 && Date.now() < abortDeadline) {

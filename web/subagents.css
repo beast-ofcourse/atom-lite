@@ -269,16 +269,6 @@
   color: var(--danger, #f47067);
 }
 
-.sa-row-details {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border, #2c303a);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-dim, #8a90a2);
-  word-break: break-word;
-}
-
 .subagents-toggle {
   position: relative;
 }

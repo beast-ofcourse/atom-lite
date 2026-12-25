@@ -10,6 +10,7 @@ import {
 import { formatElapsed } from "./activity.js";
 import { markdownThemeFor, darkTheme, type Theme } from "./theme.js";
 import { ToolBox } from "./tool-box.js";
+import { STATUS_GLYPH } from "./subagent-panel.js";
 import type {
   SubagentTranscript,
   SubagentTranscriptEntry,
@@ -34,41 +35,48 @@ export interface SubagentTranscriptViewOptions {
 
 interface ToolRenderState {
   component: ToolBox;
-  outputLength: number;
-  diffLength: number;
+  output: string;
+  diff: string[];
   status: SubagentToolStatus;
 }
 
-const STATUS_GLYPH: Record<string, string> = {
-  running: "●",
-  completed: "✓",
-  failed: "!",
-  timed_out: "!",
-  cancelled: "×",
-  lost: "?",
-};
+type TextComponent = Text | Markdown;
 
-function isTextEntry(
-  entry: SubagentTranscriptEntry,
-): entry is Extract<
-  SubagentTranscriptEntry,
-  { kind: "user" | "assistant" | "thinking" | "final" | "error" | "truncated" }
-> {
-  return entry.kind !== "tool";
+function isTextComponent(component: Component): component is TextComponent {
+  return component instanceof Text || component instanceof Markdown;
 }
 
-/**
- * Full-screen interactive view of one subagent's live transcript. Rendered as
- * a TUI overlay; keys are routed through handleKey while isOpen is true.
- */
+function formatEntryText(
+  entry: SubagentTranscriptEntry,
+  tokens: Theme["tokens"],
+): string {
+  switch (entry.kind) {
+    case "user":
+      return tokens.accent(`▶ ${entry.text}`);
+    case "assistant":
+    case "final":
+      return entry.text;
+    case "thinking":
+      return tokens.dim(`Thinking: ${entry.text}`);
+    case "error":
+      return tokens.error(`Error: ${entry.text}`);
+    case "truncated":
+      return tokens.dim(`… ${entry.dropped} earlier entries truncated`);
+    case "tool":
+      return "";
+  }
+}
+
 export class SubagentTranscriptView implements Component {
   private options: SubagentTranscriptViewOptions;
   private theme: Theme;
   private activeId?: string;
   private transcript?: SubagentTranscript;
+  private notice?: string;
   private body = new Container();
   private renderedIds: string[] = [];
   private textById = new Map<string, string>();
+  private textComponents = new Map<string, TextComponent>();
   private tools = new Map<string, ToolRenderState>();
   private scrollTop = 0;
   private maxScroll = 0;
@@ -97,17 +105,16 @@ export class SubagentTranscriptView implements Component {
     return this.scrollTop;
   }
 
+  setNotice(message: string): void {
+    this.notice = message;
+  }
+
   setTheme(theme: Theme): void {
     this.theme = theme;
     if (this.transcript) {
       this.resetBody();
       this.applyTranscript(this.transcript);
     }
-  }
-
-  setOptions(options: Partial<SubagentTranscriptViewOptions>): void {
-    this.options = { ...this.options, ...options };
-    if (options.theme) this.setTheme(options.theme);
   }
 
   private listViews(): SubagentView[] {
@@ -118,6 +125,7 @@ export class SubagentTranscriptView implements Component {
     this.activeId = taskId;
     this.following = true;
     this.scrollTop = 0;
+    this.notice = undefined;
     this.transcript = undefined;
     this.resetBody();
     const view = this.listViews().find((item) => item.id === taskId);
@@ -130,6 +138,7 @@ export class SubagentTranscriptView implements Component {
     if (!this.isOpen) return;
     this.activeId = undefined;
     this.transcript = undefined;
+    this.notice = undefined;
     this.resetBody();
     this.options.onClose?.();
   }
@@ -138,6 +147,7 @@ export class SubagentTranscriptView implements Component {
     this.body.clear();
     this.renderedIds = [];
     this.textById.clear();
+    this.textComponents.clear();
     this.tools.clear();
   }
 
@@ -181,37 +191,18 @@ export class SubagentTranscriptView implements Component {
       this.body.addChild(box);
       this.tools.set(entry.id, {
         component: box,
-        outputLength: 0,
-        diffLength: 0,
+        output: "",
+        diff: [],
         status: "running",
       });
       return;
     }
-    const component = this.createTextComponent(entry);
+    const component =
+      entry.kind === "assistant" || entry.kind === "final"
+        ? new Markdown(entry.text, 0, 0, markdownThemeFor(this.theme))
+        : new Text(formatEntryText(entry, this.theme.tokens));
     this.body.addChild(component);
-  }
-
-  private createTextComponent(
-    entry: SubagentTranscriptEntry,
-  ): Component & { setText?: (text: string) => void } {
-    const tokens = this.theme.tokens;
-    switch (entry.kind) {
-      case "user":
-        return new Text(tokens.accent(`▶ ${entry.text}`));
-      case "assistant":
-      case "final":
-        return new Markdown(entry.text, 0, 0, markdownThemeFor(this.theme));
-      case "thinking":
-        return new Text(tokens.dim(`Thinking: ${entry.text}`));
-      case "error":
-        return new Text(tokens.error(`Error: ${entry.text}`));
-      case "truncated":
-        return new Text(
-          tokens.dim(`… ${entry.dropped} earlier entries truncated`),
-        );
-      default:
-        return new Text("");
-    }
+    this.textComponents.set(entry.id, component);
   }
 
   private updateEntry(entry: SubagentTranscriptEntry): void {
@@ -219,47 +210,40 @@ export class SubagentTranscriptView implements Component {
       this.updateTool(entry);
       return;
     }
-    if (!isTextEntry(entry)) return;
-    const component = this.body.children[this.renderedIds.indexOf(entry.id)] as
-      (Component & { setText?: (text: string) => void }) | undefined;
+    const component = this.textComponents.get(entry.id);
     if (!component) return;
-    const text = this.entryText(entry);
+    const text = formatEntryText(entry, this.theme.tokens);
     if (this.textById.get(entry.id) === text) return;
-    component.setText?.(text);
+    if (isTextComponent(component)) component.setText(text);
     this.textById.set(entry.id, text);
-  }
-
-  private entryText(entry: SubagentTranscriptEntry): string {
-    const tokens = this.theme.tokens;
-    switch (entry.kind) {
-      case "user":
-        return tokens.accent(`▶ ${entry.text}`);
-      case "assistant":
-      case "final":
-        return entry.text;
-      case "thinking":
-        return tokens.dim(`Thinking: ${entry.text}`);
-      case "error":
-        return tokens.error(`Error: ${entry.text}`);
-      case "truncated":
-        return tokens.dim(`… ${entry.dropped} earlier entries truncated`);
-      default:
-        return "";
-    }
   }
 
   private updateTool(entry: SubagentToolEntry): void {
     const state = this.tools.get(entry.id);
     if (!state) return;
-    if (entry.output.length > state.outputLength) {
-      state.component.appendLive(entry.output.slice(state.outputLength));
-      state.outputLength = entry.output.length;
+    if (entry.output !== state.output) {
+      if (entry.output.startsWith(state.output)) {
+        state.component.appendLive(entry.output.slice(state.output.length));
+      } else {
+        state.component.setLiveOutput(entry.output);
+      }
+      state.output = entry.output;
     }
-    const diffLength = entry.diff?.length ?? 0;
-    if (diffLength > state.diffLength) {
-      state.component.appendDiff(entry.diff!.slice(state.diffLength));
-      state.diffLength = diffLength;
+    const diff = entry.diff ?? [];
+    if (
+      diff.length > state.diff.length &&
+      diff
+        .slice(0, state.diff.length)
+        .every((line, i) => line === state.diff[i])
+    ) {
+      state.component.appendDiff(diff.slice(state.diff.length));
+    } else if (
+      diff.length !== state.diff.length ||
+      diff.some((line, i) => line !== state.diff[i])
+    ) {
+      state.component.setLiveDiff(diff);
     }
+    state.diff = [...diff];
     if (entry.status !== "running" && state.status === "running") {
       state.component.setResult(entry.content || entry.output, {
         isError: entry.status === "error",
@@ -403,7 +387,7 @@ export class SubagentTranscriptView implements Component {
     const model = view?.model ?? "-";
     const elapsed = formatElapsed(
       view?.status === "running"
-        ? Date.now() - view.startedAt
+        ? Math.max(view.elapsedMs ?? 0, Date.now() - view.startedAt)
         : (view?.elapsedMs ?? 0),
     );
     const views = this.listViews();
@@ -413,9 +397,12 @@ export class SubagentTranscriptView implements Component {
     const statusLine =
       tokens.accent(`${glyph} ${agent}: ${title}`) +
       tokens.dim(` · ${model} · ${status} · ${elapsed} · ${position}`);
-    const hint = tokens.dim(
-      `↑↓ scroll · f follow:${this.following ? "on" : "off"} · ctrl+o tools · ←→ switch · s stop · a all · esc back`,
-    );
+    const hint = this.notice
+      ? tokens.accent(this.notice)
+      : tokens.dim(
+          "↑↓ scroll · f follow:" +
+            `${this.following ? "on" : "off"} · ctrl+o tools · ←→ switch · s stop · a all · esc back`,
+        );
     return [
       ...visible.map((line) => truncateToWidth(line, w, "…")),
       truncateToWidth(statusLine, w, "…"),

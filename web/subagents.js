@@ -1,7 +1,4 @@
-const MAX_ENTRIES = 200;
-const MAX_CHARS = 64_000;
-const MAX_ENTRY_CHARS = 16_000;
-const MAX_TOOL_OUTPUT_CHARS = 8_000;
+import { createTranscriptState } from "./transcript-reducer.js";
 
 let currentViews = [];
 let selectedSubagentId = null;
@@ -29,266 +26,19 @@ function elapsed(ms) {
 function elapsedFor(view) {
   const ms =
     view.status === "running"
-      ? Math.max(view.elapsedMs, Date.now() - view.startedAt)
+      ? Math.max(view.elapsedMs ?? 0, Date.now() - view.startedAt)
       : view.elapsedMs;
   return elapsed(ms);
-}
-
-function boundHead(text, max) {
-  const value = String(text ?? "");
-  return value.length <= max
-    ? value
-    : `${value.slice(0, Math.max(0, max - 1))}…`;
-}
-
-function boundTail(text, max) {
-  const value = String(text ?? "");
-  return value.length <= max ? value : value.slice(value.length - max);
-}
-
-function boundDiff(lines, maxChars) {
-  const kept = [];
-  let total = 0;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const size = String(lines[i] ?? "").length + 1;
-    if (kept.length > 0 && total + size > maxChars) break;
-    kept.unshift(lines[i]);
-    total += size;
-  }
-  return kept;
-}
-
-function cloneEntry(entry) {
-  if (entry.kind === "tool") {
-    return {
-      ...entry,
-      args: { ...(entry.args ?? {}) },
-      ...(entry.diff ? { diff: [...entry.diff] } : {}),
-    };
-  }
-  return { ...entry };
-}
-
-function entryChars(entry) {
-  switch (entry.kind) {
-    case "user":
-    case "assistant":
-    case "thinking":
-    case "final":
-    case "error":
-      return String(entry.text ?? "").length;
-    case "tool":
-      return (
-        String(entry.name ?? "").length +
-        String(entry.output ?? "").length +
-        String(entry.content ?? "").length +
-        (entry.diff ? entry.diff.join("\n").length : 0)
-      );
-    default:
-      return 0;
-  }
-}
-
-function rebuildTools(record) {
-  record.tools = new Map();
-  for (const entry of record.entries) {
-    if (entry.kind === "tool") record.tools.set(entry.toolCallId, entry);
-  }
-}
-
-function enforceBounds(record) {
-  const content = record.entries.filter((entry) => entry.kind !== "truncated");
-  let dropped = 0;
-  const dropOldest = () => {
-    if (content.shift()) dropped++;
-  };
-  while (content.length > MAX_ENTRIES) dropOldest();
-  let total = content.reduce((sum, entry) => sum + entryChars(entry), 0);
-  while (total > MAX_CHARS && content.length > 1) {
-    const removed = content[0];
-    dropOldest();
-    total -= entryChars(removed);
-  }
-  if (total > MAX_CHARS && content.length === 1) {
-    const only = content[0];
-    if (only.kind === "tool") {
-      only.output = "";
-      only.content = "";
-      only.diff = undefined;
-    } else {
-      only.text = String(only.text ?? "").slice(0, MAX_CHARS);
-    }
-  }
-  const existingDropped =
-    record.entries.find((entry) => entry.kind === "truncated")?.dropped ?? 0;
-  const totalDropped = existingDropped + dropped;
-  record.entries =
-    totalDropped > 0
-      ? [
-          { id: "truncated", kind: "truncated", dropped: totalDropped },
-          ...content,
-        ]
-      : content;
-  record.truncated = totalDropped > 0;
-  rebuildTools(record);
 }
 
 function ensureTranscript(taskId, childSessionId) {
   let record = transcripts.get(taskId);
   if (!record) {
-    record = {
-      taskId,
-      ...(childSessionId ? { childSessionId } : {}),
-      updatedAt: Date.now(),
-      entries: [],
-      truncated: false,
-      nextId: 0,
-      tools: new Map(),
-    };
+    record = createTranscriptState(taskId);
     transcripts.set(taskId, record);
-  } else if (childSessionId && !record.childSessionId) {
-    record.childSessionId = childSessionId;
   }
+  if (childSessionId) record.setChildSessionId(childSessionId);
   return record;
-}
-
-function newId(record) {
-  record.nextId += 1;
-  return `e${record.nextId}`;
-}
-
-function pushEntry(record, entry) {
-  const withId = { ...entry, id: newId(record) };
-  record.entries.push(withId);
-  if (withId.kind === "tool") record.tools.set(withId.toolCallId, withId);
-  return withId;
-}
-
-function lastEntry(record) {
-  return record.entries[record.entries.length - 1];
-}
-
-function ensureTool(record, toolCallId, name) {
-  let existing = record.tools.get(toolCallId);
-  if (existing) return existing;
-  existing = pushEntry(record, {
-    kind: "tool",
-    toolCallId,
-    name: name || "tool",
-    args: {},
-    status: "running",
-    output: "",
-  });
-  return existing;
-}
-
-function applyEventToRecord(record, event) {
-  switch (event.type) {
-    case "assistant_delta": {
-      if (!event.text) return false;
-      const last = lastEntry(record);
-      if (last && last.kind === "assistant") {
-        last.text = boundHead((last.text ?? "") + event.text, MAX_ENTRY_CHARS);
-      } else {
-        pushEntry(record, {
-          kind: "assistant",
-          text: boundHead(event.text, MAX_ENTRY_CHARS),
-        });
-      }
-      return true;
-    }
-    case "assistant_text": {
-      const last = lastEntry(record);
-      if (last && last.kind === "assistant") {
-        last.text = boundHead(event.text, MAX_ENTRY_CHARS);
-      } else {
-        pushEntry(record, {
-          kind: "assistant",
-          text: boundHead(event.text, MAX_ENTRY_CHARS),
-        });
-      }
-      return true;
-    }
-    case "thinking_delta": {
-      if (!event.text) return false;
-      const last = lastEntry(record);
-      if (last && last.kind === "thinking") {
-        last.text = boundHead(
-          (last.text ?? "") + event.text,
-          MAX_ENTRY_CHARS / 2,
-        );
-      } else {
-        pushEntry(record, {
-          kind: "thinking",
-          text: boundHead(event.text, MAX_ENTRY_CHARS / 2),
-        });
-      }
-      return true;
-    }
-    case "tool_call": {
-      const existing = record.tools.get(event.id);
-      if (existing) {
-        existing.name = event.name;
-        existing.args = { ...(event.args ?? {}) };
-      } else {
-        pushEntry(record, {
-          kind: "tool",
-          toolCallId: event.id,
-          name: event.name,
-          args: { ...(event.args ?? {}) },
-          status: "running",
-          output: "",
-        });
-      }
-      return true;
-    }
-    case "tool_output": {
-      if (!event.text) return false;
-      const tool = ensureTool(record, event.toolCallId, event.name);
-      tool.output = boundTail(
-        (tool.output ?? "") + event.text,
-        MAX_TOOL_OUTPUT_CHARS,
-      );
-      return true;
-    }
-    case "tool_diff": {
-      if (!Array.isArray(event.lines) || event.lines.length === 0) return false;
-      const tool = ensureTool(record, event.toolCallId, event.name);
-      tool.diff = boundDiff(
-        [...(tool.diff ?? []), ...event.lines],
-        MAX_TOOL_OUTPUT_CHARS,
-      );
-      return true;
-    }
-    case "tool_result": {
-      const tool = ensureTool(record, event.toolCallId, event.name);
-      tool.name = event.name;
-      tool.status = event.isError ? "error" : "done";
-      tool.isError = event.isError ? true : undefined;
-      tool.content = boundHead(event.content ?? "", MAX_TOOL_OUTPUT_CHARS);
-      if (event.diff) tool.diff = boundDiff(event.diff, MAX_TOOL_OUTPUT_CHARS);
-      return true;
-    }
-    case "final": {
-      if (!event.text) return false;
-      const bounded = boundHead(event.text, MAX_ENTRY_CHARS);
-      const last = lastEntry(record);
-      if (last && last.kind === "assistant" && last.text === bounded) {
-        return false;
-      }
-      pushEntry(record, { kind: "final", text: bounded });
-      return true;
-    }
-    case "error": {
-      pushEntry(record, {
-        kind: "error",
-        text: boundHead(event.message, MAX_ENTRY_CHARS),
-      });
-      return true;
-    }
-    default:
-      return false;
-  }
 }
 
 export function setSubagentViews(views) {
@@ -316,39 +66,15 @@ export function subscribeSubagents(listener) {
 
 export function setSubagentTranscript(transcript) {
   if (!transcript || typeof transcript.taskId !== "string") return;
-  const entries = Array.isArray(transcript.entries)
-    ? transcript.entries.map(cloneEntry)
-    : [];
-  const nextId = entries.reduce((max, entry) => {
-    const match = /^e(\d+)$/.exec(entry.id ?? "");
-    return match ? Math.max(max, Number(match[1])) : max;
-  }, 0);
-  const record = {
-    taskId: transcript.taskId,
-    ...(transcript.childSessionId
-      ? { childSessionId: transcript.childSessionId }
-      : {}),
-    ...(transcript.status ? { status: transcript.status } : {}),
-    updatedAt: transcript.updatedAt ?? Date.now(),
-    entries,
-    truncated: transcript.truncated === true,
-    nextId,
-    tools: new Map(),
-  };
-  rebuildTools(record);
-  transcripts.set(transcript.taskId, record);
+  const record = ensureTranscript(transcript.taskId, transcript.childSessionId);
+  record.loadSnapshot(transcript);
   for (const listener of transcriptListeners) listener(record);
 }
 
 export function applySubagentEvent(taskId, childSessionId, event) {
   if (typeof taskId !== "string" || !event) return;
   const record = ensureTranscript(taskId, childSessionId);
-  if (childSessionId && !record.childSessionId) {
-    record.childSessionId = childSessionId;
-  }
-  if (!applyEventToRecord(record, event)) return;
-  record.updatedAt = Date.now();
-  enforceBounds(record);
+  if (!record.recordEvent(event, childSessionId)) return;
   for (const listener of transcriptListeners) listener(record);
 }
 
@@ -450,11 +176,14 @@ export function createSubagentsPane(deps) {
     deps.send({ type: "stop_subagent", id: selectedId });
   });
   transcriptEl.addEventListener("scroll", () => {
-    following =
+    const atBottom =
       transcriptEl.scrollHeight -
         transcriptEl.scrollTop -
         transcriptEl.clientHeight <
       8;
+    if (following === atBottom) return;
+    following = atBottom;
+    followBtn.textContent = `Follow: ${following ? "on" : "off"}`;
   });
 
   function select(id) {
@@ -559,16 +288,18 @@ export function createSubagentsPane(deps) {
     return details;
   }
 
-  function renderTranscript(record) {
+  function renderTranscript(handle) {
+    const previousScrollTop = transcriptEl.scrollTop;
     transcriptEl.replaceChildren();
-    if (!record || record.entries.length === 0) {
+    const entries = handle?.state.entries ?? [];
+    if (entries.length === 0) {
       transcriptEl.append(
         element("div", "sa-empty", "No subagent activity yet"),
       );
       return;
     }
     const fragment = document.createDocumentFragment();
-    for (const entry of record.entries) {
+    for (const entry of entries) {
       if (entry.kind === "truncated") {
         fragment.append(
           element(
@@ -602,7 +333,9 @@ export function createSubagentsPane(deps) {
       }
     }
     transcriptEl.append(fragment);
-    if (following) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    transcriptEl.scrollTop = following
+      ? transcriptEl.scrollHeight
+      : previousScrollTop;
   }
 
   function render() {
@@ -652,6 +385,7 @@ export function createSubagentsPane(deps) {
 
   const onSelection = (id) => {
     selectedId = id;
+    following = true;
     if (id && !transcripts.has(id)) {
       deps.send({ type: "list_subagent_transcript", taskId: id });
     }

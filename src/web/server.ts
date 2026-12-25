@@ -202,7 +202,6 @@ export interface WebServerOptions {
     cancelSubagents(): BackgroundTask[];
     subscribe(listener: (views: SubagentView[]) => void): () => void;
   };
-  /** Live subagent transcripts and their raw event stream. */
   transcripts?: {
     get(taskId: string, childSessionId?: string): SubagentTranscript;
     subscribeEvents?(

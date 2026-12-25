@@ -348,6 +348,38 @@ test("--serve streams live subagent transcripts and stops only the selected work
       ),
     );
 
+    const viewer = new Client(url.replace(/^http:/, "ws:"));
+    try {
+      await viewer.open();
+      const viewerHello = await viewer.waitForMatching(
+        (m) => m.type === "hello",
+      );
+      assert.equal(viewerHello.readOnly, true);
+      await viewer.waitForMatching(
+        (m) =>
+          m.type === "subagents" &&
+          m.subagents.length === 2 &&
+          m.subagents.every((v: any) => v.status === "running"),
+      );
+      for (const worker of [workerA, workerB]) {
+        await viewer.waitForMatching(
+          (m) =>
+            m.type === "subagents_transcript" &&
+            m.taskId === worker.id &&
+            m.transcript.entries.some((e: any) => e.kind === "user"),
+        );
+      }
+      viewer.send({ type: "stop_subagent", id: workerA.id });
+      const viewerError = await viewer.waitForMatching(
+        (m) => m.type === "error",
+      );
+      assert.match(viewerError.message, /read-only viewer/);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(abortedWorkers.length, 0);
+    } finally {
+      viewer.ws.close();
+    }
+
     const turnStartsBeforeStop = client.messages.filter(
       (m) => m.type === "turn_start",
     ).length;

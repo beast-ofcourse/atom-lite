@@ -24,6 +24,7 @@ export interface ToolResultOptions {
 
 const LIVE_TAIL_LINES = 8;
 const EXPANDED_LINE_LIMIT = 600;
+const LIVE_BUFFER_CHARS = 60_000;
 
 interface CompactToolSpec {
   label: string;
@@ -342,9 +343,27 @@ export class ToolBox implements Component {
     this.renderVersion++;
     // The completed result carries the full, capped output. Keep the live view
     // bounded so a chatty command cannot pin arbitrarily much text in memory.
-    if (this.liveBuffer.length > 60_000) {
-      this.liveBuffer = this.liveBuffer.slice(-60_000);
+    if (this.liveBuffer.length > LIVE_BUFFER_CHARS) {
+      this.liveBuffer = this.liveBuffer.slice(-LIVE_BUFFER_CHARS);
     }
+  }
+
+  setLiveOutput(text: string): void {
+    this.liveBuffer =
+      text.length > LIVE_BUFFER_CHARS ? text.slice(-LIVE_BUFFER_CHARS) : text;
+    this.renderVersion++;
+  }
+
+  setLiveDiff(lines: readonly string[]): void {
+    if (this.status !== "running") return;
+    this.diffLines = [...lines];
+    this.diffView = new DiffView({
+      lines: this.diffLines,
+      theme: this.theme,
+      background: this.background(),
+      path: diffPath(this.args),
+    });
+    this.renderVersion++;
   }
 
   invalidate(): void {

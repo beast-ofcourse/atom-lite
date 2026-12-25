@@ -137,6 +137,51 @@ test("live transcript updates render new text and tool results", () => {
   assert.match(plainLines(view).join("\n"), /TOOL-RESULT-TEXT/);
 });
 
+test("tail-shifted tool output updates live and notices show in the footer", () => {
+  const initial = transcript("bg-1", {
+    entries: [
+      {
+        id: "e4",
+        kind: "tool",
+        toolCallId: "t1",
+        name: "bash",
+        args: { command: "tail -f log" },
+        status: "running",
+        output: Array.from({ length: 9 }, (_, i) => `line-${i + 1}`).join("\n"),
+      },
+    ],
+  });
+  const view = new SubagentTranscriptView({
+    theme: ansiTheme,
+    getRows: () => 30,
+    getViews: () => views,
+    getTranscript: () => initial,
+  });
+  view.open("bg-1");
+  view.handleKey("\x0f");
+  assert.doesNotMatch(plainLines(view).join("\n"), /line-10/);
+  assert.match(plainLines(view).join("\n"), /line-2/);
+
+  view.setTranscript(
+    transcript("bg-1", {
+      entries: [
+        {
+          ...initial.entries[0],
+          output: Array.from({ length: 9 }, (_, i) => `line-${i + 2}`).join(
+            "\n",
+          ),
+        },
+      ],
+    }),
+  );
+  const output = plainLines(view).join("\n");
+  assert.match(output, /line-10/);
+  assert.doesNotMatch(output, /line-1(?!0)/);
+
+  view.setNotice("stopped subagent bg-1");
+  assert.match(plainLines(view).join("\n"), /stopped subagent bg-1/);
+});
+
 test("scrolls, toggles follow, and auto-follows new content", () => {
   const entries = Array.from({ length: 20 }, (_, index) => ({
     id: `e${index}`,

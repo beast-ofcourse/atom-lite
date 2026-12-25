@@ -15,7 +15,7 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 - `web`: a Subagents workbench tab and header badge with a running count, live roster updates over WebSocket, expandable row details, per-row Stop and Stop all controls, `/subagents`, `ctrl/cmd+g`, and controller-only authorization for stop messages.
 - `config`: user-config `keybindings.toggleSubagentPanel` (default `"ctrl+g"`).
 - `runtime`: live, bounded subagent transcripts fed by child `AgentRuntime` events and backfilled from durable child session logs, exposed as `subagent_event` on the CLI event stream and `list_subagent_transcript` / `subagents_transcript` over the web WebSocket.
-- `cli`: full-screen interactive subagent transcript view opened with Enter from the subagent panel or by clicking a `task` tool box. Streams prompt, text, thinking, tool calls, output, diffs, and final result with scrolling, `f` follow, `ctrl+o` tool expansion, Left/Right worker switching, `s` stop selected, `a` stop all, and Escape back.
+- `cli`: full-screen interactive subagent transcript view opened with Enter from the subagent panel or by clicking a `task` tool box. It streams the prompt, text, thinking, tool calls, output, diffs, and final result, with scrolling, `f` follow, `ctrl+o` tool expansion, Left/Right worker switching, `s` stop selected, `a` stop all, and Escape back.
 - `web`: master-detail Subagents tab with a live transcript pane, Follow toggle, Stop selected and Stop all controls, controller-only stop authorization, and a link from `task` tool cards to the worker's transcript.
 
 ## v1.1.2 — 2026-12-24

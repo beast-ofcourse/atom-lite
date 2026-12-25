@@ -275,6 +275,53 @@ test("unknown tasks return an empty transcript and attach session maps correctly
   assert.equal(service.get("bg-404").truncated, false);
 });
 
+test("bound event frames respect payload caps before broadcast", () => {
+  const service = new SubagentTranscriptService({
+    limits: { maxToolOutputChars: 16 },
+  });
+  const seen: any[] = [];
+  service.subscribeEvents((_taskId, _childId, event) => seen.push(event));
+  prompt(service, "bg-1", "prompt");
+  service.record("bg-1", {
+    type: "tool_output",
+    toolCallId: "t1",
+    name: "bash",
+    stream: "stdout",
+    text: "x".repeat(100),
+  });
+  service.record("bg-1", {
+    type: "tool_diff",
+    toolCallId: "t1",
+    name: "bash",
+    lines: Array.from({ length: 100 }, (_, i) => `+line-${i}`),
+  });
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].text.length, 16);
+  assert.ok(seen[1].lines.join("\n").length <= 16);
+});
+
+test("backfill reports truncation when the durable session exceeds bounds", () => {
+  const service = new SubagentTranscriptService({
+    limits: { maxEntries: 2 },
+    sessionStore: {
+      resumeSession: () => {
+        const session = new InMemorySession("child-1", process.cwd(), "fake");
+        for (let i = 0; i < 5; i++) {
+          session.appendMessage({
+            role: "user",
+            content: [{ type: "text", text: `message ${i}` }],
+          });
+        }
+        return session;
+      },
+    },
+  });
+  const transcript = service.get("bg-1", "child-1");
+  assert.equal(transcript.truncated, true);
+  assert.equal(transcript.entries[0].kind, "truncated");
+  assert.equal(transcript.entries.length, 3);
+});
+
 test("status is tracked from coordinator updates and statusOf", () => {
   const service = new SubagentTranscriptService();
   prompt(service, "bg-1", "prompt");

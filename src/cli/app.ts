@@ -2390,7 +2390,13 @@ export async function run(args: string[]): Promise<void> {
           subagentTranscripts.get(id, childSessionId),
         stop: (id) => backgroundTasks.cancel(id),
         stopAll: () => backgroundTasks.cancelSubagents(),
-        status: (message) => appendLine(message, theme.tokens.dim),
+        status: (message) => {
+          if (subagentTranscriptView?.isOpen) {
+            subagentTranscriptView.setNotice(message);
+          } else {
+            appendLine(message, theme.tokens.dim);
+          }
+        },
         onClose: () => closeSubagentTranscript(),
       });
     }

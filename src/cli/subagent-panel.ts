@@ -17,7 +17,7 @@ export interface SubagentPanelActions {
   status(message: string): void;
 }
 
-const STATUS_GLYPH: Record<SubagentView["status"], string> = {
+export const STATUS_GLYPH: Record<SubagentView["status"], string> = {
   running: "●",
   completed: "✓",
   failed: "!",
@@ -111,7 +111,7 @@ export class SubagentPanel implements Component {
   }
 
   listViews(): SubagentView[] {
-    return this.views;
+    return [...this.views];
   }
 
   getRunningCount(): number {
