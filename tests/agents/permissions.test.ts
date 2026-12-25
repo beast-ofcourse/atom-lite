@@ -154,6 +154,10 @@ test("default system prompt documents Code Mode mechanics", () => {
 
 test("default system prompt documents git and non-git subagent spawning", () => {
   assert.match(DEFAULT_SYSTEM_PROMPT, /task start kind:"subagent"/);
+  assert.match(
+    DEFAULT_SYSTEM_PROMPT,
+    /Default to params\.isolation "shared"; use "worktree" only when the user asks for a separate worktree\./,
+  );
   assert.match(DEFAULT_SYSTEM_PROMPT, /"worktree" needs a git workspace/);
   assert.match(
     DEFAULT_SYSTEM_PROMPT,
