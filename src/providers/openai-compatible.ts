@@ -9,7 +9,7 @@ import type {
   ToolDefinition,
   TokenUsage,
 } from "../types.js";
-import type { ProviderAdapter } from "./types.js";
+import { MODEL_LIST_TIMEOUT_MS, type ProviderAdapter } from "./types.js";
 import {
   contextWindowFromModelEntry,
   supportsVisionFromModelEntry,
@@ -366,21 +366,25 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
   }
 
+  private fetchModelListFromNetwork(
+    timeoutMs: number,
+  ): Promise<ModelListEntry[]> {
+    return (async () => {
+      const res = await fetch(`${this.baseUrl}/models`, {
+        headers: this.buildHeaders(),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) return [];
+      const json = (await res.json()) as {
+        data?: ModelListEntry[];
+        models?: ModelListEntry[];
+      };
+      return json.data ?? json.models ?? [];
+    })().catch(() => []);
+  }
+
   private fetchModelList(): Promise<ModelListEntry[]> {
-    if (!this.modelList) {
-      this.modelList = (async () => {
-        const res = await fetch(`${this.baseUrl}/models`, {
-          headers: this.buildHeaders(),
-          signal: AbortSignal.timeout(1500),
-        });
-        if (!res.ok) return [];
-        const json = (await res.json()) as {
-          data?: ModelListEntry[];
-          models?: ModelListEntry[];
-        };
-        return json.data ?? json.models ?? [];
-      })().catch(() => []);
-    }
+    if (!this.modelList) this.modelList = this.fetchModelListFromNetwork(1500);
     return this.modelList;
   }
 
@@ -451,12 +455,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   }
 
   async listModels(): Promise<string[]> {
-    const data = await this.fetchModelList();
-    if (!data.length) this.modelList = undefined;
-    const ids = data
+    const data = await this.fetchModelListFromNetwork(MODEL_LIST_TIMEOUT_MS);
+    return data
       .map((m) => m.id ?? m.name)
       .filter((id): id is string => Boolean(id));
-    return ids.length ? ids : [this.model];
   }
 
   private buildHeaders(

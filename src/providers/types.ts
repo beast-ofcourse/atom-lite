@@ -12,6 +12,9 @@ import type {
 // Re-export for convenience
 export type { ModelInfo };
 
+/** Budget for live model-list discovery shared by adapters and pickers. */
+export const MODEL_LIST_TIMEOUT_MS = 8000;
+
 export interface ProviderAdapter {
   readonly id: string;
   /** Concrete model currently selected by this adapter, when known. */

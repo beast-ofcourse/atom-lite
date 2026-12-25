@@ -8,7 +8,7 @@ import type {
   TokenUsage,
   Message,
 } from "../types.js";
-import type { ProviderAdapter } from "./types.js";
+import { MODEL_LIST_TIMEOUT_MS, type ProviderAdapter } from "./types.js";
 import { parseCacheTtlMs, resolveCacheProfile } from "./cache.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
@@ -415,34 +415,36 @@ export class GeminiAdapter implements ProviderAdapter {
     return res;
   }
 
-  private fetchModelList(): Promise<GeminiModelEntry[]> {
+  private fetchModelListFromNetwork(
+    timeoutMs: number,
+  ): Promise<GeminiModelEntry[]> {
     if (!this.apiKey) return Promise.resolve([]);
-    if (!this.modelList) {
-      this.modelList = (async () => {
-        const res = await fetch(
-          `${this.baseUrl}/v1beta/models?key=${encodeURIComponent(this.apiKey!)}`,
-          {
-            headers: this.buildHeaders(),
-            signal: AbortSignal.timeout(1500),
-          },
-        );
-        if (!res.ok) return [];
-        const json = (await res.json()) as {
-          models?: GeminiModelEntry[];
-        };
-        return json.models ?? [];
-      })().catch(() => []);
-    }
+    return (async () => {
+      const res = await fetch(
+        `${this.baseUrl}/v1beta/models?key=${encodeURIComponent(this.apiKey!)}`,
+        {
+          headers: this.buildHeaders(),
+          signal: AbortSignal.timeout(timeoutMs),
+        },
+      );
+      if (!res.ok) return [];
+      const json = (await res.json()) as {
+        models?: GeminiModelEntry[];
+      };
+      return json.models ?? [];
+    })().catch(() => []);
+  }
+
+  private fetchModelList(): Promise<GeminiModelEntry[]> {
+    if (!this.modelList) this.modelList = this.fetchModelListFromNetwork(1500);
     return this.modelList;
   }
 
   async listModels(): Promise<string[]> {
-    const models = await this.fetchModelList();
-    if (!models.length) this.modelList = undefined;
-    const ids = models
+    const models = await this.fetchModelListFromNetwork(MODEL_LIST_TIMEOUT_MS);
+    return models
       .map((m) => (m.name ?? "").replace(/^models\//, ""))
       .filter(Boolean);
-    return ids.length ? ids : [this.model];
   }
 
   async getModelInfo(): Promise<import("../types.js").ModelInfo | undefined> {

@@ -8,7 +8,7 @@ import type {
   TokenUsage,
   ModelInfo,
 } from "../types.js";
-import type { ProviderAdapter } from "./types.js";
+import { MODEL_LIST_TIMEOUT_MS, type ProviderAdapter } from "./types.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
 import {
@@ -385,18 +385,18 @@ export class OllamaAdapter implements ProviderAdapter {
     try {
       const res = await fetch(`${this.baseUrl}/api/tags`, {
         headers: this.buildHeaders(),
+        signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS),
       });
-      if (!res.ok) return [this.model];
+      if (!res.ok) return [];
       const json = (await res.json()) as {
         models?: Array<{ name?: string; model?: string }>;
       };
       const models = json.models ?? [];
-      const ids = models
+      return models
         .map((m) => m.name ?? m.model)
         .filter((id): id is string => Boolean(id));
-      return ids.length ? ids : [this.model];
     } catch {
-      return [this.model];
+      return [];
     }
   }
 

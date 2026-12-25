@@ -4,6 +4,7 @@ import type { ThinkingLevelMap } from "../types.js";
 import { loadCredentials } from "../config/credentials.js";
 import { createProvider } from "./factory.js";
 import { mergeHeaders, type HeaderMap } from "./http-headers.js";
+import { MODEL_LIST_TIMEOUT_MS } from "./types.js";
 
 export type ProviderType = "openai-compatible" | "ollama" | "gemini";
 
@@ -478,7 +479,7 @@ export async function withTimeout<T>(
 export async function listModelsForProvider(
   config: Config,
   profile: string,
-  timeoutMs = 8000,
+  timeoutMs = MODEL_LIST_TIMEOUT_MS,
 ): Promise<string[]> {
   try {
     const adapter = createProvider(config, profile) as any;

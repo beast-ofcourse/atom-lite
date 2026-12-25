@@ -3384,9 +3384,7 @@ export async function run(args: string[]): Promise<void> {
 
   function modelsFor(profile: string): string[] {
     const cached = modelCache.get(profile);
-    if (cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS) {
-      return cached.models;
-    }
+    if (cached) return cached.models;
     const pcfg = profileConfig(profile);
     const preset = getPreset(profile);
     const fallback = [
@@ -3444,25 +3442,38 @@ export async function run(args: string[]): Promise<void> {
     return items;
   }
 
-  function refreshModelCache(names: string[], onUpdate: () => void): void {
+  const modelRefreshInFlight = new Map<string, Promise<void>>();
+
+  function refreshModelCache(
+    names: string[],
+    onUpdate: (pending: number) => void,
+  ): void {
     if (names.length === 0) return;
-    let remaining = names.length;
+    const pending = new Set(names);
     for (const name of names) {
-      void listModelsForProvider(config, name, 8000).then((models) => {
-        if (models.length) {
-          const configured = profileConfig(name)?.model;
-          modelCache.set(name, {
-            models: [
-              ...new Set([
-                ...(configured ? [String(configured)] : []),
-                ...models,
-              ]),
-            ],
-            at: Date.now(),
-          });
+      const refresh =
+        modelRefreshInFlight.get(name) ??
+        listModelsForProvider(config, name).then((models) => {
+          if (models.length) {
+            const configured = profileConfig(name)?.model;
+            modelCache.set(name, {
+              models: [
+                ...new Set([
+                  ...(configured ? [String(configured)] : []),
+                  ...models,
+                ]),
+              ],
+              at: Date.now(),
+            });
+          }
+        });
+      modelRefreshInFlight.set(name, refresh);
+      void refresh.finally(() => {
+        if (modelRefreshInFlight.get(name) === refresh) {
+          modelRefreshInFlight.delete(name);
         }
-        remaining--;
-        if (remaining === 0) onUpdate();
+        pending.delete(name);
+        onUpdate(pending.size);
       });
     }
   }
@@ -3560,8 +3571,12 @@ export async function run(args: string[]): Promise<void> {
       picker.setStatus(
         `loading live models from ${stale.length} provider${stale.length === 1 ? "" : "s"}…`,
       );
-      refreshModelCache(stale, () => {
-        picker.setStatus("");
+      refreshModelCache(stale, (pending) => {
+        picker.setStatus(
+          pending > 0
+            ? `loading live models from ${pending} provider${pending === 1 ? "" : "s"}…`
+            : "",
+        );
         picker.updateItems(buildModelItems());
       });
     }
