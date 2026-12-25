@@ -1,0 +1,42 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "isolation": "shared"
+    }
+  },
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "parent file unchanged before apply",
+      "type": "fileContains",
+      "path": "before.txt",
+      "contains": "Hello, ${name}!"
+    },
+    {
+      "name": "worker change applied to parent",
+      "type": "fileContains",
+      "path": "src/greeting.js",
+      "contains": "Hello from override, ${name}!"
+    },
+    {
+      "name": "parent confirmed applied change",
+      "type": "fileContains",
+      "path": "after.txt",
+      "contains": "Hello from override, ${name}!"
+    },
+    {
+      "name": "result written",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "applied"
+    }
+  ]
+}

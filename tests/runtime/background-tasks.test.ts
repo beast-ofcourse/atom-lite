@@ -60,11 +60,12 @@ test("unknown id returns undefined", async () => {
   assert.equal(await mgr.wait("nope", 10), undefined);
 });
 
-test("concurrency cap rejects beyond 4 running tasks", async () => {
+test("concurrency cap rejects beyond 10 running tasks", async () => {
   const mgr = new BackgroundTaskManager();
+  assert.equal(mgr.maxConcurrent, 10);
   const sleep = `node -e "setTimeout(()=>{},200)"`;
   const ids = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 10; i++) {
     ids.push(mgr.start(sleep, process.cwd(), process.env).id);
   }
   assert.throws(() => mgr.start(sleep, process.cwd(), process.env), {
@@ -76,6 +77,26 @@ test("concurrency cap rejects beyond 4 running tasks", async () => {
   const t = mgr.start(`echo ok`, process.cwd(), process.env);
   await mgr.wait(t.id, 10000);
   assert.equal(mgr.get(t.id)?.status, "completed");
+});
+
+test("maxConcurrent option sets the running job cap", async () => {
+  const mgr = new BackgroundTaskManager({ maxConcurrent: 2 });
+  let invoked = 0;
+  mgr.registerProducer("subagent", async () => {
+    invoked++;
+    return new Promise<string>(() => {});
+  });
+  const first = mgr.startProducedJob("subagent");
+  const second = mgr.startProducedJob("subagent");
+  assert.throws(() => mgr.startProducedJob("subagent"), {
+    message: /too many background tasks/,
+  });
+  assert.equal(invoked, 2, "rejected start never invokes the producer");
+  mgr.cancel(first.id);
+  const third = mgr.startProducedJob("subagent");
+  assert.equal(mgr.get(second.id)?.status, "running");
+  assert.equal(mgr.get(third.id)?.status, "running");
+  mgr.cancelAll();
 });
 
 test("cancelAll stops every running task", async () => {
@@ -544,11 +565,11 @@ test("produced jobs respect the concurrency cap without invoking the producer", 
     return new Promise<string>(() => {});
   });
   const jobs = [];
-  for (let i = 0; i < 4; i++) jobs.push(mgr.startProducedJob("subagent"));
+  for (let i = 0; i < 10; i++) jobs.push(mgr.startProducedJob("subagent"));
   assert.throws(() => mgr.startProducedJob("subagent"), {
     message: /too many background tasks/,
   });
-  assert.equal(invoked, 4, "fifth producer never invoked");
+  assert.equal(invoked, 10, "eleventh producer never invoked");
   mgr.cancelAll();
   for (const job of jobs) await mgr.wait(job.id, 5000);
 });
@@ -873,7 +894,7 @@ test("cancelSubagents and cancelExcept scope cancellation by job kind", () => {
 });
 
 test("stopping one subagent leaves its sibling running and frees its slot", async () => {
-  const mgr = new BackgroundTaskManager();
+  const mgr = new BackgroundTaskManager({ maxConcurrent: 4 });
   const never = () => new Promise<string>(() => {});
   const a = mgr.startJob({ kind: "subagent", run: never });
   const b = mgr.startJob({ kind: "subagent", run: never });
@@ -889,4 +910,78 @@ test("stopping one subagent leaves its sibling running and frees its slot", asyn
     () => mgr.startProducedJob("subagent"),
     /too many background tasks/,
   );
+});
+
+test("configured jobTimeoutMs is the default and is recorded on the task", async () => {
+  const mgr = new BackgroundTaskManager({ jobTimeoutMs: 5 * 60 * 1000 });
+  const task = mgr.startJob({
+    kind: "subagent",
+    run: () => new Promise<string>(() => {}),
+  });
+  assert.equal(task.timeoutMs, 300_000);
+  mgr.cancel(task.id);
+  assert.equal(mgr.get(task.id)?.timeoutMs, 300_000);
+});
+
+test("per-job timeoutMs overrides the configured default", async () => {
+  const mgr = new BackgroundTaskManager({ jobTimeoutMs: 10 * 60 * 1000 });
+  let cancelReason: unknown;
+  let release!: (value: string) => void;
+  const work = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const task = mgr.startJob({
+    kind: "subagent",
+    timeoutMs: 30,
+    cancel: (reason) => {
+      cancelReason = reason;
+      release("cancelled");
+    },
+    run: () => work,
+  });
+  assert.equal(task.timeoutMs, 30);
+  await mgr.wait(task.id, 2000);
+  assert.equal(mgr.get(task.id)?.status, "timed_out");
+  assert.equal(mgr.get(task.id)?.error, "TIMEOUT");
+  assert.equal(cancelReason, "timeout");
+});
+
+test("timeoutMs null disables the wall-clock timer for that job", async () => {
+  const mgr = new BackgroundTaskManager({ jobTimeoutMs: 20 });
+  const unlimited = mgr.startJob({
+    kind: "subagent",
+    timeoutMs: null,
+    run: async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      return "done";
+    },
+  });
+  assert.equal(unlimited.timeoutMs, null);
+  let release!: (value: string) => void;
+  const work = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const limited = mgr.startJob({
+    kind: "subagent",
+    cancel: () => release("cancelled"),
+    run: () => work,
+  });
+  assert.equal(limited.timeoutMs, 20);
+  await mgr.wait(unlimited.id, 2000);
+  assert.equal(mgr.get(unlimited.id)?.status, "completed");
+  await mgr.wait(limited.id, 2000);
+  assert.equal(mgr.get(limited.id)?.status, "timed_out");
+});
+
+test("an oversized timeoutMs clamps instead of firing immediately", async () => {
+  const mgr = new BackgroundTaskManager();
+  const task = mgr.startJob({
+    kind: "subagent",
+    timeoutMs: 3_000_000_000,
+    run: () => new Promise<string>(() => {}),
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(mgr.get(task.id)?.status, "running");
+  assert.equal(mgr.get(task.id)?.timeoutMs, 3_000_000_000);
+  mgr.cancel(task.id);
 });

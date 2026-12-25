@@ -83,7 +83,9 @@ function toBaselineSnapshot(value: unknown): BaselineSnapshot | undefined {
       .map((t: any) => ({
         name: t.name,
         pass: t.pass,
-        ...(t.suite === "regression" || t.suite === "capability"
+        ...(t.suite === "regression" ||
+        t.suite === "capability" ||
+        t.suite === "subagent"
           ? { suite: t.suite as EvalSuite }
           : {}),
         ...(typeof t.passRate === "number" ? { passRate: t.passRate } : {}),
@@ -102,17 +104,27 @@ export function parseBaseline(value: unknown): BaselineData {
   if (!value || typeof value !== "object") return { suites: {} };
   const v = value as { suites?: unknown; suite?: unknown };
   if (v.suites && typeof v.suites === "object") {
-    const suites = v.suites as { regression?: unknown; capability?: unknown };
+    const suites = v.suites as {
+      regression?: unknown;
+      capability?: unknown;
+      subagent?: unknown;
+    };
     const data: BaselineData = { suites: {} };
     const regression = toBaselineSnapshot(suites.regression);
     const capability = toBaselineSnapshot(suites.capability);
+    const subagent = toBaselineSnapshot(suites.subagent);
     if (regression) data.suites.regression = regression;
     if (capability) data.suites.capability = capability;
+    if (subagent) data.suites.subagent = subagent;
     return data;
   }
   const snap = toBaselineSnapshot(value);
   if (!snap) return { suites: {} };
-  if (v.suite === "regression" || v.suite === "capability") {
+  if (
+    v.suite === "regression" ||
+    v.suite === "capability" ||
+    v.suite === "subagent"
+  ) {
     return { suites: { [v.suite]: snap } };
   }
   return { suites: {}, legacy: snap };

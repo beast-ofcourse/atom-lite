@@ -684,3 +684,67 @@ test("loadConfig keeps per-model cache config and rejects an invalid cache", () 
     ),
   );
 });
+
+test("subagent concurrency, timeout, and isolation load from user config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      subagents: {
+        maxConcurrent: 3,
+        timeoutMs: 120_000,
+        isolation: "shared",
+      },
+    }),
+  );
+  const cfg = loadConfig({ projectRoot: dir, userConfigPath: userPath });
+  assert.equal(cfg.subagents.maxConcurrent, 3);
+  assert.equal(cfg.subagents.timeoutMs, 120_000);
+  assert.equal(cfg.subagents.isolation, "shared");
+});
+
+test("project config cannot change subagent concurrency, timeout, or isolation", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({
+      subagents: {
+        maxConcurrent: 99,
+        timeoutMs: 999_999_999,
+        isolation: "shared",
+      },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: join(dir, "nope.json"),
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.subagents.maxConcurrent, 10);
+  assert.equal(cfg.subagents.timeoutMs, 600_000);
+  assert.equal(cfg.subagents.isolation, "worktree");
+  assert.ok(warnings.some((w) => w.includes("subagents")));
+});
+
+test("invalid subagent concurrency falls back to defaults with a warning", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      subagents: { maxConcurrent: 0, isolation: "nope" },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.subagents.maxConcurrent, 10);
+  assert.equal(cfg.subagents.isolation, "worktree");
+  assert.ok(warnings.some((w) => w.includes("subagents")));
+});

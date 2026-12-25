@@ -50,7 +50,11 @@ import {
 } from "../runtime/background-tasks.js";
 import { UndoManager, type UndoRecord } from "../runtime/undo.js";
 import { subagentViews } from "../runtime/subagent-view.js";
-import { SubagentTranscriptService } from "../runtime/subagent-transcript.js";
+import {
+  SubagentTranscriptService,
+  type SubagentTranscript,
+} from "../runtime/subagent-transcript.js";
+import { FrameCoalescer } from "../runtime/frame-coalescer.js";
 import type { Component } from "@earendil-works/pi-tui";
 import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
 import {
@@ -1106,6 +1110,8 @@ export async function run(args: string[]): Promise<void> {
 
   const backgroundTasks = new BackgroundTaskManager({
     shell: config.shell,
+    maxConcurrent: config.subagents.maxConcurrent,
+    jobTimeoutMs: config.subagents.timeoutMs,
   });
   const subagentTranscripts = new SubagentTranscriptService({
     statusOf: (id) => backgroundTasks.get(id)?.status,
@@ -1208,6 +1214,7 @@ export async function run(args: string[]): Promise<void> {
       profile: info.provider.id,
       personas: agentReg,
       modelRoles: config.subagents.modelRoles,
+      isolation: config.subagents.isolation,
       providerExists: (profile: string) =>
         Boolean((config.providers as Record<string, unknown>)[profile]),
       providerFactory: (profile: string, model: string) =>
@@ -1965,6 +1972,26 @@ export async function run(args: string[]): Promise<void> {
     STREAM_SEAL_BATCH,
     markdownThemeFor(theme),
   );
+  const streamFrame = new FrameCoalescer();
+  let pendingStreamText = "";
+  const appendPendingStreamText = (): void => {
+    if (!pendingStreamText) return;
+    streamText.append(pendingStreamText);
+    pendingStreamText = "";
+  };
+  const flushPendingStreamText = (): void => {
+    streamFrame.clear();
+    if (!pendingStreamText) return;
+    appendPendingStreamText();
+    tui.requestRender();
+  };
+  const scheduleStreamRender = (): void => {
+    if (streamFrame.hasPending) return;
+    streamFrame.schedule(() => {
+      appendPendingStreamText();
+      tui.requestRender();
+    });
+  };
 
   function headerLabel(): string {
     const cwd = process.cwd();
@@ -2326,7 +2353,7 @@ export async function run(args: string[]): Promise<void> {
   ): void {
     thinkingText?.end();
     thinkingText = null;
-    streamText.finalize();
+    finalizeText();
     transcript.add(new Text(style(text)));
     tui.requestRender();
   }
@@ -2335,7 +2362,10 @@ export async function run(args: string[]): Promise<void> {
   let subagentTicker: NodeJS.Timeout | undefined;
   const syncSubagentPanel = (views: ReturnType<typeof subagentViews>): void => {
     subagentPanel.setState(views);
-    if (views.some((view) => view.status === "running")) {
+    if (
+      subagentPanel.isVisible &&
+      views.some((view) => view.status === "running")
+    ) {
       if (!subagentTicker) {
         subagentTicker = setInterval(() => {
           subagentPanel.invalidate();
@@ -2362,8 +2392,7 @@ export async function run(args: string[]): Promise<void> {
     if (!interactive) return false;
     subagentPanel.focus();
     subagentPanelFocused = subagentPanel.isFocused;
-    updateStatus();
-    tui.requestRender();
+    syncSubagentPanel(subagentViews(backgroundTasks.list()));
     return true;
   }
 
@@ -2371,8 +2400,7 @@ export async function run(args: string[]): Promise<void> {
     if (!interactive) return;
     subagentPanel.toggle();
     subagentPanelFocused = subagentPanel.isFocused;
-    updateStatus();
-    tui.requestRender();
+    syncSubagentPanel(subagentViews(backgroundTasks.list()));
   }
 
   let subagentTranscriptView:
@@ -2422,14 +2450,29 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
+  const transcriptFrame = new FrameCoalescer();
+  let pendingTranscript: SubagentTranscript | undefined;
   subagentTranscripts.subscribe((transcript) => {
     if (
-      subagentTranscriptView?.isOpen &&
-      subagentTranscriptView.activeTaskId === transcript.taskId
+      !subagentTranscriptView?.isOpen ||
+      subagentTranscriptView.activeTaskId !== transcript.taskId
     ) {
-      subagentTranscriptView.setTranscript(transcript);
-      tui.requestRender();
+      return;
     }
+    pendingTranscript = transcript;
+    transcriptFrame.schedule(() => {
+      const next = pendingTranscript;
+      pendingTranscript = undefined;
+      if (
+        !next ||
+        !subagentTranscriptView?.isOpen ||
+        subagentTranscriptView.activeTaskId !== next.taskId
+      ) {
+        return;
+      }
+      subagentTranscriptView.setTranscript(next);
+      tui.requestRender();
+    });
   });
 
   function reportShadowedBuiltinTemplates(
@@ -2446,8 +2489,8 @@ export async function run(args: string[]): Promise<void> {
   reportShadowedBuiltinTemplates(promptTemplates);
 
   function appendDelta(delta: string): void {
-    streamText.append(delta);
-    tui.requestRender();
+    pendingStreamText += delta;
+    scheduleStreamRender();
   }
 
   /** Review project-local extensions and agent personas once per decision. */
@@ -2536,6 +2579,7 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function finalizeText(): void {
+    flushPendingStreamText();
     streamText.finalize();
   }
 
@@ -2966,7 +3010,7 @@ export async function run(args: string[]): Promise<void> {
     const start = Date.now();
     thinkingText?.end();
     thinkingText = null;
-    streamText.finalize();
+    finalizeText();
     const box = new ToolBox({
       id: `shell-${++shellBoxCounter}`,
       name: "bash",
@@ -3989,7 +4033,7 @@ export async function run(args: string[]): Promise<void> {
     appendLine,
     clearContent: () => {
       session.messages.length = 0;
-      streamText.finalize();
+      finalizeText();
       transcript.reset();
       tui.requestRender();
     },
@@ -3999,7 +4043,7 @@ export async function run(args: string[]): Promise<void> {
       session = next;
       sessionTrusted = false;
       session.messages.length = 0;
-      streamText.finalize();
+      finalizeText();
       transcript.reset();
       runtime.resetContextUsage();
       runtime.resetSessionState(session);
@@ -4058,7 +4102,7 @@ export async function run(args: string[]): Promise<void> {
     appendShortcuts: () => {
       thinkingText?.end();
       thinkingText = null;
-      streamText.finalize();
+      finalizeText();
       transcript.add(
         new ShortcutTable(
           theme,
@@ -4206,7 +4250,7 @@ export async function run(args: string[]): Promise<void> {
   };
 
   function restoreTranscript(next: any): void {
-    streamText.finalize();
+    finalizeText();
     transcript.reset();
     // Drop stale references so toggles only affect the resumed transcript.
     toolBoxes.length = 0;
@@ -5541,7 +5585,7 @@ export async function run(args: string[]): Promise<void> {
         transcript.add(thinkingText);
       }
       thinkingText.append(e.text);
-      tui.requestRender();
+      scheduleStreamRender();
     } else if (e.type === "assistant_delta") {
       activity.setPhase("working");
       thinkingText?.end();

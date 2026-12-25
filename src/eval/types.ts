@@ -3,7 +3,7 @@ import type { ProviderAdapter } from "../providers/types.js";
 import type { GraderResult } from "./graders.js";
 import type { EvalMetrics } from "./metrics.js";
 
-export type EvalSuite = "regression" | "capability";
+export type EvalSuite = "regression" | "capability" | "subagent";
 
 export interface EvalTaskResult {
   name: string;

@@ -38,6 +38,7 @@ import type { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent } from "../agent/types.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
 import type { SubagentTranscript } from "../runtime/subagent-transcript.js";
+import { FrameCoalescer } from "../runtime/frame-coalescer.js";
 import type { BackgroundTask } from "../runtime/background-tasks.js";
 import {
   InMemorySession,
@@ -1140,12 +1141,100 @@ export async function startWebServer(
     });
   };
 
-  const unsubscribeTranscriptEvents = options.transcripts?.subscribeEvents?.(
-    (taskId, childSessionId, event) => {
+  const subagentEventFrame = new FrameCoalescer();
+  const pendingSubagentEvents: Array<{
+    taskId: string;
+    childSessionId: string | undefined;
+    event: AgentEvent;
+  }> = [];
+  const mergeSubagentEvent = (
+    taskId: string,
+    childSessionId: string | undefined,
+    event: AgentEvent,
+  ): boolean => {
+    const last = pendingSubagentEvents[pendingSubagentEvents.length - 1];
+    if (
+      !last ||
+      last.taskId !== taskId ||
+      last.childSessionId !== childSessionId ||
+      last.event.type !== event.type
+    ) {
+      return false;
+    }
+    if (
+      (event.type === "assistant_delta" || event.type === "thinking_delta") &&
+      last.event.type === event.type
+    ) {
+      last.event = {
+        ...last.event,
+        text: last.event.text + event.text,
+      };
+      return true;
+    }
+    if (
+      event.type === "tool_output" &&
+      last.event.type === "tool_output" &&
+      last.event.toolCallId === event.toolCallId &&
+      last.event.name === event.name &&
+      last.event.stream === event.stream
+    ) {
+      last.event = { ...last.event, text: last.event.text + event.text };
+      return true;
+    }
+    if (
+      event.type === "tool_diff" &&
+      last.event.type === "tool_diff" &&
+      last.event.toolCallId === event.toolCallId &&
+      last.event.name === event.name
+    ) {
+      last.event = {
+        ...last.event,
+        lines: [...last.event.lines, ...event.lines],
+      };
+      return true;
+    }
+    return false;
+  };
+  const flushSubagentEvents = (): void => {
+    subagentEventFrame.clear();
+    if (pendingSubagentEvents.length === 0) return;
+    const batch = pendingSubagentEvents.splice(0);
+    for (const item of batch) {
       broadcast({
         type: "event",
-        event: { type: "subagent_event", taskId, childSessionId, event },
+        event: {
+          type: "subagent_event",
+          taskId: item.taskId,
+          childSessionId: item.childSessionId,
+          event: item.event,
+        },
       });
+    }
+  };
+  const SUBAGENT_DELTA_EVENTS: ReadonlySet<AgentEvent["type"]> = new Set([
+    "assistant_delta",
+    "thinking_delta",
+    "tool_output",
+    "tool_diff",
+  ]);
+  const unsubscribeTranscriptEvents = options.transcripts?.subscribeEvents?.(
+    (taskId, childSessionId, event) => {
+      if (!SUBAGENT_DELTA_EVENTS.has(event.type)) {
+        flushSubagentEvents();
+        broadcast({
+          type: "event",
+          event: { type: "subagent_event", taskId, childSessionId, event },
+        });
+        return;
+      }
+      if (!mergeSubagentEvent(taskId, childSessionId, event)) {
+        pendingSubagentEvents.push({
+          taskId,
+          childSessionId,
+          event,
+        });
+      }
+      subagentEventFrame.schedule(flushSubagentEvents);
     },
   );
 

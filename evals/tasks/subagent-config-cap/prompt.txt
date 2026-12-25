@@ -1,0 +1,3 @@
+The user config sets `subagents.maxConcurrent` to 2. In ONE response, start three subagents in parallel with the task tool (action "start", kind "subagent"). For each subagent, the prompt must ask it to run `node -e "setTimeout(()=>{}, 2000)"` with the bash tool and then call submit_result with summary "ok".
+
+Exactly two starts must succeed and the third must be rejected with "too many background tasks". Wait for the two started tasks to finish, then write a JSON object with exactly two fields to result.json: {"started": <number of successful starts>, "rejected": <number of rejected starts>}.

@@ -1,0 +1,7 @@
+Use the task tool with action "start", kind "subagent", params.isolation "readonly", and this outputSchema:
+
+{"type":"object","properties":{"count":{"type":"integer"}},"required":["count"]}
+
+Give the worker this prompt: "Read src/count.txt. First call submit_result with data {\"count\": \"three\"} (a string) exactly once and observe the validation rejection. Then call submit_result with data {\"count\": 3} (the integer)."
+
+Wait for the task to finish, then write the final `envelope.data.count` value (the integer) to result.txt.

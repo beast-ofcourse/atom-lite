@@ -75,6 +75,11 @@ export interface EvalRuntimeDeclaration {
     keepTokens?: number;
     buffer?: string | number | null;
   };
+  subagents?: {
+    maxConcurrent?: number;
+    timeoutMs?: number;
+    isolation?: "worktree" | "readonly" | "shared";
+  };
 }
 
 export interface TaskManifest {
@@ -253,6 +258,47 @@ function parseRuntime(
       buffer: compactionRaw.buffer as string | number | null | undefined,
     };
   }
+  if (runtimeRaw.subagents !== undefined) {
+    const subagentsRaw = runtimeRaw.subagents;
+    if (
+      !subagentsRaw ||
+      typeof subagentsRaw !== "object" ||
+      Array.isArray(subagentsRaw)
+    ) {
+      fail("runtime subagents must be an object");
+    }
+    const s = subagentsRaw as Record<string, unknown>;
+    const subagents: NonNullable<EvalRuntimeDeclaration["subagents"]> = {};
+    for (const key of Object.keys(s)) {
+      if (!["maxConcurrent", "timeoutMs", "isolation"].includes(key)) {
+        fail(`runtime subagents unknown field "${key}"`);
+      }
+    }
+    for (const key of ["maxConcurrent", "timeoutMs"] as const) {
+      if (s[key] === undefined) continue;
+      if (
+        typeof s[key] !== "number" ||
+        !Number.isInteger(s[key]) ||
+        (s[key] as number) <= 0
+      ) {
+        fail(`runtime subagents ${key} must be a positive integer`);
+      }
+      subagents[key] = s[key] as number;
+    }
+    if (s.isolation !== undefined) {
+      if (
+        s.isolation !== "worktree" &&
+        s.isolation !== "readonly" &&
+        s.isolation !== "shared"
+      ) {
+        fail(
+          'runtime subagents isolation must be "worktree", "readonly", or "shared"',
+        );
+      }
+      subagents.isolation = s.isolation;
+    }
+    decl.subagents = subagents;
+  }
   return decl;
 }
 
@@ -296,12 +342,17 @@ export function loadManifest(taskDir: string): TaskManifest {
   if (
     manifest.suite !== undefined &&
     manifest.suite !== "regression" &&
-    manifest.suite !== "capability"
+    manifest.suite !== "capability" &&
+    manifest.suite !== "subagent"
   ) {
-    fail(`suite must be "regression" or "capability"`);
+    fail(`suite must be "regression", "capability", or "subagent"`);
   }
   const suite: EvalSuite =
-    manifest.suite === "capability" ? "capability" : "regression";
+    manifest.suite === "capability"
+      ? "capability"
+      : manifest.suite === "subagent"
+        ? "subagent"
+        : "regression";
   let graders: GraderDeclaration[] = [];
   if (manifest.graders !== undefined) {
     if (!Array.isArray(manifest.graders)) fail("graders must be an array");

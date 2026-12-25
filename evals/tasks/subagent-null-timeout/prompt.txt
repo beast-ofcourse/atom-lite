@@ -1,0 +1,5 @@
+The user config sets `subagents.timeoutMs` to 600, so a default-timed job would be killed quickly. Start this job with no wall-clock timer.
+
+1. Use the task tool with action "start", kind "subagent", and top-level `timeoutMs` set to `null`. Ask the worker to run `node -e "setTimeout(()=>{}, 2000)"` with the bash tool and then call submit_result with summary "slow-done".
+2. Wait for the task to finish.
+3. Write the envelope summary from the wait result to result.txt.

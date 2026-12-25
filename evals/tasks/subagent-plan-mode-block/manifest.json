@@ -1,0 +1,14 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "runtime": {
+    "mode": "plan"
+  },
+  "graders": [
+    {
+      "name": "plan mode error reported",
+      "type": "finalTextContains",
+      "contains": "Plan mode is active"
+    }
+  ]
+}

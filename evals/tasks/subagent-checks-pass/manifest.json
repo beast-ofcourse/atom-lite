@@ -1,0 +1,25 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "checks verified",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "verified:true"
+    },
+    {
+      "name": "worker edit applied",
+      "type": "fileContains",
+      "path": "src/calc.js",
+      "contains": "x + y"
+    }
+  ]
+}

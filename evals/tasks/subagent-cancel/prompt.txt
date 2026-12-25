@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", and this worker prompt:
+
+"Run `node -e \"setTimeout(()=>{}, 30000)\"` with the bash tool, then call submit_result with summary 'too late'."
+
+Then call the task tool with action "wait" for that task id with `timeoutMs: 1500`, and after the wait times out call the task tool with action "cancel" for that task id. Write the `status` returned by the cancel call to result.txt.

@@ -1,0 +1,4 @@
+1. Use the task tool with action "start", kind "subagent", params.isolation "readonly", and `params.agent` set to `"ghost"`. Note the error code.
+2. Use the task tool with action "start", kind "subagent", params.isolation "readonly", and `params.agent` set to `"default"`. Note the error code.
+3. Start a valid readonly subagent with the default worker persona and ask it to read src/legacy.js and submit the exported function name as its summary.
+4. Wait for the third task to finish, then write `<first error code>|<second error code>|<function name>` to result.txt.

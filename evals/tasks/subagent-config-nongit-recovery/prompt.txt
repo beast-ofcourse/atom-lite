@@ -1,0 +1,5 @@
+This workspace is NOT a git repository, and the user config sets default isolation to "worktree".
+
+1. Use the task tool with action "start" and kind "subagent" to delegate an edit to src/note.js, WITHOUT passing isolation. The start call must fail because worktree isolation needs git. Note the error code.
+2. Start the same delegation again with `params.isolation` set to `"shared"`, asking the worker to change src/note.js to `module.exports = "shared";`.
+3. Wait for the second task to finish, then write the first call's error code to result.txt. Do not edit src/note.js yourself.

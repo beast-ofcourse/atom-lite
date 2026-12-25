@@ -1,0 +1,31 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "unknown persona error recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "AGENT_NOT_FOUND"
+    },
+    {
+      "name": "non-subagent persona error recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "AGENT_NOT_SUBAGENT"
+    },
+    {
+      "name": "valid worker finding recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "oldCalc"
+    }
+  ]
+}

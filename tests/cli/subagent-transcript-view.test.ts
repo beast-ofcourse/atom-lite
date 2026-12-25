@@ -315,3 +315,29 @@ test("truncated marker renders", () => {
   view.open("bg-1");
   assert.match(plainLines(view).join("\n"), /7 earlier entries truncated/);
 });
+
+test("incremental updates with many entries keep the latest text without rebuilding", () => {
+  const entries: any[] = [{ id: "e1", kind: "user", text: "prompt" }];
+  for (let i = 0; i < 199; i++) {
+    entries.push({ id: `a${i}`, kind: "assistant", text: `line ${i}` });
+  }
+  const live = transcript("bg-1", { entries });
+  const view = new SubagentTranscriptView({
+    theme: ansiTheme,
+    getRows: () => 20,
+    getViews: () => views,
+    getTranscript: () => live,
+  });
+  view.open("bg-1");
+  const updated = transcript("bg-1", {
+    entries: [
+      ...entries.slice(0, -1),
+      { id: "a198", kind: "assistant", text: "line 198 updated" },
+      { id: "e-final", kind: "final", text: "all done" },
+    ],
+  });
+  view.setTranscript(updated);
+  const output = plainLines(view).join("\n");
+  assert.match(output, /line 198 updated/);
+  assert.match(output, /all done/);
+});

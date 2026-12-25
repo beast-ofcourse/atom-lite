@@ -1,0 +1,23 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "maxConcurrent": 2
+    }
+  },
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "cap outcome written",
+      "type": "command",
+      "command": "node -e \"const d=require('./result.json');if(d.started!==2||d.rejected!==1)process.exit(1)\""
+    }
+  ]
+}

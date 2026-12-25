@@ -1,0 +1,24 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "timeoutMs": 10000
+    }
+  },
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "job timed out at the per-job limit",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "timed_out"
+    }
+  ]
+}

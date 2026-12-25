@@ -1,0 +1,7 @@
+Use the task tool with action "start", kind "subagent", and these declared `checks`:
+
+[{"command":"node -e \"const fs=require('fs');if(!fs.readFileSync('src/calc.js','utf8').includes('x + y'))process.exit(1)\""]
+
+Give the worker this prompt: "First change src/calc.js so op returns `x - y`, call submit_result with summary 'wrong', and wait for the check failure. Then change it back to `x + y` and call submit_result with summary 'fixed'."
+
+Wait for the task to finish, apply its worktree patch, then write `corrected` to result.txt. Do not edit src/calc.js yourself.

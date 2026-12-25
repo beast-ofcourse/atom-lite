@@ -19,7 +19,7 @@ const ArgsSchema = z
   .object({
     action: z.enum(TASK_ACTIONS),
     id: z.string().optional(),
-    timeoutMs: z.number().int().positive().optional(),
+    timeoutMs: z.number().int().positive().nullable().optional(),
     kind: z.enum(["subagent", "image"]).optional(),
     params: z.record(z.string(), z.unknown()).optional(),
     title: z.string().optional(),
@@ -87,7 +87,7 @@ export const taskTool: Tool = {
   definition: {
     name: "task",
     description:
-      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image) and params to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, apply/discard land or drop a pending subagent worktree, and list enumerates. A wait result includes timed_out when the deadline expired.",
+      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image), params, and optional timeoutMs (positive int, or null for no timeout) to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, apply/discard land or drop a pending subagent worktree, and list enumerates. A wait result includes timed_out when the deadline expired.",
     parameters: {
       type: "object",
       properties: {
@@ -96,7 +96,11 @@ export const taskTool: Tool = {
           enum: [...TASK_ACTIONS],
         },
         id: { type: "string" },
-        timeoutMs: { type: "integer", minimum: 1 },
+        timeoutMs: {
+          anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }],
+          description:
+            "start: job wall-clock timeout in ms, or null for no timeout; wait: wait budget in ms",
+        },
         kind: {
           type: "string",
           enum: ["subagent", "image"],
@@ -188,7 +192,9 @@ export const taskTool: Tool = {
       const context = ctx.captureProducerContext?.();
       try {
         await mgr.preflightProducedJob(kind, jobParams, fields, context);
-        const job = mgr.startProducedJob(kind, jobParams, fields, context);
+        const job = mgr.startProducedJob(kind, jobParams, fields, context, {
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
         return {
           toolCallId: call.id,
           name: "task",
@@ -196,6 +202,7 @@ export const taskTool: Tool = {
             task_id: job.id,
             status: "running",
             outputPath: job.outputPath,
+            timeoutMs: job.timeoutMs ?? null,
             notice:
               "Job started in the background. You will be notified when it finishes; do not poll.",
           }),
@@ -271,6 +278,9 @@ export const taskTool: Tool = {
       const t = mgr.cancel(id);
       if (!t) return notFound();
       return { toolCallId: call.id, name: "task", content: JSON.stringify(t) };
+    }
+    if (timeoutMs === null) {
+      return invalid(call, '"timeoutMs" for wait must be a positive integer');
     }
     const outcome = await mgr.waitDetailed(id, timeoutMs ?? 30_000, ctx.signal);
     if (!outcome?.task) return notFound();

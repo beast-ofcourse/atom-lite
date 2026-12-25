@@ -109,4 +109,10 @@ export const DEFAULT_CONFIG = {
     deniedProjects: [] as string[],
     installed: {} as Record<string, unknown>,
   },
+  subagents: {
+    modelRoles: {} as Record<string, { provider: string; model: string }>,
+    maxConcurrent: 10,
+    timeoutMs: 600_000,
+    isolation: "worktree" as "worktree" | "readonly" | "shared",
+  },
 };

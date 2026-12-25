@@ -267,9 +267,41 @@ test("invalid values fail loudly", () => {
   assert.throws(() => ConfigSchema.parse({ totallyUnknownField: true }));
 });
 
-test("subagents config defaults to no model roles", () => {
+test("subagents config defaults to no model roles and bounded defaults", () => {
   const cfg = ConfigSchema.parse({});
   assert.deepEqual(cfg.subagents.modelRoles, {});
+  assert.equal(cfg.subagents.maxConcurrent, 10);
+  assert.equal(cfg.subagents.timeoutMs, 600_000);
+  assert.equal(cfg.subagents.isolation, "worktree");
+});
+
+test("subagents config parses concurrency, timeout, and isolation", () => {
+  const cfg = ConfigSchema.parse({
+    subagents: {
+      maxConcurrent: 3,
+      timeoutMs: 120_000,
+      isolation: "shared",
+    },
+  });
+  assert.equal(cfg.subagents.maxConcurrent, 3);
+  assert.equal(cfg.subagents.timeoutMs, 120_000);
+  assert.equal(cfg.subagents.isolation, "shared");
+});
+
+test("subagents config rejects invalid concurrency, timeout, and isolation", () => {
+  for (const invalid of [
+    { maxConcurrent: 0 },
+    { maxConcurrent: -1 },
+    { maxConcurrent: 1.5 },
+    { timeoutMs: 0 },
+    { timeoutMs: -5 },
+    { isolation: "shared-live" },
+  ]) {
+    assert.throws(
+      () => ConfigSchema.parse({ subagents: invalid }),
+      `expected ${JSON.stringify(invalid)} to be rejected`,
+    );
+  }
 });
 
 test("subagents model roles parse provider and model pairs", () => {

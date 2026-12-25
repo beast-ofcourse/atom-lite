@@ -1,0 +1,24 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "worker ran before reminder",
+      "type": "fileContains",
+      "path": "marker.txt",
+      "contains": "marker"
+    },
+    {
+      "name": "reminded submission recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "reminded"
+    }
+  ]
+}

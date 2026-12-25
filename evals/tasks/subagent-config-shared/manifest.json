@@ -1,0 +1,30 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "isolation": "shared"
+    }
+  },
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "parent file edited directly by shared worker",
+      "type": "fileContains",
+      "path": "src/message.js",
+      "contains": "Hello from shared, ${name}!"
+    },
+    {
+      "name": "result written",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "shared"
+    }
+  ]
+}

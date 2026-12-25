@@ -336,3 +336,52 @@ test("status is tracked from coordinator updates and statusOf", () => {
   prompt(withStatus, "bg-1", "prompt");
   assert.equal(withStatus.get("bg-1").status, "failed");
 });
+
+test("streamed deltas coalesce subscriber notifications while keeping full text", async () => {
+  const service = new SubagentTranscriptService();
+  prompt(service, "bg-1", "prompt");
+  const received: string[] = [];
+  service.subscribe((transcript: any) => {
+    received.push(transcript.entries.at(-1)?.text ?? "");
+  });
+  for (let i = 0; i < 200; i++) {
+    service.record("bg-1", { type: "assistant_delta", text: "x" });
+  }
+  assert.ok(
+    received.length <= 2,
+    `notifications bounded, got ${received.length}`,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(
+    received.length <= 2,
+    `trailing notification bounded, got ${received.length}`,
+  );
+  assert.equal(received.at(-1), "x".repeat(200));
+});
+
+test("structural events flush immediately and cancel a pending delta notification", async () => {
+  const service = new SubagentTranscriptService();
+  const kinds: string[] = [];
+  service.subscribe((transcript: any) => {
+    kinds.push(transcript.entries.map((e: any) => e.kind).join(","));
+  });
+  prompt(service, "bg-1", "prompt");
+  for (let i = 0; i < 50; i++) {
+    service.record("bg-1", { type: "assistant_delta", text: "a" });
+  }
+  const before = kinds.length;
+  service.record("bg-1", {
+    type: "tool_call",
+    id: "t1",
+    name: "bash",
+    args: {},
+  });
+  const afterStructural = kinds.at(-1);
+  assert.match(afterStructural, /assistant,tool/);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(
+    kinds.length,
+    before + 1,
+    "no trailing delta notification after structural flush",
+  );
+});

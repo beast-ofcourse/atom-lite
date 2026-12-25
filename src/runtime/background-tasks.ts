@@ -83,6 +83,8 @@ export interface BackgroundTask {
   metadata?: Record<string, unknown>;
   recovery?: RecoveryDescriptor;
   envelope?: SubagentEnvelope;
+  /** Effective wall-clock timeout of this job, or null when disabled. */
+  timeoutMs?: number | null;
 }
 
 export interface StartJobInput {
@@ -100,6 +102,8 @@ export interface StartJobInput {
   metadata?: Record<string, unknown>;
   recovery?: RecoveryDescriptor;
   cancel?: (reason?: JobCancelReason) => void;
+  /** Per-job wall-clock timeout; null disables it, undefined uses the manager default. */
+  timeoutMs?: number | null;
 }
 
 export type JobRecoverer = (descriptor: RecoveryDescriptor) => Promise<string>;
@@ -193,10 +197,16 @@ export function createTaskStore(
   };
 }
 
-const MAX_CONCURRENT = 4;
+export const DEFAULT_MAX_CONCURRENT = 10;
+const MAX_TIMER_MS = 2_147_483_647;
 export const DEFAULT_JOB_TIMEOUT_MS = 10 * 60 * 1000;
 const TIMEOUT_SETTLE_GRACE_MS = 5000;
 const OUTPUT_CAP = 30_000;
+
+/** setTimeout overflows above 2^31-1 and fires after ~1ms; clamp instead. */
+function clampTimer(ms: number): number {
+  return Math.min(Math.max(1, Math.floor(ms)), MAX_TIMER_MS);
+}
 
 function hasPendingWorktree(task: Pick<BackgroundTask, "envelope">): boolean {
   return task.envelope?.worktree?.state === "pending";
@@ -211,12 +221,15 @@ const MAX_FINISHED = 32;
 export interface BackgroundTaskManagerOptions {
   /** Wall-clock job limit. Defaults to DEFAULT_JOB_TIMEOUT_MS. */
   jobTimeoutMs?: number;
+  /** Max running background jobs. Defaults to DEFAULT_MAX_CONCURRENT. */
+  maxConcurrent?: number;
   /** Shell settings applied to shell jobs started without an explicit config. */
   shell?: ShellConfig;
 }
 
 export class BackgroundTaskManager {
   readonly jobTimeoutMs: number;
+  readonly maxConcurrent: number;
   private readonly shellConfig?: ShellConfig;
   private tasks = new Map<string, InternalTask>();
   private counter = 0;
@@ -231,6 +244,10 @@ export class BackgroundTaskManager {
 
   constructor(options: BackgroundTaskManagerOptions = {}) {
     this.jobTimeoutMs = options.jobTimeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
+    this.maxConcurrent = Math.max(
+      1,
+      Math.floor(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT),
+    );
     this.shellConfig = options.shell;
   }
 
@@ -291,7 +308,7 @@ export class BackgroundTaskManager {
     const running = [...this.tasks.values()].filter(
       (t) => t.status === "running",
     ).length;
-    if (running >= MAX_CONCURRENT) {
+    if (running >= this.maxConcurrent) {
       throw new Error("too many background tasks");
     }
   }
@@ -326,6 +343,7 @@ export class BackgroundTaskManager {
     params: Record<string, unknown> = {},
     fields: Partial<StartJobInput> = {},
     context?: Record<string, unknown>,
+    options: { timeoutMs?: number | null } = {},
   ): BackgroundTask {
     const producer = this.producers.get(kind);
     if (!producer) throw new Error(`NO_PRODUCER_FOR_${kind}`);
@@ -351,6 +369,9 @@ export class BackgroundTaskManager {
       ...fields,
       id,
       kind,
+      ...(options.timeoutMs !== undefined
+        ? { timeoutMs: options.timeoutMs }
+        : {}),
       recovery: { kind, id, params },
       cancel: (reason) => requestCancel(reason),
       run: () => work,
@@ -511,6 +532,7 @@ export class BackgroundTaskManager {
       signal: null,
       startedAt: descriptor.startedAt,
       truncated: false,
+      timeoutMs: this.jobTimeoutMs,
       supervised: descriptor,
       recovery: {
         kind: "shell",
@@ -554,6 +576,7 @@ export class BackgroundTaskManager {
       signal: null,
       startedAt,
       truncated: priorOutput.length > OUTPUT_CAP,
+      timeoutMs: this.jobTimeoutMs,
       child: null,
       timer: null,
       waiters: [],
@@ -596,6 +619,8 @@ export class BackgroundTaskManager {
       agent: input.agent,
       description: input.description,
       metadata: input.metadata,
+      timeoutMs:
+        input.timeoutMs === undefined ? this.jobTimeoutMs : input.timeoutMs,
       recovery: input.recovery ? { ...input.recovery, id } : undefined,
       child: null,
       timer: null,
@@ -621,20 +646,23 @@ export class BackgroundTaskManager {
     };
     // Code Mode jobs have no wall-clock kill; they run until the script
     // ends, are cancelled, or the process stops.
-    if (input.kind !== "codemode") {
-      task.timer = setTimeout(() => {
-        if (!active) return;
-        timedOut = true;
-        input.cancel?.("timeout");
-        // Give the producer a bounded window to abort its work and record a
-        // final envelope before the job settles as timed out.
-        timeoutFallback = setTimeout(() => {
+    if (input.kind !== "codemode" && task.timeoutMs !== null) {
+      task.timer = setTimeout(
+        () => {
           if (!active) return;
-          active = false;
-          this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
-        }, TIMEOUT_SETTLE_GRACE_MS);
-        timeoutFallback.unref();
-      }, this.jobTimeoutMs);
+          timedOut = true;
+          input.cancel?.("timeout");
+          // Give the producer a bounded window to abort its work and record a
+          // final envelope before the job settles as timed out.
+          timeoutFallback = setTimeout(() => {
+            if (!active) return;
+            active = false;
+            this.settle(task, "timed_out", null, "TIMEOUT", "TIMEOUT");
+          }, TIMEOUT_SETTLE_GRACE_MS);
+          timeoutFallback.unref();
+        },
+        clampTimer(task.timeoutMs ?? this.jobTimeoutMs),
+      );
       task.timer.unref();
     }
 
@@ -902,6 +930,7 @@ export class BackgroundTaskManager {
       agent: t.agent,
       description: t.description,
       metadata: t.metadata ? { ...t.metadata } : undefined,
+      ...(t.timeoutMs !== undefined ? { timeoutMs: t.timeoutMs } : {}),
       envelope: t.envelope,
       recovery: t.recovery
         ? {
@@ -1032,7 +1061,7 @@ export class BackgroundTaskManager {
     // so a huge caller-supplied budget would return timed_out instantly.
     // Clamp to the largest safe timer; non-finite budgets use the default.
     const budget = Number.isFinite(timeoutMs)
-      ? Math.min(Math.max(0, timeoutMs), 2_147_483_647)
+      ? Math.min(Math.max(0, timeoutMs), MAX_TIMER_MS)
       : 30_000;
 
     return new Promise<WaitOutcome>((resolve) => {

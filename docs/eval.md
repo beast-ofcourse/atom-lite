@@ -10,6 +10,8 @@ Run the deterministic smoke pass to gate the harness path, or run a real provide
 ```bash
 npm run eval:validate                       # deterministic task solvability; CI gate
 npm run eval:smoke                          # deterministic fake provider; CI gate
+npm run eval:subagents:smoke                # deterministic subagent suite smoke; CI gate
+npm run eval:subagents                      # subagent suite at 3 trials; final verification
 npm run eval:regression                     # pinned provider/model gate at 3 trials; release gate
 npm run eval:capability                     # advisory capability suite, nightly in CI
 npm run eval -- --task create-file
@@ -39,10 +41,11 @@ Each trial starts from a fresh copy of `workspace/`. The runner strips `.git` an
 
 ## Suites
 
-| Suite        | Purpose                                | Baseline                             |
-| ------------ | -------------------------------------- | ------------------------------------ |
-| `regression` | Tasks expected to pass every time.     | Default baseline target.             |
-| `capability` | Unsolved or unstable work, below 100%. | Reported separately from regression. |
+| Suite        | Purpose                                                                           | Baseline                             |
+| ------------ | --------------------------------------------------------------------------------- | ------------------------------------ |
+| `regression` | Tasks expected to pass every time.                                                | Default baseline target.             |
+| `capability` | Unsolved or unstable work, below 100%.                                            | Reported separately from regression. |
+| `subagent`   | Subagent delegation, isolation, configuration, timeouts, checks, and error paths. | Reported separately from regression. |
 
 A task without a manifest is a `regression` task and uses `check.cjs`. Set the suite in the manifest:
 
@@ -56,16 +59,16 @@ Baseline comparison is scoped to the selected suite. It reads a committed file a
 
 A malformed manifest fails the run naming the task. Manifest-level `maxTurns`/`maxToolCalls` fields were removed; declare the graders of the same names instead.
 
-| Field                    | Type                           | Purpose                                                                                                                                 |
-| ------------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `suite`                  | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                                                                                            |
-| `graders`                | array                          | Deterministic graders; see [Graders](#graders).                                                                                         |
-| `referenceSolution`      | string                         | Reference solution overlay validated by `eval:validate`.                                                                                |
-| `requirePristineFailure` | boolean                        | `eval:validate` also requires the untouched workspace to fail at least one grader.                                                      |
-| `tags`                   | string[]                       | Free-form labels for grouping tasks.                                                                                                    |
-| `conversation`           | string[]                       | Follow-up user turns after `prompt.txt`, in the same session.                                                                           |
-| `initGit`                | boolean                        | Start the trial workspace as a git repo with an initial commit.                                                                         |
-| `runtime`                | object                         | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction` options (compaction passes through; no corpus task forces compaction yet). |
+| Field                    | Type                           | Purpose                                                                                                                                                                                                                                |
+| ------------------------ | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `suite`                  | `"regression" \| "capability"` | Suite membership (defaults to `regression`).                                                                                                                                                                                           |
+| `graders`                | array                          | Deterministic graders; see [Graders](#graders).                                                                                                                                                                                        |
+| `referenceSolution`      | string                         | Reference solution overlay validated by `eval:validate`.                                                                                                                                                                               |
+| `requirePristineFailure` | boolean                        | `eval:validate` also requires the untouched workspace to fail at least one grader.                                                                                                                                                     |
+| `tags`                   | string[]                       | Free-form labels for grouping tasks.                                                                                                                                                                                                   |
+| `conversation`           | string[]                       | Follow-up user turns after `prompt.txt`, in the same session.                                                                                                                                                                          |
+| `initGit`                | boolean                        | Start the trial workspace as a git repo with an initial commit.                                                                                                                                                                        |
+| `runtime`                | object                         | `mode` (`plan`/`yolo`), `approvals`, `persona`, `compaction`, and `subagents` (`maxConcurrent`, `timeoutMs`, `isolation`) options. `runtime.subagents` is applied to the trial's background task manager and default worker isolation. |
 
 `npm run eval:validate` proves every task solvable: it copies the fixture, applies the reference solution overlay, and requires the workspace graders (or check script) to pass. Validation also requires check-script fixtures to fail their own check before the solution is applied, which catches vacuous tasks. A task with `requirePristineFailure: true` gets the same vacuity check for graders: the untouched workspace must fail at least one of them. Tasks whose assertions are final-text only validate on declaration; their text graders run in real trials, not against the overlay.
 
@@ -114,28 +117,30 @@ Every declaration has a `name` (optional; defaults to `type`) and a `type`.
 
 ## Commands
 
-| Command / flag            | Type    | Default               | Behavior                                                                                  |
-| ------------------------- | ------- | --------------------- | ----------------------------------------------------------------------------------------- |
-| `npm run eval`            | —       | —                     | Build and run the eval with the configured provider.                                      |
-| `npm run eval:validate`   | —       | —                     | Prove every task solvable via its reference solution. Deterministic; gates pull requests. |
-| `npm run eval:smoke`      | —       | —                     | Build and run the fake-provider CI smoke pass.                                            |
-| `npm run eval:regression` | —       | —                     | Regression suite at 3 trials on the pinned provider/model. Gates releases.                |
-| `npm run eval:capability` | —       | —                     | Capability suite at 3 trials, advisory (nightly in CI).                                   |
-| `--provider NAME`         | string  | config default        | Override the provider adapter.                                                            |
-| `--model NAME`            | string  | config default        | Override the model.                                                                       |
-| `--tasks-dir PATH`        | string  | `evals/tasks`         | Directory holding task folders.                                                           |
-| `--out PATH`              | string  | `evals/out`           | Directory for reports and artifacts.                                                      |
-| `--task NAME`             | string  | all tasks             | Run one named task.                                                                       |
-| `--suite NAME`            | string  | all suites            | `regression` or `capability`.                                                             |
-| `--trials N`              | integer | `1`                   | Independent runs per task; values below 1 become 1.                                       |
-| `--jobs N`                | integer | `1`                   | Trials running concurrently; report order stays deterministic.                            |
-| `--trial-timeout-ms N`    | integer | `300000`              | Per-trial wall-clock timeout. A timed-out trial fails and the run continues.              |
-| `--allow-fail`            | boolean | `false`               | Exit 0 even when tasks fail (advisory runs). Incomparable baselines still exit 2.         |
-| `--baseline`              | boolean | `false`               | Write the baseline file (guarded; see Suites).                                            |
-| `--baseline-file PATH`    | string  | `evals/baseline.json` | Baseline file read for comparison and written with `--baseline`.                          |
-| `--review [RUN_ID]`       | string  | latest run            | Print failed trials; no value selects the latest run.                                     |
-| `--system-prompt FILE`    | string  | unset                 | Override the system prompt used for every trial. Enables prompt A/B comparison.           |
-| `--prompt-name NAME`      | string  | unset                 | Label recorded in the report for the prompt variant under test.                           |
+| Command / flag                 | Type    | Default               | Behavior                                                                                  |
+| ------------------------------ | ------- | --------------------- | ----------------------------------------------------------------------------------------- |
+| `npm run eval`                 | —       | —                     | Build and run the eval with the configured provider.                                      |
+| `npm run eval:validate`        | —       | —                     | Prove every task solvable via its reference solution. Deterministic; gates pull requests. |
+| `npm run eval:smoke`           | —       | —                     | Build and run the fake-provider CI smoke pass.                                            |
+| `npm run eval:subagents:smoke` | —       | —                     | Build and run the deterministic fake-provider check for the subagent suite path.          |
+| `npm run eval:subagents`       | —       | —                     | Subagent suite at 3 trials; run as final verification.                                    |
+| `npm run eval:regression`      | —       | —                     | Regression suite at 3 trials on the pinned provider/model. Gates releases.                |
+| `npm run eval:capability`      | —       | —                     | Capability suite at 3 trials, advisory (nightly in CI).                                   |
+| `--provider NAME`              | string  | config default        | Override the provider adapter.                                                            |
+| `--model NAME`                 | string  | config default        | Override the model.                                                                       |
+| `--tasks-dir PATH`             | string  | `evals/tasks`         | Directory holding task folders.                                                           |
+| `--out PATH`                   | string  | `evals/out`           | Directory for reports and artifacts.                                                      |
+| `--task NAME`                  | string  | all tasks             | Run one named task.                                                                       |
+| `--suite NAME`                 | string  | all suites            | `regression`, `capability`, or `subagent`.                                                |
+| `--trials N`                   | integer | `1`                   | Independent runs per task; values below 1 become 1.                                       |
+| `--jobs N`                     | integer | `1`                   | Trials running concurrently; report order stays deterministic.                            |
+| `--trial-timeout-ms N`         | integer | `300000`              | Per-trial wall-clock timeout. A timed-out trial fails and the run continues.              |
+| `--allow-fail`                 | boolean | `false`               | Exit 0 even when tasks fail (advisory runs). Incomparable baselines still exit 2.         |
+| `--baseline`                   | boolean | `false`               | Write the baseline file (guarded; see Suites).                                            |
+| `--baseline-file PATH`         | string  | `evals/baseline.json` | Baseline file read for comparison and written with `--baseline`.                          |
+| `--review [RUN_ID]`            | string  | latest run            | Print failed trials; no value selects the latest run.                                     |
+| `--system-prompt FILE`         | string  | unset                 | Override the system prompt used for every trial. Enables prompt A/B comparison.           |
+| `--prompt-name NAME`           | string  | unset                 | Label recorded in the report for the prompt variant under test.                           |
 
 Pass flags after `--`, as in `npm run eval -- --trials 3`. Provider and model defaults come from [Config](./config.md). `--review` reads stored artifacts and does not re-run tasks or load a provider. The eval command exits 0 when the selected suite passes, 1 when any task fails, and 2 when the baseline is incomparable (provider, model, or prompt mismatch) or the provider resolves to the fake fallback. Reports record git commit, dirty-tree flag, version, resolved provider/model, prompt hash, and trial count.
 
@@ -198,6 +203,28 @@ npm run eval -- --suite capability --trials 3 --allow-fail \
 ```
 
 Compare the two runs' `report.json` files: `metrics.passAt1`/`passAtK` and `metrics.distributions` show quality and input-token cost per variant. A different system prompt hashes differently, so a variant run against the committed baseline reports an incomparable baseline (exit 2) by design. Keep prompt tasks in the `capability` suite so they do not gate regression.
+
+## Subagent suite
+
+`npm run eval:subagents` runs the `subagent` suite at three trials. It covers delegation, isolation modes and precedence, user-config concurrency and timeout defaults, per-job timeouts including `null`, contract errors and recovery, submission validation, declared checks, worktree apply and discard, cancellation, parallel fan-out, and plan-mode blocking. Per-task configuration is declared in the manifest:
+
+```jsonc title="evals/tasks/<name>/manifest.json"
+{
+  "suite": "subagent",
+  "initGit": true,
+  "runtime": {
+    "subagents": {
+      "maxConcurrent": 2,
+      "timeoutMs": 600000,
+      "isolation": "shared",
+    },
+  },
+}
+```
+
+`npm run eval:subagents:smoke` runs a deterministic fake-provider check over the same runner path, asserting task loading, contract validation, isolation selection, timeout behavior, graders, and report creation with no network or credentials.
+
+Behavior that an eval trial cannot drive is covered by the existing runtime and end-to-end suites: `PROCESS_LOST_ON_RESTART` and worktree reconciliation by the background task and subagent coordinator suites; UI stop controls and controller authorization by the terminal PTY and WebSocket subagent suites; transcript frame coalescing by the frame coalescer, subagent transcript, terminal, and WebSocket smooth-transcript suites.
 
 ## Limits
 

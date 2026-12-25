@@ -17,6 +17,10 @@ becomes `0.18.1`. Explicitly requested minor versions are the exception.
 - `runtime`: live, bounded subagent transcripts fed by child `AgentRuntime` events and backfilled from durable child session logs, exposed as `subagent_event` on the CLI event stream and `list_subagent_transcript` / `subagents_transcript` over the web WebSocket.
 - `cli`: full-screen interactive subagent transcript view opened with Enter from the subagent panel or by clicking a `task` tool box. It streams the prompt, text, thinking, tool calls, output, diffs, and final result, with scrolling, `f` follow, `ctrl+o` tool expansion, Left/Right worker switching, `s` stop selected, `a` stop all, and Escape back.
 - `web`: master-detail Subagents tab with a live transcript pane, Follow toggle, Stop selected and Stop all controls, controller-only stop authorization, and a link from `task` tool cards to the worker's transcript.
+- `config`: user-config-only `subagents.maxConcurrent` (default `10`), `subagents.timeoutMs` (default `600000`), and `subagents.isolation` (`"worktree"`, `"readonly"`, or `"shared"`; default `"worktree"`). The concurrency cap covers all background jobs, and project config is ignored with a warning.
+- `tools`: `task start` accepts a per-job `timeoutMs` (positive integer, or `null` for no timeout) and records the effective value on the task record. Subagent declared checks use the job's effective timeout as their deadline.
+- `subagents`: isolation resolves as `params.isolation`, then `subagents.isolation`, then the persona-derived default; `shared` workers edit the parent workspace directly. The base system prompt documents starting subagents in Git and non-Git workspaces.
+- `runtime` and `cli`: streamed main-agent text and thinking, subagent transcript notifications, and web subagent delta events coalesce to one update per frame while structural events and turn boundaries flush immediately. The subagent transcript view updates changed entries only.
 
 ## v1.1.2 — 2026-12-24
 

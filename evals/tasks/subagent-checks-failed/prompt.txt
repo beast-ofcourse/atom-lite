@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", and these declared `checks`:
+
+[{"command":"node -e \"process.exit(1)\""}]
+
+Ask the worker to change src/calc.js so op returns `x + y`, then call submit_result with summary "attempted". Wait for the task to finish (the declared check always fails, so the final result carries an error code) and write `envelope.error.code` from the wait result to result.txt.

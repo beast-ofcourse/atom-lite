@@ -468,10 +468,18 @@ export const SubagentModelRoleSchema = z
   })
   .strict();
 
+export const SUBAGENT_ISOLATIONS = ["worktree", "readonly", "shared"] as const;
+
 export const SubagentsConfigSchema = z
   .object({
     /** Named provider/model pairs a task or persona model may reference. */
     modelRoles: z.record(z.string(), SubagentModelRoleSchema).default({}),
+    /** Max running background jobs across all kinds. */
+    maxConcurrent: z.number().int().positive().default(10),
+    /** Default wall-clock timeout for background jobs in milliseconds. */
+    timeoutMs: z.number().int().positive().default(600_000),
+    /** Default worker workspace when a task does not set params.isolation. */
+    isolation: z.enum(SUBAGENT_ISOLATIONS).default("worktree"),
   })
   .strict();
 

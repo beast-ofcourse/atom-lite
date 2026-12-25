@@ -1,0 +1,18 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "six workers started",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "6"
+    }
+  ]
+}

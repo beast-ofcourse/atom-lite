@@ -46,27 +46,27 @@ project `formatter` settings apply only when the project is trusted.
 
 ## Top level
 
-| Key                   | Type              | Default        | Description                                                           |
-| --------------------- | ----------------- | -------------- | --------------------------------------------------------------------- |
-| `defaultProvider`     | string            | `"kilo"`       | Profile used when `--provider` is omitted.                            |
-| `providers`           | object            | `kilo` profile | Named provider profiles.                                              |
-| `modelOverrides`      | object            | `{}`           | Per-model capability overrides keyed by `provider/model`.             |
-| `modelVariants`       | object            | `{}`           | Default variant per `provider/model`.                                 |
-| `modelThinkingLevels` | object            | `{}`           | Legacy thinking levels, migrated to `modelVariants`.                  |
-| `subagents`           | object            | `{}`           | Subagent model roles. User config only.                               |
-| `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                                |
-| `context`             | object            | see below      | Context budget and compaction.                                        |
-| `instructions`        | string[]          | `[]`           | Extra instruction files, globs, and URLs to load.                     |
-| `web`                 | object            | see below      | Web search and fetch settings.                                        |
-| `sessions`            | object            | see below      | Session persistence.                                                  |
-| `usage`               | object            | see below      | Per-call usage ledger and prices.                                     |
-| `lsp`                 | object            | see below      | Optional language server integration.                                 |
-| `ui`                  | object            | see below      | Theme and editor preferences. User config only.                       |
-| `keybindings`         | object            | see below      | Keyboard shortcut overrides.                                          |
-| `mcpServers`          | object            | `{}`           | Local stdio and remote HTTP MCP server definitions. User config only. |
-| `extensions`          | object            | see below      | Extension trust settings and installed declarations.                  |
-| `shell`               | object            | `{}`           | Shell executable and command prefix. User config only.                |
-| `formatter`           | boolean \| object | `false`        | Formatters run after `write`/`edit`. Project config requires trust.   |
+| Key                   | Type              | Default        | Description                                                                  |
+| --------------------- | ----------------- | -------------- | ---------------------------------------------------------------------------- |
+| `defaultProvider`     | string            | `"kilo"`       | Profile used when `--provider` is omitted.                                   |
+| `providers`           | object            | `kilo` profile | Named provider profiles.                                                     |
+| `modelOverrides`      | object            | `{}`           | Per-model capability overrides keyed by `provider/model`.                    |
+| `modelVariants`       | object            | `{}`           | Default variant per `provider/model`.                                        |
+| `modelThinkingLevels` | object            | `{}`           | Legacy thinking levels, migrated to `modelVariants`.                         |
+| `subagents`           | object            | see below      | Subagent isolation, concurrency, timeout, and model roles. User config only. |
+| `runtime`             | object            | see below      | Loop, scheduler, and execution limits.                                       |
+| `context`             | object            | see below      | Context budget and compaction.                                               |
+| `instructions`        | string[]          | `[]`           | Extra instruction files, globs, and URLs to load.                            |
+| `web`                 | object            | see below      | Web search and fetch settings.                                               |
+| `sessions`            | object            | see below      | Session persistence.                                                         |
+| `usage`               | object            | see below      | Per-call usage ledger and prices.                                            |
+| `lsp`                 | object            | see below      | Optional language server integration.                                        |
+| `ui`                  | object            | see below      | Theme and editor preferences. User config only.                              |
+| `keybindings`         | object            | see below      | Keyboard shortcut overrides.                                                 |
+| `mcpServers`          | object            | `{}`           | Local stdio and remote HTTP MCP server definitions. User config only.        |
+| `extensions`          | object            | see below      | Extension trust settings and installed declarations.                         |
+| `shell`               | object            | `{}`           | Shell executable and command prefix. User config only.                       |
+| `formatter`           | boolean \| object | `false`        | Formatters run after `write`/`edit`. Project config requires trust.          |
 
 ## `providers.<name>`
 
@@ -284,7 +284,7 @@ Invalid entries (non-strings or empty strings) are dropped with a warning. Valid
 
 ## `subagents`
 
-Named provider and model pairs that a task or persona `model` can reference. Model resolution order is the task model, then the persona model, then the parent model. A value that matches a role key uses the role. Any other value is a model id on the parent provider profile.
+Settings for delegated subagent work and the background job desk that runs it. The whole section is user config only: a project-supplied `subagents` section is ignored with a warning (`ignoring subagents from project config; subagent settings are user-config only`), so a repository cannot disable isolation, raise concurrency, or disable timeouts.
 
 ```json title="~/.config/atom-lite/config.json"
 {
@@ -292,16 +292,28 @@ Named provider and model pairs that a task or persona `model` can reference. Mod
     "modelRoles": {
       "cheap": { "provider": "openrouter", "model": "example/cheap" },
       "strong": { "provider": "anthropic", "model": "example/strong" }
-    }
+    },
+    "maxConcurrent": 10,
+    "timeoutMs": 600000,
+    "isolation": "worktree"
   }
 }
 ```
 
-| Key          | Type   | Default | Description                                 |
-| ------------ | ------ | ------- | ------------------------------------------- |
-| `modelRoles` | object | `{}`    | Role name to `{ provider, model }` mapping. |
+| Key             | Type                                       | Default      | Description                                                                                                                                                                                                                          |
+| --------------- | ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `modelRoles`    | object                                     | `{}`         | Role name to `{ provider, model }` mapping. Model resolution order is the task model, then the persona model, then the parent model. A value matching a role key uses the role; any other value is a model id on the parent profile. |
+| `maxConcurrent` | positive integer                           | `10`         | Maximum running background jobs across all kinds (`shell`, `subagent`, `image`, `codemode`). A start above the cap fails with `too many background tasks` without launching work. Stopping a job frees its slot immediately.         |
+| `timeoutMs`     | positive integer                           | `600000`     | Default wall-clock timeout in milliseconds for background jobs. A `task start` call can override it per job with a positive `timeoutMs` or `null` for no timeout. The effective value is reported as `timeoutMs` on the task record. |
+| `isolation`     | `"worktree"` \| `"readonly"` \| `"shared"` | `"worktree"` | Default workspace for subagents when the task does not set `params.isolation`. Precedence: `params.isolation`, then this setting, then the persona-derived default (`worktree` for mutating personas, `readonly` otherwise).         |
 
-A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project config cannot add or override roles, because a repository must not redirect delegation to a provider or model it controls.
+`isolation` values:
+
+- `worktree` — the worker runs in a private Git worktree; the parent workspace stays unchanged until `task apply` lands the patch or `task discard` drops it. Requires a Git workspace; outside Git the task fails with `ISOLATION_UNAVAILABLE` and suggests `isolation: "shared"`.
+- `shared` — the worker edits the parent workspace directly, with no worktree and no apply step. Declared checks are allowed in this mode.
+- `readonly` — the worker keeps read-only tools and cannot change the workspace. Declared checks are rejected with `CHECKS_NOT_ALLOWED_IN_READONLY`.
+
+A role whose provider profile does not exist fails with `MODEL_UNKNOWN`. Project config cannot add or override these settings, because a repository must not redirect delegation to a provider or model it controls, change isolation, or change concurrency and timeout limits.
 
 ## `shell`
 

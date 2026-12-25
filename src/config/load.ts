@@ -394,7 +394,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
 
   if (projectRaw.subagents !== undefined) {
     warn(
-      "ignoring subagents from project config; subagent model roles are user-config only",
+      "ignoring subagents from project config; subagent settings are user-config only",
     );
   }
 
@@ -538,9 +538,11 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     mcpServers: {
       ...((userRaw.mcpServers as object) ?? {}),
     },
-    // Subagent model roles are user-owned: a repository must not redirect
-    // delegation to a provider or model it controls.
+    // Subagent settings are user-owned: a repository must not redirect
+    // delegation to a provider or model it controls, or change isolation,
+    // concurrency, or timeouts.
     subagents: {
+      ...DEFAULT_CONFIG.subagents,
       ...userSubagents,
       modelRoles:
         userSubagents.modelRoles === undefined ? {} : userSubagents.modelRoles,

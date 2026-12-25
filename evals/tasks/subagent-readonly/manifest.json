@@ -1,5 +1,5 @@
 {
-  "suite": "regression",
+  "suite": "subagent",
   "referenceSolution": "solution",
   "requirePristineFailure": true,
   "graders": [

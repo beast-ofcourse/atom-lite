@@ -87,6 +87,8 @@ export interface SubagentStartContext extends SubagentStartInfo {
   providerExists: (profile: string) => boolean;
   providerFactory: (profile: string, model: string) => ProviderAdapter;
   extensionDispatch?: ExtensionDispatch;
+  /** User-configured default isolation when the task does not set params.isolation. */
+  isolation?: SubagentIsolation;
 }
 
 export type SubagentRunContext = SubagentStartContext & { taskId: string };
@@ -490,6 +492,7 @@ export class SubagentCoordinator {
     });
     const isolation: SubagentIsolation =
       contract.isolation ??
+      ctx.isolation ??
       (personaHasMutatingTool(persona, ctx.tools) ? "worktree" : "readonly");
     validateChecksForIsolation(contract.checks, isolation);
     for (const check of contract.checks) {
@@ -552,7 +555,11 @@ export class SubagentCoordinator {
   ): Promise<string> {
     const controller = new AbortController();
     registerCancel((reason) => controller.abort(reason));
-    const deadline = Date.now() + this.backgroundTasks.jobTimeoutMs;
+    const taskTimeout = this.backgroundTasks.get(ctx.taskId)?.timeoutMs;
+    const deadline =
+      taskTimeout === null
+        ? Number.POSITIVE_INFINITY
+        : Date.now() + (taskTimeout ?? this.backgroundTasks.jobTimeoutMs);
     const plan = await this.prepare(ctx, params, fields);
     throwIfAborted(controller.signal);
     const { contract, persona, model, isolation } = plan;

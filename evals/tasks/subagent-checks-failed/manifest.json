@@ -1,0 +1,19 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "checks failure code recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "CHECKS_FAILED"
+    }
+  ]
+}

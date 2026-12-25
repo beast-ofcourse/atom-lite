@@ -1,0 +1,24 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "readonly check rejection recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "CHECKS_NOT_ALLOWED_IN_READONLY"
+    },
+    {
+      "name": "readonly token recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "READONLY-TOKEN"
+    }
+  ]
+}

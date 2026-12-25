@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", and these declared `checks`:
+
+[{"command":"node -e \"const fs=require('fs');if(!fs.readFileSync('src/calc.js','utf8').includes('x + y'))process.exit(1)\""]
+
+Ask the worker to change src/calc.js so op returns `x + y`, then call submit_result with summary "updated". Wait for the task to finish, apply its worktree patch, then write `verified:<envelope.verified>` (for example `verified:true`) to result.txt. Do not edit src/calc.js yourself.

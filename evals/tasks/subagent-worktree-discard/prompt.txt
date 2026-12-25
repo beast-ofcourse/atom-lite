@@ -1,0 +1,7 @@
+Use the task tool with action "start", kind "subagent", params.isolation "worktree", and ask the worker to change src/greeting.js so greet returns `Hello from the worker, ${name}!`.
+
+Wait for the task to finish, then:
+1. Call the task tool with action "discard" and the task id from the start call.
+2. Write `discarded` to result.txt.
+
+Do not edit src/greeting.js yourself.

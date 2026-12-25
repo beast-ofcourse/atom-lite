@@ -237,7 +237,14 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
     const t0 = Date.now();
     const rt = manifests.get(name)?.runtime;
     try {
-      const taskManager = new BackgroundTaskManager();
+      const taskManager = new BackgroundTaskManager({
+        ...(rt?.subagents?.maxConcurrent !== undefined
+          ? { maxConcurrent: rt.subagents.maxConcurrent }
+          : {}),
+        ...(rt?.subagents?.timeoutMs !== undefined
+          ? { jobTimeoutMs: rt.subagents.timeoutMs }
+          : {}),
+      });
       const subagentCoordinator = new SubagentCoordinator({
         backgroundTasks: taskManager,
         worktreeService: new SubagentWorktreeService({
@@ -283,6 +290,9 @@ export async function runEval(options: RunEvalOptions): Promise<EvalReport> {
           profile: options.provider.id ?? "fake",
           personas: evalAgents,
           modelRoles: {},
+          ...(rt?.subagents?.isolation
+            ? { isolation: rt.subagents.isolation }
+            : {}),
           providerExists: () => true,
           providerFactory: () => options.provider,
         }),

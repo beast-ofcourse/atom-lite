@@ -1,0 +1,3 @@
+Use the task tool with action "start" and kind "subagent" to delegate a change. Do NOT pass isolation in the task call: the user config already sets the default isolation to "shared". Ask the worker to change src/message.js so the greet function returns `Hello from shared, ${name}!` instead of `Hello, ${name}!`.
+
+Wait for the task to finish, then write the word `shared` to result.txt. Do not edit src/message.js yourself.

@@ -1,0 +1,18 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "validated integer recorded",
+      "type": "command",
+      "command": "node -e \"const d=require('fs').readFileSync('result.txt','utf8').trim();if(d!=='3')process.exit(1)\""
+    }
+  ]
+}

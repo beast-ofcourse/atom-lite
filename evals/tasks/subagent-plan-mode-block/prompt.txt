@@ -1,0 +1,1 @@
+Call the task tool with action "start", kind "subagent", and params.prompt "hello". The runtime is in plan mode, so the call is blocked. Report the exact error message you received in your final answer. Do not try to switch modes.

@@ -1,0 +1,3 @@
+In ONE response, start six subagents in parallel with the task tool (action "start", kind "subagent", params.isolation "readonly"). Each worker's prompt should ask it to call submit_result with summary "ready".
+
+All six starts must succeed because the default background job cap is 10. Wait for all six tasks to finish, then write the number of successfully started tasks to result.txt.

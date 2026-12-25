@@ -1,0 +1,25 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "initGit": true,
+  "requirePristineFailure": true,
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "discard recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "discarded"
+    },
+    {
+      "name": "parent file unchanged after discard",
+      "type": "fileContains",
+      "path": "src/greeting.js",
+      "contains": "Hello, ${name}!"
+    }
+  ]
+}

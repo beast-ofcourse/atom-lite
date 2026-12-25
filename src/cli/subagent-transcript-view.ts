@@ -76,6 +76,7 @@ export class SubagentTranscriptView implements Component {
   private body = new Container();
   private renderedIds: string[] = [];
   private textById = new Map<string, string>();
+  private rawById = new Map<string, string>();
   private textComponents = new Map<string, TextComponent>();
   private tools = new Map<string, ToolRenderState>();
   private scrollTop = 0;
@@ -147,6 +148,7 @@ export class SubagentTranscriptView implements Component {
     this.body.clear();
     this.renderedIds = [];
     this.textById.clear();
+    this.rawById.clear();
     this.textComponents.clear();
     this.tools.clear();
   }
@@ -158,23 +160,22 @@ export class SubagentTranscriptView implements Component {
 
   private applyTranscript(transcript: SubagentTranscript): void {
     this.transcript = transcript;
-    const ids = transcript.entries.map((entry) => entry.id);
+    const entries = transcript.entries;
     const isPrefix =
-      this.renderedIds.length <= ids.length &&
-      this.renderedIds.every((id, index) => ids[index] === id);
+      this.renderedIds.length <= entries.length &&
+      (this.renderedIds.length === 0 ||
+        (entries[this.renderedIds.length - 1]?.id ===
+          this.renderedIds[this.renderedIds.length - 1] &&
+          entries[0]?.id === this.renderedIds[0]));
     if (!isPrefix) {
       this.resetBody();
     }
-    for (
-      let index = this.renderedIds.length;
-      index < transcript.entries.length;
-      index++
-    ) {
-      const entry = transcript.entries[index];
+    for (let index = this.renderedIds.length; index < entries.length; index++) {
+      const entry = entries[index];
       this.addEntry(entry);
       this.renderedIds.push(entry.id);
     }
-    for (const entry of transcript.entries) {
+    for (const entry of entries) {
       this.updateEntry(entry);
     }
   }
@@ -197,12 +198,26 @@ export class SubagentTranscriptView implements Component {
       });
       return;
     }
+    const raw = this.rawEntryText(entry);
+    this.rawById.set(entry.id, raw);
     const component =
       entry.kind === "assistant" || entry.kind === "final"
         ? new Markdown(entry.text, 0, 0, markdownThemeFor(this.theme))
-        : new Text(formatEntryText(entry, this.theme.tokens));
+        : new Text(this.styledEntryText(entry));
     this.body.addChild(component);
     this.textComponents.set(entry.id, component);
+  }
+
+  private rawEntryText(entry: SubagentTranscriptEntry): string {
+    return entry.kind === "truncated"
+      ? `truncated:${entry.dropped}`
+      : entry.kind === "tool"
+        ? ""
+        : entry.text;
+  }
+
+  private styledEntryText(entry: SubagentTranscriptEntry): string {
+    return formatEntryText(entry, this.theme.tokens);
   }
 
   private updateEntry(entry: SubagentTranscriptEntry): void {
@@ -212,7 +227,10 @@ export class SubagentTranscriptView implements Component {
     }
     const component = this.textComponents.get(entry.id);
     if (!component) return;
-    const text = formatEntryText(entry, this.theme.tokens);
+    const raw = this.rawEntryText(entry);
+    if (this.rawById.get(entry.id) === raw) return;
+    this.rawById.set(entry.id, raw);
+    const text = this.styledEntryText(entry);
     if (this.textById.get(entry.id) === text) return;
     if (isTextComponent(component)) component.setText(text);
     this.textById.set(entry.id, text);

@@ -1,0 +1,5 @@
+The user config sets a default background job timeout, but this job must use its own.
+
+1. Use the task tool with action "start", kind "subagent", and top-level `timeoutMs` set to `1500`. Ask the worker to run `node -e "setTimeout(()=>{}, 5000)"` with the bash tool and then call submit_result with summary "late".
+2. Call the task tool with action "wait" for that task id with `timeoutMs: 8000` so the job times out on its own.
+3. Write the `status` value from the wait result (for example `timed_out`) to result.txt.

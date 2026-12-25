@@ -111,6 +111,7 @@ interface HarnessOptions {
   provider?: FakeProvider;
   telemetry?: TelemetryEmitter;
   jobTimeoutMs?: number;
+  isolation?: SubagentStartContext["isolation"];
   shell?: SubagentStartContext["shell"];
   transcript?: SubagentTranscriptService;
 }
@@ -156,13 +157,23 @@ function harness(options: HarnessOptions) {
     supportsVision: false,
     ...(options.shell ? { shell: options.shell } : {}),
   };
+  if (options.isolation !== undefined) {
+    ctx.isolation = options.isolation;
+  }
   const start = (
     params: Record<string, unknown>,
     fields: Record<string, unknown> = {},
+    timeoutMs?: number | null,
   ): BackgroundTask =>
-    mgr.startProducedJob("subagent", params, fields, {
-      ...ctx,
-    });
+    mgr.startProducedJob(
+      "subagent",
+      params,
+      fields,
+      {
+        ...ctx,
+      },
+      timeoutMs === undefined ? {} : { timeoutMs },
+    );
   const preflight = (
     params: Record<string, unknown>,
     fields: Record<string, unknown> = {},
@@ -1370,5 +1381,157 @@ test("stopping one subagent keeps its transcript readable with cancelled status"
   } finally {
     rmSync(parent, { recursive: true, force: true });
     rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("configured shared isolation edits the parent workspace directly", async () => {
+  const parent = initRepo();
+  try {
+    const { mgr, start } = harness({
+      workspace: parent,
+      isolation: "shared",
+      responses: [
+        call("write", { path: "a.txt", content: "direct edit\n" }),
+        submit(undefined, "edited"),
+      ],
+    });
+    const task = start({ prompt: "edit a.txt" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.isolation, "shared");
+    assert.equal(done?.envelope?.worktree, undefined);
+    assert.deepEqual(done?.envelope?.evidence.changedFiles, ["a.txt"]);
+    assert.equal(readFileSync(join(parent, "a.txt"), "utf8"), "direct edit\n");
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test("per-task isolation overrides configured isolation", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-wt-base-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const { mgr, start } = harness({
+      workspace: parent,
+      worktreeService,
+      isolation: "shared",
+      responses: [
+        call("write", { path: "a.txt", content: "isolated edit\n" }),
+        submit(undefined, "edited"),
+      ],
+    });
+    const task = start({ prompt: "edit a.txt", isolation: "worktree" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.isolation, "worktree");
+    assert.equal(done?.envelope?.worktree?.state, "pending");
+    assert.equal(readFileSync(join(parent, "a.txt"), "utf8"), "base\n");
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("configured worktree isolation fails in a non-git workspace and shared override succeeds", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-config-nogit-"));
+  writeFileSync(join(workspace, "a.txt"), "base\n");
+  try {
+    const { mgr, start, preflight } = harness({
+      workspace,
+      isolation: "worktree",
+      responses: [
+        call("write", { path: "a.txt", content: "shared edit\n" }),
+        submit(undefined, "done"),
+      ],
+    });
+    await assert.rejects(preflight({ prompt: "first" }), {
+      code: "ISOLATION_UNAVAILABLE",
+      message: /isolation "shared"/,
+    });
+    assert.deepEqual(mgr.list(), []);
+
+    const second = start({ prompt: "second", isolation: "shared" });
+    const done = await settled(mgr, second);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.isolation, "shared");
+    assert.equal(
+      readFileSync(join(workspace, "a.txt"), "utf8"),
+      "shared edit\n",
+    );
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("configured readonly isolation applies when the task does not override it", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-config-readonly-"));
+  try {
+    const { mgr, start } = harness({
+      workspace,
+      isolation: "readonly",
+      responses: [submit(undefined, "read")],
+    });
+    const task = start({ prompt: "look" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.isolation, "readonly");
+    assert.equal(done?.envelope?.worktree, undefined);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("declared checks use the job's effective timeout as their deadline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-check-deadline-"));
+  try {
+    const provider = new FakeProvider([submit(), submit()]);
+    const { mgr, start } = harness({
+      workspace,
+      provider,
+      jobTimeoutMs: 600_000,
+      responses: [],
+    });
+    const task = start(
+      {
+        prompt: "verify",
+        isolation: "shared",
+        checks: [{ command: `node -e "setTimeout(()=>{},400)"` }],
+      },
+      {},
+      120,
+    );
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "timed_out");
+    assert.equal(done?.envelope?.error?.code, "TIMEOUT");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a null timeout gives declared checks no implicit deadline", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-check-no-deadline-"));
+  try {
+    const provider = new FakeProvider([submit()]);
+    const { mgr, start } = harness({
+      workspace,
+      provider,
+      jobTimeoutMs: 150,
+      responses: [],
+    });
+    const task = start(
+      {
+        prompt: "verify",
+        isolation: "shared",
+        checks: [{ command: `node -e "setTimeout(()=>{},400)"` }],
+      },
+      {},
+      null,
+    );
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.verified, true);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
   }
 });

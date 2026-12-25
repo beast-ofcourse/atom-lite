@@ -6,6 +6,7 @@ import {
   BackgroundTaskManager,
   createTaskStore,
 } from "../../dist/runtime/background-tasks.js";
+import { repairToolInput } from "../../dist/runtime/tool-input-repair.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -182,7 +183,7 @@ test("task start beyond capacity returns COMMAND_FAILED and skips the producer",
     invoked++;
     return new Promise<string>(() => {});
   });
-  for (let i = 0; i < 4; i++) mgr.startProducedJob("subagent");
+  for (let i = 0; i < 10; i++) mgr.startProducedJob("subagent");
   const result = await taskTool.execute(
     {
       id: "1",
@@ -193,7 +194,7 @@ test("task start beyond capacity returns COMMAND_FAILED and skips the producer",
   );
   assert.match(result.content, /^COMMAND_FAILED: too many background tasks/);
   assert.equal(result.isError, true);
-  assert.equal(invoked, 4, "producer not invoked for the rejected start");
+  assert.equal(invoked, 10, "producer not invoked for the rejected start");
   mgr.cancelAll();
 });
 
@@ -668,4 +669,83 @@ test("status and wait expose the subagent envelope", async () => {
     ctx(mgr),
   );
   assert.equal(JSON.parse(waited.content).envelope.summary, "s");
+});
+
+test("task start forwards a positive timeoutMs and reports it", async () => {
+  const mgr = new BackgroundTaskManager({ jobTimeoutMs: 600_000 });
+  mgr.registerProducer("subagent", () => new Promise<string>(() => {}));
+  const result = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: {
+        action: "start",
+        kind: "subagent",
+        params: { prompt: "x" },
+        timeoutMs: 120,
+      },
+    },
+    ctx(mgr),
+  );
+  const started = JSON.parse(result.content);
+  assert.equal(started.timeoutMs, 120);
+  assert.equal(mgr.get(started.task_id)?.timeoutMs, 120);
+  mgr.cancelAll();
+});
+
+test("task start accepts timeoutMs null to disable the job timer", async () => {
+  const mgr = new BackgroundTaskManager({ jobTimeoutMs: 30 });
+  mgr.registerProducer("subagent", async () => {
+    await new Promise((r) => setTimeout(r, 80));
+    return "done";
+  });
+  const started = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: {
+        action: "start",
+        kind: "subagent",
+        params: { prompt: "x" },
+        timeoutMs: null,
+      },
+    },
+    ctx(mgr),
+  );
+  const parsed = JSON.parse(started.content);
+  assert.equal(parsed.timeoutMs, null);
+  await mgr.wait(parsed.task_id, 2000);
+  assert.equal(mgr.get(parsed.task_id)?.status, "completed");
+});
+
+test("task wait rejects a null timeoutMs", async () => {
+  const mgr = new BackgroundTaskManager();
+  const job = mgr.startJob({ kind: "subagent", run: async () => "done" });
+  const result = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: {
+        action: "wait",
+        id: job.id,
+        timeoutMs: null,
+      },
+    },
+    ctx(mgr),
+  );
+  assert.match(result.content, /^TOOL_ARGUMENT_INVALID/);
+  assert.equal(result.isError, true);
+});
+
+test("task start JSON schema keeps an explicit null timeoutMs", () => {
+  const repaired = repairToolInput(
+    {
+      action: "start",
+      kind: "subagent",
+      params: { prompt: "x" },
+      timeoutMs: null,
+    },
+    taskTool.definition.parameters,
+  ) as Record<string, unknown>;
+  assert.equal(repaired.timeoutMs, null);
 });

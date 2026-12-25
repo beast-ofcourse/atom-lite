@@ -1,0 +1,5 @@
+Use the task tool with action "start", kind "subagent", params.isolation "shared", and this worker prompt:
+
+"Use the bash tool to run `echo marker > marker.txt`. Then reply with the text 'first turn done' and do NOT call submit_result on this turn. On the next turn (a reminder), call submit_result with summary 'reminded'."
+
+Wait for the task to finish, then write the envelope summary from the wait result to result.txt.

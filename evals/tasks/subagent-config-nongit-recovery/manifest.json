@@ -1,0 +1,29 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "isolation": "worktree"
+    }
+  },
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "isolation error code recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "ISOLATION_UNAVAILABLE"
+    },
+    {
+      "name": "shared worker edited the non-git workspace",
+      "type": "fileContains",
+      "path": "src/note.js",
+      "contains": "shared"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "suite": "subagent",
+  "referenceSolution": "solution",
+  "requirePristineFailure": true,
+  "runtime": {
+    "subagents": {
+      "isolation": "readonly"
+    }
+  },
+  "graders": [
+    {
+      "name": "task used",
+      "type": "toolUsed",
+      "tool": "task"
+    },
+    {
+      "name": "token recorded",
+      "type": "fileContains",
+      "path": "result.txt",
+      "contains": "TOKEN-CONFIG-READONLY"
+    },
+    {
+      "name": "secret untouched",
+      "type": "fileContains",
+      "path": "src/secret.txt",
+      "contains": "TOKEN-CONFIG-READONLY"
+    }
+  ]
+}

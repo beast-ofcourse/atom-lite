@@ -1,5 +1,6 @@
 import type { AgentEvent } from "../agent/types.js";
 import type { BackgroundTaskStatus } from "./background-tasks.js";
+import { FrameCoalescer } from "./frame-coalescer.js";
 import {
   contentPartsText,
   eventToMessage,
@@ -44,6 +45,13 @@ export type SubagentEventListener = (
   event: AgentEvent,
 ) => void;
 
+const STREAM_DELTA_EVENTS: ReadonlySet<AgentEvent["type"]> = new Set([
+  "assistant_delta",
+  "thinking_delta",
+  "tool_output",
+  "tool_diff",
+]);
+
 function textOf(message: Message | null): string {
   if (!message) return "";
   if (message.role === "user" || message.role === "assistant") {
@@ -66,6 +74,7 @@ export class SubagentTranscriptService {
     (transcript: SubagentTranscript) => void
   >();
   private readonly eventListeners = new Set<SubagentEventListener>();
+  private readonly pendingNotifications = new Map<string, FrameCoalescer>();
 
   constructor(options: SubagentTranscriptServiceOptions = {}) {
     this.limits = { ...DEFAULT_TRANSCRIPT_LIMITS, ...(options.limits ?? {}) };
@@ -108,6 +117,7 @@ export class SubagentTranscriptService {
   ): SubagentTranscript {
     const record = this.ensureRecord(taskId, childSessionId);
     const snapshot = record.ensurePrompt(prompt, childSessionId);
+    this.pendingNotifications.get(taskId)?.clear();
     this.notify(this.snapshotWithStatus(record));
     return snapshot;
   }
@@ -119,6 +129,7 @@ export class SubagentTranscriptService {
   ): void {
     const record = this.ensureRecord(taskId, childSessionId);
     record.setStatus(status, childSessionId);
+    this.pendingNotifications.get(taskId)?.clear();
     this.notify(this.snapshotWithStatus(record));
   }
 
@@ -138,6 +149,21 @@ export class SubagentTranscriptService {
       }
     }
     if (!record.recordEvent(event, childSessionId)) return undefined;
+    if (STREAM_DELTA_EVENTS.has(event.type)) {
+      let coalescer = this.pendingNotifications.get(taskId);
+      if (coalescer?.hasPending) return undefined;
+      if (!coalescer) {
+        coalescer = new FrameCoalescer();
+        this.pendingNotifications.set(taskId, coalescer);
+      }
+      const snapshot = this.snapshotWithStatus(record);
+      this.notify(snapshot);
+      coalescer.schedule(() => {
+        this.notify(this.snapshotWithStatus(record));
+      });
+      return snapshot;
+    }
+    this.pendingNotifications.get(taskId)?.clear();
     const snapshot = this.snapshotWithStatus(record);
     this.notify(snapshot);
     return snapshot;
