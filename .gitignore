@@ -38,3 +38,4 @@ entities.json
 # Local agent/tool state.
 .perch/
 AGENTS.md.save
+cinetic/
