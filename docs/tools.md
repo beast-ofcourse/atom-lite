@@ -287,6 +287,14 @@ User-disabled tools (unavailable, do not call): <names>.
 
 Names are sorted and deduplicated. The line is rebuilt from live state on every request, so compaction cannot lose it. It is never written to session history and never shown in the TUI or Web UI transcript.
 
+When you re-enable a tool, the first model request after the change carries one system message:
+
+```text
+User-enabled tools (available again): <names>.
+```
+
+The enabled hint lasts for one request. It is cleared after that request, while the tool stays available for the rest of the session. If you disable the tool again before the next request, its name leaves the enabled hint. It is never written to session history or shown in the transcript.
+
 Toggles are session-scoped by default. `/new` keeps them and process exit clears them. The user config is never written. Add `runtime.disabledTools` to the user config to opt into persistence. See [`runtime.disabledTools`](./config.md#runtimedisabledtools).
 
 ## Tool search

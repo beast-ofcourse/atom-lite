@@ -67,6 +67,12 @@ function hintTexts(request: ModelRequest): string[] {
   );
 }
 
+function enabledHintTexts(request: ModelRequest): string[] {
+  return systemTexts(request).filter((text) =>
+    text.startsWith("User-enabled tools"),
+  );
+}
+
 function messageTexts(session: InMemorySession): string[] {
   return session.messages.map((message) => {
     if (typeof message.content === "string") return message.content;
@@ -84,7 +90,7 @@ test("disabling tools removes them from the next request and adds a model-only h
   const tools = [bash, ext, mcp];
   const requests: ModelRequest[] = [];
   const provider = new FakeProvider(
-    [{ text: "one" }, { text: "two" }, { text: "three" }],
+    [{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }],
     { respond: capture(requests) },
   );
   const runtime = new AgentRuntime({
@@ -128,6 +134,59 @@ test("disabling tools removes them from the next request and adds a model-only h
     "mcp__srv__tool",
   ]);
   assert.deepEqual(hintTexts(requests[2]), []);
+  assert.deepEqual(enabledHintTexts(requests[2]), [
+    "User-enabled tools (available again): bash, ext_tool, mcp__srv__tool.",
+  ]);
+
+  await runtime.runAgentTurn("turn four", session, signal);
+  assert.deepEqual(enabledHintTexts(requests[3]), []);
+  assert.ok(
+    !messageTexts(session).some((text) => text.includes("User-enabled tools")),
+    "enabled hint must never be stored in the session transcript",
+  );
+});
+
+test("re-disabling a tool before the next request drops it from the enabled hint", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-redisable-"));
+  const bash = makeTool("bash");
+  const read = makeTool("read");
+  const requests: ModelRequest[] = [];
+  const provider = new FakeProvider(
+    [{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }],
+    { respond: capture(requests) },
+  );
+  const runtime = new AgentRuntime({
+    provider,
+    workspace,
+    tools: [bash, read],
+    codeMode: { enabled: false },
+    backgroundTasks: null,
+  });
+  const session = new InMemorySession("redisable-session", workspace);
+  const signal = new AbortController().signal;
+
+  await runtime.runAgentTurn("turn one", session, signal);
+  runtime.setDisabledTools(["bash", "read"]);
+  runtime.setTools([bash, read]);
+  await runtime.runAgentTurn("turn two", session, signal);
+  assert.deepEqual(hintTexts(requests[1]), [
+    "User-disabled tools (unavailable, do not call): bash, read.",
+  ]);
+
+  runtime.setDisabledTools([]);
+  runtime.setTools([bash, read]);
+  runtime.setDisabledTools(["read"]);
+  runtime.setTools([bash, read]);
+  await runtime.runAgentTurn("turn three", session, signal);
+  assert.deepEqual(hintTexts(requests[2]), [
+    "User-disabled tools (unavailable, do not call): read.",
+  ]);
+  assert.deepEqual(enabledHintTexts(requests[2]), [
+    "User-enabled tools (available again): bash.",
+  ]);
+
+  await runtime.runAgentTurn("turn four", session, signal);
+  assert.deepEqual(enabledHintTexts(requests[3]), []);
 });
 
 test("a direct call to a disabled tool returns TOOL_DISABLED_BY_USER without executing", async () => {
@@ -538,6 +597,9 @@ test("an already-loaded deferred tool disappears when disabled and returns when 
   runtime.setTools(allTools);
   await runtime.runAgentTurn("now enabled", session, signal);
   assert.ok(toolNames(requests[5]).includes("later_tool"));
+  assert.deepEqual(enabledHintTexts(requests[5]), [
+    "User-enabled tools (available again): later_tool.",
+  ]);
   assert.equal(later.runs, 2);
 });
 

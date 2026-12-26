@@ -138,6 +138,8 @@ export interface ContextStaticState {
   mcpInstructions?: string | null;
   /** Rendered bash-only instruction; appended to the per-request tail to preserve the cached prefix. */
   bashOnly?: string | null;
+  /** One-shot model-facing hint naming tools just re-enabled through /tools. */
+  enabledTools?: string | null;
   /** Model-facing hint naming user-disabled tools (/tools); appended to the per-request tail and never stored in history. */
   disabledTools?: string | null;
   /** Structured source for the one-shot post-compaction instruction. */
@@ -796,6 +798,12 @@ export class ContextManager {
       messages.push({
         role: "system",
         content: this.staticContext.bashOnly,
+      });
+    }
+    if (this.staticContext?.enabledTools) {
+      messages.push({
+        role: "system",
+        content: this.staticContext.enabledTools,
       });
     }
     if (this.staticContext?.disabledTools) {

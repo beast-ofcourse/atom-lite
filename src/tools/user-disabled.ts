@@ -10,6 +10,12 @@ export function disabledToolsHint(names: Iterable<string>): string | null {
   return `User-disabled tools (unavailable, do not call): ${sorted.join(", ")}.`;
 }
 
+export function enabledToolsHint(names: Iterable<string>): string | null {
+  const sorted = [...new Set(names)].sort();
+  if (sorted.length === 0) return null;
+  return `User-enabled tools (available again): ${sorted.join(", ")}.`;
+}
+
 function normalizeToolName(name: string): string {
   return name.trim();
 }

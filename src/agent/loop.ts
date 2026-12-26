@@ -38,6 +38,7 @@ import {
 import { effectiveExposure, isLoadableExposure } from "../tools/exposure.js";
 import {
   disabledToolsHint,
+  enabledToolsHint,
   toolDisabledMessage,
 } from "../tools/user-disabled.js";
 import {
@@ -657,6 +658,8 @@ export class AgentRuntime {
   private readonly cacheTracker = new CacheFingerprintTracker();
   private loadedToolNames = new Set<string>();
   private disabledToolNames = new Set<string>();
+  private previousDisabledTools: string[] | null = null;
+  private pendingEnabledTools = new Set<string>();
   private getDisabledToolsExternal: (() => readonly string[]) | undefined;
   private pendingToolChangeDetail: string | undefined;
   private toolsetVersion = 0;
@@ -1627,6 +1630,7 @@ export class AgentRuntime {
       focus,
       signal,
     );
+    this.consumeEnabledToolsHint();
     const compactFailure = this.contextManager.consumeCompactionFailure();
     if (compactFailure) {
       this.onEvent?.({
@@ -2277,8 +2281,24 @@ export class AgentRuntime {
     return files.length ? files.map((file) => `- ${file}`).join("\n") : null;
   }
 
-  /** Supply the goal state used by both the build and the summarizer. */
+  /**
+   * Supply the goal state used by both the build and the summarizer.
+   * Model-facing hint naming user-disabled tools. Rendered per request from
+   * live state, never persisted to the session or shown in the transcript.
+   * Also carries a one-shot notice for tools the user just re-enabled.
+   */
   private syncStaticContext(files: string | null): void {
+    const disabled = this.getDisabledTools();
+    if (this.previousDisabledTools !== null) {
+      const current = new Set(disabled);
+      for (const name of this.previousDisabledTools) {
+        if (!current.has(name)) this.pendingEnabledTools.add(name);
+      }
+      for (const name of this.pendingEnabledTools) {
+        if (current.has(name)) this.pendingEnabledTools.delete(name);
+      }
+    }
+    this.previousDisabledTools = disabled;
     this.contextManager.setStaticContext({
       goal: this.goalStore.renderForPrompt(),
       files,
@@ -2286,17 +2306,15 @@ export class AgentRuntime {
       mcpServers: this.renderMcpServerList(),
       mcpInstructions: this.renderMcpInstructions(),
       bashOnly: this.bashOnly ? BASH_ONLY_INSTRUCTION : null,
-      disabledTools: this.renderDisabledTools(),
+      enabledTools: enabledToolsHint(this.pendingEnabledTools),
+      disabledTools: disabledToolsHint(disabled),
       continuation: this.continuationInput(),
     });
   }
 
-  /**
-   * Model-facing hint naming user-disabled tools. Rendered per request from
-   * live state, never persisted to the session or shown in the transcript.
-   */
-  private renderDisabledTools(): string | null {
-    return disabledToolsHint(this.getDisabledTools());
+  /** Clear the one-shot re-enabled tools hint after a build consumes it. */
+  private consumeEnabledToolsHint(): void {
+    this.pendingEnabledTools.clear();
   }
 
   /**
@@ -2809,6 +2827,7 @@ export class AgentRuntime {
           sessionContextMessages(session),
           signal,
         );
+        this.consumeEnabledToolsHint();
         const buildMs = Date.now() - buildStartedAt;
         contextBuildMs += buildMs;
         turnMessages = messages;
@@ -3715,6 +3734,7 @@ export class AgentRuntime {
       history,
       signal,
     );
+    this.consumeEnabledToolsHint();
 
     let streamedText = "";
     let finalText = "";

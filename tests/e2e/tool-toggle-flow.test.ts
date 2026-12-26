@@ -22,6 +22,7 @@ const require = createRequire(import.meta.url);
 const pty = require("node-pty") as typeof import("node-pty");
 
 const HINT_PREFIX = "User-disabled tools (unavailable, do not call):";
+const ENABLED_HINT_PREFIX = "User-enabled tools (available again):";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function stripAnsi(text: string): string {
@@ -56,6 +57,12 @@ function requestSystemTexts(request: any): string[] {
 function requestHintLines(request: any): string[] {
   return requestSystemTexts(request).filter((text) =>
     text.startsWith(HINT_PREFIX),
+  );
+}
+
+function requestEnabledHintLines(request: any): string[] {
+  return requestSystemTexts(request).filter((text) =>
+    text.startsWith(ENABLED_HINT_PREFIX),
   );
 }
 
@@ -445,6 +452,19 @@ test("TUI /tools picker disables a tool, applies next turn, and re-enables it", 
       "bash returns to the request after re-enabling",
     );
     assert.deepEqual(requestHintLines(second), []);
+    assert.deepEqual(requestEnabledHintLines(second), [
+      `${ENABLED_HINT_PREFIX} bash.`,
+    ]);
+    assert.ok(
+      !stripAnsi(raw).includes(ENABLED_HINT_PREFIX),
+      "the enabled hint must not appear in the visible transcript",
+    );
+
+    const beforeTurn3 = raw.length;
+    proc.write("third question\r");
+    await waitFor("REPLY-3", beforeTurn3, "third reply");
+    const third = stub.requests[stub.requests.length - 1];
+    assert.deepEqual(requestEnabledHintLines(third), []);
     assert.equal(
       readFileSync(configPath, "utf8"),
       configBefore,
@@ -626,6 +646,14 @@ test("Web UI tools panel toggles a tool over the real binary", async () => {
     const second = stub.requests[stub.requests.length - 1];
     assert.ok(requestToolNames(second).includes("bash"));
     assert.deepEqual(requestHintLines(second), []);
+    assert.deepEqual(requestEnabledHintLines(second), [
+      `${ENABLED_HINT_PREFIX} bash.`,
+    ]);
+
+    client.send({ type: "input", text: "third question" });
+    await client.waitForNext("turn_end");
+    const third = stub.requests[stub.requests.length - 1];
+    assert.deepEqual(requestEnabledHintLines(third), []);
   } finally {
     client.close();
     server.child.kill();

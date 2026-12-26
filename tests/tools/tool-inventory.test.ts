@@ -12,6 +12,7 @@ import {
 import {
   ToolDisabledState,
   disabledToolsHint,
+  enabledToolsHint,
   toolDisabledMessage,
 } from "../../dist/tools/user-disabled.js";
 import { ToolControl } from "../../dist/tools/tool-control.js";
@@ -589,5 +590,13 @@ test("hint and disabled messages are stable and sorted", () => {
   assert.equal(
     toolDisabledMessage("bash"),
     "TOOL_DISABLED_BY_USER: bash was disabled by the user via /tools; do not call it.",
+  );
+});
+
+test("enabled tools hint is stable and sorted", () => {
+  assert.equal(enabledToolsHint([]), null);
+  assert.equal(
+    enabledToolsHint(["webfetch", "bash", "bash"]),
+    "User-enabled tools (available again): bash, webfetch.",
   );
 });
