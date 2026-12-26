@@ -96,7 +96,6 @@ import {
 } from "./commands.js";
 import type { Theme } from "./theme.js";
 import { purgeOrphanCheckpoints } from "../runtime/legacy-checkpoint-purge.js";
-import { Activity, SPINNER_FRAMES } from "./activity.js";
 import type { ApprovalDecision } from "./approval-prompt.js";
 import { formatTokens } from "../providers/context-window.js";
 import {
@@ -151,7 +150,6 @@ import { buildToolInventory, type ToolInventory } from "../tools/inventory.js";
 import { resolveModelTools } from "../extensions/tool-adapter.js";
 import { ToolControl } from "../tools/tool-control.js";
 import { ToolDisabledState } from "../tools/user-disabled.js";
-import { openToolsPicker } from "./tools-picker.js";
 import { describeScopes } from "../extensions/manifest.js";
 import type { AtomEvent } from "../extensions/types.js";
 import {
@@ -1846,6 +1844,8 @@ export async function run(args: string[]): Promise<void> {
       markdownThemeFor,
     },
     { renderMermaidBlocks },
+    { Activity, SPINNER_FRAMES },
+    { openToolsPicker },
     {
       TuiAltScreen,
       Text,
@@ -1891,6 +1891,8 @@ export async function run(args: string[]): Promise<void> {
   ] = await Promise.all([
     import("./theme.js"),
     import("./mermaid.js"),
+    import("./activity.js"),
+    import("./tools-picker.js"),
     import("@earendil-works/pi-tui"),
     import("./picker.js"),
     import("./tree-selector.js"),
