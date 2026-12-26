@@ -1,10 +1,12 @@
 import { statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import Value from "typebox/value";
-import { Compile } from "typebox/compile";
 import type { TSchema } from "typebox";
 import type { AgentPersona, AgentRegistry } from "../agents/registry.js";
 import { errorMessage } from "./error-info.js";
+
+// Typebox is large and only needed when a subagent declares an output schema.
+const requireFromHere = createRequire(import.meta.url);
 
 export type SubagentIsolation = "worktree" | "readonly" | "shared";
 
@@ -253,6 +255,9 @@ export function validateSubagentOutputSchema(
   }
   validateSchemaNode(schema, "#");
   try {
+    const { Compile } = requireFromHere(
+      "typebox/compile",
+    ) as typeof import("typebox/compile");
     Compile(schema as unknown as TSchema);
   } catch (error) {
     throw new SubagentContractError(
@@ -563,6 +568,9 @@ export function validateResultData(
   data: unknown,
 ): Array<{ path: string; message: string }> {
   try {
+    const Value = (
+      requireFromHere("typebox/value") as typeof import("typebox/value")
+    ).default;
     const compiled = schema as unknown as TSchema;
     if (Value.Check(compiled, data)) return [];
     return Value.Errors(compiled, data).map((error) => ({
