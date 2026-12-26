@@ -95,6 +95,15 @@ export class SubagentTranscriptService {
     return () => this.eventListeners.delete(listener);
   }
 
+  clear(): void {
+    for (const coalescer of this.pendingNotifications.values()) {
+      coalescer.clear();
+    }
+    this.pendingNotifications.clear();
+    this.records.clear();
+    this.attachedSessions.clear();
+  }
+
   attachSession(taskId: string, session: Session): void {
     this.attachedSessions.set(taskId, session);
     this.ensureRecord(taskId).setChildSessionId(session.id);

@@ -236,3 +236,101 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
     await stub.close();
   }
 });
+
+test("a new session does not show subagents from a previous session in the same workspace", async () => {
+  const stub = await startStub();
+  const root = mkdtempSync(join(tmpdir(), "atom-e2e-subagent-scope-"));
+  const home = join(root, "home");
+  const configHome = join(root, "config");
+  const project = join(root, "project");
+  for (const dir of [home, configHome, project])
+    mkdirSync(dir, { recursive: true });
+  const configDir = join(configHome, "atom-lite");
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      defaultProvider: "stub",
+      providers: {
+        stub: {
+          type: "openai-compatible",
+          baseUrl: stub.url,
+          model: "e2e-model",
+          apiKey: "e2e-key",
+        },
+      },
+    }),
+  );
+  const env = {
+    ...process.env,
+    ATOM_LITE_TELEMETRY: "0",
+    HOME: home,
+    XDG_CONFIG_HOME: configHome,
+    TERM: "xterm-256color",
+    NO_COLOR: "1",
+  };
+  const args = [
+    join(process.cwd(), "dist", "cli", "main.js"),
+    "--tools",
+    "read,edit,write,bash,task,tool_search",
+  ];
+  async function waitFor(
+    needle: string,
+    raw: () => string,
+    label: string,
+    timeoutMs = 20000,
+  ): Promise<void> {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (stripAnsi(raw()).includes(needle)) return;
+      await sleep(150);
+    }
+    assert.fail(`timed out waiting for ${label}`);
+  }
+
+  let firstRaw = "";
+  const first = pty.spawn(process.execPath, args, {
+    name: "xterm-256color",
+    cols: 140,
+    rows: 40,
+    cwd: project,
+    env,
+  });
+  first.onData((data: string) => (firstRaw += data));
+  try {
+    await waitFor("ready", () => firstRaw, "first TUI ready");
+    first.write("start a slow worker\r");
+    await waitFor("Slow worker", () => firstRaw, "first session subagent");
+    first.write("/subagents\r");
+    await waitFor("s stop", () => firstRaw.slice(-4000), "panel focused");
+    first.write("s");
+    await waitFor(
+      "stopped subagent bg-1",
+      () => firstRaw.slice(-4000),
+      "subagent stopped",
+    );
+  } finally {
+    first.kill();
+  }
+
+  let secondRaw = "";
+  const second = pty.spawn(process.execPath, args, {
+    name: "xterm-256color",
+    cols: 140,
+    rows: 40,
+    cwd: project,
+    env,
+  });
+  second.onData((data: string) => (secondRaw += data));
+  try {
+    await waitFor("ready", () => secondRaw, "second TUI ready");
+    second.write("/subagents\r");
+    await sleep(500);
+    const text = stripAnsi(secondRaw);
+    assert.ok(!text.includes("Slow worker"), "no prior session subagent row");
+    assert.ok(!text.includes("subagents:1"), "no prior session subagent badge");
+  } finally {
+    second.kill();
+    await stub.close();
+  }
+});

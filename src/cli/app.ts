@@ -1324,7 +1324,14 @@ export async function run(args: string[]): Promise<void> {
     return String(params.path ?? "image generated");
   });
 
-  backgroundTasks.setStore(createTaskStore(process.cwd()));
+  const taskStore = (s: { id: string; workspace: string } = session) =>
+    createTaskStore(`${s.workspace}\u0000${s.id}`);
+  const syncBackgroundTasksFor = (s: { id: string; workspace: string }) => {
+    backgroundTasks.switchStore(taskStore(s));
+    subagentTranscripts.clear();
+  };
+  const syncBackgroundTasks = () => syncBackgroundTasksFor(session);
+  backgroundTasks.setStore(taskStore());
   for (const lost of await lazySubagents.reconcileWorktrees(process.cwd())) {
     const task = backgroundTasks.get(lost.taskId);
     if (!task?.envelope || task.status !== "lost") continue;
@@ -1531,6 +1538,8 @@ export async function run(args: string[]): Promise<void> {
         cancel: (id) => backgroundTasks.cancel(id),
         cancelSubagents: () => backgroundTasks.cancelSubagents(),
         subscribe: (listener) => backgroundTasks.subscribe(listener),
+        setSession: (id) =>
+          syncBackgroundTasksFor({ id, workspace: session.workspace }),
       },
       transcripts: {
         get: (taskId, childSessionId) =>
@@ -4054,6 +4063,7 @@ export async function run(args: string[]): Promise<void> {
       const next = store.create(process.cwd(), provider.id);
       session.releaseLock?.();
       session = next;
+      syncBackgroundTasks();
       sessionTrusted = false;
       session.messages.length = 0;
       finalizeText();
@@ -4399,6 +4409,7 @@ export async function run(args: string[]): Promise<void> {
     );
     const previous = session;
     session = next;
+    syncBackgroundTasks();
     previous.releaseLock?.();
     if (session.workspace !== process.cwd()) {
       try {
@@ -4452,6 +4463,7 @@ export async function run(args: string[]): Promise<void> {
         sessionSelectionForSession(next),
       );
       session = next;
+      syncBackgroundTasks();
       sessionTrusted = false;
       if (next.workspace !== process.cwd()) {
         try {
@@ -4482,6 +4494,7 @@ export async function run(args: string[]): Promise<void> {
       // Activation failed part-way: restore the source session as active
       // (its lock was never released) and let the caller discard `next`.
       session = previous;
+      syncBackgroundTasks();
       sessionTrusted = previousTrusted;
       try {
         if (process.cwd() !== previousCwd) process.chdir(previousCwd);

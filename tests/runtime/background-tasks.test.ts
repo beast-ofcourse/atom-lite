@@ -843,6 +843,56 @@ test("subscribe delivers sanitized subagent views on start, patch, settle, and c
   assert.equal(snapshots.length, afterUnsubscribe);
 });
 
+test("switchStore scopes subagent views to the active session and cancels outgoing jobs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-switch-store-"));
+  const oldStore = createTaskStore("session-a", dir);
+  const newStore = createTaskStore("session-b", dir);
+  const mgr = new BackgroundTaskManager();
+  mgr.setStore(oldStore);
+  const never = () => new Promise<string>(() => {});
+  const cancellations: string[] = [];
+  mgr.registerProducer("subagent", (_p, registerCancel, fields) => {
+    registerCancel(fields.cancel);
+    return never();
+  });
+  const old = mgr.startProducedJob(
+    "subagent",
+    {},
+    { title: "Old", cancel: () => cancellations.push("old") },
+  );
+  assert.deepEqual(
+    subagentViews(mgr.list()).map((v) => v.id),
+    [old.id],
+  );
+
+  const other = new BackgroundTaskManager();
+  other.setStore(newStore);
+  const fresh = other.startJob({
+    id: "bg-2",
+    kind: "subagent",
+    title: "Fresh",
+    run: never,
+  });
+  other.cancel(fresh.id);
+
+  const notifications: string[][] = [];
+  const unsubscribe = mgr.subscribe((views) =>
+    notifications.push(views.map((v) => v.id)),
+  );
+  mgr.switchStore(newStore);
+  unsubscribe();
+
+  assert.deepEqual(cancellations, ["old"]);
+  assert.equal(mgr.get(old.id), undefined);
+  assert.equal(mgr.get(fresh.id)?.title, "Fresh");
+  assert.deepEqual(
+    subagentViews(mgr.list()).map((v) => v.id),
+    [fresh.id],
+  );
+  assert.deepEqual(notifications[notifications.length - 1], [fresh.id]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("cancelSubagents and cancelExcept scope cancellation by job kind", () => {
   const mgr = new BackgroundTaskManager();
   const never = () => new Promise<string>(() => {});

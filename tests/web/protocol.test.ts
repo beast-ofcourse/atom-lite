@@ -5802,6 +5802,73 @@ test("web subagent roster streams live updates and controller-gated stops", asyn
   }
 });
 
+test("web subagent roster switches with the active session", async () => {
+  const first = new BackgroundTaskManager();
+  const second = new BackgroundTaskManager();
+  const never = () => new Promise<string>(() => {});
+  first.startJob({ kind: "subagent", title: "Old session", run: never });
+
+  let active = first;
+  const listeners = new Set<() => void>();
+  second.subscribe(() => {
+    for (const listener of listeners) listener();
+  });
+  const subagents = {
+    list: () => subagentViews(active.list()),
+    cancel: (id: string) => active.cancel(id),
+    cancelSubagents: () => active.cancelSubagents(),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    setSession: () => {
+      active = second;
+      for (const listener of listeners) listener();
+    },
+  };
+  const built = buildRuntime([{ text: "parent alive" }]);
+  const server = await start(built, { subagents });
+  const controller = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    const initial = await controller.waitFor("subagents");
+    assert.deepEqual(
+      initial.subagents.map((v: any) => v.title),
+      ["Old session"],
+    );
+
+    const sinceSwitch = controller.messages.length;
+    controller.send({ type: "new_session" });
+    await controller.waitFor("session_changed");
+    const switched = await controller.waitForMatchingFrom(
+      sinceSwitch,
+      (m) => m.type === "subagents" && m.subagents.length === 0,
+    );
+    assert.deepEqual(switched.subagents, []);
+
+    const sinceStart = controller.messages.length;
+    const fresh = second.startJob({
+      kind: "subagent",
+      title: "New session",
+      run: never,
+    });
+    const live = await controller.waitForMatchingFrom(
+      sinceStart,
+      (m) => m.type === "subagents" && m.subagents.length === 1,
+    );
+    assert.deepEqual(
+      live.subagents.map((v: any) => v.id),
+      [fresh.id],
+    );
+    assert.equal(live.subagents[0].title, "New session");
+    first.cancelSubagents();
+    second.cancelSubagents();
+  } finally {
+    controller.close();
+    await server.close();
+  }
+});
+
 test("subagent transcript protocol parses requests and rejects malformed ids", () => {
   assert.deepEqual(
     parseClientMessage('{"type":"list_subagent_transcript","taskId":"bg-1"}'),

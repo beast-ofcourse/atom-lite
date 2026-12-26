@@ -203,6 +203,7 @@ export interface WebServerOptions {
     cancel(id: string): BackgroundTask | undefined;
     cancelSubagents(): BackgroundTask[];
     subscribe(listener: (views: SubagentView[]) => void): () => void;
+    setSession?(sessionId: string): void;
   };
   transcripts?: {
     get(taskId: string, childSessionId?: string): SubagentTranscript;
@@ -2408,6 +2409,7 @@ export async function startWebServer(
     sessionAttachments.delete(previous.id);
     removeAttachmentDirectory(previous.id);
     session = next;
+    options.subagents?.setSession?.(session.id);
     steeringQueue.length = 0;
     // A switched session has no live context occupancy until its next turn;
     // drop stale counters and session memory from the previous session.

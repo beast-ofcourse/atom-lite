@@ -399,6 +399,12 @@ export class BackgroundTaskManager {
     return task;
   }
 
+  switchStore(store: TaskStore): void {
+    this.cancelAll();
+    this.tasks.clear();
+    this.setStore(store);
+  }
+
   setStore(store: TaskStore): void {
     this.store = store;
     for (const record of store.load()) {
