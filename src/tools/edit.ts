@@ -14,6 +14,8 @@ import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
+const EDIT_DIFF_SNIPPET_CHARS = 3_000;
+
 const EditItemSchema = z
   .object({
     old_string: z.string(),
@@ -52,6 +54,16 @@ function lineAt(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) line++;
   return line;
+}
+
+function renderDiffSnippet(diff: readonly string[], path: string): string {
+  const text = diff.join("\n");
+  if (!text) return "";
+  const snippet =
+    text.length > EDIT_DIFF_SNIPPET_CHARS
+      ? `${text.slice(0, EDIT_DIFF_SNIPPET_CHARS)}\n[... diff cut; read ${path} to see the rest]`
+      : text;
+  return `\nChanged lines (- old, + new):\n${snippet}`;
 }
 
 /**
@@ -286,13 +298,14 @@ export const editTool: Tool = {
           );
     await emitDiff(ctx, call, diff);
     const replaceAll = edits.some((e) => e.replaceAll);
+    const summary =
+      edits.length > 1
+        ? `Edited ${path}, ${edits.length} edits.${formatted.note}`
+        : `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.${formatted.note}`;
     return {
       toolCallId: call.id,
       name: "edit",
-      content:
-        edits.length > 1
-          ? `Edited ${path}, ${edits.length} edits.${formatted.note}`
-          : `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.${formatted.note}`,
+      content: `${summary}${renderDiffSnippet(diff, path)}`,
       ...(tier !== null && tier > 1
         ? { details: { matchTier: tier, matchCount: count } }
         : {}),

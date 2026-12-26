@@ -125,6 +125,7 @@ test("foreground timeout adopts without inlining the full output", async () => {
   const parsed = JSON.parse(r.content);
   assert.equal(parsed.status, "running");
   assert.equal(parsed.timed_out, true);
+  assert.equal(parsed.timeout_ms, 250);
   assert.ok(parsed.outputPath);
   assert.ok(r.content.length < 4096, `content ${r.content.length}`);
   const done = await mgr.wait(parsed.task_id, 5000);
@@ -157,6 +158,51 @@ test("bash flushes decoder and forward buffers at close", async () => {
   );
   assert.match(tail.content, /stdout:\ntail-without-newline/);
   assert.equal(forwarded.join(""), "tail-without-newline");
+});
+
+test("bash collapses carriage-return progress output while keeping the raw artifact", async () => {
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: {
+        command: `node -e "process.stdout.write('10%\\r100%\\nfinal line\\n'); for(let i=0;i<200;i++) process.stdout.write('noise line '+i+'\\n')"`,
+      },
+    },
+    ctx({ maxToolOutputBytes: 2048 }),
+  );
+  const path = artifactPath(r.content);
+  assert.ok(path);
+  try {
+    assert.match(r.content, /stdout:\n100%\nfinal line/);
+    assert.doesNotMatch(r.content, /10%/);
+    assert.ok(!r.content.includes("\r"));
+    assert.ok(readFileSync(path, "utf8").includes("10%\r100%\n"));
+  } finally {
+    unlinkSync(path);
+  }
+});
+
+test("bash reports the effective timeout when a foreground command times out", async () => {
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: {
+        command: `node -e "setInterval(() => {}, 1000)"`,
+        timeout_ms: 50,
+      },
+    },
+    ctx({ maxBashTimeMs: 5000 }),
+  );
+  assert.equal(r.isError, true);
+  assert.match(r.content, /timed_out: true/);
+  assert.match(r.content, /timeout_ms: 50/);
+});
+
+test("bash description states the timeout contract", () => {
+  assert.match(bashTool.definition.description, /120000 ms/);
+  assert.match(bashTool.definition.description, /timeout_ms/);
 });
 
 test("oversized output keeps the end, where failures are reported", async () => {

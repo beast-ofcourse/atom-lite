@@ -22,8 +22,10 @@ import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
+const DEFAULT_BASH_TIMEOUT_MS = 120_000;
+
 const bashDescription = (shellName: string) =>
-  `Execute a shell command in the workspace (or the optional cwd) and return its output. Commands run in ${shellName}; use that shell's syntax rather than assuming bash. Set background:true to run asynchronously and return immediately; completion notifies the session automatically, so do not poll, and do not background with '&'. Commands run in the workspace root unless cwd is provided; a previous cd does not persist between calls.`;
+  `Execute a shell command in the workspace (or the optional cwd) and return its output. Commands run in ${shellName}; use that shell's syntax rather than assuming bash. Each foreground command is limited to the runtime timeout (${DEFAULT_BASH_TIMEOUT_MS} ms by default); pass timeout_ms to request a different limit, up to the runtime cap. Set background:true to run asynchronously and return immediately; completion notifies the session automatically, so do not poll, and do not background with '&'. Commands run in the workspace root unless cwd is provided; a previous cd does not persist between calls.`;
 
 const ArgsSchema = z
   .object({
@@ -36,6 +38,22 @@ const ArgsSchema = z
 
 /** Bytes of the end of an oversized output kept in the result itself. */
 const OUTPUT_TAIL_BYTES = 8 * 1024;
+
+/** Keep the text a terminal would show after carriage-return progress updates. */
+function collapseCarriageReturns(text: string): string {
+  if (!text.includes("\r")) return text;
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => {
+      const frames = line.split("\r");
+      for (let i = frames.length - 1; i >= 0; i--) {
+        if (frames[i] !== "") return frames[i];
+      }
+      return "";
+    })
+    .join("\n");
+}
 
 /**
  * Read the last bytes of a spilled output file. A failure's cause sits at the
@@ -102,10 +120,22 @@ export const bashTool: Tool = {
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string" },
-        cwd: { type: "string" },
-        timeout_ms: { type: "integer", minimum: 1 },
-        background: { type: "boolean" },
+        command: { type: "string", description: "Shell command to run." },
+        cwd: {
+          type: "string",
+          description: "Working directory, relative to the workspace.",
+        },
+        timeout_ms: {
+          type: "integer",
+          minimum: 1,
+          description:
+            "Requested command timeout in milliseconds, capped by runtime.maxBashTimeMs.",
+        },
+        background: {
+          type: "boolean",
+          description:
+            "Run asynchronously and return a task id; completion notifies the session.",
+        },
       },
       required: ["command"],
       additionalProperties: false,
@@ -194,7 +224,7 @@ export const bashTool: Tool = {
         };
       }
     }
-    const capMs = ctx.maxBashTimeMs ?? 120000;
+    const capMs = ctx.maxBashTimeMs ?? DEFAULT_BASH_TIMEOUT_MS;
     const timeout = Math.min(timeout_ms ?? capMs, capMs);
     const workdir = cwd ? resolve(ctx.workspace, cwd) : ctx.workspace;
     const cwdOutside = !!cwd && !isWithinWorkspace(ctx.workspace, cwd);
@@ -402,6 +432,7 @@ export const bashTool: Tool = {
               status: "running",
               command,
               timed_out: true,
+              timeout_ms: timeout,
               outputPath: adopted.outputPath,
               pid: child.pid,
               notice: `Command exceeded its ${timeout} ms timeout and moved to the background. Do not start another copy. You will be notified when it finishes; do not poll.`,
@@ -484,7 +515,10 @@ export const bashTool: Tool = {
         const parts: string[] = [];
         parts.push(`exit_code: ${code ?? "null"}`);
         if (signal) parts.push(`signal: ${signal}`);
-        if (timedOut) parts.push("timed_out: true");
+        if (timedOut) {
+          parts.push("timed_out: true");
+          parts.push(`timeout_ms: ${timeout}`);
+        }
         if (killedByAbort) parts.push("cancelled: true");
         if (pipesDestroyed)
           parts.push(
@@ -507,15 +541,19 @@ export const bashTool: Tool = {
             );
           }
           const tailBudget = Math.min(OUTPUT_TAIL_BYTES, Math.floor(cap / 3));
-          const tail = outputPath ? readOutputTail(outputPath, tailBudget) : "";
+          const tail = outputPath
+            ? collapseCarriageReturns(readOutputTail(outputPath, tailBudget))
+            : "";
           const metadataReserve = 512;
           const headBudget = Math.max(0, cap - tail.length - metadataReserve);
+          const displayStdout = collapseCarriageReturns(stdout);
+          const displayStderr = collapseCarriageReturns(stderr);
           const stdoutHead =
-            tail && stdout.length > headBudget
-              ? stdout.slice(0, headBudget)
-              : stdout;
+            tail && displayStdout.length > headBudget
+              ? displayStdout.slice(0, headBudget)
+              : displayStdout;
           if (stdoutHead) parts.push(`stdout:\n${stdoutHead}`);
-          if (stderr) parts.push(`stderr:\n${stderr}`);
+          if (displayStderr) parts.push(`stderr:\n${displayStderr}`);
           if (tail) parts.push(`output tail:\n${tail}`);
           const failed = code !== 0 || timedOut || killedByAbort;
           finish({

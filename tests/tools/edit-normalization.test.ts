@@ -146,7 +146,10 @@ test("ambiguous normalized matches are reported, not guessed", async () => {
 
   const all = await edit(dir, "f.txt", '"x"', "y", true);
   assert.ok(!all.isError, all.content);
-  assert.equal(all.content, "Edited f.txt, 2 occurrences.");
+  assert.equal(
+    all.content,
+    "Edited f.txt, 2 occurrences.\nChanged lines (- old, + new):\n- \u201Cx\u201D\n- \u201Cx\u201D\n+ y\n+ y",
+  );
   assert.equal(readFileSync(join(dir, "f.txt"), "utf8"), "y\ny\n");
 });
 
@@ -155,7 +158,10 @@ test("edit preserves CRLF and untouched bytes on disk", async () => {
   writeFileSync(join(dir, "f.txt"), "keep\r\nchange\r\nkeep2\r\n");
   const r = await edit(dir, "f.txt", "change", "CHANGED\nline2");
   assert.ok(!r.isError, r.content);
-  assert.equal(r.content, "Edited f.txt.");
+  assert.equal(
+    r.content,
+    "Edited f.txt.\nChanged lines (- old, + new):\n- change\n+ CHANGED\n+ line2",
+  );
   assert.equal(
     readFileSync(join(dir, "f.txt"), "utf8"),
     "keep\r\nCHANGED\r\nline2\r\nkeep2\r\n",
@@ -191,6 +197,23 @@ test("not-found hint fires only for a long already-present new_string", async ()
   assert.equal(short.isError, true);
   assert.match(short.content, /EDIT_NOT_FOUND/);
   assert.doesNotMatch(short.content, /already in the file/);
+});
+
+test("edit result shows a bounded diff and points to the file when cut", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "edit-norm-snippet-"));
+  const oldLine = "a".repeat(5000);
+  const newLine = "b".repeat(5000);
+  writeFileSync(join(dir, "f.txt"), `before\n${oldLine}\nafter\n`);
+  const r = await edit(dir, "f.txt", oldLine, newLine);
+  assert.ok(!r.isError, r.content);
+  assert.match(
+    r.content,
+    /^Edited f\.txt\.\nChanged lines \(- old, \+ new\):\n- a+/,
+  );
+  assert.match(r.content, /\[\.\.\. diff cut; read f\.txt to see the rest\]/);
+  assert.ok(r.content.length < 3_500, `content length ${r.content.length}`);
+  assert.ok((r.diff?.join("\n").length ?? 0) > 3_000);
+  assert.ok(r.diff?.includes(`+ ${newLine}`));
 });
 
 test("exact match diff is unchanged", async () => {

@@ -90,7 +90,9 @@ Atom-lite is local-first. It needs no cloud account and no control plane. Usage 
 
 ## Benchmarks
 
-SubQ Savant 1.4 at low reasoning effort, one sample per task:
+Most of our Terminal-Bench 2.1 evaluation used **SubQ Savant 1.4**, a free model, and reached **86%**. You can use a stronger model to increase the score.
+
+The dated run below used SubQ Savant 1.4 at low reasoning effort, one sample per task:
 
 | Benchmark                         | Result                              | Notes                                                                                                                                                                                                    |
 | --------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

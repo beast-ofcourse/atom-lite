@@ -22,7 +22,7 @@ The model sees `read`, `write`, `edit`, `bash`, and `tool_search` by default. `g
 
 `goal` stays advertised for the whole session when enabled, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change, a `tool_search` activation) are explicit cache boundaries and appear in cache-miss diagnostics.
 
-`edit` accepts either `old_string`/`new_string` for one replacement or `edits: [{ old_string, new_string, replaceAll? }]` for multiple disjoint replacements in one call. Each entry matches the original file text before any replacement is applied; overlapping or ambiguous batches fail without writing.
+`edit` accepts either `old_string`/`new_string` for one replacement or `edits: [{ old_string, new_string, replaceAll? }]` for multiple disjoint replacements in one call. Each entry matches the original file text before any replacement is applied; overlapping or ambiguous batches fail without writing. The result includes the changed lines from the diff, capped at 3,000 characters, and points to the file when the diff is cut.
 
 ## Reading large files
 
@@ -128,7 +128,7 @@ Script `search()` and `tool_search` share the same Okapi BM25 ranker: an exact t
 
 A tool-call batch runs with at most `runtime.maxParallelToolCalls` (default `10`) concurrent calls. Per-file read/write locks prevent conflicting edits. `bash` calls run together under a shared barrier by default; set `runtime.bashConcurrency` to `serial` to make each `bash` call a global exclusive barrier. Background jobs (shell, subagent, image, Code Mode) share a separate cap set by `subagents.maxConcurrent` (default `10`).
 
-Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When output exceeds the cap, the full stream is saved to a file, the result includes `outputPath`, and the visible text keeps both ends: the first lines and the last `output tail` bytes, where a failing command reports the failure. The runtime applies the same head-and-tail rule to any tool result that is still over the cap. A `bash` call times out at `runtime.maxBashTimeMs` (default `120000`). A foreground command still running at that deadline moves to the background instead of being killed, keeping its collected output and reporting `outputPath`; without a background manager it is stopped as before.
+Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When output exceeds the cap, the full stream is saved to a file, the result includes `outputPath`, and the visible text keeps both ends: the first lines and the last `output tail` bytes, where a failing command reports the failure. Carriage-return progress updates collapse to the final text of each line in the visible result; the artifact keeps the raw stream. The runtime applies the same head-and-tail rule to any tool result that is still over the cap. A `bash` call times out at `runtime.maxBashTimeMs` (default `120000`). A foreground command still running at that deadline moves to the background instead of being killed, keeping its collected output and reporting `outputPath`; without a background manager it is stopped and the result includes the effective `timeout_ms`.
 
 ## Background tasks
 

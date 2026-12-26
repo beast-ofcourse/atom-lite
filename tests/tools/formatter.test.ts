@@ -78,7 +78,10 @@ test("formatter off by default leaves write and edit byte-identical", async () =
     },
     ctx(dir),
   );
-  assert.equal(e.content, "Edited a.txt.");
+  assert.equal(
+    e.content,
+    "Edited a.txt.\nChanged lines (- old, + new):\n- hi\n+ ho",
+  );
   assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "ho\n");
 });
 

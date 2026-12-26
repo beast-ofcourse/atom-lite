@@ -43,7 +43,10 @@ test("edit and write replace files without a hash", async () => {
     ctx,
   );
   assert.ok(!edit.isError, edit.content);
-  assert.match(edit.content, /^Edited f\.txt\.$/);
+  assert.equal(
+    edit.content,
+    "Edited f.txt.\nChanged lines (- old, + new):\n- beta\n+ BETA",
+  );
 
   const write = await writeTool.execute(
     {
