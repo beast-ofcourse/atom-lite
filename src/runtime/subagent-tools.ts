@@ -42,11 +42,17 @@ export function filterSubagentTools(
   options: { isolation: SubagentIsolation; persona?: AgentPersona },
 ): Tool[] {
   const { isolation, persona } = options;
-  return tools.filter((tool) => {
-    const name = tool.definition.name;
-    if (CHILD_EXCLUDED_TOOL_NAMES.has(name)) return false;
-    if (personaDeniesToolOutright(persona, name)) return false;
-    if (isolation !== "readonly") return true;
-    return toolIsReadOnly(tool);
-  });
+  return tools
+    .filter((tool) => {
+      const name = tool.definition.name;
+      if (CHILD_EXCLUDED_TOOL_NAMES.has(name)) return false;
+      if (personaDeniesToolOutright(persona, name)) return false;
+      if (isolation !== "readonly") return true;
+      return toolIsReadOnly(tool);
+    })
+    .map((tool) =>
+      tool.exposure === "deferred" || tool.exposure === "codemode"
+        ? { ...tool, exposure: "direct" as const }
+        : tool,
+    );
 }

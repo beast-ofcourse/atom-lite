@@ -498,22 +498,25 @@ export async function run(args: string[]): Promise<void> {
     startupModelByProvider.set(provider.id, provider.model ?? "default");
   }
   const useTools = !positional.includes("__notools__");
+  const discoveryEnabled = config.runtime.toolSearch.enabled !== false;
+  const defer = <T extends { exposure?: string }>(tool: T) =>
+    toolAllowlist.size === 0 && discoveryEnabled
+      ? { ...tool, exposure: "deferred" as const }
+      : tool;
   const baseBuiltInTools = useTools
     ? [
         readTool,
         writeTool,
         editTool,
         createBashTool(config.shell),
-        webfetchTool,
-        websearchTool,
-        grepTool,
-        globTool,
-        taskTool,
-        goalTool,
-        questionTool,
-        ...(config.runtime.toolSearch.enabled !== false
-          ? [toolSearchTool]
-          : []),
+        ...(discoveryEnabled ? [toolSearchTool] : []),
+        defer(webfetchTool),
+        defer(websearchTool),
+        defer(grepTool),
+        defer(globTool),
+        defer(taskTool),
+        defer(goalTool),
+        defer(questionTool),
       ]
     : [];
   const lspTools = useTools

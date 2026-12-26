@@ -17,6 +17,25 @@ function configHome(): { dir: string; path: string } {
   return { dir, path: join(atom, "config.json") };
 }
 
+test("partial runtime.codeMode keeps Code Mode off unless explicitly enabled", () => {
+  assert.equal(DEFAULT_CONFIG.runtime.codeMode.enabled, false);
+  const partial = ConfigSchema.parse({
+    runtime: { codeMode: { timeoutMs: 5000 } },
+  });
+  assert.equal(partial.runtime.codeMode.enabled, false);
+  assert.equal(partial.runtime.codeMode.timeoutMs, 5000);
+  const home = configHome();
+  writeFileSync(
+    home.path,
+    JSON.stringify({ runtime: { codeMode: { timeoutMs: 5000 } } }),
+  );
+  const loaded = loadConfig({
+    userConfigPath: home.path,
+    projectRoot: home.dir,
+  });
+  assert.equal(loaded.runtime.codeMode.enabled, false);
+});
+
 test("empty config yields documented defaults", () => {
   const cfg = ConfigSchema.parse({});
   assert.equal(cfg.defaultProvider, "openai-compatible");

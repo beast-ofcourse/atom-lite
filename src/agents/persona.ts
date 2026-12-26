@@ -25,7 +25,7 @@ export function composePersonaSystemPrompt(
   );
   const policyIndex = found.length ? Math.min(...found) : -1;
   const identityEnd = base.indexOf("\n\n");
-  if (policyIndex !== -1 && identityEnd !== -1 && identityEnd < policyIndex) {
+  if (policyIndex !== -1 && identityEnd !== -1 && identityEnd <= policyIndex) {
     const identity = base.slice(0, identityEnd).trim();
     const policy = base.slice(policyIndex);
     return `${identity}\n\n${heading}\n\n${body}${policy}`;

@@ -25,7 +25,7 @@ test("runtime system prompt carries self-reference and follows setWorkspace", as
   const runtime = new AgentRuntime({ provider, workspace: dir1, tools: [] });
   const session = new InMemorySession("s1", dir1);
   await runtime.runAgentTurn("hi", session, new AbortController().signal);
-  assert.match(seen[0], /Atom-lite self-reference/);
+  assert.match(seen[0], /Atom-lite docs/);
   assert.match(
     seen[0],
     new RegExp(`Workspace: ${dir1.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
@@ -33,7 +33,7 @@ test("runtime system prompt carries self-reference and follows setWorkspace", as
 
   runtime.setWorkspace(dir2);
   await runtime.runAgentTurn("hi again", session, new AbortController().signal);
-  assert.match(seen[1], /Atom-lite self-reference/);
+  assert.match(seen[1], /Atom-lite docs/);
   assert.ok(seen[1].includes(`Workspace: ${dir2}`), seen[1]);
   assert.ok(!seen[1].includes(`Workspace: ${dir1}`), seen[1]);
 });

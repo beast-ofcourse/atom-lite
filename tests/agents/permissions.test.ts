@@ -12,6 +12,11 @@ import {
   selfReferencePrompt,
   withRuntimeEnvironment,
 } from "../../dist/agent/system-prompt.js";
+import {
+  packageDocsDir,
+  packageExamplesDir,
+  packageReadmePath,
+} from "../../dist/config/paths.js";
 
 test("permission patterns support exact matches and globs", () => {
   assert.equal(matchPermissionPattern("git log*", "git log --oneline"), true);
@@ -82,29 +87,22 @@ test("persona body replaces default role instructions and keeps policy", () => {
 });
 
 // Reason: spec — the default prompt must give a direct-answer path for general
-// knowledge, prefer Mermaid fences for concept diagrams, and keep image paths
-// inside the workspace so the web UI can serve them.
-test("default system prompt keeps general answers tool-free and images workspace-relative", () => {
+// knowledge without tools, and keep the persona policy marker splittable.
+test("default system prompt stays lean and keeps general answers tool-free", () => {
   assert.match(
     DEFAULT_SYSTEM_PROMPT,
-    /general-knowledge questions directly from your own knowledge/,
+    /Answer general-knowledge questions directly from your own knowledge without tools\./,
   );
-  assert.match(
-    DEFAULT_SYSTEM_PROMPT,
-    /do not call tools or read workspace files/,
-  );
-  assert.match(DEFAULT_SYSTEM_PROMPT, /```mermaid/);
-  assert.match(
-    DEFAULT_SYSTEM_PROMPT,
-    /Never generate diagrams as PNG files with Python/,
-  );
-  assert.match(DEFAULT_SYSTEM_PROMPT, /\.atom-lite\/media\//);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /workspace-relative path/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /Never use the system temp directory/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /Tools:/);
+  assert.match(DEFAULT_SYSTEM_PROMPT, /edits in one call/);
+  assert.doesNotMatch(DEFAULT_SYSTEM_PROMPT, /```mermaid|\.atom-lite\/media\//);
   assert.doesNotMatch(DEFAULT_SYSTEM_PROMPT, /sha256|expected_hash/);
+  assert.ok(
+    Math.ceil(Buffer.byteLength(DEFAULT_SYSTEM_PROMPT, "utf8") / 4) <= 300,
+  );
 });
 
-test("runtime environment names the real shell per platform", () => {
+test("runtime environment names the real shell on Windows", () => {
   const windows = runtimeEnvironmentPrompt(
     "win32",
     "C:\\Windows\\System32\\cmd.exe",
@@ -112,58 +110,33 @@ test("runtime environment names the real shell per platform", () => {
   assert.match(windows, /OS: Windows/);
   assert.match(windows, /runs commands in cmd\.exe, not bash/);
   assert.match(windows, /here-documents/);
-
-  const posix = runtimeEnvironmentPrompt("linux", "/bin/bash");
-  assert.match(posix, /OS: Linux/);
-  assert.match(posix, /runs commands in bash/);
-  assert.match(posix, /POSIX shell syntax/);
 });
 
-test("withRuntimeEnvironment appends the host contract", () => {
-  const prompt = withRuntimeEnvironment(DEFAULT_SYSTEM_PROMPT);
+test("withRuntimeEnvironment appends lazy docs and follows the workspace", () => {
+  const prompt = withRuntimeEnvironment(DEFAULT_SYSTEM_PROMPT, "/tmp/ws2");
   assert.ok(prompt.startsWith(DEFAULT_SYSTEM_PROMPT));
-  assert.match(prompt, /Runtime environment:/);
+  assert.match(prompt, /read only when the user asks about the harness/);
+  assert.match(prompt, /Workspace: \/tmp\/ws2/);
 });
 
-test("self-reference prompt names version, workspace, docs, examples, and extension workflow", () => {
+test("self-reference prompt names workspace, docs, and examples lazily", () => {
   const prompt = selfReferencePrompt("/tmp/some-workspace");
-  assert.match(prompt, /Atom-lite version: \d+\.\d+\.\d+/);
+  assert.match(prompt, /read only when the user asks about the harness/);
   assert.match(prompt, /Workspace: \/tmp\/some-workspace/);
-  assert.match(prompt, /User config directory:/);
   assert.match(prompt, /Main documentation: .*README\.md/);
   assert.match(prompt, /Additional docs: .*docs/);
   assert.match(prompt, /Examples: .*examples/);
-  assert.match(prompt, /docs\/extensions\.md/);
-  assert.match(prompt, /atom-lite extension new/);
-  assert.match(prompt, /atom-lite extension test/);
-  assert.match(prompt, /\/reload/);
   assert.match(
     prompt,
-    /Do not resolve docs\/\.\.\. or examples\/\.\.\. against the workspace/,
+    /Use these absolute paths, not workspace-relative paths\./,
   );
-  const combined = withRuntimeEnvironment(DEFAULT_SYSTEM_PROMPT, "/tmp/ws2");
-  assert.match(combined, /Workspace: \/tmp\/ws2/);
-});
-
-test("default system prompt documents Code Mode mechanics", () => {
-  assert.match(DEFAULT_SYSTEM_PROMPT, /tools\.<name>/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /Promise\.allSettled/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /background:true/);
-  assert.match(DEFAULT_SYSTEM_PROMPT, /never poll/);
-});
-
-test("default system prompt documents git and non-git subagent spawning", () => {
-  assert.match(DEFAULT_SYSTEM_PROMPT, /task start kind:"subagent"/);
-  assert.match(
-    DEFAULT_SYSTEM_PROMPT,
-    /Default to params\.isolation "shared"; use "worktree" only when the user asks for a separate worktree\./,
-  );
-  assert.match(DEFAULT_SYSTEM_PROMPT, /"worktree" needs a git workspace/);
-  assert.match(
-    DEFAULT_SYSTEM_PROMPT,
-    /non-git workspace pass "shared" or "readonly"/,
-  );
-  assert.match(DEFAULT_SYSTEM_PROMPT, /timeoutMs/);
+  assert.doesNotMatch(prompt, /atom-lite extension new/);
+  const fixedText = prompt
+    .replaceAll(packageReadmePath(), "<README>")
+    .replaceAll(packageDocsDir(), "<DOCS>")
+    .replaceAll(packageExamplesDir(), "<EXAMPLES>")
+    .replaceAll("/tmp/some-workspace", "<WORKSPACE>");
+  assert.ok(Math.ceil(Buffer.byteLength(fixedText, "utf8") / 4) <= 120);
 });
 
 test("custom prompts without policy sections append the persona body", () => {
@@ -192,8 +165,10 @@ test("default system prompt keeps the persona policy marker splittable", () => {
     body: "Review for correctness.",
   });
   assert.ok(prompt.includes("Review for correctness."));
-  assert.ok(!prompt.includes("Read context before editing"));
   assert.ok(!prompt.includes("Task discipline:"));
   assert.ok(prompt.includes("Tools:"));
-  assert.ok(prompt.includes("Code Mode:"));
+  assert.ok(prompt.includes("tool_search:"));
+  assert.ok(
+    prompt.indexOf("Active persona: reviewer") < prompt.indexOf("Tools:"),
+  );
 });

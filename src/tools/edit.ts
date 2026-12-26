@@ -2,20 +2,50 @@ import { readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import { emitDiff, renderDiff, renderRegionDiff } from "./diff.js";
-import { matchAndReplace, normalizeForMatch } from "./edit-match.js";
+import {
+  createReplacementContext,
+  matchAndReplace,
+  normalizeForMatch,
+  replacementForMatch,
+  type ReplacementContext,
+} from "./edit-match.js";
 import { formatCommittedFile } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
 
-const ArgsSchema = z
+const EditItemSchema = z
   .object({
-    path: z.string(),
     old_string: z.string(),
     new_string: z.string(),
     replaceAll: z.boolean().optional(),
   })
   .strict();
+
+const ArgsSchema = z.union([
+  z
+    .object({
+      path: z.string(),
+      edits: z.array(EditItemSchema).min(1),
+    })
+    .strict(),
+  z
+    .object({
+      path: z.string(),
+      old_string: z.string(),
+      new_string: z.string(),
+      replaceAll: z.boolean().optional(),
+    })
+    .strict(),
+]);
+
+type EditItem = z.infer<typeof EditItemSchema>;
+
+interface EditSpan {
+  start: number;
+  end: number;
+  replacement: string;
+}
 
 /** 1-based line number of a byte offset, for diagnostics the model can act on. */
 function lineAt(text: string, index: number): number {
@@ -47,20 +77,100 @@ function notFoundDiagnostic(text: string, oldString: string): string {
   return `EDIT_NOT_FOUND: old_string does not appear in the file (${text.split("\n").length} lines)`;
 }
 
+function resolveSpans(
+  text: string,
+  edits: readonly EditItem[],
+):
+  | { spans: EditSpan[]; tier: number | null; count: number }
+  | { error: string } {
+  const spans: EditSpan[] = [];
+  let context: ReplacementContext | undefined;
+  let tier: number | null = null;
+  let count = 0;
+  for (const edit of edits) {
+    if (edit.old_string === "") {
+      return {
+        error: "TOOL_ARGUMENT_INVALID: old_string must not be empty",
+      };
+    }
+    const matched = matchAndReplace(text, edit.old_string, edit.new_string);
+    const { matches } = matched;
+    if (matches.length === 0) {
+      let error = notFoundDiagnostic(text, edit.old_string);
+      const trimmedNew = edit.new_string.trim();
+      if (
+        trimmedNew.length >= 20 &&
+        normalizeForMatch(text).includes(normalizeForMatch(trimmedNew))
+      ) {
+        error +=
+          "\nnew_string is already in the file, so this edit may already be applied.";
+      }
+      return { error };
+    }
+    if (matches.length > 1 && !edit.replaceAll) {
+      const matchLines = matches
+        .slice(0, 5)
+        .map((match) => lineAt(text, match.start));
+      return {
+        error: `EDIT_AMBIGUOUS_MATCH: ${matches.length} matches${matches.length > 5 ? " (first 5)" : ""} at lines ${matchLines.join(", ")}. Include surrounding lines to make old_string unique, or set replaceAll:true to replace every match.`,
+      };
+    }
+    if (matched.tier !== null && matched.tier > (tier ?? 0)) {
+      tier = matched.tier;
+    }
+    count += matches.length;
+    if (edit.new_string.includes("\n")) {
+      context ??= createReplacementContext(text);
+    }
+    for (const match of matches) {
+      spans.push({
+        start: match.start,
+        end: match.end,
+        replacement: context
+          ? replacementForMatch(text, match, edit.new_string, context)
+          : edit.new_string,
+      });
+    }
+  }
+  spans.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < spans.length; i++) {
+    if (spans[i].start < spans[i - 1].end) {
+      return {
+        error:
+          "EDIT_OVERLAPPING_EDITS: replacements overlap in the original file",
+      };
+    }
+  }
+  return { spans, tier, count };
+}
+
 export const editTool: Tool = {
   definition: {
     name: "edit",
     description:
-      "Make a precise find-and-replace modification to an existing file. old_string must match once; set replaceAll:true to replace every occurrence.",
+      "Replace exact text in an existing file. Pass edits[] for multiple disjoint replacements in one call, or old_string/new_string for one; set replaceAll:true to replace every occurrence.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string" },
+        edits: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              old_string: { type: "string" },
+              new_string: { type: "string" },
+              replaceAll: { type: "boolean" },
+            },
+            required: ["old_string", "new_string"],
+            additionalProperties: false,
+          },
+        },
         old_string: { type: "string" },
         new_string: { type: "string" },
         replaceAll: { type: "boolean" },
       },
-      required: ["path", "old_string", "new_string"],
+      required: ["path"],
       additionalProperties: false,
     },
   },
@@ -74,15 +184,18 @@ export const editTool: Tool = {
         isError: true,
       };
     }
-    const { path, old_string, new_string, replaceAll } = parsed.data;
-    if (old_string === "") {
-      return {
-        toolCallId: call.id,
-        name: "edit",
-        content: "TOOL_ARGUMENT_INVALID: old_string must not be empty",
-        isError: true,
-      };
-    }
+    const args = parsed.data;
+    const { path } = args;
+    const edits: EditItem[] =
+      "edits" in args
+        ? args.edits
+        : [
+            {
+              old_string: args.old_string,
+              new_string: args.new_string,
+              replaceAll: args.replaceAll,
+            },
+          ];
     const resolved = resolve(ctx.workspace, path);
     const within = isWithinWorkspace(ctx.workspace, path);
     let full = resolved;
@@ -125,39 +238,23 @@ export const editTool: Tool = {
       };
     }
     const text = buf.toString("utf8");
-    const matched = matchAndReplace(text, old_string, new_string);
-    const { matches, tier } = matched;
-    if (matches.length === 0) {
-      let content = notFoundDiagnostic(text, old_string);
-      const trimmedNew = new_string.trim();
-      if (
-        trimmedNew.length >= 20 &&
-        normalizeForMatch(text).includes(normalizeForMatch(trimmedNew))
-      ) {
-        content +=
-          "\nnew_string is already in the file, so this edit may already be applied.";
-      }
+    const outcome = resolveSpans(text, edits);
+    if ("error" in outcome) {
       return {
         toolCallId: call.id,
         name: "edit",
-        content,
+        content: outcome.error,
         isError: true,
       };
     }
-    if (matches.length > 1 && !replaceAll) {
-      const matchLines = matches
-        .slice(0, 5)
-        .map((match) => lineAt(text, match.start));
-      return {
-        toolCallId: call.id,
-        name: "edit",
-        content: `EDIT_AMBIGUOUS_MATCH: ${matches.length} matches${matches.length > 5 ? " (first 5)" : ""} at lines ${matchLines.join(", ")}. Include surrounding lines to make old_string unique, or set replaceAll:true to replace every match.`,
-        isError: true,
-      };
+    const { spans, tier, count } = outcome;
+    let newText = "";
+    let cursor = 0;
+    for (const span of spans) {
+      newText += text.slice(cursor, span.start) + span.replacement;
+      cursor = span.end;
     }
-    const first = matches[0];
-    const count = matches.length;
-    const newText = matched.text;
+    newText += text.slice(cursor);
     const newBuf = Buffer.from(newText, "utf8");
     const tmp = full + ".tmp-" + process.pid;
     await writeFile(tmp, newBuf);
@@ -176,8 +273,9 @@ export const editTool: Tool = {
     const finalText = formatted.content
       ? formatted.content.toString("utf8")
       : newText;
+    const first = spans[0];
     const diff =
-      count > 1 || finalText !== newText
+      count > 1 || edits.length > 1 || finalText !== newText
         ? renderDiff(text, finalText)
         : renderRegionDiff(
             text,
@@ -187,10 +285,14 @@ export const editTool: Tool = {
             finalText.length - text.length + (first.end - first.start),
           );
     await emitDiff(ctx, call, diff);
+    const replaceAll = edits.some((e) => e.replaceAll);
     return {
       toolCallId: call.id,
       name: "edit",
-      content: `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.${formatted.note}`,
+      content:
+        edits.length > 1
+          ? `Edited ${path}, ${edits.length} edits.${formatted.note}`
+          : `Edited ${path}${replaceAll ? `, ${count} occurrences` : ""}.${formatted.note}`,
       ...(tier !== null && tier > 1
         ? { details: { matchTier: tier, matchCount: count } }
         : {}),

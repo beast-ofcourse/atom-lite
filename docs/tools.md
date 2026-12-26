@@ -2,21 +2,27 @@
 
 Atom-lite ships built-in tools. The model chooses which to call; the runtime validates arguments, applies permissions, and schedules execution.
 
-| Tool          | Behavior                                                                                                                            |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `read`        | Inspect files, directories, images, and PDFs, with ranges.                                                                          |
-| `write`       | Create or replace a file. Run the configured formatter after the write.                                                             |
-| `edit`        | Find-and-replace edit; exact match first, then Unicode- and line-wise fallbacks; preserves the file's line endings.                 |
-| `bash`        | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here. |
-| `grep`        | Search file contents with ripgrep, with a JavaScript fallback.                                                                      |
-| `glob`        | Find files matching a glob pattern.                                                                                                 |
-| `webfetch`    | Fetch a URL and convert HTML to markdown.                                                                                           |
-| `websearch`   | Search the web and return ranked results.                                                                                           |
-| `task`        | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                  |
-| `question`    | Ask you to choose an option or type an answer mid-turn.                                                                             |
-| `tool_search` | Search deferred and Code Mode tools with BM25 and load matches for the next call.                                                   |
+| Tool          | Behavior                                                                                                                                  |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | Inspect files, directories, images, and PDFs, with ranges.                                                                                |
+| `write`       | Create or replace a file. Run the configured formatter after the write.                                                                   |
+| `edit`        | Find-and-replace edit, single or batched via `edits[]`; exact match first, then Unicode- and line-wise fallbacks; preserves line endings. |
+| `bash`        | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here.       |
+| `grep`        | Search file contents with ripgrep, with a JavaScript fallback.                                                                            |
+| `glob`        | Find files matching a glob pattern.                                                                                                       |
+| `webfetch`    | Fetch a URL and convert HTML to markdown.                                                                                                 |
+| `websearch`   | Search the web and return ranked results.                                                                                                 |
+| `task`        | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                        |
+| `question`    | Ask you to choose an option or type an answer mid-turn.                                                                                   |
+| `tool_search` | Search deferred and Code Mode tools with BM25 and load matches for the next call.                                                         |
 
-`goal` stays advertised for the whole session, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change, a `tool_search` activation) are explicit cache boundaries and appear in cache-miss diagnostics.
+## Default tool surface
+
+The model sees `read`, `write`, `edit`, `bash`, and `tool_search` by default. `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, and `question` are registered as deferred tools and load on demand through `tool_search`. Enabling LSP adds its tools directly. Pass `--tools` with an explicit list to declare named tools directly instead. Code Mode (`execute`) is off by default; set `runtime.codeMode.enabled` to `true` to enable it.
+
+`goal` stays advertised for the whole session when enabled, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change, a `tool_search` activation) are explicit cache boundaries and appear in cache-miss diagnostics.
+
+`edit` accepts either `old_string`/`new_string` for one replacement or `edits: [{ old_string, new_string, replaceAll? }]` for multiple disjoint replacements in one call. Each entry matches the original file text before any replacement is applied; overlapping or ambiguous batches fail without writing.
 
 ## Reading large files
 

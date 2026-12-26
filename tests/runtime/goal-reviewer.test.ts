@@ -74,6 +74,14 @@ test("filterReviewerTools keeps only reviewer tools", () => {
   ]);
 });
 
+test("filterReviewerTools restores direct exposure for permitted deferred tools", () => {
+  const deferred = { ...grepTool, exposure: "deferred" as const };
+  const kept = filterReviewerTools([deferred]);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].definition.name, "grep");
+  assert.equal(kept[0].exposure, "direct");
+});
+
 test("REVIEWER_FORCED_PERMISSIONS allows bash for verification", () => {
   const decide = (command: string) =>
     resolveToolPermission(REVIEWER_FORCED_PERMISSIONS, "bash", command)

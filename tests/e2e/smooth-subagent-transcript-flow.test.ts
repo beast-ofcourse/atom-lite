@@ -172,7 +172,11 @@ test("subagent transcript streams 200 deltas, switches workers, and stops the st
   let raw = "";
   const proc = pty.spawn(
     process.execPath,
-    [join(process.cwd(), "dist", "cli", "main.js")],
+    [
+      join(process.cwd(), "dist", "cli", "main.js"),
+      "--tools",
+      "read,edit,write,bash,task,tool_search",
+    ],
     {
       name: "xterm-256color",
       cols: 140,

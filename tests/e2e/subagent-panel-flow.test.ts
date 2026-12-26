@@ -158,7 +158,11 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
   let raw = "";
   const proc = pty.spawn(
     process.execPath,
-    [join(process.cwd(), "dist", "cli", "main.js")],
+    [
+      join(process.cwd(), "dist", "cli", "main.js"),
+      "--tools",
+      "read,edit,write,bash,task,tool_search",
+    ],
     {
       name: "xterm-256color",
       cols: 140,
