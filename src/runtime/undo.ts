@@ -79,18 +79,23 @@ export class UndoManager {
   ): Promise<UndoRecord | undefined> {
     const before = options.before ?? session.pendingSnapshot;
     if (!before) return undefined;
-    const after =
-      options.after ?? (await Snapshot.capture(workspaceOf(session)));
-    if (!after) return undefined;
     const workspace = workspaceOf(session);
+    const after =
+      options.after ?? (await Snapshot.capture(workspace));
+    if (!after) return undefined;
+    const changed = before !== after;
     const record: UndoRecord = {
       messageID:
         options.messageID ??
         `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       snapshot: before,
       afterSnapshot: after,
-      files: await Snapshot.files({ from: before, to: after, workspace }),
-      diff: await Snapshot.diff({ from: before, to: after, workspace }),
+      files: changed
+        ? await Snapshot.files({ from: before, to: after, workspace })
+        : [],
+      diff: changed
+        ? await Snapshot.diff({ from: before, to: after, workspace })
+        : [],
       messageCountBefore:
         options.messageCountBefore ??
         session.pendingMessageCount ??
