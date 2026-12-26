@@ -25,8 +25,14 @@ test("partial runtime.codeMode keeps Code Mode off unless explicitly enabled", (
   assert.equal(partial.runtime.codeMode.enabled, false);
   assert.equal(partial.runtime.codeMode.timeoutMs, 5000);
   const home = configHome();
-  writeFileSync(home.path, JSON.stringify({ runtime: { codeMode: { timeoutMs: 5000 } } }));
-  const loaded = loadConfig({ userConfigPath: home.path, projectRoot: home.dir });
+  writeFileSync(
+    home.path,
+    JSON.stringify({ runtime: { codeMode: { timeoutMs: 5000 } } }),
+  );
+  const loaded = loadConfig({
+    userConfigPath: home.path,
+    projectRoot: home.dir,
+  });
   assert.equal(loaded.runtime.codeMode.enabled, false);
 });
 

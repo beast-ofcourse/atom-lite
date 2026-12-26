@@ -80,7 +80,9 @@ function notFoundDiagnostic(text: string, oldString: string): string {
 function resolveSpans(
   text: string,
   edits: readonly EditItem[],
-): { spans: EditSpan[]; tier: number | null; count: number } | { error: string } {
+):
+  | { spans: EditSpan[]; tier: number | null; count: number }
+  | { error: string } {
   const spans: EditSpan[] = [];
   let context: ReplacementContext | undefined;
   let tier: number | null = null;
@@ -134,7 +136,8 @@ function resolveSpans(
   for (let i = 1; i < spans.length; i++) {
     if (spans[i].start < spans[i - 1].end) {
       return {
-        error: "EDIT_OVERLAPPING_EDITS: replacements overlap in the original file",
+        error:
+          "EDIT_OVERLAPPING_EDITS: replacements overlap in the original file",
       };
     }
   }

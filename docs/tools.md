@@ -2,19 +2,19 @@
 
 Atom-lite ships built-in tools. The model chooses which to call; the runtime validates arguments, applies permissions, and schedules execution.
 
-| Tool          | Behavior                                                                                                                            |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `read`        | Inspect files, directories, images, and PDFs, with ranges.                                                                          |
-| `write`       | Create or replace a file. Run the configured formatter after the write.                                                             |
+| Tool          | Behavior                                                                                                                                  |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `read`        | Inspect files, directories, images, and PDFs, with ranges.                                                                                |
+| `write`       | Create or replace a file. Run the configured formatter after the write.                                                                   |
 | `edit`        | Find-and-replace edit, single or batched via `edits[]`; exact match first, then Unicode- and line-wise fallbacks; preserves line endings. |
-| `bash`        | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here. |
-| `grep`        | Search file contents with ripgrep, with a JavaScript fallback.                                                                      |
-| `glob`        | Find files matching a glob pattern.                                                                                                 |
-| `webfetch`    | Fetch a URL and convert HTML to markdown.                                                                                           |
-| `websearch`   | Search the web and return ranked results.                                                                                           |
-| `task`        | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                  |
-| `question`    | Ask you to choose an option or type an answer mid-turn.                                                                             |
-| `tool_search` | Search deferred and Code Mode tools with BM25 and load matches for the next call.                                                   |
+| `bash`        | Run a shell command (in `shell.shellPath`, with `shell.shellCommandPrefix`). Tests, Git, builds, and manual formatter runs go here.       |
+| `grep`        | Search file contents with ripgrep, with a JavaScript fallback.                                                                            |
+| `glob`        | Find files matching a glob pattern.                                                                                                       |
+| `webfetch`    | Fetch a URL and convert HTML to markdown.                                                                                                 |
+| `websearch`   | Search the web and return ranked results.                                                                                                 |
+| `task`        | Inspect, wait on, cancel, apply, discard, or list background jobs.                                                                        |
+| `question`    | Ask you to choose an option or type an answer mid-turn.                                                                                   |
+| `tool_search` | Search deferred and Code Mode tools with BM25 and load matches for the next call.                                                         |
 
 ## Default tool surface
 

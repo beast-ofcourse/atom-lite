@@ -162,9 +162,16 @@ test("disabling tool discovery keeps built-ins directly declared", async () => {
           res.end(
             JSON.stringify({
               choices: [
-                { message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+                {
+                  message: { role: "assistant", content: "ok" },
+                  finish_reason: "stop",
+                },
               ],
-              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+              usage: {
+                prompt_tokens: 1,
+                completion_tokens: 1,
+                total_tokens: 2,
+              },
             }),
           );
         }

@@ -97,7 +97,9 @@ test("default system prompt stays lean and keeps general answers tool-free", () 
   assert.match(DEFAULT_SYSTEM_PROMPT, /edits in one call/);
   assert.doesNotMatch(DEFAULT_SYSTEM_PROMPT, /```mermaid|\.atom-lite\/media\//);
   assert.doesNotMatch(DEFAULT_SYSTEM_PROMPT, /sha256|expected_hash/);
-  assert.ok(Math.ceil(Buffer.byteLength(DEFAULT_SYSTEM_PROMPT, "utf8") / 4) <= 300);
+  assert.ok(
+    Math.ceil(Buffer.byteLength(DEFAULT_SYSTEM_PROMPT, "utf8") / 4) <= 300,
+  );
 });
 
 test("runtime environment names the real shell on Windows", () => {
@@ -124,7 +126,10 @@ test("self-reference prompt names workspace, docs, and examples lazily", () => {
   assert.match(prompt, /Main documentation: .*README\.md/);
   assert.match(prompt, /Additional docs: .*docs/);
   assert.match(prompt, /Examples: .*examples/);
-  assert.match(prompt, /Use these absolute paths, not workspace-relative paths\./);
+  assert.match(
+    prompt,
+    /Use these absolute paths, not workspace-relative paths\./,
+  );
   assert.doesNotMatch(prompt, /atom-lite extension new/);
   const fixedText = prompt
     .replaceAll(packageReadmePath(), "<README>")

@@ -87,7 +87,10 @@ test("permitted deferred tools are declared directly to subagents", () => {
     exposure: "deferred" as const,
   }));
   const filtered = filterSubagentTools(deferred, { isolation: "readonly" });
-  assert.deepEqual(filtered.map((t) => t.definition.name), names);
+  assert.deepEqual(
+    filtered.map((t) => t.definition.name),
+    names,
+  );
   for (const tool of filtered) assert.equal(tool.exposure, "direct");
 });
 

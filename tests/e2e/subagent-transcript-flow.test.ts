@@ -193,7 +193,11 @@ test("TUI child view streams subagent transcript, switches workers, and stops th
   let raw = "";
   const proc = pty.spawn(
     process.execPath,
-    [join(process.cwd(), "dist", "cli", "main.js"), "--tools", "read,edit,write,bash,task,tool_search"],
+    [
+      join(process.cwd(), "dist", "cli", "main.js"),
+      "--tools",
+      "read,edit,write,bash,task,tool_search",
+    ],
     {
       name: "xterm-256color",
       cols: 140,
