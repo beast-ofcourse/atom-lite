@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "one-light",
+  label: "One Light",
+  description: "Balanced light palette with blue, purple, and green accents",
+  mode: "light",
+  colors: {
+    text: "#383a42",
+    user: "#4078f2",
+    dim: "#a0a1a7",
+    accent: "#4078f2",
+    success: "#50a14f",
+    warning: "#c18401",
+    error: "#e45649",
+    border: "#d0d0d0",
+    selection: "default",
+    status: "#a0a1a7",
+    banner: "#a626a4",
+    heading: "#a626a4",
+    link: "#0184bc",
+    code: "#50a14f",
+    quote: "#a0a1a7",
+    diffAdded: "#50a14f",
+    diffRemoved: "#e45649",
+    diffContext: "#a0a1a7",
+    approval: "#986801",
+  },
+  surfaces: {
+    toolPending: "#eaeaeb",
+    toolSuccess: "#e1ebe1",
+    toolError: "#f3e0de",
+    diffAdded: "#50a14f",
+    diffRemoved: "#e45649",
+  },
+});

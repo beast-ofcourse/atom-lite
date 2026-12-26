@@ -170,7 +170,7 @@ export class Activity {
   text(): string {
     const tokens = this.theme.tokens;
     if (this.phase === "idle") {
-      return `${tokens.success("●")} ${tokens.dim("ready")}`;
+      return `${tokens.success("●")} ${tokens.text("ready")}`;
     }
     if (this.phase === "waiting") {
       return `${tokens.warning("◉")} ${tokens.warning("Waiting for approval")} ${tokens.dim(

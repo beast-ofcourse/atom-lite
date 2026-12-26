@@ -424,19 +424,9 @@ const naturalCompare = new Intl.Collator("en", {
   sensitivity: "base",
 }).compare;
 
-/**
- * Map a resolved UI theme name onto the web surface. Light, solarized, and
- * no-colour themes use the light web theme; everything else is dark.
- */
-export function webThemeFor(themeName: string): "light" | "dark" {
-  if (
-    themeName === "light" ||
-    themeName === "solarized" ||
-    themeName === "ansi"
-  ) {
-    return "light";
-  }
-  return "dark";
+/** Map a resolved UI theme mode onto the web surface. */
+export function webThemeFor(mode: "dark" | "light" | "ansi"): "light" | "dark" {
+  return mode === "light" || mode === "ansi" ? "light" : "dark";
 }
 
 /** The packaged static client, resolved relative to this module. */

@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "high-contrast-light",
+  label: "High Contrast Light",
+  description: "Maximum legibility on light terminals",
+  mode: "light",
+  colors: {
+    text: "#000000",
+    user: "#0000af",
+    dim: "#444444",
+    accent: "#0000af",
+    success: "#005f00",
+    warning: "#7a4f00",
+    error: "#af0000",
+    border: "#000000",
+    selection: "default",
+    status: "#444444",
+    banner: "#7a0000",
+    heading: "#000000",
+    link: "#0000af",
+    code: "#005f5f",
+    quote: "#444444",
+    diffAdded: "#005f00",
+    diffRemoved: "#af0000",
+    diffContext: "#444444",
+    approval: "#7a4f00",
+  },
+  surfaces: {
+    toolPending: "#e0e0e0",
+    toolSuccess: "#cfe8cf",
+    toolError: "#f0d0d0",
+    diffAdded: "#005f00",
+    diffRemoved: "#af0000",
+  },
+});

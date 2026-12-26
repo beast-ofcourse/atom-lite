@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "catppuccin-latte",
+  label: "Catppuccin Latte",
+  description: "Soft pastel light palette",
+  mode: "light",
+  colors: {
+    text: "#4c4f69",
+    user: "#1e66f5",
+    dim: "#7c7f93",
+    accent: "#1e66f5",
+    success: "#40a02b",
+    warning: "#df8e1d",
+    error: "#d20f39",
+    border: "#bcc0cc",
+    selection: "default",
+    status: "#7c7f93",
+    banner: "#8839ef",
+    heading: "#8839ef",
+    link: "#209fb5",
+    code: "#40a02b",
+    quote: "#6c6f85",
+    diffAdded: "#40a02b",
+    diffRemoved: "#d20f39",
+    diffContext: "#7c7f93",
+    approval: "#fe640b",
+  },
+  surfaces: {
+    toolPending: "#e6e9ef",
+    toolSuccess: "#dcead8",
+    toolError: "#f3d8dd",
+    diffAdded: "#40a02b",
+    diffRemoved: "#d20f39",
+  },
+});

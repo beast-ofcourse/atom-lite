@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "catppuccin-mocha",
+  label: "Catppuccin Mocha",
+  description: "Soft pastel dark palette",
+  mode: "dark",
+  colors: {
+    text: "#cdd6f4",
+    user: "#89b4fa",
+    dim: "#6c7086",
+    accent: "#89b4fa",
+    success: "#a6e3a1",
+    warning: "#f9e2af",
+    error: "#f38ba8",
+    border: "#45475a",
+    selection: "default",
+    status: "#6c7086",
+    banner: "#cba6f7",
+    heading: "#cba6f7",
+    link: "#89dceb",
+    code: "#a6e3a1",
+    quote: "#6c7086",
+    diffAdded: "#a6e3a1",
+    diffRemoved: "#f38ba8",
+    diffContext: "#6c7086",
+    approval: "#fab387",
+  },
+  surfaces: {
+    toolPending: "#313244",
+    toolSuccess: "#2f4039",
+    toolError: "#4a2c38",
+    diffAdded: "#a6e3a1",
+    diffRemoved: "#f38ba8",
+  },
+});

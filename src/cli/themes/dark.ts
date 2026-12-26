@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "dark",
+  label: "Dark",
+  description: "Baseline dark palette for terminals with a dark background",
+  mode: "dark",
+  colors: {
+    text: "default",
+    user: "#5f87ff",
+    dim: "#808080",
+    accent: "#00afaf",
+    success: "#00af5f",
+    warning: "#d7af00",
+    error: "#d75f5f",
+    border: "#808080",
+    selection: "default",
+    status: "#808080",
+    banner: "#d75f5f",
+    heading: "default",
+    link: "#00afaf",
+    code: "#00afaf",
+    quote: "#808080",
+    diffAdded: "#00af5f",
+    diffRemoved: "#d75f5f",
+    diffContext: "#808080",
+    approval: "#d7af00",
+  },
+  surfaces: {
+    toolPending: "#34383a",
+    toolSuccess: "#254131",
+    toolError: "#5b282a",
+    diffAdded: "#68b78d",
+    diffRemoved: "#ea7f81",
+  },
+});

@@ -1673,10 +1673,10 @@ export async function run(args: string[]): Promise<void> {
       store: sessionsEnabled ? store : undefined,
       workspace: process.cwd(),
       theme: webThemeFor(
-        (await import("./theme.js")).resolveThemeName(
+        (await import("./theme.js")).resolveTheme(
           themeOverride ?? config.ui.theme,
           { noColor, env: process.env },
-        ),
+        ).mode,
       ),
       port: servePort ?? 7317,
       openBrowser: !shareMode && !noBrowser,

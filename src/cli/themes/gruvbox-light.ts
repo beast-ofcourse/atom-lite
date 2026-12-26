@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "gruvbox-light",
+  label: "Gruvbox Light",
+  description: "Retro warm light palette with orange and olive accents",
+  mode: "light",
+  colors: {
+    text: "#3c3836",
+    user: "#076678",
+    dim: "#7c6f64",
+    accent: "#af3a03",
+    success: "#79740e",
+    warning: "#b57614",
+    error: "#9d0006",
+    border: "#bdae93",
+    selection: "default",
+    status: "#7c6f64",
+    banner: "#af3a03",
+    heading: "#b57614",
+    link: "#076678",
+    code: "#79740e",
+    quote: "#665c54",
+    diffAdded: "#79740e",
+    diffRemoved: "#9d0006",
+    diffContext: "#7c6f64",
+    approval: "#b57614",
+  },
+  surfaces: {
+    toolPending: "#ebdbb2",
+    toolSuccess: "#e2e6c9",
+    toolError: "#efd4cf",
+    diffAdded: "#79740e",
+    diffRemoved: "#9d0006",
+  },
+});

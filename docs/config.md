@@ -577,7 +577,7 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 
 | Key                  | Type                         | Default     | Description                                                                                                                                                                                                                                                |
 | -------------------- | ---------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `theme`              | string                       | `"auto"`    | `auto`, `dark`, `light`, or `ansi` (no colour). Persisted by `/theme`.                                                                                                                                                                                     |
+| `theme`              | string                       | `"nord"`    | A built-in theme name or `auto`. Persisted by `/theme`. See [Themes](#themes).                                                                                                                                                                             |
 | `mouse`              | boolean                      | `true`      | Capture mouse events for wheel scrolling and click-to-focus in interactive TTY sessions.                                                                                                                                                                   |
 | `vimMode`            | boolean                      | `false`     | Reserved for the optional modal editor.                                                                                                                                                                                                                    |
 | `showThinking`       | boolean                      | `true`      | Initial thinking display; `/thinking` toggles it for the session.                                                                                                                                                                                          |
@@ -591,12 +591,28 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 environment variable force the `ansi` theme. The transcript, status line,
 banner, and pickers read semantic tokens rather than hardcoded escapes.
 
+### Themes
+
+The default theme is `nord`. The built-in themes are:
+
+| Mode      | Themes                                                                                                                                                                |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dark      | `dark`, `dracula`, `monokai`, `nord`, `tokyo-night`, `catppuccin-mocha`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `everforest-dark`, `one-dark`, `high-contrast-dark` |
+| Light     | `light`, `solarized`, `catppuccin-latte`, `gruvbox-light`, `github-light`, `rose-pine-dawn`, `one-light`, `high-contrast-light`                                       |
+| No colour | `ansi`                                                                                                                                                                |
+
+A theme definition is one file in `src/cli/themes/` registered in
+`src/cli/themes/index.ts`. The registry drives the `/theme` picker, `/theme`
+validation, the command palette, theme resolution, and the web theme mapping.
+The picker, command list, and web mapping need no changes when you add a theme.
+
 ### Web surface
 
 `atom-lite --serve [port]` uses the same configuration. The configured theme
-seeds the browser: `light`, `solarized`, `ansi`, or a forced no-colour run gives
-the light web theme; every other theme is dark. An in-page System/Light/Dark
-choice is stored in browser `localStorage` without changing the config. The web
+seeds the browser: themes with a light mode, plus `ansi` and a forced no-colour
+run, give the light web theme; dark themes give the dark web theme. An in-page
+System/Light/Dark choice is stored in browser `localStorage` without changing
+the config. The web
 server inherits the session settings above and takes the same per-session lock
 as the terminal. Files attached from the composer are written under
 `<workspace>/.atom-lite/attachments/<session>/` so the agent's tools can read

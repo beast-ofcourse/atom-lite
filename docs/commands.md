@@ -200,9 +200,11 @@ The skill index in the system prompt refreshes on every context build: editing, 
 
 ## Appearance
 
-| Command                            | Behavior                                    |
-| ---------------------------------- | ------------------------------------------- |
-| `/theme [auto\|dark\|light\|ansi]` | Open a live-preview picker, or set a theme. |
+| Command                  | Behavior                                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `/theme [auto\|<theme>]` | Open a live-preview picker, or set a built-in theme by name. The picker lists every built-in theme with its mode. |
+
+See [Themes](./config.md#themes) for the built-in names.
 
 ## Safety
 

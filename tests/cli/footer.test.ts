@@ -67,6 +67,22 @@ test("footer renders an entirely unknown context as zero", () => {
   assert.ok(plain[0].includes("0/0 (auto)"));
 });
 
+test("footer renders path and stats in normal text", () => {
+  const rows = render(
+    {
+      pwd: "/tmp",
+      used: 1220,
+      window: 1000000,
+      percent: 0.122,
+      model: "p/m",
+      autoCompact: true,
+    },
+    80,
+  );
+  assert.ok(rows[0].startsWith(darkTheme.tokens.text("/tmp")));
+  assert.ok(rows[1].startsWith(darkTheme.tokens.text("0.1%/1.0M (auto)")));
+});
+
 test("footer shows the active variant for a reasoning model", () => {
   const rows = render(
     { model: "p/m", reasoning: true, variant: "high", autoCompact: true },

@@ -13,8 +13,6 @@ import {
 } from "../../dist/cli/tool-box.js";
 import { ansiTheme, darkTheme, lightTheme } from "../../dist/cli/theme.js";
 
-const GREEN = "\x1b[32m";
-const RED = "\x1b[31m";
 const RESET = "\x1b[0m";
 
 function mouseEvent(
@@ -99,8 +97,8 @@ test("diff results render expanded coloured lines", () => {
   });
   const rows = box.render(60);
   const rendered = rows.join("\n");
-  assert.ok(rendered.includes(GREEN));
-  assert.ok(rendered.includes(RED));
+  assert.ok(rendered.includes(darkTheme.tokens.diffAdded("+added")));
+  assert.ok(rendered.includes(darkTheme.tokens.diffRemoved("-removed")));
   assert.match(rendered, /\+added/);
   assert.match(rendered, /-removed/);
   assert.ok(!rendered.includes("\x1b[40m"), "no legacy black diff background");
@@ -395,6 +393,9 @@ test("compact tool errors stay one red line without a count", () => {
   box.setResult("boom", { isError: true });
   const rows = box.render(80);
   assert.equal(rows.length, 1);
-  assert.ok(rows[0].includes(RED), "error reads in red foreground");
+  assert.ok(
+    rows[0].startsWith(darkTheme.tokens.error("✱ Grep")),
+    "error reads in red foreground",
+  );
   assert.equal(stripTerminalSequences(rows[0]), '✱ Grep "x"');
 });

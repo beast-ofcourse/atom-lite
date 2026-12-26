@@ -753,9 +753,6 @@ test("static assets carry an etag, revalidate, and gzip; the page stays no-store
 test("the web theme follows the configured theme", async () => {
   assert.equal(webThemeFor("light"), "light");
   assert.equal(webThemeFor("ansi"), "light");
-  assert.equal(webThemeFor("solarized"), "light");
-  assert.equal(webThemeFor("auto"), "dark");
-  assert.equal(webThemeFor("dracula"), "dark");
   assert.equal(webThemeFor("dark"), "dark");
 
   const built = buildRuntime([{ text: "hi" }]);

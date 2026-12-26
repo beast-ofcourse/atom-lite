@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "rose-pine",
+  label: "Rosé Pine",
+  description: "Muted dark palette with rose, gold, and pine accents",
+  mode: "dark",
+  colors: {
+    text: "#e0def4",
+    user: "#9ccfd8",
+    dim: "#6e6a86",
+    accent: "#c4a7e7",
+    success: "#9ccfd8",
+    warning: "#f6c177",
+    error: "#eb6f92",
+    border: "#403d52",
+    selection: "default",
+    status: "#6e6a86",
+    banner: "#eb6f92",
+    heading: "#c4a7e7",
+    link: "#9ccfd8",
+    code: "#9ccfd8",
+    quote: "#6e6a86",
+    diffAdded: "#9ccfd8",
+    diffRemoved: "#eb6f92",
+    diffContext: "#6e6a86",
+    approval: "#f6c177",
+  },
+  surfaces: {
+    toolPending: "#26233a",
+    toolSuccess: "#2a3b42",
+    toolError: "#4a2c3b",
+    diffAdded: "#9ccfd8",
+    diffRemoved: "#eb6f92",
+  },
+});

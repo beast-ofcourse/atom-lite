@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "everforest-dark",
+  label: "Everforest Dark",
+  description: "Forest-green dark palette with low contrast",
+  mode: "dark",
+  colors: {
+    text: "#d3c6aa",
+    user: "#7fbbb3",
+    dim: "#859289",
+    accent: "#a7c080",
+    success: "#a7c080",
+    warning: "#dbbc7f",
+    error: "#e67e80",
+    border: "#475258",
+    selection: "default",
+    status: "#859289",
+    banner: "#a7c080",
+    heading: "#a7c080",
+    link: "#7fbbb3",
+    code: "#a7c080",
+    quote: "#859289",
+    diffAdded: "#a7c080",
+    diffRemoved: "#e67e80",
+    diffContext: "#859289",
+    approval: "#dbbc7f",
+  },
+  surfaces: {
+    toolPending: "#343f44",
+    toolSuccess: "#37483c",
+    toolError: "#4c3538",
+    diffAdded: "#a7c080",
+    diffRemoved: "#e67e80",
+  },
+});

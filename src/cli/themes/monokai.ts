@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "monokai",
+  label: "Monokai",
+  description: "Warm dark palette with pink, lime, and yellow accents",
+  mode: "dark",
+  colors: {
+    text: "#f8f8f2",
+    user: "#66d9ef",
+    dim: "#75715e",
+    accent: "#f92672",
+    success: "#a6e22e",
+    warning: "#e6db74",
+    error: "#f92672",
+    border: "#75715e",
+    selection: "default",
+    status: "#75715e",
+    banner: "#e6db74",
+    heading: "#a6e22e",
+    link: "#66d9ef",
+    code: "#e6db74",
+    quote: "#a6e22e",
+    diffAdded: "#a6e22e",
+    diffRemoved: "#f92672",
+    diffContext: "#75715e",
+    approval: "#fd971f",
+  },
+  surfaces: {
+    toolPending: "#2d2e27",
+    toolSuccess: "#3e4a2d",
+    toolError: "#4f2b31",
+    diffAdded: "#a6e22e",
+    diffRemoved: "#f92672",
+  },
+});

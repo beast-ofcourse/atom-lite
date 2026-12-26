@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "nord",
+  label: "Nord",
+  description: "Cool arctic dark palette with muted blues and greens",
+  mode: "dark",
+  colors: {
+    text: "#d8dee9",
+    user: "#88c0d0",
+    dim: "#616e88",
+    accent: "#88c0d0",
+    success: "#a3be8c",
+    warning: "#ebcb8b",
+    error: "#bf616a",
+    border: "#4c566a",
+    selection: "default",
+    status: "#616e88",
+    banner: "#88c0d0",
+    heading: "#81a1c1",
+    link: "#8fbcbb",
+    code: "#a3be8c",
+    quote: "#81a1c1",
+    diffAdded: "#a3be8c",
+    diffRemoved: "#bf616a",
+    diffContext: "#616e88",
+    approval: "#ebcb8b",
+  },
+  surfaces: {
+    toolPending: "#3b4252",
+    toolSuccess: "#3f4d3f",
+    toolError: "#4c343a",
+    diffAdded: "#a3be8c",
+    diffRemoved: "#bf616a",
+  },
+});

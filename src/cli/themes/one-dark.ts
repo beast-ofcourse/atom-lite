@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "one-dark",
+  label: "One Dark",
+  description: "Balanced dark palette with blue, purple, and green accents",
+  mode: "dark",
+  colors: {
+    text: "#abb2bf",
+    user: "#61afef",
+    dim: "#5c6370",
+    accent: "#61afef",
+    success: "#98c379",
+    warning: "#e5c07b",
+    error: "#e06c75",
+    border: "#3e4451",
+    selection: "default",
+    status: "#5c6370",
+    banner: "#c678dd",
+    heading: "#c678dd",
+    link: "#56b6c2",
+    code: "#98c379",
+    quote: "#5c6370",
+    diffAdded: "#98c379",
+    diffRemoved: "#e06c75",
+    diffContext: "#5c6370",
+    approval: "#d19a66",
+  },
+  surfaces: {
+    toolPending: "#2c313a",
+    toolSuccess: "#2f3d35",
+    toolError: "#432b31",
+    diffAdded: "#98c379",
+    diffRemoved: "#e06c75",
+  },
+});

@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "dracula",
+  label: "Dracula",
+  description: "Classic dark palette with pink, purple, and cyan accents",
+  mode: "dark",
+  colors: {
+    text: "#f8f8f2",
+    user: "#bd93f9",
+    dim: "#6272a4",
+    accent: "#ff79c6",
+    success: "#50fa7b",
+    warning: "#f1fa8c",
+    error: "#ff5555",
+    border: "#6272a4",
+    selection: "default",
+    status: "#6272a4",
+    banner: "#ff79c6",
+    heading: "#bd93f9",
+    link: "#8be9fd",
+    code: "#50fa7b",
+    quote: "#bd93f9",
+    diffAdded: "#50fa7b",
+    diffRemoved: "#ff5555",
+    diffContext: "#6272a4",
+    approval: "#ffb86c",
+  },
+  surfaces: {
+    toolPending: "#343746",
+    toolSuccess: "#2e4a36",
+    toolError: "#4e2f39",
+    diffAdded: "#50fa7b",
+    diffRemoved: "#ff5555",
+  },
+});

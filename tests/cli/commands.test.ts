@@ -161,7 +161,7 @@ test("help output is grouped by category and derived from the registry", () => {
   assert.match(help, /^Commands:/);
   assert.match(help, /Model/);
   assert.match(help, /Appearance/);
-  assert.match(help, /\/theme \[auto\|dark\|light\|ansi\]/);
+  assert.match(help, /\/theme \[auto\|<theme>\]/);
   assert.match(help, /Skills/);
   assert.match(help, /\/init \[focus\]\s+guided AGENTS\.md setup/);
   assert.match(
@@ -188,7 +188,7 @@ test("autocomplete is generated from the same registry", () => {
     );
   }
   const theme = autocomplete.find((entry) => entry.name === "theme");
-  assert.equal(theme?.argumentHint, "[auto|dark|light|ansi]");
+  assert.equal(theme?.argumentHint, "[auto|<theme>]");
 });
 
 test("dispatch runs the matching handler with arguments", async () => {

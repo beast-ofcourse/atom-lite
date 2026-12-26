@@ -20,9 +20,7 @@ const PANEL_LIGHT_BG = "\x1b[48;5;252m";
 /** Shared neutral panel background for a theme; empty for the no-colour theme. */
 export function panelBackground(theme: Theme): string {
   if (theme.mode === "ansi") return "";
-  return theme.mode === "light" || theme.mode === "solarized"
-    ? PANEL_LIGHT_BG
-    : PANEL_DARK_BG;
+  return theme.mode === "light" ? PANEL_LIGHT_BG : PANEL_DARK_BG;
 }
 
 /**

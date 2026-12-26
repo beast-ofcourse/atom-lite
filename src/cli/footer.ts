@@ -46,7 +46,7 @@ export class Footer implements Component {
     const t = this.theme.tokens;
     const contentWidth = Math.max(1, width - 2);
     const pwdLine = this.parts.pwd
-      ? truncateToWidth(t.dim(this.parts.pwd), contentWidth, t.dim("..."))
+      ? truncateToWidth(t.text(this.parts.pwd), contentWidth, t.text("..."))
       : undefined;
 
     const percent = this.parts.percent;
@@ -116,11 +116,11 @@ export class Footer implements Component {
       }
     }
 
-    const dimStatsLeft = t.dim(statsLeft);
+    const styledStatsLeft = t.text(statsLeft);
     const remainder = statsLine.slice(statsLeft.length);
-    const dimRemainder = t.dim(remainder);
+    const styledRemainder = t.text(remainder);
 
-    const rows = [dimStatsLeft + dimRemainder];
+    const rows = [styledStatsLeft + styledRemainder];
     return pwdLine ? [pwdLine, ...rows] : rows;
   }
 }

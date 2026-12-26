@@ -16,7 +16,7 @@ export interface StatusLineParts {
   activity?: string;
   /** Running subagent count, rendered when greater than zero. */
   subagents?: number;
-  /** Workspace path and branch, rendered dim beside the model. */
+  /** Workspace path and branch, rendered beside the model. */
   cwd?: string;
 }
 
@@ -80,20 +80,20 @@ export class StatusLine implements Component {
       bashOnlyPart,
       subagentsPart,
       this.parts.activity,
-      this.parts.variant ? tokens.dim(this.parts.variant) : "",
+      this.parts.variant ? tokens.text(this.parts.variant) : "",
     ]
       .filter(Boolean)
       .join("  ");
     const left = this.parts.cwd
-      ? `${tokens.status(this.parts.left)} ${tokens.dim("|")} ${tokens.dim(this.parts.cwd)}`
-      : tokens.status(this.parts.left);
+      ? `${tokens.text(this.parts.left)} ${tokens.text("|")} ${tokens.text(this.parts.cwd)}`
+      : tokens.text(this.parts.left);
     const top = formatStatusLine(left, right, contentWidth);
     const rows = [
       " " + top + " ".repeat(Math.max(0, width - visibleWidth(top) - 1)),
     ];
     if (this.parts.tokens) {
       const bottom = truncateToWidth(
-        tokens.dim(this.parts.tokens),
+        tokens.text(this.parts.tokens),
         contentWidth,
       );
       rows.push(

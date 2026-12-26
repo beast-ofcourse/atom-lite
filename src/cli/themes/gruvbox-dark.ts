@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "gruvbox-dark",
+  label: "Gruvbox Dark",
+  description: "Retro warm dark palette with orange and lime accents",
+  mode: "dark",
+  colors: {
+    text: "#ebdbb2",
+    user: "#83a598",
+    dim: "#928374",
+    accent: "#fe8019",
+    success: "#b8bb26",
+    warning: "#fabd2f",
+    error: "#fb4934",
+    border: "#504945",
+    selection: "default",
+    status: "#928374",
+    banner: "#fe8019",
+    heading: "#fabd2f",
+    link: "#83a598",
+    code: "#b8bb26",
+    quote: "#a89984",
+    diffAdded: "#b8bb26",
+    diffRemoved: "#fb4934",
+    diffContext: "#928374",
+    approval: "#fabd2f",
+  },
+  surfaces: {
+    toolPending: "#3c3836",
+    toolSuccess: "#3b4630",
+    toolError: "#4d2e2d",
+    diffAdded: "#b8bb26",
+    diffRemoved: "#fb4934",
+  },
+});

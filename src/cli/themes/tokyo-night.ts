@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "tokyo-night",
+  label: "Tokyo Night",
+  description: "Deep blue dark palette with neon accents",
+  mode: "dark",
+  colors: {
+    text: "#c0caf5",
+    user: "#7aa2f7",
+    dim: "#565f89",
+    accent: "#7aa2f7",
+    success: "#9ece6a",
+    warning: "#e0af68",
+    error: "#f7768e",
+    border: "#414868",
+    selection: "default",
+    status: "#565f89",
+    banner: "#bb9af7",
+    heading: "#7aa2f7",
+    link: "#7dcfff",
+    code: "#9ece6a",
+    quote: "#565f89",
+    diffAdded: "#9ece6a",
+    diffRemoved: "#f7768e",
+    diffContext: "#565f89",
+    approval: "#ff9e64",
+  },
+  surfaces: {
+    toolPending: "#24283b",
+    toolSuccess: "#243b35",
+    toolError: "#3f2833",
+    diffAdded: "#9ece6a",
+    diffRemoved: "#f7768e",
+  },
+});

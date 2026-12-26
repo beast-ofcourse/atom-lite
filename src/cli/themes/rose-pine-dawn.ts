@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "rose-pine-dawn",
+  label: "Rosé Pine Dawn",
+  description: "Muted light palette with rose, gold, and pine accents",
+  mode: "light",
+  colors: {
+    text: "#575279",
+    user: "#286983",
+    dim: "#9893a5",
+    accent: "#907aa9",
+    success: "#56949f",
+    warning: "#ea9d34",
+    error: "#b4637a",
+    border: "#dfdad9",
+    selection: "default",
+    status: "#9893a5",
+    banner: "#b4637a",
+    heading: "#907aa9",
+    link: "#286983",
+    code: "#56949f",
+    quote: "#797593",
+    diffAdded: "#56949f",
+    diffRemoved: "#b4637a",
+    diffContext: "#9893a5",
+    approval: "#ea9d34",
+  },
+  surfaces: {
+    toolPending: "#f2e9e1",
+    toolSuccess: "#e3ecea",
+    toolError: "#f2dfe2",
+    diffAdded: "#56949f",
+    diffRemoved: "#b4637a",
+  },
+});

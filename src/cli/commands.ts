@@ -1162,7 +1162,7 @@ export function createCommandRegistry(
     name: "theme",
     description: "choose a colour theme",
     category: "Appearance",
-    argumentHint: "[auto|dark|light|ansi]",
+    argumentHint: "[auto|<theme>]",
     run(ctx, args) {
       if (args) ctx.setTheme(args);
       else ctx.openThemePicker();

@@ -90,9 +90,9 @@ test("status line keeps activity and cwd inline", () => {
 
 test("status line colours parts through semantic theme tokens", () => {
   const rows = render(PLAIN, 60, darkTheme);
-  assert.ok(rows[0].includes(darkTheme.tokens.status(PLAIN.left)));
-  assert.ok(rows[0].includes(darkTheme.tokens.dim(PLAIN.variant)));
-  assert.ok(rows[1].includes(darkTheme.tokens.dim(PLAIN.tokens)));
+  assert.ok(rows[0].includes(darkTheme.tokens.text(PLAIN.left)));
+  assert.ok(rows[0].includes(darkTheme.tokens.text(PLAIN.variant)));
+  assert.ok(rows[1].includes(darkTheme.tokens.text(PLAIN.tokens)));
 });
 
 test("status line omits the variant when the model has none", () => {

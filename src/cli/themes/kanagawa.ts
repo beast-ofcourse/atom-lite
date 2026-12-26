@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "kanagawa",
+  label: "Kanagawa",
+  description: "Ink-wash dark palette inspired by ukiyo-e woodblocks",
+  mode: "dark",
+  colors: {
+    text: "#dcd7ba",
+    user: "#7e9cd8",
+    dim: "#727169",
+    accent: "#957fb8",
+    success: "#98bb6c",
+    warning: "#e6c384",
+    error: "#e82424",
+    border: "#363646",
+    selection: "default",
+    status: "#727169",
+    banner: "#957fb8",
+    heading: "#7e9cd8",
+    link: "#7fb4ca",
+    code: "#98bb6c",
+    quote: "#727169",
+    diffAdded: "#98bb6c",
+    diffRemoved: "#e82424",
+    diffContext: "#727169",
+    approval: "#e6c384",
+  },
+  surfaces: {
+    toolPending: "#2a2a37",
+    toolSuccess: "#2f3d2f",
+    toolError: "#45282b",
+    diffAdded: "#98bb6c",
+    diffRemoved: "#e82424",
+  },
+});

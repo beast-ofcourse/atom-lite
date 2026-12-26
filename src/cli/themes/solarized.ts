@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "solarized",
+  label: "Solarized Light",
+  description: "Warm light palette with blue, cyan, and olive accents",
+  mode: "light",
+  colors: {
+    text: "#657b83",
+    user: "#268bd2",
+    dim: "#93a1a1",
+    accent: "#268bd2",
+    success: "#859900",
+    warning: "#b58900",
+    error: "#dc322f",
+    border: "#93a1a1",
+    selection: "default",
+    status: "#93a1a1",
+    banner: "#268bd2",
+    heading: "#073642",
+    link: "#268bd2",
+    code: "#2aa198",
+    quote: "#586e75",
+    diffAdded: "#859900",
+    diffRemoved: "#dc322f",
+    diffContext: "#93a1a1",
+    approval: "#b58900",
+  },
+  surfaces: {
+    toolPending: "#eee8d5",
+    toolSuccess: "#e4ead4",
+    toolError: "#f0dedd",
+    diffAdded: "#859900",
+    diffRemoved: "#dc322f",
+  },
+});

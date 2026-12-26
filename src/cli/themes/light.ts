@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "light",
+  label: "Light",
+  description: "Baseline light palette for terminals with a light background",
+  mode: "light",
+  colors: {
+    text: "default",
+    user: "#005faf",
+    dim: "#6c6c6c",
+    accent: "#005faf",
+    success: "#008700",
+    warning: "#875f00",
+    error: "#af0000",
+    border: "#6c6c6c",
+    selection: "default",
+    status: "#6c6c6c",
+    banner: "#af00af",
+    heading: "default",
+    link: "#005faf",
+    code: "#005faf",
+    quote: "#6c6c6c",
+    diffAdded: "#008700",
+    diffRemoved: "#af0000",
+    diffContext: "#6c6c6c",
+    approval: "#875f00",
+  },
+  surfaces: {
+    toolPending: "#e4e5e6",
+    toolSuccess: "#dee9e1",
+    toolError: "#eee2e1",
+    diffAdded: "#337e58",
+    diffRemoved: "#c8253d",
+  },
+});

@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "github-light",
+  label: "GitHub Light",
+  description: "Crisp light palette with blue, green, and red accents",
+  mode: "light",
+  colors: {
+    text: "#24292f",
+    user: "#0969da",
+    dim: "#57606a",
+    accent: "#0969da",
+    success: "#1a7f37",
+    warning: "#9a6700",
+    error: "#cf222e",
+    border: "#d0d7de",
+    selection: "default",
+    status: "#57606a",
+    banner: "#8250df",
+    heading: "#24292f",
+    link: "#0969da",
+    code: "#1a7f37",
+    quote: "#57606a",
+    diffAdded: "#1a7f37",
+    diffRemoved: "#cf222e",
+    diffContext: "#57606a",
+    approval: "#9a6700",
+  },
+  surfaces: {
+    toolPending: "#f6f8fa",
+    toolSuccess: "#dafbe1",
+    toolError: "#ffebe9",
+    diffAdded: "#1a7f37",
+    diffRemoved: "#cf222e",
+  },
+});

@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DiffView } from "../../dist/cli/diff-view.js";
 import { darkTheme } from "../../dist/cli/theme.js";
-import { GREEN, RED } from "../../dist/cli/panel.js";
 
 const PANEL_BG = "\x1b[48;5;236m";
 const RESET = "\x1b[0m";
@@ -14,8 +13,8 @@ test("DiffView renders added and removed lines with colors", () => {
   });
   const rows = view.render(60);
   const rendered = rows.join("\n");
-  assert.ok(rendered.includes(GREEN));
-  assert.ok(rendered.includes(RED));
+  assert.ok(rendered.includes(darkTheme.tokens.diffAdded("+added")));
+  assert.ok(rendered.includes(darkTheme.tokens.diffRemoved("-removed")));
   assert.match(rendered, /\+added/);
   assert.match(rendered, /-removed/);
   assert.match(rendered, /a\.ts/);

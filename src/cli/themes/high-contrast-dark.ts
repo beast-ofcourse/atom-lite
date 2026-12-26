@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "high-contrast-dark",
+  label: "High Contrast Dark",
+  description: "Maximum legibility on dark terminals",
+  mode: "dark",
+  colors: {
+    text: "#ffffff",
+    user: "#5fd7ff",
+    dim: "#9e9e9e",
+    accent: "#ffff00",
+    success: "#00ff5f",
+    warning: "#ffaf00",
+    error: "#ff5f5f",
+    border: "#ffffff",
+    selection: "default",
+    status: "#c6c6c6",
+    banner: "#ffff00",
+    heading: "#ffffff",
+    link: "#5fd7ff",
+    code: "#00ff87",
+    quote: "#c6c6c6",
+    diffAdded: "#00ff5f",
+    diffRemoved: "#ff5f5f",
+    diffContext: "#c6c6c6",
+    approval: "#ffaf00",
+  },
+  surfaces: {
+    toolPending: "#303030",
+    toolSuccess: "#1f4a2f",
+    toolError: "#5a2020",
+    diffAdded: "#00ff5f",
+    diffRemoved: "#ff5f5f",
+  },
+});
