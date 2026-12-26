@@ -47,7 +47,6 @@ export const DEFAULT_CONFIG = {
     warming: false as boolean | { interval: "auto"; duration: number },
     buffer: null as string | number | null,
     cacheMode: "explicit",
-    repoMap: { enabled: false, maxTokens: 1200, maxFiles: 400 },
   },
   web: {
     fetch: {

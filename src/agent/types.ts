@@ -6,7 +6,6 @@ import type { Tool } from "../tools/types.js";
 import type { ApprovalContext } from "../runtime/approvals.js";
 import type { QuestionContext } from "../runtime/questions.js";
 import type { ContextManager } from "../context/manager.js";
-import type { RepoMapOptions } from "../context/repoMap.js";
 import type { WebConfig } from "../config/schema.js";
 import type { UsageAttribution, UsageLedger } from "../usage/ledger.js";
 import type { AtomEvent } from "../extensions/types.js";
@@ -235,8 +234,6 @@ export interface AgentRuntimeOptions {
   buffer?: string | number | null;
   /** Prompt-cache layout mode for a default context manager. */
   cacheMode?: "off" | "automatic" | "explicit";
-  /** Repo-map settings for a default context manager. */
-  repoMap?: RepoMapOptions;
   /** Web tool settings from config, passed to every tool call. */
   web?: WebConfig;
   /** Shell settings from user config, passed to every tool call. */

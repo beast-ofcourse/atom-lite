@@ -603,41 +603,6 @@
       "runs": 5
     },
     {
-      "family": "interactive",
-      "name": "many-skills-repo-map wall p50",
-      "medianMs": 23.17,
-      "p95Ms": 24.81,
-      "runs": 5
-    },
-    {
-      "family": "interactive",
-      "name": "many-skills-repo-map first token p50",
-      "medianMs": 5,
-      "p95Ms": null,
-      "runs": 5
-    },
-    {
-      "family": "interactive",
-      "name": "many-skills-repo-map context build",
-      "medianMs": 15,
-      "p95Ms": null,
-      "runs": 5
-    },
-    {
-      "family": "interactive",
-      "name": "many-skills-repo-map serialize",
-      "medianMs": 0,
-      "p95Ms": null,
-      "runs": 5
-    },
-    {
-      "family": "interactive",
-      "name": "many-skills-repo-map tool batch",
-      "medianMs": 0,
-      "p95Ms": null,
-      "runs": 5
-    },
-    {
       "family": "tui",
       "name": "frame content",
       "medianMs": 0.59,

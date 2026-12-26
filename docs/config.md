@@ -429,7 +429,6 @@ The rewrite sends the current input draft to this provider profile and replaces 
 | `background`                 | boolean                                  | `false`      | Write a summary ahead of the trigger and swap it in when compaction is due. Unused summaries still cost tokens.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `warming`                    | boolean \| object                        | `false`      | Opt-in prompt-cache keep-alive. `true` means `{ "interval": "auto", "duration": 1800000 }`. Object form accepts `interval` (`"auto"` or positive integer milliseconds, default `"auto"`) and `duration` (positive integer milliseconds, default `1800000`). `"auto"` pings at 90% of the resolved cache lifetime, or every four minutes when it has none. Warming stays off when the interval is not shorter than `duration`, or when the resolved cache lifetime is at least `duration`. Provider and model `cache.warming` override it. See [Cache warming](./sessions.md#cache-warming). |
 | `cacheMode`                  | `"off"` \| `"automatic"` \| `"explicit"` | `"explicit"` | Prompt-cache layout mode. `off` keeps today's message order.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `repoMap`                    | object                                   | see below    | Opt-in bounded repo map injected as a trailing system message.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 The model window is resolved from the first source that reports one:
 `modelOverrides.<provider>/<model>.contextWindow`,
@@ -441,8 +440,7 @@ rather than a fabricated number. See [Providers](./providers.md#context-window).
 
 With `automatic` or `explicit`, the layout is: system prompt, project
 instructions, skill index, session memory, replayed conversation, then a
-trailing section for the goal and active-file list, and the repo
-map last. The volatile state changes every step, so it stays at the tail instead
+trailing section for the goal and active-file list. The volatile state changes every step, so it stays at the tail instead
 of invalidating the prefix. `explicit` uses the same layout; it adds no markers
 of its own, but a provider whose resolved cache profile declares markers (a
 built-in host default or `cache.markers`) gets inline `cache_control`
@@ -451,29 +449,6 @@ message order is kept. When `usage.ledgerEnabled` is true, its records include
 the prefix size and hash, the resolved cache profile, and a cache-miss reason
 when the prefix changed. The layout changes message order, so compare answers
 and cost before adopting it for a workflow.
-
-### `context.repoMap`
-
-The repo map is off by default. Set `context.repoMap.enabled` to `true` to inject
-a compact map of workspace definitions into every agent turn. You can set these
-keys in either user or project config; project values win.
-
-| Key         | Type         | Default | Description                                                         |
-| ----------- | ------------ | ------- | ------------------------------------------------------------------- |
-| `enabled`   | boolean      | `false` | Turn the map on without changing the other keys.                    |
-| `maxTokens` | integer >= 0 | `1200`  | Budget for the final map message. `0` disables the map.             |
-| `maxFiles`  | integer >= 0 | `400`   | Maximum number of workspace files considered when building the map. |
-
-> **Note:** The map scans the whole workspace recursively, including nested
-> project directories. Enable it at a workspace root you want mapped, not in a
-> home directory that contains several projects.
-
-Set `enabled` to `false` or `maxTokens` to `0` to remove the map from model
-input; the rest of the input is unchanged. When definitions exceed the budget,
-Atom-lite drops the tail and adds an omission note. When no definition fits, it
-falls back to a ranked list of workspace-relative file paths with the same
-note. The budget is measured against the final system message object with a
-small headroom, so the reported size matches token accounting.
 
 ## `instructions`
 

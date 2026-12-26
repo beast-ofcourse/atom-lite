@@ -146,14 +146,6 @@ export const RuntimeConfigSchema = z
   })
   .strict();
 
-export const RepoMapConfigSchema = z
-  .object({
-    enabled: z.boolean().default(false),
-    maxTokens: z.number().int().nonnegative().default(1200),
-    maxFiles: z.number().int().nonnegative().default(400),
-  })
-  .strict();
-
 export const WebFetchConfigSchema = z
   .object({
     cacheTtlSeconds: z.number().int().positive().default(300),
@@ -233,8 +225,6 @@ export const ContextConfigSchema = z
       .default(null),
     /** Prompt-cache prefix layout: off keeps today's message order. */
     cacheMode: z.enum(["off", "automatic", "explicit"]).default("explicit"),
-    /** Bounded, deterministic repo map injected as trailing context. */
-    repoMap: RepoMapConfigSchema.prefault({}),
   })
   .strict();
 

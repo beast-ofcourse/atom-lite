@@ -51,7 +51,6 @@ export const STARTUP_TIPS: readonly string[] = [
   "/codemode toggles hybrid Code Mode; /codemode execute is catalog-first",
   "Ask Atom to turn on built-in LSP, or set lsp.enabled: true",
   "Set formatter: true to format files after write/edit",
-  "context.repoMap.enabled injects a compact repo map",
   "context.warming keeps the prompt cache warm between calls",
   "context.background precomputes compaction before it is due",
   "promptRewrite.provider keeps Shift+Tab rewrites local",

@@ -29,11 +29,6 @@ import {
   skillCacheSignatureAsync,
 } from "../skills/registry.js";
 import { estimateMessageTokens, stripNonWireFields } from "./budget.js";
-import {
-  buildRepoMapAsync,
-  clearRepoMapCache,
-  type RepoMapOptions,
-} from "./repoMap.js";
 import { userConfigDir } from "../config/paths.js";
 import {
   recordModelUsage,
@@ -114,8 +109,6 @@ export interface ContextManagerOptions {
   onModelRequest?: ModelRequestObserver;
   /** Prompt-cache layout mode. Off preserves the original message order. */
   cacheMode?: "off" | "automatic" | "explicit";
-  /** Resolved repo-map settings. Defaults apply when omitted. */
-  repoMap?: RepoMapOptions;
 }
 
 /** Start and end hooks around a model call issued by the context manager. */
@@ -632,12 +625,11 @@ export class ContextManager {
     return this.instructionState;
   }
 
-  /** Drop cached instruction, skill, and repo-map indexes so the next build rescans disk. */
+  /** Drop cached instruction and skill indexes so the next build rescans disk. */
   invalidateCaches(): void {
     this.instructionCache = undefined;
     this.skillCache = undefined;
     this.systemMessageCache.clear();
-    clearRepoMapCache();
   }
 
   private cachedSystemMessage(content: string): Message {
@@ -684,18 +676,6 @@ export class ContextManager {
       toolTokenOverhead: this.toolTokenOverhead,
       compacted,
     });
-  }
-
-  /** Append the trailing repo map with its attribution to a build's arrays. */
-  private pushRepoMap(
-    messages: Message[],
-    categories: AttributionCategory[],
-    repoMapMessages: Message[],
-  ): void {
-    for (const message of repoMapMessages) {
-      messages.push(message);
-      categories.push("staticMessages");
-    }
   }
 
   noteUsage(used: number): void {
@@ -1540,15 +1520,11 @@ export class ContextManager {
     );
     // Freshness checks run async and in parallel: the build already awaits,
     // and a sync sweep would stall the event loop (and renderer) every turn.
-    const [instructions, skillIndex, repoMapText] = await Promise.all([
+    const [instructions, skillIndex] = await Promise.all([
       this.instructionState
         ? Promise.resolve(renderedInstructionTexts(this.instructionState))
         : this.getInstructionTextsAsync(workspace),
       this.skillIndexAsync(workspace),
-      // The repo map is a trailing system message, never part of the base
-      // system prompt, so the prompt-cache prefix stays stable. Injected
-      // from the same computation in normal and compacted builds below.
-      buildRepoMapAsync(workspace, this.opts.repoMap, estimateMessageTokens),
     ]);
     const base = this.promptSuffix
       ? `${this.opts.systemPrompt}\n\n${this.promptSuffix}`
@@ -1556,9 +1532,6 @@ export class ContextManager {
     const systemPrompt = base;
     const skillMessages: Message[] = skillIndex
       ? [this.cachedSystemMessage(skillIndex)]
-      : [];
-    const repoMapMessages: Message[] = repoMapText
-      ? [this.cachedSystemMessage(repoMapText)]
       : [];
 
     this.buildCount++;
@@ -1641,7 +1614,6 @@ export class ContextManager {
         messages.push(m);
         categories.push("staticMessages");
       }
-      this.pushRepoMap(messages, categories, repoMapMessages);
     } else {
       for (const m of statics) {
         messages.push(m);
@@ -1663,7 +1635,6 @@ export class ContextManager {
         messages.push(m);
         categories.push("history");
       }
-      this.pushRepoMap(messages, categories, repoMapMessages);
     }
     // Cached-prefix boundary: everything a provider can reuse verbatim while
     // history only grows at its tail.
@@ -1995,7 +1966,6 @@ export class ContextManager {
         compacted.push(m);
         compactedCategories.push("projectInstructions");
       }
-      this.pushRepoMap(compacted, compactedCategories, repoMapMessages);
     } else {
       for (const m of compactedStatics) {
         compacted.push(m);
@@ -2013,7 +1983,6 @@ export class ContextManager {
         compacted.push(m);
         compactedCategories.push("history");
       }
-      this.pushRepoMap(compacted, compactedCategories, repoMapMessages);
     }
     // Final value only; the intermediate assign was dead work.
     this.lastBuildTokens =

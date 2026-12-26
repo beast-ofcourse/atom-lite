@@ -164,6 +164,19 @@ function normalizeModelVariants(
   return variants;
 }
 
+function normalizeContext(
+  raw: unknown,
+  warn: Warning,
+): Record<string, unknown> {
+  if (!isObject(raw)) return {};
+  const out = { ...raw };
+  if ("repoMap" in out) {
+    delete out.repoMap;
+    warn("ignoring removed context.repoMap");
+  }
+  return out;
+}
+
 function normalizeMcpDisable(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const servers: Record<string, unknown> = {};
@@ -323,12 +336,6 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     );
   }
 
-  const userRepoMap = ((userRaw.context as Record<string, unknown> | undefined)
-    ?.repoMap ?? {}) as Record<string, unknown>;
-  const projectRepoMap = ((
-    projectRaw.context as Record<string, unknown> | undefined
-  )?.repoMap ?? {}) as Record<string, unknown>;
-
   const userWeb = (userRaw.web ?? {}) as Record<string, unknown>;
   const projectWeb = (projectRaw.web ?? {}) as Record<string, unknown>;
   const thinkingLevels = {
@@ -447,15 +454,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     },
     context: {
       ...DEFAULT_CONFIG.context,
-      ...((userRaw.context as object) ?? {}),
-      ...((projectRaw.context as object) ?? {}),
-      // Merge repoMap per key: a partial project override must not reset the
-      // user's other keys back to schema defaults.
-      repoMap: {
-        ...DEFAULT_CONFIG.context.repoMap,
-        ...userRepoMap,
-        ...projectRepoMap,
-      },
+      ...normalizeContext(userRaw.context, warn),
+      ...normalizeContext(projectRaw.context, warn),
     },
     promptRewrite: {
       ...DEFAULT_CONFIG.promptRewrite,

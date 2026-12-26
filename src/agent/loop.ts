@@ -725,7 +725,6 @@ export class AgentRuntime {
         background: options.background,
         compactionStrategy: options.compactionStrategy,
         cacheMode: options.cacheMode,
-        repoMap: options.repoMap,
       });
     this.contextManager.setCompactionLifecycleCallback((phase, detail) => {
       if (phase === "started") {

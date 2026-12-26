@@ -1077,7 +1077,6 @@ export async function run(args: string[]): Promise<void> {
     buffer: config.context.buffer,
     background: config.context.background,
     cacheMode: config.context.cacheMode,
-    repoMap: config.context.repoMap,
     provider,
     model: modelOverride ?? provider.model ?? "default",
     userInstructionsPath: undefined,

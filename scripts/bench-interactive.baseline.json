@@ -126,27 +126,6 @@
       "inputTokens": 6000,
       "cachedInputTokens": 2000,
       "outputTokens": 10
-    },
-    {
-      "scenario": "many-skills-repo-map",
-      "repetitions": 5,
-      "wallP50Ms": 13.4,
-      "wallP95Ms": 13.58,
-      "firstTokenP50Ms": 6,
-      "modelCalls": 1,
-      "requestCount": 1,
-      "preflightMs": 0,
-      "contextBuildMs": 5,
-      "serializeMs": 0,
-      "firstToolStartMs": 0,
-      "toolBatchMs": 0,
-      "postTurnMs": 0,
-      "fixedPromptTokens": 6211,
-      "historyTokens": 18,
-      "toolResultTokens": 0,
-      "inputTokens": 28000,
-      "cachedInputTokens": 12000,
-      "outputTokens": 12
     }
   ]
 }

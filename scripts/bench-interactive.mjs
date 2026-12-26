@@ -236,18 +236,6 @@ const scenarios = [
       responses: [{ text: "done", usage: usage(4000, 10, 2000) }],
     }),
   },
-  {
-    name: "many-skills-repo-map",
-    repetitions: 5,
-    make: () => ({
-      workspace: skillsWorkspace,
-      prompt: "which skills exist",
-      options: {
-        repoMap: { enabled: true, maxTokens: 1200, maxFiles: 400 },
-      },
-      responses: [{ text: "listed", usage: usage(16000, 12, 12000) }],
-    }),
-  },
 ];
 
 function percentile(values, fraction) {
