@@ -117,7 +117,7 @@ export const RuntimeConfigSchema = z
     maxTokensPerTurn: z.number().int().positive().nullable().default(null),
     codeMode: z
       .object({
-        enabled: z.boolean().default(true),
+        enabled: z.boolean().default(false),
         /** Surface: `direct` lists direct, model-only, and loaded tools; `hybrid` keeps edit/write/bash direct and routes bulk read tools through `execute`; `execute` is catalog-first. Default `direct`. */
         mode: z.enum(["direct", "hybrid", "execute"]).default("direct"),
         timeoutMs: z.number().int().positive().default(120000),

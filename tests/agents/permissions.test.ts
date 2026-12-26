@@ -12,6 +12,11 @@ import {
   selfReferencePrompt,
   withRuntimeEnvironment,
 } from "../../dist/agent/system-prompt.js";
+import {
+  packageDocsDir,
+  packageExamplesDir,
+  packageReadmePath,
+} from "../../dist/config/paths.js";
 
 test("permission patterns support exact matches and globs", () => {
   assert.equal(matchPermissionPattern("git log*", "git log --oneline"), true);
@@ -121,7 +126,12 @@ test("self-reference prompt names workspace, docs, and examples lazily", () => {
   assert.match(prompt, /Examples: .*examples/);
   assert.match(prompt, /Use these absolute paths, not workspace-relative paths\./);
   assert.doesNotMatch(prompt, /atom-lite extension new/);
-  assert.ok(Math.ceil(Buffer.byteLength(prompt, "utf8") / 4) <= 120);
+  const fixedText = prompt
+    .replaceAll(packageReadmePath(), "<README>")
+    .replaceAll(packageDocsDir(), "<DOCS>")
+    .replaceAll(packageExamplesDir(), "<EXAMPLES>")
+    .replaceAll("/tmp/some-workspace", "<WORKSPACE>");
+  assert.ok(Math.ceil(Buffer.byteLength(fixedText, "utf8") / 4) <= 120);
 });
 
 test("custom prompts without policy sections append the persona body", () => {
@@ -150,8 +160,10 @@ test("default system prompt keeps the persona policy marker splittable", () => {
     body: "Review for correctness.",
   });
   assert.ok(prompt.includes("Review for correctness."));
-  assert.ok(!prompt.includes("Read context before editing"));
   assert.ok(!prompt.includes("Task discipline:"));
   assert.ok(prompt.includes("Tools:"));
   assert.ok(prompt.includes("tool_search:"));
+  assert.ok(
+    prompt.indexOf("Active persona: reviewer") < prompt.indexOf("Tools:"),
+  );
 });

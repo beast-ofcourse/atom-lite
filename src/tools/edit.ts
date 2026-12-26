@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 import { emitDiff, renderDiff, renderRegionDiff } from "./diff.js";
 import {
+  createReplacementContext,
   matchAndReplace,
   normalizeForMatch,
   replacementForMatch,
+  type ReplacementContext,
 } from "./edit-match.js";
 import { formatCommittedFile } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
@@ -80,6 +82,7 @@ function resolveSpans(
   edits: readonly EditItem[],
 ): { spans: EditSpan[]; tier: number | null; count: number } | { error: string } {
   const spans: EditSpan[] = [];
+  let context: ReplacementContext | undefined;
   let tier: number | null = null;
   let count = 0;
   for (const edit of edits) {
@@ -114,11 +117,16 @@ function resolveSpans(
       tier = matched.tier;
     }
     count += matches.length;
+    if (edit.new_string.includes("\n")) {
+      context ??= createReplacementContext(text);
+    }
     for (const match of matches) {
       spans.push({
         start: match.start,
         end: match.end,
-        replacement: replacementForMatch(text, match, edit.new_string),
+        replacement: context
+          ? replacementForMatch(text, match, edit.new_string, context)
+          : edit.new_string,
       });
     }
   }

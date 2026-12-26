@@ -18,7 +18,7 @@ Atom-lite ships built-in tools. The model chooses which to call; the runtime val
 
 ## Default tool surface
 
-The model sees `read`, `write`, `edit`, `bash`, and `tool_search` by default. `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, `question`, and LSP tools are registered as deferred tools and load on demand through `tool_search`. Pass `--tools` with an explicit list to declare named tools directly instead. Code Mode (`execute`) is off by default; set `runtime.codeMode.enabled` to `true` to enable it.
+The model sees `read`, `write`, `edit`, `bash`, and `tool_search` by default. `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, and `question` are registered as deferred tools and load on demand through `tool_search`. Enabling LSP adds its tools directly. Pass `--tools` with an explicit list to declare named tools directly instead. Code Mode (`execute`) is off by default; set `runtime.codeMode.enabled` to `true` to enable it.
 
 `goal` stays advertised for the whole session when enabled, even before a goal exists, so creating or clearing a goal mid-session does not rewrite the leading tool declaration and invalidate the provider's cached prefix; calling it without a goal returns `GOAL_NOT_SET` (see [Goals](./goals.md)). `question` is offered only in a client that can render a prompt, which is constant per process. Real tool changes (MCP discovery or reload, extension reload, a Code Mode surface change, a `tool_search` activation) are explicit cache boundaries and appear in cache-miss diagnostics.
 

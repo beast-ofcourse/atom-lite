@@ -227,17 +227,36 @@ function buildReplacement(
   return out;
 }
 
+export interface ReplacementContext {
+  lines: SourceLine[];
+  fileEnding: string;
+}
+
+export function createReplacementContext(source: string): ReplacementContext {
+  const lines = parseSourceLines(source);
+  return {
+    lines,
+    fileEnding: dominantEnding(
+      lines.map((l) => l.ending),
+      "\n",
+    ),
+  };
+}
+
 export function replacementForMatch(
   source: string,
   match: TextMatch,
   newString: string,
+  context: ReplacementContext,
 ): string {
-  const lines = parseSourceLines(source);
-  const fileEnding = dominantEnding(
-    lines.map((l) => l.ending),
-    "\n",
+  if (!newString.includes("\n")) return newString;
+  return buildReplacement(
+    source,
+    context.lines,
+    context.fileEnding,
+    match,
+    newString,
   );
-  return buildReplacement(source, lines, fileEnding, match, newString);
 }
 
 function applyMatches(

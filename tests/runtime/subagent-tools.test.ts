@@ -80,6 +80,17 @@ test("every excluded tool is filtered in every isolation mode", () => {
   }
 });
 
+test("permitted deferred tools are declared directly to subagents", () => {
+  const names = ["read", "glob", "grep", "webfetch", "websearch"];
+  const deferred = [...names, ...CHILD_EXCLUDED_TOOL_NAMES].map((name) => ({
+    ...fakeTool(name, { annotations: { readOnlyHint: true } }),
+    exposure: "deferred" as const,
+  }));
+  const filtered = filterSubagentTools(deferred, { isolation: "readonly" });
+  assert.deepEqual(filtered.map((t) => t.definition.name), names);
+  for (const tool of filtered) assert.equal(tool.exposure, "direct");
+});
+
 test("worktree and shared keep non-excluded tools", () => {
   const tools = [
     fakeTool("read"),

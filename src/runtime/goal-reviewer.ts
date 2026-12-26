@@ -28,11 +28,15 @@ export const REVIEWER_FORCED_PERMISSIONS: AgentPermissionPolicy = {
   websearch: { "*": "allow" },
 };
 
-export function filterReviewerTools<T extends { definition: { name: string } }>(
-  tools: T[],
-): T[] {
+export function filterReviewerTools(tools: Tool[]): Tool[] {
   const allowed = new Set<string>(REVIEWER_TOOL_NAMES);
-  return tools.filter((tool) => allowed.has(tool.definition.name));
+  return tools
+    .filter((tool) => allowed.has(tool.definition.name))
+    .map((tool) =>
+      tool.exposure === "deferred" || tool.exposure === "codemode"
+        ? { ...tool, exposure: "direct" as const }
+        : tool,
+    );
 }
 
 export function forcedReviewerPersona(

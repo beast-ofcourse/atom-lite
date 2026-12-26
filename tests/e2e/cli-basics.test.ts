@@ -2,7 +2,8 @@
 // listing, exit codes). No network: the fake default provider answers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -133,4 +134,103 @@ test("--no-tools skips tool registration entirely", () => {
   const { stdout } = cli(["--json", "--no-tools", "hello"]);
   const parsed = JSON.parse(stdout.trim().split("\n").pop() ?? "{}");
   assert.match(parsed.result, /No provider configured; using fake/);
+});
+
+test("disabling tool discovery keeps built-ins directly declared", async () => {
+  let declared: string[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (req.url?.endsWith("/chat/completions")) {
+        const parsed = JSON.parse(body);
+        declared = (parsed.tools ?? []).map(
+          (t: { function?: { name?: string } }) => t.function?.name,
+        );
+        if (parsed.stream) {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write(
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] })}\n\n`,
+          );
+          res.write(
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`,
+          );
+          res.write("data: [DONE]\n\n");
+          res.end();
+        } else {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              choices: [
+                { message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+            }),
+          );
+        }
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const discoveryHome = join(root, "no-discovery");
+  mkdirSync(join(discoveryHome, "atom-lite"), { recursive: true });
+  writeFileSync(
+    join(discoveryHome, "atom-lite", "config.json"),
+    JSON.stringify({
+      defaultProvider: "stub",
+      runtime: { toolSearch: { enabled: false } },
+      providers: {
+        stub: {
+          type: "openai-compatible",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          model: "stub-model",
+          apiKey: "k",
+        },
+      },
+    }),
+  );
+  try {
+    let stderr = "";
+    const status = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [
+          join(process.cwd(), "dist", "cli", "main.js"),
+          "--provider",
+          "stub",
+          "--model",
+          "stub-model",
+          "--mode",
+          "json",
+          "--no-session",
+          "-p",
+          "hello",
+        ],
+        {
+          cwd: project,
+          env: {
+            ...process.env,
+            ATOM_LITE_TELEMETRY: "0",
+            HOME: discoveryHome,
+            XDG_CONFIG_HOME: discoveryHome,
+            PI_CODING_AGENT_DIR: agentDir,
+          },
+          stdio: ["ignore", "ignore", "pipe"],
+        },
+      );
+      child.stderr?.on("data", (c) => (stderr += c));
+      child.on("error", reject);
+      child.on("exit", resolve);
+    });
+    assert.equal(status, 0, stderr);
+    assert.ok(declared.includes("grep"), declared.join(","));
+    assert.ok(declared.includes("websearch"), declared.join(","));
+    assert.ok(!declared.includes("tool_search"), declared.join(","));
+  } finally {
+    server.close();
+  }
 });
