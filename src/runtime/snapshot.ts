@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -57,6 +57,70 @@ function runGit(
   });
 }
 
+function runGitInput(
+  cwd: string,
+  args: string[],
+  input: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { cwd, env });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve(stdout);
+        return;
+      }
+      reject(
+        new Error(`git ${args.join(" ")} failed: ${stderr.trim() || code}`),
+      );
+    });
+    child.stdin.end(input, "utf8");
+  });
+}
+
+async function clearIndexFlags(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const listing = await runGit(cwd, ["ls-files", "-v", "-z"], env);
+  const paths: string[] = [];
+  for (const entry of listing.split("\0")) {
+    if (entry.length < 3 || entry[1] !== " ") continue;
+    const tag = entry[0];
+    // Uppercase H is a clean cached entry; lowercase means assume-unchanged
+    // and S/s means skip-worktree. Both flags make `git add -A` trust the
+    // copied index instead of hashing the working tree.
+    if (tag === "H") continue;
+    if (tag !== "S" && tag === tag.toUpperCase()) continue;
+    paths.push(entry.slice(2));
+  }
+  if (paths.length === 0) return;
+  const input = `${paths.join("\0")}\0`;
+  await runGitInput(
+    cwd,
+    ["update-index", "--no-assume-unchanged", "-z", "--stdin"],
+    input,
+    env,
+  );
+  await runGitInput(
+    cwd,
+    ["update-index", "--no-skip-worktree", "-z", "--stdin"],
+    input,
+    env,
+  );
+}
+
 async function tryGit(cwd: string, args: string[]): Promise<string> {
   try {
     return await runGit(cwd, args);
@@ -105,6 +169,7 @@ export class Snapshot {
         // A fresh repository has no index yet; git add creates one.
         rmSync(tmpIndex, { force: true });
       }
+      await clearIndexFlags(cwd, env);
       await runGit(cwd, ["add", "-A"], env);
       const tree = (await runGit(cwd, ["write-tree"], env)).trim();
       return tree || undefined;
@@ -141,13 +206,32 @@ export class Snapshot {
           rel,
         ]);
       } catch {
+        const tmpIndex = path.join(
+          tmpdir(),
+          `atom-restore-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        );
+        const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
+        let restored = false;
         try {
-          await runGit(cwd, ["checkout", treeId, "--", rel]);
+          await runGit(cwd, ["read-tree", treeId], env);
+          await clearIndexFlags(cwd, env);
+          await runGit(cwd, ["checkout-index", "-f", "--", rel], env);
+          restored = true;
         } catch {
+          // Fall through to the legacy fallback below.
+        } finally {
+          rmSync(tmpIndex, { force: true });
+          rmSync(`${tmpIndex}.lock`, { force: true });
+        }
+        if (!restored) {
           try {
-            rmSync(absolute, { recursive: true, force: true });
+            await runGit(cwd, ["checkout", treeId, "--", rel]);
           } catch {
-            // best effort
+            try {
+              rmSync(absolute, { recursive: true, force: true });
+            } catch {
+              // best effort
+            }
           }
         }
       }

@@ -196,6 +196,36 @@ test("capture includes tracked files under gitignored paths without adding untra
   }
 });
 
+test("capture detects changes to assume-unchanged and skip-worktree entries", async () => {
+  const dir = gitTempRepo();
+  try {
+    writeFileSync(join(dir, "assume.txt"), "before\n");
+    writeFileSync(join(dir, "skip.txt"), "before\n");
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "initial"], { cwd: dir });
+    execFileSync("git", ["update-index", "--assume-unchanged", "assume.txt"], {
+      cwd: dir,
+    });
+    execFileSync("git", ["update-index", "--skip-worktree", "skip.txt"], {
+      cwd: dir,
+    });
+
+    const before = await Snapshot.capture(dir);
+    assert.ok(before);
+    writeFileSync(join(dir, "assume.txt"), "after\n");
+    writeFileSync(join(dir, "skip.txt"), "after\n");
+    const after = await Snapshot.capture(dir);
+    assert.ok(after);
+    assert.notEqual(before, after);
+    assert.deepEqual(
+      await Snapshot.files({ from: before!, to: after!, workspace: dir }),
+      ["assume.txt", "skip.txt"],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("capture returns undefined outside a git repository", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-nogit-"));
   try {

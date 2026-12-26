@@ -182,6 +182,40 @@ test("undo truncates only the active branch durably and redo re-appends it", asy
   }
 });
 
+test("undo restores files marked assume-unchanged or skip-worktree", async () => {
+  const dir = gitTempRepo();
+  try {
+    writeFileSync(join(dir, "assume.txt"), "before\n");
+    writeFileSync(join(dir, "skip.txt"), "before\n");
+    execFileSync("git", ["add", "."], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "initial"], { cwd: dir });
+    execFileSync("git", ["update-index", "--assume-unchanged", "assume.txt"], {
+      cwd: dir,
+    });
+    execFileSync("git", ["update-index", "--skip-worktree", "skip.txt"], {
+      cwd: dir,
+    });
+    const session = {
+      workspace: dir,
+      messages: [] as Message[],
+    };
+    const manager = new UndoManager();
+    await manager.captureBefore(session);
+    session.messages.push(user("edit both"), assistant("done"));
+    writeFileSync(join(dir, "assume.txt"), "after\n");
+    writeFileSync(join(dir, "skip.txt"), "after\n");
+    const record = await manager.commitTurn(session, { prompt: "edit both" });
+    assert.deepEqual(record?.files, ["assume.txt", "skip.txt"]);
+
+    await manager.undo(session);
+    assert.equal(readFileSync(join(dir, "assume.txt"), "utf8"), "before\n");
+    assert.equal(readFileSync(join(dir, "skip.txt"), "utf8"), "before\n");
+    assert.equal(session.messages.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Ticket 04: navigation/fork/clone clear undo+redo through UndoManager.clear
 // so file snapshots from one branch are never applied to another.
 test("clear empties undo and redo stacks", async () => {
