@@ -67,20 +67,36 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 
 ## Features
 
+### Agent loop and tools
+
 - **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch. The model chooses the next step; the runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely.
 - **Twelve built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools.
-- **Subagents.** Delegate one bounded job to a `mode: subagent` persona through the `task` tool. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
-- **Agent personas and skills.** Named personas set role instructions, temperature, and tool permissions. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
-- **Code Mode.** The `execute` tool runs JavaScript in a confined runtime to orchestrate tools in one call. Choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
-- **Extensions and MCP.** Hosts Pi coding-agent extensions in-process, and connects local stdio and remote Streamable HTTP MCP servers declared in `mcpServers` (with OAuth, resources, prompts, and elicitation); their tools appear as `mcp__<server>__<tool>`.
-- **Optional LSP tools.** With `lsp.enabled`, the model gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`.
+- **Code Mode for built-in tools and MCP tools.** The `execute` tool runs JavaScript in a confined runtime to orchestrate built-in and MCP tools in one call, so a multi-step workflow costs one round trip instead of ten. Choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
+- **`/tools` makes every tool toggleable.** Toggle any built-in, extension, or MCP tool on or off from a searchable picker (or with `/tools off <name>`). Changes apply from the next turn and reach Code Mode scripts and `tool_search` too.
+- **`/bash-only` mode.** The most token-efficient way to run the agent: the model gets only `bash` and every other tool call is refused. No tool schemas, no tool catalog, just the shell. Composes with `plan`/`yolo` and approvals.
+
+### Goals, review, and delegation
+
+- **Goal continuity with an auto reviewer.** `/goal` pins a durable statement, success criteria, and constraints that survive compaction and session resume. When the agent tries to finish, an independent hidden reviewer audits the work in a fresh session, runs your tests, typecheck, or build, and only `PROMISE-DONE` completes the goal. A `NOT-YET` verdict sends concrete findings back to the agent for another round.
+- **Subagents with visible transcripts.** Delegate bounded jobs to `mode: subagent` personas through the `task` tool. Watch each worker's live transcript — prompt, thinking, tool calls, diffs, final result — in the terminal subagent panel or the browser Subagents tab, and stop workers individually or all at once. Run subagents in parallel as background jobs, or in sequence when one depends on another. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
+- **`/btw` side questions.** Ask a quick question from session context without derailing the main task: no tools, no history pollution, just the answer.
+
+### Prompting and customization
+
+- **Shift+Tab: rough prompt in, engineered prompt out.** Type a vague draft, press Shift+Tab, and a hidden prompt-engineer model rewrites it in place into a precise, well-structured prompt with goal, constraints, and verification steps. Point `promptRewrite.provider` and `promptRewrite.model` at a local model to keep it offline.
+- **Agent personas and skills.** Named personas set role instructions, temperature, tool permissions, and model. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
+- **Extensions, Lua, and MCP.** Host Pi coding-agent extensions in-process, in TypeScript or Lua (`.lua` entrypoints through the same extension host, trust, store, and reload semantics). Connect local stdio and remote Streamable HTTP MCP servers declared in `mcpServers` (with OAuth, resources, prompts, and elicitation); their tools appear as `mcp__<server>__<tool>`.
+- **Optional LSP tools.** Off by default; enable with `lsp.enabled` or `/lsp on`. The model then gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`.
+- **Everything is configurable.** Modes, tools, providers, permissions, prompt rewrite, subagents, LSP, Code Mode, web caching, telemetry, and keybindings are all plain config, with project, user, and CLI layers. See [Config](./docs/config.md).
+
+### Providers, sessions, and surfaces
+
+- **Provider catalog from models.dev.** Every servable provider in the models.dev catalog is available alongside 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers. The default `kilo` preset needs no API key.
+- **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `0`.
 - **Durable sessions.** Append-only JSONL event logs, resumable across restarts, grouped by workspace.
 - **Context management.** Token estimation and compaction before the budget is exceeded; the full transcript stays on disk.
 - **Autonomy modes.** `plan` for read-only work, `yolo` for all tools. Toggle with Tab.
-- **Goal continuity.** A durable statement, success criteria, and a pause gate that survives compaction and session resume.
-- **Local-first providers.** 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers. The default `kilo` preset needs no API key.
-- **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `0`.
-- **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the goal panel in a resizable side panel and selectable agent profiles. `--serve --share` binds on the LAN and prints a QR code for phone access.
+- **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the goal panel in a resizable side panel, selectable agent profiles, and the live Subagents tab. `--serve --share` binds on the LAN and prints a QR code for phone access.
 
 ## Privacy and safety
 
@@ -94,11 +110,11 @@ Most of our Terminal-Bench 2.1 evaluation used **SubQ Savant 1.4**, a free model
 
 The dated run below used SubQ Savant 1.4 at low reasoning effort, one sample per task:
 
-| Benchmark                         | Result                              | Notes                                                                                                                                                                                                    |
-| --------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Terminal-Bench 2.1                | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers.              |
-| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved                       | `raman-fitting` is the known flaky task.                                                                                                                                                                 |
-| SWE-bench Lite                    | 258 of 300 resolved (86.0%)         | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%]. Run 1 had 133 instances rate-limited; those were re-run. Of the 42 unresolved: 38 wrong patches, 4 empty patches, 0 harness or grading errors. |
+| Benchmark | Result | Notes |
+| --- | --- | --- |
+| Terminal-Bench 2.1 | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
+| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved | `raman-fitting` is the known flaky task. |
+| SWE-bench Lite | 258 of 300 resolved (86.0%) | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%\].&#32; |
 
 Terminal-Bench 2.1 was run with the [harness in this repository](./evals/terminal-bench/README.md); SWE-bench Lite with the official `swebench` harness through the [SWE-bench pipeline](./evals/swe-bench/).
 
