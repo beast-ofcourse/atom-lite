@@ -80,8 +80,7 @@ export class UndoManager {
     const before = options.before ?? session.pendingSnapshot;
     if (!before) return undefined;
     const workspace = workspaceOf(session);
-    const after =
-      options.after ?? (await Snapshot.capture(workspace));
+    const after = options.after ?? (await Snapshot.capture(workspace));
     if (!after) return undefined;
     const changed = before !== after;
     const record: UndoRecord = {

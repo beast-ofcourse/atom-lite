@@ -437,9 +437,7 @@ export async function buildRepoMapAsync(
 
     const files = await collectFilesAsync(workspace, options.maxFiles);
     const stats = await Promise.all(
-      files.map((rel) =>
-        statAsync(join(workspace, rel)).catch(() => null),
-      ),
+      files.map((rel) => statAsync(join(workspace, rel)).catch(() => null)),
     );
     const signature = fileSignature(workspace, files, options, stats);
     if (

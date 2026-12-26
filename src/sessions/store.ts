@@ -814,8 +814,7 @@ function summarizeEvents(
         ? started.createdAt
         : undefined) ??
       events[0]?.timestamp,
-    updatedAt:
-      entries[entries.length - 1]?.timestamp ?? fallbackUpdatedAt,
+    updatedAt: entries[entries.length - 1]?.timestamp ?? fallbackUpdatedAt,
     title: sessionTitleFromEvents(entries),
     eventCount: events.length,
     messageCount: activeMessageCount(entries, entries.at(-1)?.id ?? null),
@@ -848,8 +847,7 @@ function scanLargeLog(
         : typeof started?.workspace === "string"
           ? started.workspace
           : "",
-    provider:
-      typeof started?.provider === "string" ? started.provider : "fake",
+    provider: typeof started?.provider === "string" ? started.provider : "fake",
     createdAt: scanned.createdAt,
     updatedAt: scanned.updatedAt,
     title: sessionTitleFromEvents(

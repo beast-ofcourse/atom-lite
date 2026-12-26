@@ -26,7 +26,8 @@ function hasPendingWorktrees(workspaceRoot?: string): boolean {
     return raw.some((record) => {
       if (!record || typeof record !== "object") return false;
       const entry = record as { state?: unknown; workspaceRoot?: unknown };
-      if (entry.state === "applied" || entry.state === "discarded") return false;
+      if (entry.state === "applied" || entry.state === "discarded")
+        return false;
       return (
         root === undefined ||
         (typeof entry.workspaceRoot === "string" &&

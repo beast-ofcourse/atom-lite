@@ -186,7 +186,10 @@ test("capture includes tracked files under gitignored paths without adding untra
       files: new Map([["ignored/tracked.txt", before!]]),
       workspace: dir,
     });
-    assert.equal(readFileSync(join(dir, "ignored/tracked.txt"), "utf8"), "v1\n");
+    assert.equal(
+      readFileSync(join(dir, "ignored/tracked.txt"), "utf8"),
+      "v1\n",
+    );
     assert.equal(existsSync(join(dir, "ignored/untracked.txt")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -1147,9 +1147,8 @@ export async function run(args: string[]): Promise<void> {
     packet: GoalReviewPacket,
     signal: AbortSignal,
   ) => {
-    const { createGoalReviewerSpawner } = await import(
-      "../runtime/goal-reviewer.js"
-    );
+    const { createGoalReviewerSpawner } =
+      await import("../runtime/goal-reviewer.js");
     return createGoalReviewerSpawner({
       provider,
       model: modelOverride ?? provider.model,
