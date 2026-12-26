@@ -1,11 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import {
-  readdir as readdirAsync,
-  readlink as readlinkAsync,
-  stat as statAsync,
-} from "node:fs/promises";
+import { readdirSync, readlinkSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent, SubagentStartInfo } from "../agent/types.js";
@@ -257,50 +252,43 @@ type WorkspaceManifest = Map<string, string>;
  * Size, nanosecond timestamps, inode and mode detect a write without reading
  * every file; ctime changes even when a tool restores mtime.
  */
-async function captureWorkspaceManifest(
-  root: string,
-): Promise<WorkspaceManifest> {
+function captureWorkspaceManifest(root: string): WorkspaceManifest {
   const manifest: WorkspaceManifest = new Map();
-  const walk = async (dir: string, prefix: string): Promise<void> => {
+  const walk = (dir: string, prefix: string): void => {
     let entries;
     try {
-      entries = await readdirAsync(dir, { withFileTypes: true });
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
-    await Promise.all(
-      entries.map(async (entry) => {
-        if (entry.name === ".git") return;
-        const absolute = join(dir, entry.name);
-        const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) {
-          manifest.set(`${relativePath}/`, "directory");
-          await walk(absolute, relativePath);
-        } else if (entry.isSymbolicLink()) {
-          try {
-            manifest.set(
-              relativePath,
-              `symlink:${await readlinkAsync(absolute)}`,
-            );
-          } catch {
-            manifest.set(relativePath, "symlink:unreadable");
-          }
-        } else if (entry.isFile()) {
-          try {
-            const stat = await statAsync(absolute, { bigint: true });
-            manifest.set(
-              relativePath,
-              `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}:${stat.mode}`,
-            );
-          } catch {
-            manifest.set(relativePath, "unreadable");
-          }
+    for (const entry of entries) {
+      if (entry.name === ".git") continue;
+      const absolute = join(dir, entry.name);
+      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        manifest.set(`${relativePath}/`, "directory");
+        walk(absolute, relativePath);
+      } else if (entry.isSymbolicLink()) {
+        try {
+          manifest.set(relativePath, `symlink:${readlinkSync(absolute)}`);
+        } catch {
+          manifest.set(relativePath, "symlink:unreadable");
         }
-      }),
-    );
+      } else if (entry.isFile()) {
+        try {
+          const stat = statSync(absolute, { bigint: true });
+          manifest.set(
+            relativePath,
+            `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}:${stat.mode}`,
+          );
+        } catch {
+          manifest.set(relativePath, "unreadable");
+        }
+      }
+    }
   };
-  await walk(root, "");
+  walk(root, "");
   return manifest;
 }
 
@@ -621,7 +609,7 @@ export class SubagentCoordinator {
       const baselineTreeId = await Snapshot.capture(ctx.workspace);
       throwIfAborted(controller.signal);
       if (!baselineTreeId)
-        baselineManifest = await captureWorkspaceManifest(ctx.workspace);
+        baselineManifest = captureWorkspaceManifest(ctx.workspace);
       if (!baselineTreeId && isolation === "worktree") {
         throw new SubagentWorktreeError(
           "ISOLATION_UNAVAILABLE",
@@ -885,7 +873,7 @@ export class SubagentCoordinator {
               })
             : manifestChanges(
                 baselineManifest ?? new Map(),
-                await captureWorkspaceManifest(ctx.workspace),
+                captureWorkspaceManifest(ctx.workspace),
               );
           if (changed.length > 0) {
             throw Object.assign(
@@ -1285,7 +1273,7 @@ export class SubagentCoordinator {
       if (!input.baselineManifest) return { changedFiles: [] };
       const changedFiles = manifestChanges(
         input.baselineManifest,
-        await captureWorkspaceManifest(taskRoot),
+        captureWorkspaceManifest(taskRoot),
       );
       return {
         changedFiles,
