@@ -909,6 +909,7 @@ export class SubagentCoordinator {
           baselineTreeId,
           baselineManifest,
           changedFiles,
+          verifiedUnchanged: completed && isolation === "readonly",
         });
         changedFiles = settled.changedFiles;
         diffPath = settled.diffPath;
@@ -1225,6 +1226,8 @@ export class SubagentCoordinator {
     baselineTreeId?: string;
     baselineManifest?: WorkspaceManifest;
     changedFiles: string[];
+    /** Readonly isolation already verified the workspace is byte-for-byte unchanged. */
+    verifiedUnchanged?: boolean;
   }): Promise<{
     changedFiles: string[];
     diffPath?: string;
@@ -1232,6 +1235,7 @@ export class SubagentCoordinator {
     warnings?: string[];
   }> {
     const { ctx, plan, taskRoot, record } = input;
+    if (input.verifiedUnchanged) return { changedFiles: input.changedFiles };
     if (plan.isolation === "worktree" && record && this.worktreeService) {
       try {
         const finalized = await this.worktreeService.finalize(
