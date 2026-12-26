@@ -6,6 +6,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.1.4 — 2026-12-26
+
+### Added
+
+- `providers`: models.dev catalog support derives a provider preset for every servable catalog entry (OpenAI-compatible and Anthropic API shapes with a valid HTTPS or loopback HTTP URL), exposing hundreds of providers through `/provider` and `--provider` without per-provider code. Curated presets keep ownership of their slugs, the catalog is cached in the user cache directory for 24 hours, and the bundled `@opencode-ai/models` snapshot provides offline fallback.
+- `providers`: native Anthropic Messages adapter (`type: "anthropic"`) with streaming SSE, tools, `tool_use` / `tool_result` conversion, thinking deltas, cache usage counters, and retry handling.
+- `usage`: `/usage` now shows the session total, cache hit rate, cost, per-provider and per-model token rows, and live provider quota when an endpoint exists. Providers without a quota endpoint print `no usage endpoint`, endpoint-backed providers show `loading…` while resolving, and the same block renders even before any usage is recorded.
+- `usage`: pricing resolution for every model: explicit `usage.prices` (`provider/model`, then bare model id), curated prefix overrides checked against provider pricing pages, then the exact provider's models.dev rates. Positive provider-reported `usage.cost` wins over table rates, and cross-provider rate borrowing is forbidden.
+- `usage`: per-turn `usage` session events now persist the provider and the billed cost once at turn time, so resumed sessions and `/usage` never re-price history after rate changes.
+- `usage`: quota parsers and endpoints for OpenCode Go, Z.ai, Anthropic subscription usage, and OpenAI platform usage.
+- `tools`: `edit` supports batched replacements through `edits[]` and returns a bounded changed-lines diff in its result (capped at 3,000 characters, with a pointer to the file when cut).
+- `tools`: re-enabling a disabled tool adds a one-shot `User-enabled tools (available again): <names>.` system hint to the next model request.
+- `tools`: `bash` documents the foreground timeout contract, reports the effective `timeout_ms` when a command times out, and collapses carriage-return progress output to each line's final text in the visible result while keeping the raw artifact.
+- `cli`, `web`: Anthropic-style providers share `/provider` setup, API key probing, model discovery, and web provider connection through the same preset machinery as OpenAI-compatible providers.
+- `docs`: added catalog provider, pricing, quota, and `/usage` documentation plus `docs/tools.md` updates for the default tool surface, batched edit, and bash output behavior.
+
+### Changed
+
+- `agent`: the default system prompt is leaner and the default tool surface advertises `read`, `write`, `edit`, `bash`, and `tool_search`; `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, and `question` are deferred and load through `tool_search`. Pass `--tools` to declare named tools directly.
+- `cli`: provider labels, model pickers, web provider lists, and the command palette now resolve catalog-derived providers alongside curated presets.
+- `providers`: `build` now copies JSON assets into `dist`; added `npm run model-catalog:generate` to regenerate the compact bundled catalog.
+- `docs`: README benchmark section now states the Terminal-Bench 2.1 result reached 86% with SubQ Savant 1.4.
+
+### Fixed
+
+- `subagents`: background task storage is scoped to the active session so tasks from one session cannot leak into another.
+- `cli`: refreshing the model picker no longer drops already listed models.
+- `agent`: restored child tool declarations, discovery-off defaults, and the persona split after the lean default prompt change.
+- `tools`: `edit` preserves line endings and reports a clear failure when a replacement batch is ambiguous or overlapping, without writing partial edits.
+
+### Performance
+
+- `cli`: deferred theme, mermaid, goal reviewer, and subagent coordinator imports; kept the activity and tools picker out of the headless import graph.
+- `sessions`: cached log summaries, lazy search text, single-parse tree listings, shared parse for search listings, and tree active-path counts derived from serialized tails.
+- `runtime`: reused the Git index for snapshots and skipped empty undo diffs.
+- `context`: cached per-file repo map scans across rebuilds.
+- `subagents`: used async metadata manifests for non-git isolation, skipped the redundant final manifest after read-only verification, and load TypeBox only when output schema validation runs.
+- `providers`: resolved the bundled catalog from compact generated data instead of the full upstream JSON.
+
 ## v1.1.3 — 2026-12-25
 
 ### Added
