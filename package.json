@@ -68,6 +68,7 @@
     "format:check": "prettier --check .",
     "docs:check": "node scripts/check-docs.mjs",
     "matrix:generate": "node scripts/generate-compatibility-matrix.mjs",
+    "model-catalog:generate": "node scripts/generate-model-catalog-data.mjs",
     "packaging:lua:check": "node scripts/check-lua-packaging.mjs",
     "prepack": "npm run build",
     "prepublishOnly": "npm run typecheck && npm test && npm run packaging:lua:check",

@@ -1,10 +1,4 @@
-import type {
-  Model,
-  ModelMetadata,
-  ModelMetadataMap,
-  ProviderMap,
-  ReasoningOption,
-} from "@opencode-ai/models";
+import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
 import { createRequire } from "node:module";
 import type { ModelInfo, ModelVariant, ThinkingLevelMap } from "../types.js";
 import {
@@ -55,25 +49,60 @@ const SEED: Record<string, CatalogEntry[]> = seed as Record<
 let overlay: Record<string, CatalogEntry[]> = {};
 let remoteProviders: ProviderMap | undefined;
 
-// The bundled snapshot is a large generated catalog. Parse it on the first
-// lookup that needs it instead of on import, so a boot that never resolves a
-// model from the snapshot does not pay for it.
-const requireFromHere = createRequire(import.meta.url);
-let bundled: { providers: ProviderMap; models: ModelMetadataMap } | undefined;
+type BundledProviderModel = readonly [
+  number, // context window
+  number, // max output tokens
+  number, // reasoning (0/1)
+  number, // vision (-1/0/1)
+  number, // reasoning_options index (-1 when absent)
+  number, // canonical id index (-1 when absent)
+];
 
-function bundledSnapshot(): {
-  providers: ProviderMap;
-  models: ModelMetadataMap;
-} {
-  bundled ??= requireFromHere("@opencode-ai/models/snapshot") as {
-    providers: ProviderMap;
-    models: ModelMetadataMap;
-  };
-  return bundled;
+type BundledCanonicalModel = readonly [
+  number, // reasoning (0/1)
+  number, // context window
+  number, // max output tokens
+  number, // vision (-1/0/1)
+];
+
+interface BundledCatalogData {
+  options: ReasoningOption[][];
+  canonicalIds: string[];
+  providers: Record<string, Record<string, BundledProviderModel>>;
+  canonical: Record<string, BundledCanonicalModel>;
 }
 
-function bundledProviders(): ProviderMap {
-  return bundledSnapshot().providers;
+interface BundledCanonical {
+  reasoning: boolean;
+  context?: number;
+  output?: number;
+  supportsVision?: boolean;
+}
+
+// The full upstream catalog is ~8.5 MB of JSON. The generated compact data is
+// loaded on first lookup; the small id index lets unknown models skip even that.
+const requireFromHere = createRequire(import.meta.url);
+let bundledModelIds: string[] | undefined;
+let bundledDataCache: BundledCatalogData | undefined;
+
+function bundledIds(): string[] {
+  return (bundledModelIds ??= requireFromHere(
+    "./model-catalog.index.json",
+  ) as string[]);
+}
+
+function bundledData(): BundledCatalogData {
+  return (bundledDataCache ??= requireFromHere(
+    "./model-catalog.data.json",
+  ) as BundledCatalogData);
+}
+
+function bundledMayMatch(model: string): boolean {
+  return bundledDataCache !== undefined || bundledIds().includes(model);
+}
+
+function visionFromCode(code: number): boolean | undefined {
+  return code < 0 ? undefined : code === 1;
 }
 
 export function setRemoteOverlay(
@@ -142,41 +171,58 @@ function fromSdkCatalog(
   return sdkModel ? fromSdkModel(sdkModel) : undefined;
 }
 
+interface CatalogCandidate {
+  context?: number;
+  output?: number;
+  reasoning: boolean;
+  reasoningOptions?: ReasoningOption[];
+  canonicalModelId?: string;
+  supportsVision?: boolean;
+}
+
+function maxPositiveCandidate(
+  candidates: readonly CatalogCandidate[],
+  pick: (candidate: CatalogCandidate) => number | undefined,
+): number | undefined {
+  let best: number | undefined;
+  for (const candidate of candidates) {
+    const value = positive(pick(candidate));
+    if (value !== undefined && (best === undefined || value > best)) {
+      best = value;
+    }
+  }
+  return best;
+}
+
 /**
  * Custom profiles (an openai-compatible proxy, say) have no catalog provider
- * of their own, so `fromSdkCatalog` misses even for a model the catalog knows.
- * Resellers repeat the same model id with the same capabilities, so match the
- * id across providers: the canonical record supplies the model's own reasoning
- * and limits, and any reseller that publishes reasoning options supplies them.
+ * of their own, so direct provider lookup misses even for a model the catalog
+ * knows. Resellers repeat the same model id with the same capabilities, so
+ * match the id across providers: the canonical record supplies the model's own
+ * reasoning and limits, and any reseller that publishes reasoning options
+ * supplies them.
  */
-function fromAnyProvider(
-  providers: ProviderMap | undefined,
+function resolveAnyProvider(
   model: string,
+  candidates: CatalogCandidate[],
+  canonicalLookup: (id: string) => BundledCanonical | undefined,
 ): CatalogEntry | undefined {
-  if (!providers) return undefined;
-  const candidates: Model[] = [];
-  for (const providerId of Object.keys(providers).sort()) {
-    const entry = providers[providerId]?.models?.[model];
-    if (entry) candidates.push(entry);
-  }
   if (candidates.length === 0) return undefined;
-  const canonical = candidates.reduce<ModelMetadata | undefined>(
-    (found, entry) => {
-      if (found || !entry.canonical_model_id) return found;
-      return bundledSnapshot().models[entry.canonical_model_id];
+  const canonical = candidates.reduce<BundledCanonical | undefined>(
+    (found, candidate) => {
+      if (found || !candidate.canonicalModelId) return found;
+      return canonicalLookup(candidate.canonicalModelId);
     },
     undefined,
   );
-  const canonicalReasoning =
-    typeof canonical?.reasoning === "boolean" ? canonical.reasoning : undefined;
-  const reasoning =
-    canonicalReasoning ?? candidates.some((entry) => entry.reasoning === true);
-  // Resellers disagree on media support. A canonical answer wins; otherwise
-  // any provider claiming it wins over one denying it, so a single false
-  // negative never blocks a capable model.
-  const candidateVision = candidates.map(supportsVisionFromModelEntry);
+  const reasoning = canonical
+    ? canonical.reasoning
+    : candidates.some((candidate) => candidate.reasoning);
+  const candidateVision = candidates.map(
+    (candidate) => candidate.supportsVision,
+  );
   const supportsVision =
-    (canonical ? supportsVisionFromModelEntry(canonical) : undefined) ??
+    (canonical ? canonical.supportsVision : undefined) ??
     (candidateVision.includes(true)
       ? true
       : candidateVision.includes(false)
@@ -185,46 +231,107 @@ function fromAnyProvider(
   return {
     id: model,
     contextWindow:
-      positive(canonical?.limit?.context) ??
-      maxPositive(candidates, (entry) => entry.limit?.context),
+      positive(canonical?.context) ??
+      maxPositiveCandidate(candidates, (candidate) => candidate.context),
     maxTokens:
-      positive(canonical?.limit?.output) ??
-      maxPositive(candidates, (entry) => entry.limit?.output),
+      positive(canonical?.output) ??
+      maxPositiveCandidate(candidates, (candidate) => candidate.output),
     reasoning,
     reasoningOptions: reasoning
-      ? candidates.find((entry) => entry.reasoning_options?.length)
-          ?.reasoning_options
+      ? candidates.find(
+          (candidate) => (candidate.reasoningOptions?.length ?? 0) > 0,
+        )?.reasoningOptions
       : undefined,
     supportsVision,
   };
 }
 
-function maxPositive(
-  entries: readonly Model[],
-  value: (entry: Model) => unknown,
-): number | undefined {
-  let best: number | undefined;
-  for (const entry of entries) {
-    const candidate = positive(value(entry));
-    if (candidate !== undefined && (best === undefined || candidate > best)) {
-      best = candidate;
-    }
+function fromAnyProvider(
+  providers: ProviderMap | undefined,
+  model: string,
+): CatalogEntry | undefined {
+  if (!providers) return undefined;
+  const candidates: CatalogCandidate[] = [];
+  for (const providerId of Object.keys(providers).sort()) {
+    const entry = providers[providerId]?.models?.[model];
+    if (!entry) continue;
+    candidates.push({
+      context: entry.limit?.context,
+      output: entry.limit?.output,
+      reasoning: entry.reasoning === true,
+      reasoningOptions: entry.reasoning_options,
+      canonicalModelId: entry.canonical_model_id,
+      supportsVision: supportsVisionFromModelEntry(entry),
+    });
   }
-  return best;
+  return resolveAnyProvider(model, candidates, bundledCanonical);
+}
+
+function bundledCanonical(id: string): BundledCanonical | undefined {
+  const tuple = bundledData().canonical[id];
+  if (!tuple) return undefined;
+  return {
+    reasoning: tuple[0] === 1,
+    context: tuple[1],
+    output: tuple[2],
+    supportsVision: visionFromCode(tuple[3]),
+  };
+}
+
+function bundledModelEntry(
+  provider: string,
+  model: string,
+): CatalogEntry | undefined {
+  const data = bundledData();
+  const tuple = data.providers[catalogProviderId(provider)]?.[model];
+  if (!tuple) return undefined;
+  return {
+    id: model,
+    contextWindow: positive(tuple[0]),
+    maxTokens: positive(tuple[1]),
+    reasoning: tuple[2] === 1,
+    reasoningOptions: tuple[4] >= 0 ? data.options[tuple[4]] : undefined,
+    supportsVision: visionFromCode(tuple[3]),
+  };
+}
+
+function bundledAnyProvider(model: string): CatalogEntry | undefined {
+  const data = bundledData();
+  const candidates: CatalogCandidate[] = [];
+  for (const providerId of Object.keys(data.providers)) {
+    const tuple = data.providers[providerId]?.[model];
+    if (!tuple) continue;
+    candidates.push({
+      context: tuple[0],
+      output: tuple[1],
+      reasoning: tuple[2] === 1,
+      reasoningOptions: tuple[4] >= 0 ? data.options[tuple[4]] : undefined,
+      canonicalModelId: tuple[5] >= 0 ? data.canonicalIds[tuple[5]] : undefined,
+      supportsVision: visionFromCode(tuple[3]),
+    });
+  }
+  return resolveAnyProvider(model, candidates, bundledCanonical);
 }
 
 export function catalogLookup(
   provider: string,
   model: string,
 ): CatalogEntry | undefined {
-  return (
-    legacyLookup(overlay, provider, model) ??
-    fromSdkCatalog(remoteProviders, provider, model) ??
-    fromSdkCatalog(bundledProviders(), provider, model) ??
-    fromAnyProvider(remoteProviders, model) ??
-    fromAnyProvider(bundledProviders(), model) ??
-    legacyLookup(SEED, provider, model)
-  );
+  const overlayHit = legacyLookup(overlay, provider, model);
+  if (overlayHit) return overlayHit;
+  const remoteProvider = fromSdkCatalog(remoteProviders, provider, model);
+  if (remoteProvider) return remoteProvider;
+  if (bundledMayMatch(model)) {
+    const bundledProvider = bundledModelEntry(provider, model);
+    if (bundledProvider) return bundledProvider;
+  }
+  const remoteAny = fromAnyProvider(remoteProviders, model);
+  if (remoteAny) return remoteAny;
+  if (bundledMayMatch(model)) {
+    const bundledAny = bundledAnyProvider(model);
+    if (bundledAny) return bundledAny;
+  }
+  return legacyLookup(SEED, provider, model);
 }
 
 function fromThinkingLevelMap(map?: ThinkingLevelMap): ReasoningOption[] {

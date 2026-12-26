@@ -1,6 +1,13 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
+import { createRequire } from "node:module";
+import type {
+  Model,
+  ModelMetadata,
+  ProviderMap,
+  ReasoningOption,
+} from "@opencode-ai/models";
+import { supportsVisionFromModelEntry } from "../../dist/providers/context-window.js";
 import {
   mapUpstreamModel,
   setRemoteOverlay,
@@ -44,6 +51,124 @@ function catalogFixture(
 afterEach(() => {
   clearRemoteOverlay();
   clearRemoteCatalog();
+});
+
+test("bundled model index matches the pinned snapshot", () => {
+  const require = createRequire(import.meta.url);
+  const snapshot = require("@opencode-ai/models/snapshot") as {
+    providers: Record<string, { models?: Record<string, unknown> }>;
+  };
+  const expected = [
+    ...new Set(
+      Object.values(snapshot.providers).flatMap((provider) =>
+        Object.keys(provider.models ?? {}),
+      ),
+    ),
+  ].sort();
+  const index =
+    require("../../dist/providers/model-catalog.index.json") as string[];
+  assert.deepEqual(index, expected);
+});
+
+test("bundled compact catalog matches the pinned snapshot for every model", () => {
+  const require = createRequire(import.meta.url);
+  const snapshot = require("@opencode-ai/models/snapshot") as {
+    providers: ProviderMap;
+    models: Record<string, ModelMetadata>;
+  };
+  const positive = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value > 0
+      ? Math.floor(value)
+      : undefined;
+  const catalogProviderId = (provider: string): string => {
+    const id = provider.toLowerCase();
+    if (id === "openai-compatible") return "openai";
+    if (id === "gemini") return "google";
+    return id;
+  };
+  const direct = (provider: string, model: string) => {
+    const entry =
+      snapshot.providers[catalogProviderId(provider)]?.models?.[model];
+    return entry
+      ? {
+          id: entry.id,
+          contextWindow: positive(entry.limit?.context),
+          maxTokens: positive(entry.limit?.output),
+          reasoning: entry.reasoning === true,
+          reasoningOptions: entry.reasoning_options,
+          supportsVision: supportsVisionFromModelEntry(entry),
+        }
+      : undefined;
+  };
+  const anyProvider = (model: string) => {
+    const candidates: Model[] = [];
+    for (const providerId of Object.keys(snapshot.providers).sort()) {
+      const entry = snapshot.providers[providerId]?.models?.[model];
+      if (entry) candidates.push(entry);
+    }
+    if (candidates.length === 0) return undefined;
+    const canonical = candidates.reduce<ModelMetadata | undefined>(
+      (found, entry) => {
+        if (found || !entry.canonical_model_id) return found;
+        return snapshot.models[entry.canonical_model_id];
+      },
+      undefined,
+    );
+    const reasoning = canonical
+      ? canonical.reasoning === true
+      : candidates.some((entry) => entry.reasoning === true);
+    const candidateVision = candidates.map(supportsVisionFromModelEntry);
+    const supportsVision =
+      (canonical ? supportsVisionFromModelEntry(canonical) : undefined) ??
+      (candidateVision.includes(true)
+        ? true
+        : candidateVision.includes(false)
+          ? false
+          : undefined);
+    const maxPositive = (pick: (entry: Model) => number | undefined) => {
+      let best: number | undefined;
+      for (const entry of candidates) {
+        const value = positive(pick(entry));
+        if (value !== undefined && (best === undefined || value > best))
+          best = value;
+      }
+      return best;
+    };
+    return {
+      id: model,
+      contextWindow:
+        positive(canonical?.limit?.context) ??
+        maxPositive((entry) => entry.limit?.context),
+      maxTokens:
+        positive(canonical?.limit?.output) ??
+        maxPositive((entry) => entry.limit?.output),
+      reasoning,
+      reasoningOptions: reasoning
+        ? candidates.find((entry) => entry.reasoning_options?.length)
+            ?.reasoning_options
+        : undefined,
+      supportsVision,
+    };
+  };
+
+  const uniqueModels = new Set<string>();
+  for (const [providerId, provider] of Object.entries(snapshot.providers)) {
+    for (const [modelId] of Object.entries(provider.models ?? {})) {
+      uniqueModels.add(modelId);
+      assert.deepEqual(
+        catalogLookup(providerId, modelId),
+        direct(providerId, modelId),
+        `${providerId}/${modelId}`,
+      );
+    }
+  }
+  for (const modelId of [...uniqueModels].sort()) {
+    assert.deepEqual(
+      catalogLookup("custom-profile-unknown", modelId),
+      anyProvider(modelId),
+      `any-provider ${modelId}`,
+    );
+  }
 });
 
 test("map upstream metadata to catalog entry", () => {
