@@ -4,6 +4,7 @@ import {
   readFile as readFileAsync,
   stat as statAsync,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { extname, join } from "node:path";
 import { estimateMessageTokens } from "./budget.js";
 
@@ -237,6 +238,13 @@ interface CachedMap {
 /** Process-lifetime cache, keyed by workspace so workspaces never bleed into each other. */
 const cache = new Map<string, CachedMap>();
 
+interface CachedScan {
+  signature: string;
+  scan: FileScan | null;
+}
+
+const scanCaches = new Map<string, Map<string, CachedScan>>();
+
 /** Short freshness window before directory and per-file state are rechecked. */
 const CACHE_FRESHNESS_MS = 1000;
 
@@ -247,6 +255,96 @@ function optionsKey(options: RepoMapOptions): string {
 /** Drop every cached repo map so the next build rescans the workspace. */
 export function clearRepoMapCache(): void {
   cache.clear();
+  scanCaches.clear();
+}
+
+function fileSignature(
+  workspace: string,
+  files: string[],
+  options: RepoMapOptions,
+  stats: Array<Stats | null>,
+): string {
+  return (
+    workspace +
+    "|" +
+    `${options.enabled}:${options.maxTokens}:${options.maxFiles}` +
+    "|" +
+    files
+      .map((rel, i) => {
+        const st = stats[i];
+        return st ? `${rel}:${st.mtimeMs}:${st.size}` : `${rel}:-`;
+      })
+      .join("|")
+  );
+}
+
+function scanSignature(stat: Stats): string {
+  return `${stat.mtimeMs}:${stat.size}`;
+}
+
+function scanFilesFromStats(
+  workspace: string,
+  files: string[],
+  stats: Array<Stats | null>,
+): Array<FileScan | null> {
+  const cache = scanCaches.get(workspace) ?? new Map<string, CachedScan>();
+  const next = new Map<string, CachedScan>();
+  const scans = files.map((rel, i) => {
+    const stat = stats[i];
+    if (!stat || !scanStatOk(stat)) return null;
+    const signature = scanSignature(stat);
+    const hit = cache.get(rel);
+    if (hit && hit.signature === signature) {
+      next.set(rel, hit);
+      return hit.scan;
+    }
+    let scan: FileScan | null = null;
+    try {
+      scan = parseFileSource(rel, readFileSync(join(workspace, rel), "utf8"));
+    } catch {
+      // A single unreadable or malformed file is skipped; others still appear.
+    }
+    const record: CachedScan = { signature, scan };
+    next.set(rel, record);
+    return scan;
+  });
+  scanCaches.set(workspace, next);
+  return scans;
+}
+
+async function scanFilesFromStatsAsync(
+  workspace: string,
+  files: string[],
+  stats: Array<Stats | null>,
+): Promise<Array<FileScan | null>> {
+  const cache = scanCaches.get(workspace) ?? new Map<string, CachedScan>();
+  const next = new Map<string, CachedScan>();
+  const scans = await Promise.all(
+    files.map(async (rel, i) => {
+      const stat = stats[i];
+      if (!stat || !scanStatOk(stat)) return null;
+      const signature = scanSignature(stat);
+      const hit = cache.get(rel);
+      if (hit && hit.signature === signature) {
+        next.set(rel, hit);
+        return hit.scan;
+      }
+      let scan: FileScan | null = null;
+      try {
+        scan = parseFileSource(
+          rel,
+          await readFileAsync(join(workspace, rel), "utf8"),
+        );
+      } catch {
+        // A single unreadable or malformed file is skipped; others still appear.
+      }
+      const record: CachedScan = { signature, scan };
+      next.set(rel, record);
+      return scan;
+    }),
+  );
+  scanCaches.set(workspace, next);
+  return scans;
 }
 
 /**
@@ -275,7 +373,14 @@ export function buildRepoMap(
       return cached.text;
 
     const files = collectFiles(workspace, options.maxFiles);
-    const signature = fileSignature(workspace, files, options);
+    const stats = files.map((rel) => {
+      try {
+        return statSync(join(workspace, rel));
+      } catch {
+        return null;
+      }
+    });
+    const signature = fileSignature(workspace, files, options, stats);
     if (
       cached &&
       cached.optionsKey === cacheOptionsKey &&
@@ -285,7 +390,13 @@ export function buildRepoMap(
       return cached.text;
     }
 
-    const text = render(workspace, files, options.maxTokens, estimate);
+    const scans = scanFilesFromStats(workspace, files, stats);
+    const text = renderRanked(
+      rankedDefinitionsFromScans(scans),
+      files,
+      options.maxTokens,
+      estimate,
+    );
     cache.set(workspace, {
       signature,
       text,
@@ -325,7 +436,10 @@ export async function buildRepoMapAsync(
       return cached.text;
 
     const files = await collectFilesAsync(workspace, options.maxFiles);
-    const signature = await fileSignatureAsync(workspace, files, options);
+    const stats = await Promise.all(
+      files.map((rel) => statAsync(join(workspace, rel)).catch(() => null)),
+    );
+    const signature = fileSignature(workspace, files, options, stats);
     if (
       cached &&
       cached.optionsKey === cacheOptionsKey &&
@@ -335,8 +449,9 @@ export async function buildRepoMapAsync(
       return cached.text;
     }
 
-    const text = await renderAsync(
-      workspace,
+    const scans = await scanFilesFromStatsAsync(workspace, files, stats);
+    const text = renderRanked(
+      rankedDefinitionsFromScans(scans),
       files,
       options.maxTokens,
       estimate,
@@ -407,51 +522,6 @@ async function collectFilesAsync(
   return finalizeCollectedFiles(out, maxFiles);
 }
 
-function fileSignature(
-  workspace: string,
-  files: string[],
-  options: RepoMapOptions,
-): string {
-  return (
-    workspace +
-    "|" +
-    `${options.enabled}:${options.maxTokens}:${options.maxFiles}` +
-    "|" +
-    files
-      .map((rel) => {
-        try {
-          const st = statSync(join(workspace, rel));
-          return `${rel}:${st.mtimeMs}:${st.size}`;
-        } catch {
-          return `${rel}:-`;
-        }
-      })
-      .join("|")
-  );
-}
-
-async function fileSignatureAsync(
-  workspace: string,
-  files: string[],
-  options: RepoMapOptions,
-): Promise<string> {
-  const stats = await Promise.all(
-    files.map((rel) => statAsync(join(workspace, rel)).catch(() => null)),
-  );
-  return (
-    workspace +
-    "|" +
-    `${options.enabled}:${options.maxTokens}:${options.maxFiles}` +
-    "|" +
-    files
-      .map((rel, i) => {
-        const st = stats[i];
-        return st ? `${rel}:${st.mtimeMs}:${st.size}` : `${rel}:-`;
-      })
-      .join("|")
-  );
-}
-
 function cap(line: string): string {
   const trimmed = line.trim();
   return trimmed.length > MAX_SIGNATURE_CHARS
@@ -512,31 +582,6 @@ function parseFileSource(rel: string, source: string): FileScan | null {
   };
 }
 
-/** Read and extract one file. Any per-file failure yields null (skip it). */
-function scanFile(workspace: string, rel: string): FileScan | null {
-  try {
-    const path = join(workspace, rel);
-    if (!scanStatOk(statSync(path))) return null;
-    return parseFileSource(rel, readFileSync(path, "utf8"));
-  } catch {
-    // A single unreadable or malformed file is skipped; others still appear.
-    return null;
-  }
-}
-
-async function scanFileAsync(
-  workspace: string,
-  rel: string,
-): Promise<FileScan | null> {
-  try {
-    const path = join(workspace, rel);
-    if (!scanStatOk(await statAsync(path))) return null;
-    return parseFileSource(rel, await readFileAsync(path, "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 interface RankedDefinition extends Definition {
   path: string;
   score: number;
@@ -580,57 +625,11 @@ function rankedDefinitionsFromScans(
   return ranked.sort(compareRanked);
 }
 
-function rankedDefinitions(
-  workspace: string,
-  files: string[],
-): RankedDefinition[] {
-  const scans = files.map((rel) => scanFile(workspace, rel));
-  return rankedDefinitionsFromScans(scans);
-}
-
-async function rankedDefinitionsAsync(
-  workspace: string,
-  files: string[],
-): Promise<RankedDefinition[]> {
-  const scans = await Promise.all(
-    files.map((rel) => scanFileAsync(workspace, rel)),
-  );
-  return rankedDefinitionsFromScans(scans);
-}
-
 /**
  * Fit the full rendering, then the largest truncated prefix that fits, then
  * degrade to a ranked file list. Budgeting measures the final system message
  * object so the reported size matches the context manager's accounting.
  */
-function render(
-  workspace: string,
-  files: string[],
-  maxTokens: number,
-  estimate: TokenEstimator,
-): string {
-  return renderRanked(
-    rankedDefinitions(workspace, files),
-    files,
-    maxTokens,
-    estimate,
-  );
-}
-
-async function renderAsync(
-  workspace: string,
-  files: string[],
-  maxTokens: number,
-  estimate: TokenEstimator,
-): Promise<string> {
-  return renderRanked(
-    await rankedDefinitionsAsync(workspace, files),
-    files,
-    maxTokens,
-    estimate,
-  );
-}
-
 function renderRanked(
   ranked: RankedDefinition[],
   files: string[],

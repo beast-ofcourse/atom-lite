@@ -57,12 +57,8 @@ import {
 import { FrameCoalescer } from "../runtime/frame-coalescer.js";
 import { StreamCoalescer } from "./stream-coalescer.js";
 import type { Component } from "@earendil-works/pi-tui";
-import { createGoalReviewerSpawner } from "../runtime/goal-reviewer.js";
-import {
-  registerSubagentCoordinator,
-  SubagentCoordinator,
-} from "../runtime/subagent-coordinator.js";
-import { SubagentWorktreeService } from "../runtime/subagent-worktree.js";
+import type { GoalReviewPacket } from "../runtime/goal-review.js";
+import { registerLazySubagents } from "../runtime/lazy-subagents.js";
 import { redactSecrets } from "../security/redaction.js";
 import {
   pruneRecallStack,
@@ -72,7 +68,6 @@ import {
   type RecallEntry,
 } from "./queued-messages.js";
 import { borderKind, isShellDraft, shellTriggerCommand } from "./shell-mode.js";
-import { renderMermaidBlocks } from "./mermaid.js";
 import { altDAction } from "./editor-delete.js";
 import type { PickerItem } from "./picker.js";
 import type { PaletteItem } from "./palette.js";
@@ -99,16 +94,8 @@ import {
   shadowedBuiltinTemplates,
   type CommandContext,
 } from "./commands.js";
-import {
-  resolveTheme,
-  resolveThemeName,
-  themeLabel,
-  themeNames,
-  type Theme,
-  markdownThemeFor,
-} from "./theme.js";
+import type { Theme } from "./theme.js";
 import { purgeOrphanCheckpoints } from "../runtime/legacy-checkpoint-purge.js";
-import { Activity, SPINNER_FRAMES } from "./activity.js";
 import type { ApprovalDecision } from "./approval-prompt.js";
 import { formatTokens } from "../providers/context-window.js";
 import {
@@ -163,7 +150,6 @@ import { buildToolInventory, type ToolInventory } from "../tools/inventory.js";
 import { resolveModelTools } from "../extensions/tool-adapter.js";
 import { ToolControl } from "../tools/tool-control.js";
 import { ToolDisabledState } from "../tools/user-disabled.js";
-import { openToolsPicker } from "./tools-picker.js";
 import { describeScopes } from "../extensions/manifest.js";
 import type { AtomEvent } from "../extensions/types.js";
 import {
@@ -1157,11 +1143,13 @@ export async function run(args: string[]): Promise<void> {
   };
 
   // Built per call so reviewer runs follow later model/provider switches.
-  const goalReviewer = (
-    packet: Parameters<ReturnType<typeof createGoalReviewerSpawner>>[0],
+  const goalReviewer = async (
+    packet: GoalReviewPacket,
     signal: AbortSignal,
-  ) =>
-    createGoalReviewerSpawner({
+  ) => {
+    const { createGoalReviewerSpawner } =
+      await import("../runtime/goal-reviewer.js");
+    return createGoalReviewerSpawner({
       provider,
       model: modelOverride ?? provider.model,
       workspace: session.workspace,
@@ -1179,6 +1167,7 @@ export async function run(args: string[]): Promise<void> {
         maxBashTimeMs: config.runtime.maxBashTimeMs,
       },
     })(packet, signal);
+  };
 
   // --tools is a model-visible allowlist: the synthetic Code Mode tool is
   // only added when named, so `--tools tool_search` declares just tool_search.
@@ -1302,16 +1291,13 @@ export async function run(args: string[]): Promise<void> {
     };
   };
 
-  const subagentWorktrees = new SubagentWorktreeService();
-  const subagentCoordinator = new SubagentCoordinator({
+  const lazySubagents = registerLazySubagents(backgroundTasks, {
     backgroundTasks,
-    worktreeService: subagentWorktrees,
     sessionStore: store,
     usageLedger,
     telemetry,
     transcript: subagentTranscripts,
   });
-  registerSubagentCoordinator(backgroundTasks, subagentCoordinator);
 
   backgroundTasks.registerProducer("image", async (params, registerCancel) => {
     const command = String(params.command ?? "");
@@ -1339,9 +1325,7 @@ export async function run(args: string[]): Promise<void> {
   });
 
   backgroundTasks.setStore(createTaskStore(process.cwd()));
-  for (const lost of await subagentCoordinator.reconcileWorktrees(
-    process.cwd(),
-  )) {
+  for (const lost of await lazySubagents.reconcileWorktrees(process.cwd())) {
     const task = backgroundTasks.get(lost.taskId);
     if (!task?.envelope || task.status !== "lost") continue;
     backgroundTasks.patchTask(lost.taskId, {
@@ -1669,10 +1653,10 @@ export async function run(args: string[]): Promise<void> {
       store: sessionsEnabled ? store : undefined,
       workspace: process.cwd(),
       theme: webThemeFor(
-        resolveThemeName(themeOverride ?? config.ui.theme, {
-          noColor,
-          env: process.env,
-        }),
+        (await import("./theme.js")).resolveThemeName(
+          themeOverride ?? config.ui.theme,
+          { noColor, env: process.env },
+        ),
       ),
       port: servePort ?? 7317,
       openBrowser: !shareMode && !noBrowser,
@@ -1852,6 +1836,16 @@ export async function run(args: string[]): Promise<void> {
   // ---- Interactive TUI (first-class) ----
   const [
     {
+      resolveTheme,
+      resolveThemeName,
+      themeLabel,
+      themeNames,
+      markdownThemeFor,
+    },
+    { renderMermaidBlocks },
+    { Activity, SPINNER_FRAMES },
+    { openToolsPicker },
+    {
       TuiAltScreen,
       Text,
       Editor,
@@ -1894,6 +1888,10 @@ export async function run(args: string[]): Promise<void> {
     { formatTurnStats },
     { buildShortcutRows, ShortcutTable },
   ] = await Promise.all([
+    import("./theme.js"),
+    import("./mermaid.js"),
+    import("./activity.js"),
+    import("./tools-picker.js"),
     import("@earendil-works/pi-tui"),
     import("./picker.js"),
     import("./tree-selector.js"),
@@ -4835,7 +4833,10 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function searchSessionsInStore(query: string): void {
-    const matches = searchSessions(store.list(), query);
+    const matches = searchSessions(
+      store.list(undefined, { searchText: true }),
+      query,
+    );
     if (matches.length === 0) {
       appendLine(`no sessions match “${query}”`);
       return;

@@ -36,6 +36,7 @@ mempalace.yaml
 entities.json
 
 # Local agent/tool state.
+.opt/
 .perch/
 AGENTS.md.save
 cinetic/

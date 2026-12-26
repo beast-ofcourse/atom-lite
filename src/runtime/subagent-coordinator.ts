@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readdirSync, readlinkSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent, SubagentStartInfo } from "../agent/types.js";
@@ -140,7 +140,7 @@ export function childExtensionDispatch(
   });
 }
 
-function requireStartContext(value: unknown): SubagentStartContext {
+export function requireStartContext(value: unknown): SubagentStartContext {
   if (
     !value ||
     typeof value !== "object" ||
@@ -247,15 +247,22 @@ function excerpt(bytes: string): string {
 type WorkspaceManifest = Map<string, string>;
 
 /**
- * Content manifest for workspaces without git. Snapshot-based isolation
+ * Metadata manifest for workspaces without git. Snapshot-based isolation
  * would silently skip detection there, so non-git runs compare this instead.
+ * Size, nanosecond timestamps, inode and mode detect a write without reading
+ * every file; ctime changes even when a tool restores mtime.
  */
 function captureWorkspaceManifest(root: string): WorkspaceManifest {
   const manifest: WorkspaceManifest = new Map();
   const walk = (dir: string, prefix: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
       if (entry.name === ".git") continue;
       const absolute = join(dir, entry.name);
       const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -263,12 +270,21 @@ function captureWorkspaceManifest(root: string): WorkspaceManifest {
         manifest.set(`${relativePath}/`, "directory");
         walk(absolute, relativePath);
       } else if (entry.isSymbolicLink()) {
-        manifest.set(relativePath, `symlink:${readlinkSync(absolute)}`);
+        try {
+          manifest.set(relativePath, `symlink:${readlinkSync(absolute)}`);
+        } catch {
+          manifest.set(relativePath, "symlink:unreadable");
+        }
       } else if (entry.isFile()) {
-        manifest.set(
-          relativePath,
-          createHash("sha1").update(readFileSync(absolute)).digest("hex"),
-        );
+        try {
+          const stat = statSync(absolute, { bigint: true });
+          manifest.set(
+            relativePath,
+            `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}:${stat.mode}`,
+          );
+        } catch {
+          manifest.set(relativePath, "unreadable");
+        }
       }
     }
   };
@@ -881,6 +897,7 @@ export class SubagentCoordinator {
           baselineTreeId,
           baselineManifest,
           changedFiles,
+          verifiedUnchanged: completed && isolation === "readonly",
         });
         changedFiles = settled.changedFiles;
         diffPath = settled.diffPath;
@@ -1197,6 +1214,8 @@ export class SubagentCoordinator {
     baselineTreeId?: string;
     baselineManifest?: WorkspaceManifest;
     changedFiles: string[];
+    /** Readonly isolation already verified the workspace is byte-for-byte unchanged. */
+    verifiedUnchanged?: boolean;
   }): Promise<{
     changedFiles: string[];
     diffPath?: string;
@@ -1204,6 +1223,7 @@ export class SubagentCoordinator {
     warnings?: string[];
   }> {
     const { ctx, plan, taskRoot, record } = input;
+    if (input.verifiedUnchanged) return { changedFiles: input.changedFiles };
     if (plan.isolation === "worktree" && record && this.worktreeService) {
       try {
         const finalized = await this.worktreeService.finalize(

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { rmSync } from "node:fs";
+import { copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -70,6 +70,19 @@ function splitNul(output: string): string[] {
   return output.split("\0").filter(Boolean);
 }
 
+const gitIndexPaths = new Map<string, string>();
+
+async function resolveGitIndexPath(cwd: string): Promise<string> {
+  const key = path.resolve(cwd);
+  const cached = gitIndexPaths.get(key);
+  if (cached !== undefined) return cached;
+  const raw = (await runGit(cwd, ["rev-parse", "--git-path", "index"])).trim();
+  if (!raw) throw new Error("git index path unavailable");
+  const resolved = path.resolve(cwd, raw);
+  gitIndexPaths.set(key, resolved);
+  return resolved;
+}
+
 export class Snapshot {
   readonly workspace: string;
 
@@ -85,24 +98,21 @@ export class Snapshot {
     );
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
     try {
-      await runGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
+      const gitIndexPath = await resolveGitIndexPath(cwd);
       try {
-        rmSync(tmpIndex, { force: true });
+        copyFileSync(gitIndexPath, tmpIndex);
       } catch {
-        // tmp file may not exist yet
+        // A fresh repository has no index yet; git add creates one.
+        rmSync(tmpIndex, { force: true });
       }
-      await runGit(cwd, ["read-tree", "--empty"], env);
       await runGit(cwd, ["add", "-A"], env);
       const tree = (await runGit(cwd, ["write-tree"], env)).trim();
       return tree || undefined;
     } catch {
       return undefined;
     } finally {
-      try {
-        rmSync(tmpIndex, { force: true });
-      } catch {
-        // tmp file may already be gone
-      }
+      rmSync(tmpIndex, { force: true });
+      rmSync(`${tmpIndex}.lock`, { force: true });
     }
   }
 

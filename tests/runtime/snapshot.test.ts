@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
+  mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
@@ -152,6 +153,44 @@ test("restoreToTree round-trips quoted paths and removes new files", async () =>
 
     assert.equal(readFileSync(join(dir, "é.txt"), "utf8"), "v1\n");
     assert.equal(existsSync(join(dir, "new.txt")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capture includes tracked files under gitignored paths without adding untracked ignored files", async () => {
+  const dir = gitTempRepo();
+  try {
+    writeFileSync(join(dir, ".gitignore"), "ignored/\n");
+    mkdirSync(join(dir, "ignored"));
+    writeFileSync(join(dir, "ignored/tracked.txt"), "v1\n");
+    execFileSync("git", ["add", ".gitignore"], { cwd: dir });
+    execFileSync("git", ["add", "-f", "ignored/tracked.txt"], { cwd: dir });
+
+    const before = await Snapshot.capture(dir);
+    assert.ok(before);
+    writeFileSync(join(dir, "ignored/tracked.txt"), "v2\n");
+    writeFileSync(join(dir, "ignored/untracked.txt"), "new\n");
+    const after = await Snapshot.capture(dir);
+    assert.ok(after);
+    assert.notEqual(before, after);
+
+    const files = await Snapshot.files({
+      from: before!,
+      to: after!,
+      workspace: dir,
+    });
+    assert.deepEqual(files, ["ignored/tracked.txt"]);
+
+    await Snapshot.restore({
+      files: new Map([["ignored/tracked.txt", before!]]),
+      workspace: dir,
+    });
+    assert.equal(
+      readFileSync(join(dir, "ignored/tracked.txt"), "utf8"),
+      "v1\n",
+    );
+    assert.equal(existsSync(join(dir, "ignored/untracked.txt")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -19,21 +19,10 @@ export interface RecoveredTail {
 
 const NEWLINE = 0x0a;
 
-/**
- * Replay a JSONL log and report where its valid prefix ends. Read-only:
- * callers that intend to append must repair the file themselves.
- */
-export function recoverTail(filePath: string): RecoveredTail {
-  if (!existsSync(filePath)) {
-    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
-  }
-  let raw: Buffer;
-  try {
-    raw = readFileSync(filePath);
-  } catch {
-    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
-  }
-
+function readEventsPrefix(raw: Buffer): {
+  events: SessionEvent[];
+  validBytes: number;
+} {
   const events: SessionEvent[] = [];
   let offset = 0;
   let validBytes = 0;
@@ -60,7 +49,30 @@ export function recoverTail(filePath: string): RecoveredTail {
     offset = newline + 1;
     validBytes = offset;
   }
+  return { events, validBytes };
+}
 
+/** Parse a JSONL log buffer, stopping at the first malformed line. */
+export function parseEventsBuffer(raw: Buffer): SessionEvent[] {
+  return readEventsPrefix(raw).events;
+}
+
+/**
+ * Replay a JSONL log and report where its valid prefix ends. Read-only:
+ * callers that intend to append must repair the file themselves.
+ */
+export function recoverTail(filePath: string): RecoveredTail {
+  if (!existsSync(filePath)) {
+    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
+  }
+  let raw: Buffer;
+  try {
+    raw = readFileSync(filePath);
+  } catch {
+    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
+  }
+
+  const { events, validBytes } = readEventsPrefix(raw);
   return {
     events,
     dropped: raw.length - validBytes,
@@ -127,6 +139,20 @@ const MESSAGE_EVENT_TYPES = new Set([
   "system_message",
 ]);
 
+const TREE_FIELD_MARKER = '"parentId"';
+const TREE_TAIL_BYTES = 512;
+const TREE_TAIL_PATTERN =
+  /[,{]"id":"((?:[^"\\]|\\.)*)","parentId":(null|"((?:[^"\\]|\\.)*)")\}\s*$/;
+
+function decodeJsonStringContent(raw: string): string | undefined {
+  if (!raw.includes("\\")) return raw;
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return undefined;
+  }
+}
+
 function isBlankLine(buffer: Buffer, start: number, end: number): boolean {
   for (let i = start; i < end; i++) {
     const byte = buffer[i];
@@ -158,6 +184,8 @@ function messageTypeOfLine(
 export interface ScannedLogMetadata {
   eventCount: number;
   messageCount: number;
+  /** Active-branch message count for tree logs, when it can be derived cheaply. */
+  treeMessageCount?: number;
   started?: SessionEvent;
   parentSession?: string;
   role?: SessionRole;
@@ -186,6 +214,13 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
   let renamed: SessionEvent | undefined;
   let directoryChanged: SessionEvent | undefined;
   let createdAt: string | undefined;
+  const maybeTree = buffer.includes(TREE_FIELD_MARKER);
+  let treeNodes:
+    Map<string, { parentId: string | null; isMessage: boolean }> | undefined;
+  let treeUsedIds: Set<string> | undefined;
+  let treePreviousId: string | null = null;
+  let treeIndex = 0;
+  let treeMetaValid = maybeTree;
   const parseCounted = (
     start: number,
     end: number,
@@ -207,6 +242,38 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
         const type = messageTypeOfLine(buffer, offset, end);
         if (type !== undefined && MESSAGE_EVENT_TYPES.has(type)) {
           messageCount++;
+        }
+        if (treeMetaValid) {
+          const tailStart = Math.max(offset, end - TREE_TAIL_BYTES);
+          const tail = buffer.subarray(tailStart, end).toString("utf8");
+          const match = TREE_TAIL_PATTERN.exec(tail);
+          const idRaw = match?.[1];
+          const parentRaw = match?.[2];
+          const id =
+            idRaw === undefined ? undefined : decodeJsonStringContent(idRaw);
+          const parentId =
+            parentRaw === "null"
+              ? null
+              : match?.[3] !== undefined
+                ? decodeJsonStringContent(match[3])
+                : undefined;
+          if (id === undefined || id.length === 0 || parentId === undefined) {
+            treeMetaValid = false;
+          } else {
+            if (!treeNodes) {
+              treeNodes = new Map();
+              treeUsedIds = new Set();
+            }
+            let entryId = id;
+            if (treeUsedIds!.has(entryId)) entryId = `${entryId}-${treeIndex}`;
+            treeUsedIds!.add(entryId);
+            treeNodes.set(entryId, {
+              parentId,
+              isMessage: type !== undefined && MESSAGE_EVENT_TYPES.has(type),
+            });
+            treePreviousId = entryId;
+            treeIndex++;
+          }
         }
         if (createdAt === undefined) {
           const first = parseCounted(offset, end);
@@ -251,10 +318,25 @@ export function scanLogMetadata(buffer: Buffer): ScannedLogMetadata {
     if (newline === -1) break;
     offset = newline + 1;
   }
+  let treeMessageCount: number | undefined;
+  if (hasTreeFields && treeMetaValid && treeNodes) {
+    let count = 0;
+    let currentId: string | null = treePreviousId;
+    const seen = new Set<string>();
+    while (currentId !== null && !seen.has(currentId)) {
+      seen.add(currentId);
+      const node = treeNodes.get(currentId);
+      if (!node) break;
+      if (node.isMessage) count++;
+      currentId = node.parentId;
+    }
+    treeMessageCount = count;
+  }
   const updatedAt = lastValidEvent(buffer)?.timestamp;
   return {
     eventCount,
     messageCount,
+    treeMessageCount,
     started,
     parentSession,
     role,
