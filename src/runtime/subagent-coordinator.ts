@@ -140,7 +140,7 @@ export function childExtensionDispatch(
   });
 }
 
-function requireStartContext(value: unknown): SubagentStartContext {
+export function requireStartContext(value: unknown): SubagentStartContext {
   if (
     !value ||
     typeof value !== "object" ||
