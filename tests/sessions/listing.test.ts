@@ -352,12 +352,12 @@ test("large tree logs count only the active branch from parent links", () => {
           timestamp: "2026-01-01T00:10:00.000Z",
           sessionId: id,
           seq,
-          id: entryId,
-          parentId: previous,
           message: {
             role: "assistant",
             content: [{ type: "text", text: FILLER }],
           },
+          id: entryId,
+          parentId: previous,
         }),
       );
       previous = entryId;
@@ -369,9 +369,9 @@ test("large tree logs count only the active branch from parent links", () => {
         timestamp: "2026-01-01T00:20:00.000Z",
         sessionId: id,
         seq: seq++,
+        title: "Tree Title",
         id: "rename",
         parentId: previous,
-        title: "Tree Title",
       }),
     );
     previous = "rename";
@@ -381,9 +381,9 @@ test("large tree logs count only the active branch from parent links", () => {
         timestamp: "2026-01-01T00:21:00.000Z",
         sessionId: id,
         seq: seq++,
+        directory: "/tree-moved",
         id: "move",
         parentId: previous,
-        directory: "/tree-moved",
       }),
     );
     lines.push(
@@ -392,24 +392,24 @@ test("large tree logs count only the active branch from parent links", () => {
         timestamp: "2026-01-01T00:31:00.000Z",
         sessionId: id,
         seq: seq++,
-        id: "orphan-branch",
-        parentId: "e0",
         message: {
           role: "assistant",
           content: [{ type: "text", text: "unused branch" }],
         },
+        id: "orphan-branch",
+        parentId: "e0",
       }),
       line({
         type: "user_message",
         timestamp: "2026-01-01T00:30:00.000Z",
         sessionId: id,
         seq: seq++,
-        id: "leaf",
-        parentId: "move",
         message: {
           role: "user",
           content: [{ type: "text", text: "branch leaf needle" }],
         },
+        id: "leaf",
+        parentId: "move",
       }),
     );
     const file = join(dir, `${id}.jsonl`);
@@ -437,12 +437,12 @@ test("large tree logs count only the active branch from parent links", () => {
         timestamp: "2026-01-01T00:32:00.000Z",
         sessionId: id,
         seq: seq++,
-        id: "after-leaf",
-        parentId: "orphan-branch",
         message: {
           role: "assistant",
           content: [{ type: "text", text: "new active branch" }],
         },
+        id: "after-leaf",
+        parentId: "orphan-branch",
       }) + "\n",
       { flag: "a" },
     );
