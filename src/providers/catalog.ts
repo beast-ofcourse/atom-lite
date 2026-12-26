@@ -329,6 +329,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     fallbackModels: ["subq-savant-1.4", "subq-snap-1.3"],
     modelDefaults: {
       "subq-savant-1.4": SUBQ_SAVANT_DEFAULTS,
+      "subq-savant-1.5": SUBQ_SAVANT_DEFAULTS,
       "subq-savant-latest": SUBQ_SAVANT_DEFAULTS,
     },
   },

@@ -29,6 +29,18 @@ on:
         description: Stop starting new tasks after this many minutes per shard
         type: number
         default: 300
+      provider:
+        description: Atom-lite provider profile
+        type: string
+        default: subq
+      model:
+        description: Atom-lite model id
+        type: string
+        default: subq-savant-1.5
+      bash_only:
+        description: Restrict terminal-bench runs to the bash tool
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -101,7 +113,10 @@ jobs:
       TB_ENV: docker
       TB_CONCURRENCY: "1"
       TB_MAX_RETRIES: "2"
+      ATOM_LITE_PROVIDER: ${{ inputs.provider }}
+      ATOM_LITE_MODEL: ${{ inputs.model }}
       ATOM_LITE_THINKING: ${{ inputs.thinking }}
+      ATOM_LITE_BASH_ONLY: ${{ inputs.bash_only }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

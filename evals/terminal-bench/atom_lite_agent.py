@@ -13,6 +13,14 @@ from harbor.models.trial.paths import EnvironmentPaths
 
 NODE_VERSION = "v22.19.0"
 
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
 _ENSURE_NODE = f"""
 set -e
 node_ok() {{
@@ -117,8 +125,9 @@ class AtomLiteAgent(BaseInstalledAgent):
 
     async def configure(self, environment: BaseEnvironment) -> None:
         provider = os.environ.get("ATOM_LITE_PROVIDER", "subq")
-        model = os.environ.get("ATOM_LITE_MODEL", "subq-savant-1.4")
+        model = os.environ.get("ATOM_LITE_MODEL", "subq-savant-1.5")
         base_url = os.environ.get("ATOM_LITE_BASE_URL", "https://api.subq.ai/v1")
+        bash_only = _env_flag("ATOM_LITE_BASH_ONLY", True)
         config = {
             "defaultProvider": provider,
             "providers": {
@@ -129,7 +138,7 @@ class AtomLiteAgent(BaseInstalledAgent):
                     "apiKeyEnv": "ATOM_LITE_API_KEY",
                 }
             },
-            "runtime": {"mode": "yolo"},
+            "runtime": {"mode": "yolo", "bashOnly": bash_only},
         }
         await self._upload_config_text(
             environment,
@@ -153,7 +162,7 @@ class AtomLiteAgent(BaseInstalledAgent):
         context: AgentContext,
     ) -> None:
         provider = os.environ.get("ATOM_LITE_PROVIDER", "subq")
-        model = os.environ.get("ATOM_LITE_MODEL", "subq-savant-1.4")
+        model = os.environ.get("ATOM_LITE_MODEL", "subq-savant-1.5")
         api_key = (
             os.environ.get("ATOM_LITE_API_KEY")
             or os.environ.get("SUBQ_API_KEY")

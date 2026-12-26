@@ -32,6 +32,9 @@ Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<j
 | `thinking`           | Reasoning effort                                                                       | `low`    |
 | `timeout_multiplier` | Agent timeout multiplier                                                               | `1`      |
 | `time_cap_minutes`   | Stop starting new tasks in a shard after this long                                     | `300`    |
+| `provider`           | Atom-lite provider profile                                                            | `subq`   |
+| `model`              | Atom-lite model id                                                                    | `subq-savant-1.5` |
+| `bash_only`          | Restrict the run to the bash tool                                                     | `true`   |
 
 The run needs the repository secret `ATOM_LITE_API_KEY` (the `subq` key). Each shard runs its tasks one at a time and prunes container images after each task, so disk stays small. Tasks that did not start before the time cap go to `leftover-<shard>.txt`, and tasks whose run failed go to `failed-<shard>.txt`. The final `aggregate` job merges every shard's metrics and writes the report to the workflow summary and the `report` artifact. Metrics for a run are also kept in its `jobs-<shard>` artifact.
 

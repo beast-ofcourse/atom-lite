@@ -120,6 +120,7 @@ test("preset model defaults supply variant levels", () => {
     reasoningEffort: "low",
   });
   assert.equal(presetModelDefaults("subq", "subq-snap-1.3"), undefined);
+  assert.deepEqual(presetModelDefaults("subq", "subq-savant-1.5"), savant);
   assert.equal(
     presetModelDefaults("tokenharbor", "deepseek-v4.1-flash:free")?.reasoning,
     false,
