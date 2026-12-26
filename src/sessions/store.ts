@@ -9,6 +9,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import type { Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { promises as fsPromises } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -32,6 +33,7 @@ import {
 import { userConfigDir } from "../config/paths.js";
 import {
   scanLogMetadata,
+  parseEventsBuffer,
   parseJsonlEvents,
   recoverTail,
   splitSessionHeader,
@@ -790,69 +792,95 @@ interface LargeLogSummary {
   role?: SessionRole;
 }
 
-// Metadata contract for logs past the full-parse window: one raw scan finds
-// the newest rename/directory change anywhere in the log (never only the
-// head/tail), so listing and resumeLatest agree with a full parse. Search
-// text stays lazy (full parse on demand) because listing does not need it.
-// Tree logs are the exception for counts: the active-branch message count
-// needs parent links, so a tree log past the window is parsed in full for
-// its counts (metadata above still comes from the raw scan).
-function scanLargeLog(filePath: string): LargeLogSummary {
-  const scanned = scanLogMetadata(readFileSync(filePath));
-  const started = scanned.started;
-  const workspace =
-    typeof scanned.directoryChanged?.directory === "string"
-      ? scanned.directoryChanged.directory
-      : typeof started?.workspace === "string"
-        ? started.workspace
-        : "";
-  const title = sessionTitleFromEvents(
-    [scanned.firstUser, scanned.renamed].filter(
-      (event): event is SessionEvent => event !== undefined,
-    ),
-  );
-  const provider =
-    typeof started?.provider === "string" ? started.provider : "fake";
-  let eventCount = scanned.eventCount;
-  let messageCount = scanned.messageCount;
-  if (scanned.hasTreeFields) {
-    try {
-      const recovered = recoverTail(filePath).events;
-      const { entries } = splitSessionHeader(recovered);
-      const normalized = normalizeEntries(entries);
-      eventCount = recovered.length;
-      messageCount = activeMessageCount(
-        normalized,
-        normalized.at(-1)?.id ?? null,
-      );
-    } catch {
-      // Fall back to the raw-scan counts.
-    }
-  }
+function summarizeEvents(
+  events: SessionEvent[],
+  fallbackUpdatedAt: string,
+): LargeLogSummary {
+  const split = splitSessionHeader(events);
+  const header = split.header;
+  const entries = normalizeEntries(split.entries);
+  const started = entries.find((event) => event.type === "session_started");
+  const baseWorkspace =
+    (typeof header?.workspace === "string" ? header.workspace : undefined) ??
+    (typeof started?.workspace === "string" ? started.workspace : "");
   return {
-    workspace,
-    provider,
+    workspace: sessionWorkspaceFromEvents(entries, baseWorkspace),
+    provider:
+      header?.provider ??
+      (typeof started?.provider === "string" ? started.provider : "fake"),
+    createdAt:
+      header?.createdAt ??
+      (typeof started?.createdAt === "string"
+        ? started.createdAt
+        : undefined) ??
+      events[0]?.timestamp,
+    updatedAt:
+      entries[entries.length - 1]?.timestamp ?? fallbackUpdatedAt,
+    title: sessionTitleFromEvents(entries),
+    eventCount: events.length,
+    messageCount: activeMessageCount(entries, entries.at(-1)?.id ?? null),
+    parentSession:
+      (typeof started?.parentSession === "string"
+        ? started.parentSession
+        : undefined) ?? header?.parentSession,
+    role: sessionRoleOf(started?.role) ?? sessionRoleOf(header?.role),
+  };
+}
+
+// Metadata contract for logs past the full-parse window: non-tree logs are
+// scanned raw for metadata and counts in one pass. Tree logs need parent links
+// for the active-branch count, so they are parsed once from the same buffer.
+// Search text stays lazy (full parse on demand) because listing does not need it.
+function scanLargeLog(
+  filePath: string,
+  fallbackUpdatedAt: string,
+): LargeLogSummary {
+  const buffer = readFileSync(filePath);
+  if (buffer.includes('"parentId"')) {
+    return summarizeEvents(parseEventsBuffer(buffer), fallbackUpdatedAt);
+  }
+  const scanned = scanLogMetadata(buffer);
+  const started = scanned.started;
+  return {
+    workspace:
+      typeof scanned.directoryChanged?.directory === "string"
+        ? scanned.directoryChanged.directory
+        : typeof started?.workspace === "string"
+          ? started.workspace
+          : "",
+    provider:
+      typeof started?.provider === "string" ? started.provider : "fake",
     createdAt: scanned.createdAt,
     updatedAt: scanned.updatedAt,
-    title,
-    eventCount,
-    messageCount,
+    title: sessionTitleFromEvents(
+      [scanned.firstUser, scanned.renamed].filter(
+        (event): event is SessionEvent => event !== undefined,
+      ),
+    ),
+    eventCount: scanned.eventCount,
+    messageCount: scanned.messageCount,
     parentSession: scanned.parentSession,
     role: scanned.role,
   };
 }
 
-/** Workspace and last-event time for resumeLatest, from the same raw scan. */
+/** Workspace and last-event time for resumeLatest, from one raw scan. */
 function cheapSessionMeta(
   filePath: string,
   fallbackUpdatedAt: string,
 ): { workspace: string; updatedAt: string; role?: SessionRole } {
   try {
-    const summary = scanLargeLog(filePath);
+    const scanned = scanLogMetadata(readFileSync(filePath));
+    const started = scanned.started;
     return {
-      workspace: summary.workspace,
-      updatedAt: summary.updatedAt ?? fallbackUpdatedAt,
-      role: summary.role,
+      workspace:
+        typeof scanned.directoryChanged?.directory === "string"
+          ? scanned.directoryChanged.directory
+          : typeof started?.workspace === "string"
+            ? started.workspace
+            : "",
+      updatedAt: scanned.updatedAt ?? fallbackUpdatedAt,
+      role: scanned.role,
     };
   } catch {
     return { workspace: "", updatedAt: fallbackUpdatedAt };
@@ -871,9 +899,20 @@ export interface JsonlSessionStoreOptions {
   lockReclaimMs?: number;
 }
 
+interface CachedSessionLog {
+  signature: string;
+  summary: SessionSummary;
+  searchText?: string;
+}
+
+function sessionLogSignature(stat: Stats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
 export class JsonlSessionStore {
   rootDir: string;
   private lockReclaimMs: number | undefined;
+  private readonly sessionLogCache = new Map<string, CachedSessionLog>();
 
   constructor(options?: string | JsonlSessionStoreOptions) {
     if (typeof options === "string") {
@@ -1077,125 +1116,41 @@ export class JsonlSessionStore {
     } catch {
       files = [];
     }
+    const seen = new Set<string>();
     for (const f of files) {
       const id = f.replace(/\.jsonl$/, "");
       const filePath = join(this.rootDir, f);
-      let stat;
+      let stat: Stats;
       try {
         stat = statSync(filePath);
       } catch {
         continue;
       }
-      if (stat.size > FULL_PARSE_BYTE_LIMIT) {
-        let summary: LargeLogSummary;
-        try {
-          summary = scanLargeLog(filePath);
-        } catch {
-          summary = {
-            workspace: "",
-            provider: "fake",
-            createdAt: undefined,
-            updatedAt: stat.mtime.toISOString(),
-            title: sessionTitleFromEvents([]),
-            eventCount: 0,
-            messageCount: 0,
-          };
-        }
-        // A workspace-scoped listing only includes logs that prove they belong
-        // to that workspace. A log with no workspace metadata is not offered
-        // anywhere, rather than leaking into every workspace.
-        if (summary.role === "subagent") continue;
-        if (workspace && summary.workspace !== workspace) continue;
-        const entry: SessionSummary = {
-          id,
-          workspace: summary.workspace || workspace || "",
-          provider: summary.provider,
-          createdAt: summary.createdAt,
-          updatedAt: summary.updatedAt ?? stat.mtime.toISOString(),
-          filePath,
-          title: summary.title,
-          eventCount: summary.eventCount,
-          messageCount: summary.messageCount,
-          parentSession: summary.parentSession,
-          role: summary.role,
+      seen.add(filePath);
+      const signature = sessionLogSignature(stat);
+      let cached = this.sessionLogCache.get(filePath);
+      if (!cached || cached.signature !== signature) {
+        cached = {
+          signature,
+          summary: this.summarizeSessionLog(id, filePath, stat),
         };
-        // Deep search text stays exact for large logs but is materialized only
-        // when a consumer reads it (search reads searchText; the CLI table
-        // reads the counts carried above).
-        Object.defineProperties(entry, {
-          searchText: {
-            enumerable: true,
-            configurable: true,
-            get() {
-              let text = "";
-              try {
-                text = sessionSearchText(parseJsonlEvents(filePath));
-              } catch {
-                text = "";
-              }
-              Object.defineProperty(entry, "searchText", {
-                value: text,
-                enumerable: true,
-                writable: true,
-                configurable: true,
-              });
-              return text;
-            },
-          },
-        });
-        out.push(entry);
-        continue;
+        this.sessionLogCache.set(filePath, cached);
       }
-      let rawEvents: SessionEvent[] = [];
-      let events: SessionEvent[] = [];
-      let header: SessionHeader | undefined;
-      try {
-        rawEvents = recoverTail(filePath).events;
-        const split = splitSessionHeader(rawEvents);
-        header = split.header;
-        events = normalizeEntries(split.entries);
-      } catch {
-        rawEvents = [];
-        events = [];
-      }
-      const started = events.find((e) => e.type === "session_started");
-      const role = sessionRoleOf(started?.role) ?? sessionRoleOf(header?.role);
-      if (role === "subagent") continue;
-      const baseWorkspace =
-        (typeof header?.workspace === "string"
-          ? header.workspace
-          : undefined) ??
-        (typeof started?.workspace === "string" ? started.workspace : "");
-      const ws = sessionWorkspaceFromEvents(events, baseWorkspace);
+      const summary = cached.summary;
+      if (summary.role === "subagent") continue;
       // A workspace-scoped listing only includes logs that prove they belong
       // to that workspace. A log with no workspace metadata is not offered
       // anywhere, rather than leaking into every workspace.
-      if (workspace && ws !== workspace) continue;
-      out.push({
-        id,
-        workspace: ws || workspace || "",
-        provider:
-          header?.provider ??
-          (typeof started?.provider === "string" ? started.provider : "fake"),
-        createdAt:
-          header?.createdAt ??
-          (typeof started?.createdAt === "string"
-            ? started.createdAt
-            : undefined) ??
-          rawEvents[0]?.timestamp,
-        updatedAt:
-          events[events.length - 1]?.timestamp ?? stat.mtime.toISOString(),
-        eventCount: rawEvents.length,
-        filePath,
-        title: sessionTitleFromEvents(events),
-        messageCount: activeMessageCount(events, events.at(-1)?.id ?? null),
-        searchText: sessionSearchText(events),
-        parentSession:
-          (typeof started?.parentSession === "string"
-            ? started.parentSession
-            : undefined) ?? header?.parentSession,
-        role,
-      });
+      if (workspace && summary.workspace !== workspace) continue;
+      const entry: SessionSummary = {
+        ...summary,
+        workspace: summary.workspace || workspace || "",
+      };
+      this.attachLazySearchText(entry, cached, filePath);
+      out.push(entry);
+    }
+    for (const filePath of this.sessionLogCache.keys()) {
+      if (!seen.has(filePath)) this.sessionLogCache.delete(filePath);
     }
     // Sort by updatedAt desc.
     out.sort((a, b) => {
@@ -1204,6 +1159,82 @@ export class JsonlSessionStore {
       return tb.localeCompare(ta);
     });
     return out;
+  }
+
+  private summarizeSessionLog(
+    id: string,
+    filePath: string,
+    stat: Stats,
+  ): SessionSummary {
+    const fallbackUpdatedAt = stat.mtime.toISOString();
+    let summary: LargeLogSummary;
+    if (stat.size > FULL_PARSE_BYTE_LIMIT) {
+      try {
+        summary = scanLargeLog(filePath, fallbackUpdatedAt);
+      } catch {
+        summary = {
+          workspace: "",
+          provider: "fake",
+          createdAt: undefined,
+          updatedAt: fallbackUpdatedAt,
+          title: sessionTitleFromEvents([]),
+          eventCount: 0,
+          messageCount: 0,
+        };
+      }
+    } else {
+      let rawEvents: SessionEvent[] = [];
+      try {
+        rawEvents = recoverTail(filePath).events;
+      } catch {
+        rawEvents = [];
+      }
+      summary = summarizeEvents(rawEvents, fallbackUpdatedAt);
+    }
+    return {
+      id,
+      workspace: summary.workspace,
+      provider: summary.provider,
+      createdAt: summary.createdAt,
+      updatedAt: summary.updatedAt ?? fallbackUpdatedAt,
+      filePath,
+      title: summary.title,
+      eventCount: summary.eventCount,
+      messageCount: summary.messageCount,
+      parentSession: summary.parentSession,
+      role: summary.role,
+    };
+  }
+
+  private attachLazySearchText(
+    entry: SessionSummary,
+    cached: CachedSessionLog,
+    filePath: string,
+  ): void {
+    // Deep search text stays exact but is materialized only when a consumer
+    // reads it (search reads searchText; the CLI table reads the summary).
+    Object.defineProperty(entry, "searchText", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        let text = cached.searchText;
+        if (text === undefined) {
+          try {
+            text = sessionSearchText(parseJsonlEvents(filePath));
+          } catch {
+            text = "";
+          }
+          cached.searchText = text;
+        }
+        Object.defineProperty(entry, "searchText", {
+          value: text,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        return text;
+      },
+    });
   }
 
   recent(workspace?: string): SessionSummary[] {

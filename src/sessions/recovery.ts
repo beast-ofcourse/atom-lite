@@ -19,21 +19,10 @@ export interface RecoveredTail {
 
 const NEWLINE = 0x0a;
 
-/**
- * Replay a JSONL log and report where its valid prefix ends. Read-only:
- * callers that intend to append must repair the file themselves.
- */
-export function recoverTail(filePath: string): RecoveredTail {
-  if (!existsSync(filePath)) {
-    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
-  }
-  let raw: Buffer;
-  try {
-    raw = readFileSync(filePath);
-  } catch {
-    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
-  }
-
+function readEventsPrefix(raw: Buffer): {
+  events: SessionEvent[];
+  validBytes: number;
+} {
   const events: SessionEvent[] = [];
   let offset = 0;
   let validBytes = 0;
@@ -60,7 +49,30 @@ export function recoverTail(filePath: string): RecoveredTail {
     offset = newline + 1;
     validBytes = offset;
   }
+  return { events, validBytes };
+}
 
+/** Parse a JSONL log buffer, stopping at the first malformed line. */
+export function parseEventsBuffer(raw: Buffer): SessionEvent[] {
+  return readEventsPrefix(raw).events;
+}
+
+/**
+ * Replay a JSONL log and report where its valid prefix ends. Read-only:
+ * callers that intend to append must repair the file themselves.
+ */
+export function recoverTail(filePath: string): RecoveredTail {
+  if (!existsSync(filePath)) {
+    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
+  }
+  let raw: Buffer;
+  try {
+    raw = readFileSync(filePath);
+  } catch {
+    return { events: [], dropped: 0, validBytes: 0, endsWithNewline: true };
+  }
+
+  const { events, validBytes } = readEventsPrefix(raw);
   return {
     events,
     dropped: raw.length - validBytes,

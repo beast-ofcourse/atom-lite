@@ -323,6 +323,135 @@ test("--list-sessions output stays identical on hand-written fixtures", () => {
   }
 });
 
+test("large tree logs count only the active branch from parent links", () => {
+  const { dir, store } = makeStore();
+  try {
+    const id = "tree-big";
+    const lines: string[] = [
+      line({
+        type: "session_started",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        sessionId: id,
+        seq: 1,
+        workspace: "/tree-ws",
+        provider: "kilo",
+        id: "e0",
+        parentId: null,
+      }),
+    ];
+    let seq = 2;
+    let previous = "e0";
+    for (let i = 0; i < 900; i++) {
+      const entryId = `e${seq}`;
+      lines.push(
+        line({
+          type: "assistant_message",
+          timestamp: "2026-01-01T00:10:00.000Z",
+          sessionId: id,
+          seq,
+          id: entryId,
+          parentId: previous,
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: FILLER }],
+          },
+        }),
+      );
+      previous = entryId;
+      seq++;
+    }
+    lines.push(
+      line({
+        type: "session_renamed",
+        timestamp: "2026-01-01T00:20:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        id: "rename",
+        parentId: previous,
+        title: "Tree Title",
+      }),
+    );
+    previous = "rename";
+    lines.push(
+      line({
+        type: "session_directory_changed",
+        timestamp: "2026-01-01T00:21:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        id: "move",
+        parentId: previous,
+        directory: "/tree-moved",
+      }),
+    );
+    lines.push(
+      line({
+        type: "assistant_message",
+        timestamp: "2026-01-01T00:31:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        id: "orphan-branch",
+        parentId: "e0",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "unused branch" }],
+        },
+      }),
+      line({
+        type: "user_message",
+        timestamp: "2026-01-01T00:30:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        id: "leaf",
+        parentId: "move",
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "branch leaf needle" }],
+        },
+      }),
+    );
+    const file = join(dir, `${id}.jsonl`);
+    writeFileSync(file, lines.join("\n") + "\n");
+    assert.ok(
+      statSync(file).size > 256 * 1024,
+      "seeded tree log exceeds the full-parse window",
+    );
+
+    const [summary] = store.list("/tree-moved");
+    assert.ok(summary);
+    assert.equal(summary.workspace, "/tree-moved");
+    assert.equal(summary.title, "Tree Title");
+    assert.equal(summary.eventCount, seq - 1);
+    assert.equal(summary.messageCount, 901);
+    assert.match(summary.searchText ?? "", /branch leaf needle/);
+
+    const repeated = store.list("/tree-moved");
+    assert.equal(repeated[0]?.messageCount, 901);
+
+    writeFileSync(
+      file,
+      line({
+        type: "assistant_message",
+        timestamp: "2026-01-01T00:32:00.000Z",
+        sessionId: id,
+        seq: seq++,
+        id: "after-leaf",
+        parentId: "orphan-branch",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "new active branch" }],
+        },
+      }) + "\n",
+      { flag: "a" },
+    );
+    const [updated] = store.list("/tree-moved");
+    assert.equal(updated?.eventCount, seq - 1);
+    assert.equal(updated?.messageCount, 2);
+    assert.match(updated?.searchText ?? "", /new active branch/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("resumeLatest returns the newest session for the workspace", () => {
   const { dir, store } = makeStore();
   try {
