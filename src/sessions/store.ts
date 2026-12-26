@@ -795,7 +795,7 @@ interface LargeLogSummary {
 function summarizeEvents(
   events: SessionEvent[],
   fallbackUpdatedAt: string,
-): LargeLogSummary {
+): { summary: LargeLogSummary; entries: SessionEvent[] } {
   const split = splitSessionHeader(events);
   const header = split.header;
   const entries = normalizeEntries(split.entries);
@@ -804,25 +804,28 @@ function summarizeEvents(
     (typeof header?.workspace === "string" ? header.workspace : undefined) ??
     (typeof started?.workspace === "string" ? started.workspace : "");
   return {
-    workspace: sessionWorkspaceFromEvents(entries, baseWorkspace),
-    provider:
-      header?.provider ??
-      (typeof started?.provider === "string" ? started.provider : "fake"),
-    createdAt:
-      header?.createdAt ??
-      (typeof started?.createdAt === "string"
-        ? started.createdAt
-        : undefined) ??
-      events[0]?.timestamp,
-    updatedAt: entries[entries.length - 1]?.timestamp ?? fallbackUpdatedAt,
-    title: sessionTitleFromEvents(entries),
-    eventCount: events.length,
-    messageCount: activeMessageCount(entries, entries.at(-1)?.id ?? null),
-    parentSession:
-      (typeof started?.parentSession === "string"
-        ? started.parentSession
-        : undefined) ?? header?.parentSession,
-    role: sessionRoleOf(started?.role) ?? sessionRoleOf(header?.role),
+    summary: {
+      workspace: sessionWorkspaceFromEvents(entries, baseWorkspace),
+      provider:
+        header?.provider ??
+        (typeof started?.provider === "string" ? started.provider : "fake"),
+      createdAt:
+        header?.createdAt ??
+        (typeof started?.createdAt === "string"
+          ? started.createdAt
+          : undefined) ??
+        events[0]?.timestamp,
+      updatedAt: entries[entries.length - 1]?.timestamp ?? fallbackUpdatedAt,
+      title: sessionTitleFromEvents(entries),
+      eventCount: events.length,
+      messageCount: activeMessageCount(entries, entries.at(-1)?.id ?? null),
+      parentSession:
+        (typeof started?.parentSession === "string"
+          ? started.parentSession
+          : undefined) ?? header?.parentSession,
+      role: sessionRoleOf(started?.role) ?? sessionRoleOf(header?.role),
+    },
+    entries,
   };
 }
 
@@ -863,16 +866,30 @@ function summarizeScanned(
 function scanLargeLog(
   filePath: string,
   fallbackUpdatedAt: string,
-): LargeLogSummary {
+  includeSearchText: boolean,
+): { summary: LargeLogSummary; searchText?: string } {
   const buffer = readFileSync(filePath);
   const scanned = scanLogMetadata(buffer);
-  if (scanned.hasTreeFields) {
-    if (scanned.treeMessageCount !== undefined) {
-      return summarizeScanned(scanned, scanned.treeMessageCount);
-    }
-    return summarizeEvents(parseEventsBuffer(buffer), fallbackUpdatedAt);
+  if (
+    !includeSearchText &&
+    scanned.hasTreeFields &&
+    scanned.treeMessageCount !== undefined
+  ) {
+    return {
+      summary: summarizeScanned(scanned, scanned.treeMessageCount),
+    };
   }
-  return summarizeScanned(scanned);
+  if (scanned.hasTreeFields || includeSearchText) {
+    const { summary, entries } = summarizeEvents(
+      parseEventsBuffer(buffer),
+      fallbackUpdatedAt,
+    );
+    return {
+      summary,
+      ...(includeSearchText ? { searchText: sessionSearchText(entries) } : {}),
+    };
+  }
+  return { summary: summarizeScanned(scanned) };
 }
 
 /** Workspace and last-event time for resumeLatest, from one raw scan. */
@@ -1115,11 +1132,18 @@ export class JsonlSessionStore {
     return this.resumeLatest(workspace);
   }
 
-  list(workspace?: string): SessionSummary[] {
-    return this.listSessions(workspace);
+  list(
+    workspace?: string,
+    options?: { searchText?: boolean },
+  ): SessionSummary[] {
+    return this.listSessions(workspace, options);
   }
 
-  listSessions(workspace?: string): SessionSummary[] {
+  listSessions(
+    workspace?: string,
+    options?: { searchText?: boolean },
+  ): SessionSummary[] {
+    const includeSearchText = options?.searchText === true;
     const out: SessionSummary[] = [];
     let files: string[] = [];
     try {
@@ -1141,11 +1165,11 @@ export class JsonlSessionStore {
       const signature = sessionLogSignature(stat);
       let cached = this.sessionLogCache.get(filePath);
       if (!cached || cached.signature !== signature) {
-        cached = {
-          signature,
-          summary: this.summarizeSessionLog(id, filePath, stat),
-        };
+        cached = this.createSessionLog(id, filePath, stat, includeSearchText);
         this.sessionLogCache.set(filePath, cached);
+      }
+      if (includeSearchText && cached.searchText === undefined) {
+        cached.searchText = this.loadSearchText(filePath);
       }
       const summary = cached.summary;
       if (summary.role === "subagent") continue;
@@ -1172,36 +1196,70 @@ export class JsonlSessionStore {
     return out;
   }
 
-  private summarizeSessionLog(
+  private createSessionLog(
     id: string,
     filePath: string,
     stat: Stats,
-  ): SessionSummary {
+    includeSearchText = false,
+  ): CachedSessionLog {
+    const signature = sessionLogSignature(stat);
     const fallbackUpdatedAt = stat.mtime.toISOString();
-    let summary: LargeLogSummary;
     if (stat.size > FULL_PARSE_BYTE_LIMIT) {
       try {
-        summary = scanLargeLog(filePath, fallbackUpdatedAt);
+        const result = scanLargeLog(
+          filePath,
+          fallbackUpdatedAt,
+          includeSearchText,
+        );
+        return {
+          signature,
+          summary: this.toSessionSummary(
+            id,
+            filePath,
+            result.summary,
+            fallbackUpdatedAt,
+          ),
+          ...(result.searchText !== undefined
+            ? { searchText: result.searchText }
+            : {}),
+        };
       } catch {
-        summary = {
-          workspace: "",
-          provider: "fake",
-          createdAt: undefined,
-          updatedAt: fallbackUpdatedAt,
-          title: sessionTitleFromEvents([]),
-          eventCount: 0,
-          messageCount: 0,
+        return {
+          signature,
+          summary: {
+            id,
+            workspace: "",
+            provider: "fake",
+            createdAt: undefined,
+            updatedAt: fallbackUpdatedAt,
+            filePath,
+            title: sessionTitleFromEvents([]),
+            eventCount: 0,
+            messageCount: 0,
+          },
         };
       }
-    } else {
-      let rawEvents: SessionEvent[] = [];
-      try {
-        rawEvents = recoverTail(filePath).events;
-      } catch {
-        rawEvents = [];
-      }
-      summary = summarizeEvents(rawEvents, fallbackUpdatedAt);
     }
+    let rawEvents: SessionEvent[] = [];
+    try {
+      rawEvents = recoverTail(filePath).events;
+    } catch {
+      rawEvents = [];
+    }
+    const { summary, entries } = summarizeEvents(rawEvents, fallbackUpdatedAt);
+    return {
+      signature,
+      summary: this.toSessionSummary(id, filePath, summary, fallbackUpdatedAt),
+      ...(includeSearchText ? { searchText: sessionSearchText(entries) } : {}),
+    };
+  }
+
+  private toSessionSummary(
+    id: string,
+    filePath: string,
+    summary: LargeLogSummary,
+    fallbackUpdatedAt: string,
+  ): SessionSummary {
     return {
       id,
       workspace: summary.workspace,
@@ -1217,6 +1275,14 @@ export class JsonlSessionStore {
     };
   }
 
+  private loadSearchText(filePath: string): string {
+    try {
+      return sessionSearchText(parseJsonlEvents(filePath));
+    } catch {
+      return "";
+    }
+  }
+
   private attachLazySearchText(
     entry: SessionSummary,
     cached: CachedSessionLog,
@@ -1230,11 +1296,7 @@ export class JsonlSessionStore {
       get: () => {
         let text = cached.searchText;
         if (text === undefined) {
-          try {
-            text = sessionSearchText(parseJsonlEvents(filePath));
-          } catch {
-            text = "";
-          }
+          text = this.loadSearchText(filePath);
           cached.searchText = text;
         }
         Object.defineProperty(entry, "searchText", {

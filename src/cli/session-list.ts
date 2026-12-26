@@ -45,8 +45,13 @@ export function detectSessionListRequest(
 
 export function runSessionListRequest(request: SessionListRequest): void {
   const store = new JsonlSessionStore();
+  const searching = request.query !== undefined;
+  const entries =
+    request.list || searching
+      ? store.list(undefined, { searchText: searching })
+      : [];
   if (request.list) {
-    process.stdout.write(`${formatSessionList(store.list())}\n`);
+    process.stdout.write(`${formatSessionList(entries)}\n`);
   }
   if (request.query !== undefined) {
     const query = request.query.trim();
@@ -55,7 +60,7 @@ export function runSessionListRequest(request: SessionListRequest): void {
       process.exitCode = 1;
       return;
     }
-    const matches = searchSessions(store.list(), query);
+    const matches = searchSessions(entries, query);
     process.stdout.write(`${formatSessionSearch(matches)}\n`);
   }
 }

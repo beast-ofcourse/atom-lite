@@ -4833,7 +4833,10 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function searchSessionsInStore(query: string): void {
-    const matches = searchSessions(store.list(), query);
+    const matches = searchSessions(
+      store.list(undefined, { searchText: true }),
+      query,
+    );
     if (matches.length === 0) {
       appendLine(`no sessions match “${query}”`);
       return;

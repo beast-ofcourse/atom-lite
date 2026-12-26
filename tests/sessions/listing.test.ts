@@ -8,7 +8,10 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JsonlSessionStore } from "../../dist/sessions/store.js";
-import { formatSessionList } from "../../dist/sessions/search.js";
+import {
+  formatSessionList,
+  searchSessions,
+} from "../../dist/sessions/search.js";
 
 const FILLER = "filler text ".repeat(30); // ~360 chars per filler event
 
@@ -447,6 +450,50 @@ test("large tree logs count only the active branch from parent links", () => {
     assert.equal(updated?.eventCount, seq - 1);
     assert.equal(updated?.messageCount, 2);
     assert.match(updated?.searchText ?? "", /new active branch/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("searchText listing option returns exact search text and follows file changes", () => {
+  const { dir, store } = makeStore();
+  try {
+    const id = "searchable";
+    const file = join(dir, `${id}.jsonl`);
+    const first = line({
+      type: "user_message",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      sessionId: id,
+      seq: 1,
+      message: {
+        role: "user",
+        content: [{ type: "text", text: "first needle" }],
+      },
+    });
+    writeFileSync(file, first + "\n");
+
+    const entries = store.list(undefined, { searchText: true });
+    assert.equal(entries.length, 1);
+    assert.match(entries[0].searchText ?? "", /first needle/);
+    assert.equal(searchSessions(entries, "needle").length, 1);
+
+    writeFileSync(
+      file,
+      line({
+        type: "assistant_message",
+        timestamp: "2026-01-01T00:01:00.000Z",
+        sessionId: id,
+        seq: 2,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "second needle" }],
+        },
+      }) + "\n",
+      { flag: "a" },
+    );
+    const updated = store.list(undefined, { searchText: true });
+    assert.match(updated[0].searchText ?? "", /first needle/);
+    assert.match(updated[0].searchText ?? "", /second needle/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
