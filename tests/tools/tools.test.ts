@@ -86,6 +86,96 @@ test("edit not found", async () => {
   assert.match(r.content, /EDIT_NOT_FOUND/);
 });
 
+test("edit applies multiple disjoint replacements in one call", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  writeFileSync(join(dir, "batch.txt"), "OLD_A\nkeep\nOLD_B\n");
+  const r = await editTool.execute(
+    {
+      id: "1",
+      name: "edit",
+      arguments: {
+        path: "batch.txt",
+        edits: [
+          { old_string: "OLD_A", new_string: "NEW_A" },
+          { old_string: "OLD_B", new_string: "NEW_B" },
+        ],
+      },
+    },
+    ctx(dir),
+  );
+  assert.equal(r.isError, undefined);
+  assert.match(r.content, /2 edits/);
+  assert.equal(
+    readFileSync(join(dir, "batch.txt"), "utf8"),
+    "NEW_A\nkeep\nNEW_B\n",
+  );
+});
+
+test("edit rejects overlapping or ambiguous batches without writing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  writeFileSync(join(dir, "batch.txt"), "alpha beta\n");
+  const overlap = await editTool.execute(
+    {
+      id: "1",
+      name: "edit",
+      arguments: {
+        path: "batch.txt",
+        edits: [
+          { old_string: "alpha", new_string: "X" },
+          { old_string: "alpha beta", new_string: "Y" },
+        ],
+      },
+    },
+    ctx(dir),
+  );
+  assert.equal(overlap.isError, true);
+  assert.match(overlap.content, /EDIT_OVERLAPPING_EDITS/);
+  assert.equal(readFileSync(join(dir, "batch.txt"), "utf8"), "alpha beta\n");
+
+  const ambiguous = await editTool.execute(
+    {
+      id: "2",
+      name: "edit",
+      arguments: {
+        path: "batch.txt",
+        edits: [
+          { old_string: "alpha", new_string: "X" },
+          { old_string: "beta", new_string: "Y" },
+          { old_string: "a", new_string: "Z" },
+        ],
+      },
+    },
+    ctx(dir),
+  );
+  assert.equal(ambiguous.isError, true);
+  assert.match(ambiguous.content, /EDIT_AMBIGUOUS_MATCH/);
+  assert.equal(readFileSync(join(dir, "batch.txt"), "utf8"), "alpha beta\n");
+});
+
+test("edit batch supports replaceAll per entry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  writeFileSync(join(dir, "batch.txt"), "OLD\nkeep\nOLD\n");
+  const r = await editTool.execute(
+    {
+      id: "1",
+      name: "edit",
+      arguments: {
+        path: "batch.txt",
+        edits: [
+          { old_string: "OLD", new_string: "NEW", replaceAll: true },
+          { old_string: "keep", new_string: "KEEP" },
+        ],
+      },
+    },
+    ctx(dir),
+  );
+  assert.equal(r.isError, undefined);
+  assert.equal(
+    readFileSync(join(dir, "batch.txt"), "utf8"),
+    "NEW\nKEEP\nNEW\n",
+  );
+});
+
 test("bash runs command and returns output", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const r = await bashTool.execute(

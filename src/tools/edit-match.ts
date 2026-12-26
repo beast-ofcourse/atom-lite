@@ -227,6 +227,19 @@ function buildReplacement(
   return out;
 }
 
+export function replacementForMatch(
+  source: string,
+  match: TextMatch,
+  newString: string,
+): string {
+  const lines = parseSourceLines(source);
+  const fileEnding = dominantEnding(
+    lines.map((l) => l.ending),
+    "\n",
+  );
+  return buildReplacement(source, lines, fileEnding, match, newString);
+}
+
 function applyMatches(
   source: string,
   getLines: () => SourceLine[],

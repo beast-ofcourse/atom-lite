@@ -155,23 +155,9 @@ test("runtime passes shell prefix to the bash tool", async () => {
   assert.match(JSON.stringify(toolMessage), /bar/);
 });
 
-test("runtime system prompt names the configured shell", async () => {
-  let captured = "";
-  const provider = new FakeProvider([], {
-    respond: (request) => {
-      captured = JSON.stringify(request);
-      return { text: "done" };
-    },
-  });
-  const runtime = new AgentRuntime({
-    provider,
-    workspace: "/tmp",
-    tools: [],
-    shell: { shellPath: "/opt/shells/myshell-zsh" },
-  });
-  const session = new InMemorySession("s1", "/tmp");
-  await runtime.runAgentTurn("go", session, new AbortController().signal);
-  assert.match(captured, /myshell-zsh/);
+test("bash tool declaration names the configured shell", () => {
+  const tool = createBashTool({ shellPath: "/opt/shells/myshell-zsh" });
+  assert.match(tool.definition.description, /myshell-zsh/);
 });
 
 test("background bash runs use the configured shell prefix", async () => {

@@ -300,6 +300,8 @@ function startServer(): Promise<string> {
       "--serve",
       "0",
       "--no-browser",
+      "--tools",
+      "read,edit,write,bash,task,tool_search",
     ],
     {
       cwd: project,

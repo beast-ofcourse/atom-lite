@@ -1,6 +1,6 @@
 # Code Mode
 
-`execute` runs JavaScript in a confined runtime to orchestrate multiple Atom Lite tools in one call. Tool results stay inside the runtime; only the final, relevant output is returned.
+`execute` runs JavaScript in a confined runtime to orchestrate multiple Atom Lite tools in one call. Tool results stay inside the runtime; only the final, relevant output is returned. Code Mode is off by default; set `runtime.codeMode.enabled` to `true` to expose `execute`.
 
 ```js
 const r = await tools.read({ path: "a.txt" });

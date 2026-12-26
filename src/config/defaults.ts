@@ -20,7 +20,7 @@ export const DEFAULT_CONFIG = {
     maxTokensPerSession: null as number | null,
     maxTokensPerTurn: null as number | null,
     codeMode: {
-      enabled: true,
+      enabled: false,
       mode: "direct",
       timeoutMs: 30000,
       maxToolCalls: 100,

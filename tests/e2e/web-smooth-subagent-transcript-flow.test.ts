@@ -219,6 +219,8 @@ function startServer(): Promise<string> {
       join(process.cwd(), "dist", "cli", "main.js"),
       "--serve",
       "0",
+      "--tools",
+      "read,edit,write,bash,task,tool_search",
       "--no-browser",
     ],
     {
