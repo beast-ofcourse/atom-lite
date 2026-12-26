@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BackgroundTaskManager,
+  createTaskStore,
   type BackgroundTask,
 } from "../../dist/runtime/background-tasks.js";
 import {
@@ -1574,6 +1575,522 @@ test("a null timeout gives declared checks no implicit deadline", async () => {
     const done = await settled(mgr, task);
     assert.equal(done?.status, "completed");
     assert.equal(done?.envelope?.verified, true);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+function withRequestCapture(provider: FakeProvider): {
+  requests: any[];
+  provider: FakeProvider;
+} {
+  const requests: any[] = [];
+  const original = provider.generate.bind(provider);
+  provider.generate = async (request: any) => {
+    requests.push(request);
+    return original(request);
+  };
+  return { requests, provider };
+}
+
+function submitWithText(
+  text: string,
+  summary: string,
+  usage?: { input: number; output: number; total: number },
+): FakeResponse {
+  const response = submit(undefined, summary);
+  response.text = text;
+  if (usage) response.usage = usage;
+  return response;
+}
+
+test("followup to a finished readonly child reuses its session and accumulates usage", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-readonly-"));
+  try {
+    const ledger = new RecordingLedger();
+    const baseProvider = new FakeProvider([
+      submitWithText("first answer", "round one", {
+        input: 10,
+        output: 5,
+        total: 15,
+      }),
+      submitWithText("second answer", "round two", {
+        input: 4,
+        output: 3,
+        total: 7,
+      }),
+    ]);
+    const { requests, provider } = withRequestCapture(baseProvider);
+    const { mgr, start, coordinator } = harness({
+      workspace,
+      provider,
+      responses: [],
+      ledger,
+    });
+    const task = start({ prompt: "look", isolation: "readonly" });
+    const done = await settled(mgr, task);
+    const childId = done?.envelope?.childSessionId;
+    assert.ok(childId);
+    assert.equal(done?.round, 1);
+    assert.equal(done?.envelope?.round, 1);
+    assert.equal(done?.envelope?.childLastText, "first answer");
+    assert.equal(done?.envelope?.usage.total, 15);
+
+    const follow = await coordinator.followup(childId, {
+      prompt: "follow up",
+    });
+    assert.equal(follow.task_id, task.id);
+    assert.equal(follow.child_session_id, childId);
+    assert.equal(follow.status, "running");
+    assert.equal(follow.round, 2);
+    assert.equal(typeof follow.outputPath, "string");
+
+    const second = await settled(mgr, task);
+    assert.equal(second?.status, "completed");
+    assert.equal(second?.round, 2);
+    assert.equal(second?.envelope?.round, 2);
+    assert.equal(second?.envelope?.summary, "round two");
+    assert.equal(second?.envelope?.childLastText, "second answer");
+    assert.equal(second?.envelope?.childSessionId, childId);
+    assert.equal(second?.envelope?.usage.input, 14);
+    assert.equal(second?.envelope?.usage.output, 8);
+    assert.equal(second?.envelope?.usage.total, 22);
+    assert.equal(requests.length, 2);
+    const secondRequest = JSON.stringify(requests[1].messages);
+    assert.match(secondRequest, /follow up/);
+    assert.match(secondRequest, /first answer/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("followup to a running child queues for the next step boundary in order", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-running-"));
+  try {
+    let releaseGate!: () => void;
+    const gateOpen = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let markStarted!: () => void;
+    const gateStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate: Tool = {
+      definition: { name: "gate", description: "waits", parameters: {} },
+      annotations: { readOnlyHint: true },
+      execute: async (toolCall) => {
+        markStarted();
+        await gateOpen;
+        return { toolCallId: toolCall.id, name: "gate", content: "open" };
+      },
+    };
+    const baseProvider = new FakeProvider([
+      call("gate", {}),
+      submitWithText("finished", "done"),
+    ]);
+    const { requests, provider } = withRequestCapture(baseProvider);
+    const { mgr, start, coordinator } = harness({
+      workspace,
+      provider,
+      responses: [],
+      tools: [readTool, gate],
+    });
+    const task = start({ prompt: "work", isolation: "readonly" });
+    await gateStarted;
+    const childId = mgr.get(task.id)?.childSessionID;
+    assert.ok(childId);
+
+    const first = await coordinator.followup(task.id, {
+      prompt: "first steer",
+    });
+    const second = await coordinator.followup(task.id, {
+      prompt: "second steer",
+    });
+    assert.equal(first.status, "queued");
+    assert.equal(first.round, 1);
+    assert.equal(first.child_session_id, childId);
+    assert.equal(second.status, "queued");
+    assert.equal(baseProvider.calls, 1, "running turn was not torn down");
+
+    releaseGate();
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.round, 1);
+    assert.equal(done?.envelope?.childLastText, "finished");
+    assert.equal(requests.length, 2);
+    const secondRequest = JSON.stringify(requests[1].messages);
+    const firstIndex = secondRequest.indexOf("first steer");
+    const secondIndex = secondRequest.indexOf("second steer");
+    assert.ok(firstIndex >= 0);
+    assert.ok(secondIndex > firstIndex, "queued prompts delivered in order");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("followup refuses a pending worktree and runs after apply", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-followup-wt-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const { mgr, start, coordinator } = harness({
+      workspace: parent,
+      worktreeService,
+      responses: [
+        call("write", { path: "a.txt", content: "one\n" }),
+        submit(undefined, "round one"),
+        call("write", { path: "b.txt", content: "two\n" }),
+        submit(undefined, "round two"),
+      ],
+    });
+    const task = start({ prompt: "edit a" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.envelope?.worktree?.state, "pending");
+
+    await assert.rejects(
+      coordinator.followup(task.id, { prompt: "continue" }),
+      { code: "WORKTREE_NOT_APPLIED" },
+    );
+    assert.equal(mgr.get(task.id)?.round, 1);
+
+    await coordinator.applyWorktree(task.id);
+    const follow = await coordinator.followup(task.id, { prompt: "continue" });
+    assert.equal(follow.status, "running");
+    assert.equal(follow.round, 2);
+    const second = await settled(mgr, task);
+    assert.equal(second?.status, "completed");
+    assert.equal(second?.envelope?.round, 2);
+    assert.equal(second?.envelope?.summary, "round two");
+    assert.equal(second?.envelope?.worktree?.state, "pending");
+    assert.deepEqual(second?.envelope?.evidence.changedFiles, ["b.txt"]);
+    assert.equal(readFileSync(join(parent, "a.txt"), "utf8"), "one\n");
+    assert.equal(existsSync(join(parent, "b.txt")), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("followup after discard starts from the parent workspace state", async () => {
+  const parent = initRepo();
+  const baseDir = mkdtempSync(join(tmpdir(), "coord-followup-discard-"));
+  try {
+    const worktreeService = new SubagentWorktreeService({ baseDir });
+    const { mgr, start, coordinator } = harness({
+      workspace: parent,
+      worktreeService,
+      responses: [
+        call("write", { path: "a.txt", content: "discarded\n" }),
+        submit(undefined, "round one"),
+        call("write", { path: "b.txt", content: "kept\n" }),
+        submit(undefined, "round two"),
+      ],
+    });
+    const task = start({ prompt: "edit a" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.envelope?.worktree?.state, "pending");
+    await coordinator.discardWorktree(task.id);
+
+    const follow = await coordinator.followup(task.id, { prompt: "try again" });
+    assert.equal(follow.status, "running");
+    assert.equal(follow.round, 2);
+    const second = await settled(mgr, task);
+    assert.equal(second?.status, "completed");
+    assert.equal(second?.envelope?.summary, "round two");
+    assert.deepEqual(second?.envelope?.evidence.changedFiles, ["b.txt"]);
+    assert.equal(readFileSync(join(parent, "a.txt"), "utf8"), "base\n");
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+    rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("followup keeps child context across a durable coordinator restart", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-restart-"));
+  const sessionRoot = mkdtempSync(join(tmpdir(), "coord-followup-sessions-"));
+  const taskRoot = mkdtempSync(join(tmpdir(), "coord-followup-tasks-"));
+  try {
+    const sessionStore = new JsonlSessionStore(sessionRoot);
+    const taskStore = createTaskStore("parent-1", taskRoot);
+    const baseProvider = new FakeProvider([
+      submitWithText("first answer", "round one"),
+      submitWithText("second answer", "round two"),
+    ]);
+    const { requests, provider } = withRequestCapture(baseProvider);
+    const first = harness({
+      workspace,
+      provider,
+      responses: [],
+      sessionStore,
+      parentSessionPath: join(sessionRoot, "parent-1.jsonl"),
+    });
+    first.mgr.setStore(taskStore);
+    const task = first.start({ prompt: "look", isolation: "readonly" });
+    const done = await settled(first.mgr, task);
+    const childId = done?.envelope?.childSessionId;
+    assert.ok(childId);
+
+    const secondMgr = new BackgroundTaskManager();
+    secondMgr.setStore(taskStore);
+    const secondCoordinator = new SubagentCoordinator({
+      backgroundTasks: secondMgr,
+      sessionStore,
+    });
+    await assert.rejects(
+      secondCoordinator.followup(task.id, {
+        prompt: "wrong parent",
+        context: {
+          ...first.ctx,
+          session: { ...first.ctx.session, id: "parent-2" },
+        },
+      }),
+      { code: "SUBAGENT_SESSION_UNAVAILABLE" },
+    );
+    const follow = await secondCoordinator.followup(task.id, {
+      prompt: "after restart",
+      context: first.ctx,
+    });
+    assert.equal(follow.status, "running");
+    assert.equal(follow.round, 2);
+    assert.equal(follow.child_session_id, childId);
+    const second = await secondMgr.wait(task.id, 20_000);
+    assert.equal(second?.status, "completed");
+    assert.equal(second?.round, 2);
+    assert.equal(second?.envelope?.summary, "round two");
+    assert.equal(second?.envelope?.childLastText, "second answer");
+    assert.equal(second?.envelope?.childSessionId, childId);
+    assert.equal(requests.length, 2);
+    const secondRequest = JSON.stringify(requests[1].messages);
+    assert.match(secondRequest, /after restart/);
+    assert.match(secondRequest, /first answer/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+    rmSync(sessionRoot, { recursive: true, force: true });
+    rmSync(taskRoot, { recursive: true, force: true });
+  }
+});
+
+test("followup validates overrides before starting a round", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-overrides-"));
+  try {
+    const seen: string[] = [];
+    const baseProvider = new FakeProvider([
+      submitWithText("first", "round one"),
+      submitWithText("second", "round two"),
+    ]);
+    const { provider } = withRequestCapture(baseProvider);
+    const { mgr, start, coordinator, ctx } = harness({
+      workspace,
+      provider,
+      responses: [],
+      agents: [
+        persona(),
+        persona({ name: "scout" }),
+        persona({ name: "primary", mode: "primary" }),
+      ],
+      modelRoles: {
+        cheap: { provider: "fake", model: "cheap-model" },
+        broken: { provider: "missing", model: "x" },
+      },
+      providerExists: (profile) => profile !== "missing",
+    });
+    ctx.providerFactory = (profile, model) => {
+      seen.push(`${profile}/${model}`);
+      return baseProvider;
+    };
+    const task = start({ prompt: "look", isolation: "readonly" });
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(baseProvider.calls, 1);
+
+    await assert.rejects(
+      coordinator.followup(task.id, { prompt: "x", agent: "primary" }),
+      { code: "AGENT_NOT_SUBAGENT" },
+    );
+    await assert.rejects(
+      coordinator.followup(task.id, { prompt: "x", model: "broken" }),
+      { code: "MODEL_UNKNOWN" },
+    );
+    await assert.rejects(
+      coordinator.followup("missing-child", { prompt: "x" }),
+      (error: any) =>
+        error.code === "TASK_NOT_FOUND" && /bg-1/.test(error.message),
+    );
+    assert.equal(
+      baseProvider.calls,
+      1,
+      "rejected overrides made no model call",
+    );
+
+    let switchedFactoryCalls = 0;
+    const switchedCtx = {
+      ...ctx,
+      profile: "other",
+      model: "other-parent-model",
+      providerFactory: () => {
+        switchedFactoryCalls++;
+        return baseProvider;
+      },
+    };
+    const follow = await coordinator.followup(task.id, {
+      prompt: "override",
+      agent: "scout",
+      model: "cheap",
+      context: switchedCtx,
+    });
+    assert.equal(follow.status, "running");
+    const second = await settled(mgr, task);
+    assert.equal(second?.status, "completed");
+    assert.equal(second?.envelope?.agent, "scout");
+    assert.equal(second?.envelope?.model, "cheap-model");
+    assert.ok(seen.includes("fake/cheap-model"));
+    assert.equal(switchedFactoryCalls, 0);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("followup rejects lost and non-subagent tasks with typed codes", async () => {
+  const taskRoot = mkdtempSync(join(tmpdir(), "coord-followup-lost-"));
+  try {
+    const store = createTaskStore("lost-parent", taskRoot);
+    store.save({
+      id: "bg-1",
+      type: "subagent",
+      command: "subagent",
+      status: "running",
+      output: "",
+      exitCode: null,
+      signal: null,
+      startedAt: 1,
+      truncated: false,
+      round: 1,
+      childSessionID: "child-1",
+    } as never);
+    const mgr = new BackgroundTaskManager();
+    mgr.setStore(store);
+    const coordinator = new SubagentCoordinator({ backgroundTasks: mgr });
+    await assert.rejects(coordinator.followup("bg-1", { prompt: "continue" }), {
+      code: "TASK_LOST",
+    });
+    await assert.rejects(
+      coordinator.followup("child-1", { prompt: "continue" }),
+      { code: "TASK_LOST" },
+    );
+
+    const otherMgr = new BackgroundTaskManager();
+    const job = otherMgr.startJob({
+      kind: "codemode",
+      run: async () => "done",
+    });
+    const otherCoordinator = new SubagentCoordinator({
+      backgroundTasks: otherMgr,
+    });
+    await assert.rejects(
+      otherCoordinator.followup(job.id, { prompt: "continue" }),
+      { code: "NOT_SUBAGENT_TASK" },
+    );
+  } finally {
+    rmSync(taskRoot, { recursive: true, force: true });
+  }
+});
+
+test("followup rejects an empty prompt with TOOL_ARGUMENT_INVALID", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-empty-"));
+  try {
+    const { mgr, start, coordinator } = harness({
+      workspace,
+      responses: [submitWithText("first", "round one")],
+    });
+    const task = start({ prompt: "look", isolation: "readonly" });
+    await settled(mgr, task);
+    await assert.rejects(coordinator.followup(task.id, { prompt: "   " }), {
+      code: "TOOL_ARGUMENT_INVALID",
+    });
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("followup to a cancelled child continues on the same session", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-cancel-"));
+  try {
+    let markStarted!: () => void;
+    const gateStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate: Tool = {
+      definition: { name: "gate", description: "waits", parameters: {} },
+      annotations: { readOnlyHint: true },
+      execute: async (toolCall, toolCtx) => {
+        markStarted();
+        await new Promise<void>((resolve, reject) => {
+          toolCtx.signal.addEventListener(
+            "abort",
+            () => reject(new Error("aborted")),
+            { once: true },
+          );
+          setTimeout(resolve, 30_000);
+        });
+        return { toolCallId: toolCall.id, name: "gate", content: "open" };
+      },
+    };
+    const provider = new FakeProvider([
+      call("gate", {}),
+      submitWithText("continued", "round two"),
+    ]);
+    const { mgr, start, coordinator } = harness({
+      workspace,
+      provider,
+      responses: [],
+      tools: [readTool, gate],
+    });
+    const task = start({ prompt: "work", isolation: "readonly" });
+    await gateStarted;
+    const childId = mgr.get(task.id)?.childSessionID;
+    assert.ok(childId);
+    const cancelled = mgr.cancel(task.id);
+    assert.equal(cancelled?.status, "cancelled");
+
+    const follow = await coordinator.followup(task.id, {
+      prompt: "continue after cancel",
+    });
+    assert.equal(follow.status, "running");
+    assert.equal(follow.round, 2);
+    assert.equal(follow.child_session_id, childId);
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed");
+    assert.equal(done?.envelope?.summary, "round two");
+    assert.equal(done?.envelope?.childLastText, "continued");
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("followup in shared isolation reuses the workspace", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-followup-shared-"));
+  try {
+    const { mgr, start, coordinator } = harness({
+      workspace,
+      responses: [
+        call("write", { path: "a.txt", content: "one\n" }),
+        submitWithText("first", "round one"),
+        call("write", { path: "a.txt", content: "two\n" }),
+        submitWithText("second", "round two"),
+      ],
+    });
+    const task = start({ prompt: "edit", isolation: "shared" });
+    const done = await settled(mgr, task);
+    assert.equal(readFileSync(join(workspace, "a.txt"), "utf8"), "one\n");
+    const childId = done?.envelope?.childSessionId;
+    const follow = await coordinator.followup(task.id, { prompt: "again" });
+    assert.equal(follow.status, "running");
+    assert.equal(follow.round, 2);
+    const second = await settled(mgr, task);
+    assert.equal(second?.status, "completed");
+    assert.equal(second?.envelope?.round, 2);
+    assert.equal(second?.envelope?.childSessionId, childId);
+    assert.equal(readFileSync(join(workspace, "a.txt"), "utf8"), "two\n");
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

@@ -92,6 +92,13 @@ export function registerLazySubagents(
   manager.registerControl("subagent", {
     apply: async (id) => (await load()).applyWorktree(id),
     discard: async (id) => (await load()).discardWorktree(id),
+    followup: async (id, input) =>
+      (await load()).followup(id, {
+        prompt: input.prompt,
+        ...(input.agent !== undefined ? { agent: input.agent } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.context ? { context: input.context as never } : {}),
+      }),
   });
 
   return {

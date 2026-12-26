@@ -13,6 +13,7 @@ const TASK_ACTIONS = [
   "start",
   "apply",
   "discard",
+  "followup",
 ] as const;
 
 const ArgsSchema = z
@@ -27,6 +28,7 @@ const ArgsSchema = z
     path: z.string().optional(),
     model: z.string().optional(),
     agent: z.string().optional(),
+    prompt: z.string().optional(),
   })
   .strict();
 
@@ -87,7 +89,7 @@ export const taskTool: Tool = {
   definition: {
     name: "task",
     description:
-      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image), params, and optional timeoutMs (positive int, or null for no timeout) to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, apply/discard land or drop a pending subagent worktree, and list enumerates. A wait result includes timed_out when the deadline expired.",
+      "Start, query, or control background jobs. Completion notifies the session automatically, so do not poll. Use start with a kind (subagent, image), params, and optional timeoutMs (positive int, or null for no timeout) to launch work; shell jobs start through the bash tool with background:true and Code Mode scripts through execute with background:true — both are controlled here like any other job. status/output inspect, wait blocks with a timeout, cancel stops, apply/discard land or drop a pending subagent worktree, followup sends another prompt to a subagent by task id or child session id (queued while it runs, otherwise starts a new round with the same conversation), and list enumerates. Each subagent round notifies the session with its result. A wait result includes timed_out when the deadline expired.",
     parameters: {
       type: "object",
       properties: {
@@ -111,6 +113,10 @@ export const taskTool: Tool = {
         path: { type: "string" },
         model: { type: "string" },
         agent: { type: "string" },
+        prompt: {
+          type: "string",
+          description: "followup: follow-up prompt for the subagent",
+        },
       },
       required: ["action"],
       additionalProperties: false,
@@ -137,6 +143,7 @@ export const taskTool: Tool = {
       path,
       model,
       agent,
+      prompt,
     } = parsed.data;
     // Defense in depth behind the executor's plan gate: direct execute()
     // callers must not launch or land mutating producers from plan mode.
@@ -145,7 +152,8 @@ export const taskTool: Tool = {
       (action === "start" ||
         action === "cancel" ||
         action === "apply" ||
-        action === "discard")
+        action === "discard" ||
+        action === "followup")
     ) {
       return {
         toolCallId: call.id,
@@ -221,6 +229,38 @@ export const taskTool: Tool = {
           mgr.list().map(({ output: _o, recovery: _r, ...t }) => t),
         ),
       };
+    }
+    if (action === "followup") {
+      if (!id) return invalid(call, "id is required for followup");
+      if (!prompt || !prompt.trim()) {
+        return invalid(call, "prompt is required for followup");
+      }
+      const control = mgr.controlFor("subagent");
+      const handler = control?.followup;
+      if (!handler) {
+        return {
+          toolCallId: call.id,
+          name: "task",
+          content: "JOB_CONTROL_UNAVAILABLE",
+          isError: true,
+        };
+      }
+      const context = ctx.captureProducerContext?.();
+      try {
+        const updated = await handler(id, {
+          prompt,
+          ...(agent !== undefined ? { agent } : {}),
+          ...(model !== undefined ? { model } : {}),
+          ...(context ? { context } : {}),
+        });
+        return {
+          toolCallId: call.id,
+          name: "task",
+          content: JSON.stringify(updated),
+        };
+      } catch (err) {
+        return errorResult(call, err);
+      }
     }
     const notFound = (): ToolResult => ({
       toolCallId: call.id,

@@ -51,8 +51,10 @@ export interface SubagentEnvelope {
     patchPath?: string;
   };
   usage: SubagentUsageSummary;
+  round?: number;
   childSessionId?: string;
   childSessionPath?: string;
+  childLastText?: string;
   warnings?: string[];
   error?: { code: string; message: string; details?: unknown };
 }
@@ -68,6 +70,7 @@ export interface SubagentTaskRecordLike {
 }
 
 const OUTPUT_CAP = 30_000;
+const NOTICE_TEXT_CAP = 4000;
 
 function bound(text: string, cap = OUTPUT_CAP): string {
   if (Buffer.byteLength(text, "utf8") <= cap) return text;
@@ -78,6 +81,7 @@ function bound(text: string, cap = OUTPUT_CAP): string {
 export function formatSubagentTaskOutput(envelope: SubagentEnvelope): string {
   const lines = [
     `Subagent ${envelope.taskId}: ${envelope.status}`,
+    ...(envelope.round !== undefined ? [`round: ${envelope.round}`] : []),
     `agent: ${envelope.agent}`,
     `model: ${envelope.model}`,
     `isolation: ${envelope.isolation}`,
@@ -131,13 +135,26 @@ export function formatSubagentCompletionNotice(
   const changed = envelope.evidence.changedFiles.length;
   const worktree = envelope.worktree?.state ?? "none";
   const error = envelope.error ? `, error=${envelope.error.code}` : "";
-  return (
+  const lines = [
     `[background task completed] Task ${taskId} (subagent) finished with status ${envelope.status}: ` +
-    `agent=${envelope.agent}, verification=${
-      envelope.verified ? "verified" : "unverified"
-    }, changedFiles=${changed}, worktree=${worktree}${error}. ` +
-    "Use the task tool (status/output/wait) for the envelope; apply or discard a pending worktree explicitly."
-  );
+      `agent=${envelope.agent}, verification=${
+        envelope.verified ? "verified" : "unverified"
+      }, changedFiles=${changed}, worktree=${worktree}${error}. ` +
+      "Use the task tool (status/output/wait) for the envelope; apply or discard a pending worktree explicitly.",
+  ];
+  if (envelope.round !== undefined) lines.push(`round=${envelope.round}`);
+  if (envelope.childSessionId) {
+    lines.push(`childSessionId=${envelope.childSessionId}`);
+  }
+  if (envelope.childLastText) {
+    lines.push(`Last text:\n${boundNoticeText(envelope.childLastText)}`);
+  }
+  return bound(lines.join("\n"));
+}
+
+function boundNoticeText(text: string): string {
+  if (Buffer.byteLength(text, "utf8") <= NOTICE_TEXT_CAP) return text;
+  return `${Buffer.from(text, "utf8").subarray(0, NOTICE_TEXT_CAP).toString("utf8")}\n[excerpt truncated]`;
 }
 
 export function lostSubagentEnvelope(

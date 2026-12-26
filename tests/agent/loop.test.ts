@@ -854,3 +854,48 @@ test("oversized tool output respects the byte cap for multibyte text", async () 
   assert.ok(result.content.endsWith("结尾标记"));
   assert.match(result.content, /OUTPUT_TRUNCATED: \d+ chars omitted/);
 });
+
+test("subagent completion notice carries round, child session id, and last text", async () => {
+  const tasks = new BackgroundTaskManager();
+  const steering: string[] = [];
+  new AgentRuntime({
+    provider: new FakeProvider([]),
+    workspace: process.cwd(),
+    tools: [],
+    backgroundTasks: tasks,
+    steeringQueue: steering,
+  });
+  const job = tasks.startJob({
+    kind: "subagent",
+    round: 1,
+    run: async () => "ok",
+  });
+  tasks.patchTask(job.id, {
+    round: 2,
+    childSessionID: "child-42",
+    envelope: {
+      taskId: job.id,
+      status: "completed",
+      agent: "worker",
+      model: "fake-model",
+      isolation: "readonly",
+      summary: "done",
+      verified: false,
+      checks: [],
+      evidence: { commands: [], changedFiles: [] },
+      usage: { input: 0, output: 0, total: 0 },
+      round: 2,
+      childSessionId: "child-42",
+      childLastText: "second answer",
+    },
+  });
+  await tasks.wait(job.id, 5000);
+  const notice = steering.find(
+    (entry) =>
+      entry.includes(`Task ${job.id}`) &&
+      entry.includes("round=2") &&
+      entry.includes("childSessionId=child-42") &&
+      entry.includes("Last text:\nsecond answer"),
+  );
+  assert.ok(notice, `notice missing: ${JSON.stringify(steering)}`);
+});

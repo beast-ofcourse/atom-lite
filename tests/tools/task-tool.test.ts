@@ -749,3 +749,112 @@ test("task start JSON schema keeps an explicit null timeoutMs", () => {
   ) as Record<string, unknown>;
   assert.equal(repaired.timeoutMs, null);
 });
+
+test("followup requires prompt, forwards overrides, and is blocked in plan mode", async () => {
+  const mgr = new BackgroundTaskManager();
+  const calls: Array<{ id: string; input: unknown }> = [];
+  mgr.registerControl("subagent", {
+    followup: async (id, input) => {
+      calls.push({ id, input });
+      return {
+        task_id: id,
+        child_session_id: "child-1",
+        status: "queued",
+        round: 1,
+      };
+    },
+  });
+  const missing = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: { action: "followup", id: "bg-1" },
+    },
+    ctx(mgr),
+  );
+  assert.match(missing.content, /^TOOL_ARGUMENT_INVALID/);
+  assert.equal(missing.isError, true);
+  const empty = await taskTool.execute(
+    {
+      id: "2",
+      name: "task",
+      arguments: { action: "followup", id: "bg-1", prompt: "   " },
+    },
+    ctx(mgr),
+  );
+  assert.match(empty.content, /^TOOL_ARGUMENT_INVALID/);
+  const plan = await taskTool.execute(
+    {
+      id: "3",
+      name: "task",
+      arguments: { action: "followup", id: "bg-1", prompt: "hi" },
+    },
+    { ...ctx(mgr), mode: "plan" },
+  );
+  assert.equal(plan.isError, true);
+  assert.equal(calls.length, 0);
+
+  const ok = await taskTool.execute(
+    {
+      id: "4",
+      name: "task",
+      arguments: {
+        action: "followup",
+        id: "child-1",
+        prompt: "hi",
+        agent: "scout",
+        model: "cheap",
+      },
+    },
+    ctx(mgr),
+  );
+  assert.equal(ok.isError, undefined);
+  assert.deepEqual(JSON.parse(ok.content), {
+    task_id: "child-1",
+    child_session_id: "child-1",
+    status: "queued",
+    round: 1,
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].id, "child-1");
+  assert.deepEqual(calls[0].input, {
+    prompt: "hi",
+    agent: "scout",
+    model: "cheap",
+  });
+});
+
+test("followup surfaces typed control errors and missing control", async () => {
+  const mgr = new BackgroundTaskManager();
+  const noControl = await taskTool.execute(
+    {
+      id: "1",
+      name: "task",
+      arguments: { action: "followup", id: "bg-1", prompt: "hi" },
+    },
+    ctx(mgr),
+  );
+  assert.equal(noControl.content, "JOB_CONTROL_UNAVAILABLE");
+  assert.equal(noControl.isError, true);
+
+  mgr.registerControl("subagent", {
+    followup: async () => {
+      throw Object.assign(
+        new Error('No subagent task "bg-9". Subagent task ids: bg-1'),
+        {
+          code: "TASK_NOT_FOUND",
+        },
+      );
+    },
+  });
+  const missing = await taskTool.execute(
+    {
+      id: "2",
+      name: "task",
+      arguments: { action: "followup", id: "bg-9", prompt: "hi" },
+    },
+    ctx(mgr),
+  );
+  assert.match(missing.content, /^TASK_NOT_FOUND: .*bg-1/);
+  assert.equal(missing.isError, true);
+});

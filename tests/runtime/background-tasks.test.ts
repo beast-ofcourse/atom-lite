@@ -1048,3 +1048,37 @@ test("an oversized configured timeout clamps shell jobs instead of firing immedi
   await mgr.wait(task.id, 5000);
   assert.equal(mgr.get(task.id)?.status, "completed");
 });
+
+test("reopenProducedJob increments round, re-runs work, and obeys capacity", async () => {
+  const mgr = new BackgroundTaskManager({ maxConcurrent: 1 });
+  const first = mgr.startJob({
+    kind: "subagent",
+    run: async () => "first",
+  });
+  assert.equal(first.round, 1);
+  const done = await mgr.wait(first.id, 5000);
+  assert.equal(done?.status, "completed");
+
+  const blocker = mgr.startJob({
+    kind: "codemode",
+    run: () => new Promise<string>(() => {}),
+  });
+  assert.throws(
+    () => mgr.reopenProducedJob(first.id, async () => "second"),
+    /too many background tasks/,
+  );
+  assert.equal(mgr.get(first.id)?.status, "completed");
+  assert.equal(mgr.get(first.id)?.round, 1);
+  mgr.cancel(blocker.id);
+
+  const reopened = mgr.reopenProducedJob(first.id, async (registerCancel) => {
+    registerCancel(() => {});
+    return "second";
+  });
+  assert.equal(reopened.status, "running");
+  assert.equal(reopened.round, 2);
+  const second = await mgr.wait(first.id, 5000);
+  assert.equal(second?.status, "completed");
+  assert.equal(second?.output, "firstsecond");
+  assert.equal(second?.round, 2);
+});

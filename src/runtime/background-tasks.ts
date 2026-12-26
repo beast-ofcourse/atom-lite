@@ -83,6 +83,8 @@ export interface BackgroundTask {
   metadata?: Record<string, unknown>;
   recovery?: RecoveryDescriptor;
   envelope?: SubagentEnvelope;
+  /** Round counter for multi-round jobs (subagents start at 1). */
+  round?: number;
   /** Effective wall-clock timeout of this job, or null when disabled. */
   timeoutMs?: number | null;
 }
@@ -101,6 +103,7 @@ export interface StartJobInput {
   description?: string;
   metadata?: Record<string, unknown>;
   recovery?: RecoveryDescriptor;
+  round?: number;
   cancel?: (reason?: JobCancelReason) => void;
   /** Per-job wall-clock timeout; null disables it, undefined uses the manager default. */
   timeoutMs?: number | null;
@@ -117,9 +120,16 @@ export type JobProducer = (
   fields?: Partial<StartJobInput>,
   context?: Record<string, unknown>,
 ) => Promise<string>;
+export interface BackgroundFollowupInput {
+  prompt: string;
+  agent?: string;
+  model?: string;
+  context?: Record<string, unknown>;
+}
 export interface JobControl {
   apply?(id: string): Promise<unknown>;
   discard?(id: string): Promise<unknown>;
+  followup?(id: string, input: BackgroundFollowupInput): Promise<unknown>;
 }
 export type JobPreflight = (
   params: Record<string, unknown>,
@@ -305,8 +315,8 @@ export class BackgroundTaskManager {
    * produced jobs (subagents, images). Internal tracking jobs created via
    * startJob directly (Code Mode foreground waits, goal review) are
    * exempt — they wrap work the caller already owns. */
-  private assertCapacity(): void {
-    this.prune();
+  private assertCapacity(protectId?: string): void {
+    this.prune(MAX_FINISHED, protectId);
     const running = [...this.tasks.values()].filter(
       (t) => t.status === "running",
     ).length;
@@ -499,10 +509,16 @@ export class BackgroundTaskManager {
     });
   }
 
-  private prune(maxFinished: number = MAX_FINISHED): void {
+  private prune(maxFinished: number = MAX_FINISHED, protectId?: string): void {
     const finished: string[] = [];
     for (const [id, t] of this.tasks) {
-      if (t.status !== "running" && !hasPendingWorktree(t)) finished.push(id);
+      if (
+        id !== protectId &&
+        t.status !== "running" &&
+        !hasPendingWorktree(t)
+      ) {
+        finished.push(id);
+      }
     }
     let excess = finished.length - maxFinished;
     if (excess <= 0) return;
@@ -630,6 +646,7 @@ export class BackgroundTaskManager {
       agent: input.agent,
       description: input.description,
       metadata: input.metadata,
+      round: input.round ?? (input.kind === "subagent" ? 1 : undefined),
       timeoutMs,
       recovery: input.recovery ? { ...input.recovery, id } : undefined,
       child: null,
@@ -639,9 +656,27 @@ export class BackgroundTaskManager {
     this.tasks.set(id, task);
     const outputPath = writeOutputFile("", id);
     task.outputPath = outputPath;
+    this.beginRun(task, {
+      kind: input.kind,
+      run: input.run,
+      cancel: input.cancel,
+    });
     this.persist(this.snapshot(task));
     this.notify();
+    return this.snapshot(task);
+  }
 
+  private beginRun(
+    task: InternalTask,
+    input: {
+      kind: JobKind;
+      run: () => Promise<string>;
+      cancel?: (reason?: JobCancelReason) => void;
+    },
+  ): void {
+    const outputPath = task.outputPath!;
+    const timeoutMs =
+      task.timeoutMs === undefined ? this.jobTimeoutMs : task.timeoutMs;
     let active = true;
     let timedOut = false;
     let timeoutFallback: NodeJS.Timeout | undefined;
@@ -709,8 +744,86 @@ export class BackgroundTaskManager {
           );
         },
       );
+  }
 
-    return this.snapshot(task);
+  /** Reset a settled task record for another round without starting it. */
+  reopen(id: string): BackgroundTask | undefined {
+    const task = this.tasks.get(id);
+    if (!task || task.status === "running") return undefined;
+    this.assertCapacity(id);
+    this.resetForReopen(task);
+    const snapshot = this.snapshot(task);
+    this.persist(snapshot);
+    this.notify();
+    return snapshot;
+  }
+
+  /**
+   * Reopen a settled task and immediately run another round under the same id.
+   * Capacity is checked before any record mutation.
+   */
+  reopenProducedJob(
+    id: string,
+    run: (
+      registerCancel: (cancel: (reason?: JobCancelReason) => void) => void,
+    ) => Promise<string>,
+  ): BackgroundTask {
+    const task = this.tasks.get(id);
+    if (!task) throw new Error(`background job "${id}" not found`);
+    if (task.status === "running") {
+      throw new Error(`background job "${id}" is already running`);
+    }
+    this.assertCapacity(id);
+    this.resetForReopen(task);
+    let cancelWork: ((reason?: JobCancelReason) => void) | undefined;
+    let cancelRequested = false;
+    let cancelReason: JobCancelReason | undefined;
+    const requestCancel = (reason?: JobCancelReason): void => {
+      cancelRequested = true;
+      cancelReason = reason ?? cancelReason;
+      cancelWork?.(reason ?? cancelReason);
+    };
+    let resolveWork!: (output: string) => void;
+    let rejectWork!: (reason: unknown) => void;
+    const work = new Promise<string>((resolve, reject) => {
+      resolveWork = resolve;
+      rejectWork = reject;
+    });
+    this.beginRun(task, {
+      kind: task.type,
+      run: () => work,
+      cancel: (reason) => requestCancel(reason),
+    });
+    const snapshot = this.snapshot(task);
+    this.persist(snapshot);
+    this.notify();
+    try {
+      const started = run((cancel) => {
+        cancelWork = cancel;
+        if (cancelRequested) cancel(cancelReason);
+      });
+      Promise.resolve(started).then(resolveWork, rejectWork);
+    } catch (err) {
+      rejectWork(err);
+    }
+    return snapshot;
+  }
+
+  private resetForReopen(task: InternalTask): void {
+    if (task.timer) clearTimeout(task.timer);
+    task.timer = null;
+    if (task.pollTimer) clearInterval(task.pollTimer);
+    task.pollTimer = undefined;
+    task.cancelJob = undefined;
+    task.status = "running";
+    task.finishedAt = undefined;
+    task.durationMs = undefined;
+    task.error = undefined;
+    task.exitCode = null;
+    task.signal = null;
+    task.round = (task.round ?? 1) + 1;
+    task.waiters = [];
+    this.completedQueue = this.completedQueue.filter((id) => id !== task.id);
   }
 
   private attachSupervised(
@@ -944,6 +1057,7 @@ export class BackgroundTaskManager {
       description: t.description,
       metadata: t.metadata ? { ...t.metadata } : undefined,
       ...(t.timeoutMs !== undefined ? { timeoutMs: t.timeoutMs } : {}),
+      ...(t.round !== undefined ? { round: t.round } : {}),
       envelope: t.envelope,
       recovery: t.recovery
         ? {
@@ -972,6 +1086,7 @@ export class BackgroundTaskManager {
         | "description"
         | "title"
         | "path"
+        | "round"
       >
     >,
   ): BackgroundTask | undefined {
@@ -988,6 +1103,7 @@ export class BackgroundTaskManager {
     if (patch.description !== undefined) t.description = patch.description;
     if (patch.title !== undefined) t.title = patch.title;
     if (patch.path !== undefined) t.path = patch.path;
+    if (patch.round !== undefined) t.round = patch.round;
     const snapshot = this.snapshot(t);
     this.persist(snapshot);
     this.notify();

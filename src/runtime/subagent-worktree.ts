@@ -256,11 +256,19 @@ export class SubagentWorktreeService {
         `Baseline tree id is missing or not a tree: ${baselineTreeId}`,
       );
     }
-    if (this.get(taskId, workspace)) {
+    const existing = this.get(taskId, workspace);
+    if (
+      existing &&
+      existing.state !== "applied" &&
+      existing.state !== "discarded"
+    ) {
       throw new SubagentWorktreeError(
         "WORKTREE_EXISTS",
         `A worktree is already registered for task ${taskId} in ${workspace}`,
       );
+    }
+    if (existing) {
+      this.remove(existing.taskId, existing.workspaceRoot);
     }
     const worktreePath = this.worktreePathFor(workspace, taskId);
     if (existsSync(worktreePath)) {
