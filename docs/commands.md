@@ -65,24 +65,24 @@ Criteria may span multiple lines. `/goal set` starts a turn with the statement w
 
 ## Session
 
-| Command                                                      | Behavior                                                                                 |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `/rename [rename <title>]` (alias `/session`)                | Show session info or set the title.                                                      |
-| `/sessions [all]`                                            | Resume a session from this workspace, or from all workspaces.                            |
-| `/tree [entry-id] [--summarize\|--no-summary]`               | Browse the session tree, or navigate directly to an entry.                               |
-| `/fork`                                                      | Fork the session before a chosen user message.                                           |
-| `/clone`                                                     | Clone the current branch into a new session.                                             |
-| `/cd <directory>` (alias `/chdir`)                           | Change the working directory for tools and status.                                       |
-| `/search <query>`                                            | Print matching sessions with snippets.                                                   |
-| `/new` (alias `/clear`)                                      | Start a new session.                                                                     |
-| `/compact [focus]`                                           | Compact older context now.                                                               |
-| `/diff [--stat] [path]`                                      | Show workspace changes against git `HEAD`.                                               |
-| `/undo`                                                      | Revert the last turn's file changes and conversation pointer, on the active branch only. |
-| `/redo`                                                      | Restore what `/undo` removed.                                                            |
-| `/btw <question>`                                            | Ask a side question from session context (no tools, no history).                         |
-| `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                                                   |
-| `/usage`                                                     | Show token and cost totals per model used in the session.                                |
-| `/steer <message>`                                           | Inject a message into the active turn.                                                   |
+| Command                                                      | Behavior                                                                                               |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `/rename [rename <title>]` (alias `/session`)                | Show session info or set the title.                                                                    |
+| `/sessions [all]`                                            | Resume a session from this workspace, or from all workspaces.                                          |
+| `/tree [entry-id] [--summarize\|--no-summary]`               | Browse the session tree, or navigate directly to an entry.                                             |
+| `/fork`                                                      | Fork the session before a chosen user message.                                                         |
+| `/clone`                                                     | Clone the current branch into a new session.                                                           |
+| `/cd <directory>` (alias `/chdir`)                           | Change the working directory for tools and status.                                                     |
+| `/search <query>`                                            | Print matching sessions with snippets.                                                                 |
+| `/new` (alias `/clear`)                                      | Start a new session.                                                                                   |
+| `/compact [focus]`                                           | Compact older context now.                                                                             |
+| `/diff [--stat] [path]`                                      | Show workspace changes against git `HEAD`.                                                             |
+| `/undo`                                                      | Revert the last turn's file changes and conversation pointer, on the active branch only.               |
+| `/redo`                                                      | Restore what `/undo` removed.                                                                          |
+| `/btw <question>`                                            | Ask a side question from session context (no tools, no history).                                       |
+| `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                                                                 |
+| `/usage`                                                     | Show session token and cost totals, cache hit rate, per-model rows, and provider quota when available. |
+| `/steer <message>`                                           | Inject a message into the active turn.                                                                 |
 
 `/undo` also removes the last turn's rows from the TUI transcript and puts its prompt back in the input. `/redo` re-inserts those rows and clears the input if it still holds that prompt.
 

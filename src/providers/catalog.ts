@@ -4,9 +4,11 @@ import type { ThinkingLevelMap } from "../types.js";
 import { loadCredentials } from "../config/credentials.js";
 import { createProvider } from "./factory.js";
 import { mergeHeaders, type HeaderMap } from "./http-headers.js";
+import { catalogProviderPresets } from "./catalog-providers.js";
 import { MODEL_LIST_TIMEOUT_MS } from "./types.js";
 
-export type ProviderType = "openai-compatible" | "ollama" | "gemini";
+export type ProviderType =
+  "openai-compatible" | "anthropic" | "ollama" | "gemini";
 
 /** Capability defaults a preset declares for its models. */
 export interface PresetModelDefaults {
@@ -366,7 +368,18 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 ];
 
 export function getPreset(id: string): ProviderPreset | undefined {
-  return PROVIDER_PRESETS.find((p) => p.id === id);
+  const curated = PROVIDER_PRESETS.find((p) => p.id === id);
+  if (curated) return curated;
+  return catalogProviderPresets().find((p) => p.id === id);
+}
+
+/** Curated presets first, then every servable models.dev provider. */
+export function allProviderPresets(): ProviderPreset[] {
+  const curated = new Set(PROVIDER_PRESETS.map((preset) => preset.id));
+  return [
+    ...PROVIDER_PRESETS,
+    ...catalogProviderPresets().filter((preset) => !curated.has(preset.id)),
+  ];
 }
 
 /** Replace `${NAME}` with the environment value; unset names stay literal. */
@@ -438,7 +451,7 @@ export function availableProviderNames(
   for (const name of Object.keys(creds.apiKeys)) {
     if (getPreset(name)) names.add(name);
   }
-  for (const preset of PROVIDER_PRESETS) {
+  for (const preset of allProviderPresets()) {
     if (preset.keyEnv && process.env[preset.keyEnv]) names.add(preset.id);
   }
   return [...names];
@@ -549,11 +562,19 @@ export async function probeApiKey(
     }
 
     const base = (preset.baseUrl ?? "").replace(/\/$/, "");
-    const res = await fetch(`${base}/models`, {
-      headers: mergeHeaders(
-        { Authorization: `Bearer ${apiKey}` },
-        preset.headers,
-      ),
+    const isAnthropic = preset.type === "anthropic";
+    const apiRoot = isAnthropic
+      ? base.endsWith("/v1")
+        ? base
+        : `${base}/v1`
+      : base;
+    const res = await fetch(`${apiRoot}/models`, {
+      headers: isAnthropic
+        ? mergeHeaders(
+            { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+            preset.headers,
+          )
+        : mergeHeaders({ Authorization: `Bearer ${apiKey}` }, preset.headers),
       signal: controller.signal,
     });
     if (res.status === 401 || res.status === 403) {

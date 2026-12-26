@@ -33,7 +33,7 @@ export const STARTUP_TIPS: readonly string[] = [
   "/sessions all shows sessions from every workspace",
   "/cd changes the session workspace and keeps it on resume",
   "/export saves the transcript as markdown or JSON",
-  "/usage shows token and cost totals per model",
+  "/usage shows session tokens, cache hit rate, cost and quota per provider",
   "/init creates or refreshes AGENTS.md for this repo",
   "/review reviews changes, a commit, a branch, or a PR",
   "/model provider/model switches models directly",

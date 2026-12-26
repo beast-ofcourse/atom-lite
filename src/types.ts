@@ -100,6 +100,8 @@ export interface TokenUsage {
   cacheRead?: number;
   /** Prompt tokens written into the provider's prompt cache, when reported. */
   cacheWrite?: number;
+  /** Provider-reported USD bill for this response, when the provider returns one. */
+  cost?: number;
 }
 
 export type FinishReason =

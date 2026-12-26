@@ -6,49 +6,15 @@ import type {
   CacheProfileSummary,
 } from "../context/cache-diagnostics.js";
 import type { TokenUsage } from "../types.js";
+import {
+  computeUsageCost,
+  resolveModelPricing,
+  type ModelPricing,
+  type PricingMap,
+} from "./pricing.js";
 
-/** Explicit price for a model, in USD per one million tokens. */
-export interface ModelPricing {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-}
-
-export type PricingMap = Record<string, ModelPricing>;
-
-/**
- * Cost of a call and the counterfactual cost with no cache reuse. Missing
- * rates are treated as zero; absent pricing yields no monetary fields at all.
- */
-export function computeUsageCost(
-  pricing: ModelPricing | undefined,
-  usage: TokenUsage,
-): { costUsd: number; costIfNoCacheUsd: number } | undefined {
-  if (
-    !pricing ||
-    (pricing.input === undefined && pricing.output === undefined)
-  ) {
-    return undefined;
-  }
-  const inputRate = (pricing.input ?? 0) / 1_000_000;
-  const outputRate = (pricing.output ?? 0) / 1_000_000;
-  const readRate = (pricing.cacheRead ?? pricing.input ?? 0) / 1_000_000;
-  const writeRate = (pricing.cacheWrite ?? pricing.input ?? 0) / 1_000_000;
-  const input = usage.input ?? 0;
-  const output = usage.output ?? 0;
-  const cachedRead = usage.cacheRead ?? 0;
-  const cachedWrite = usage.cacheWrite ?? 0;
-  return {
-    costUsd:
-      input * inputRate +
-      output * outputRate +
-      cachedRead * readRate +
-      cachedWrite * writeRate,
-    costIfNoCacheUsd:
-      (input + cachedRead + cachedWrite) * inputRate + output * outputRate,
-  };
-}
+export { computeUsageCost };
+export type { ModelPricing, PricingMap };
 
 /** Reported token counts for one model call. Unreported fields are null. */
 export interface LedgerUsage {
@@ -91,7 +57,7 @@ export interface UsageRecord extends UsageAttribution {
   cacheProfile?: CacheProfileSummary;
   /** Why this call missed the prompt cache, when attributed. */
   cacheMiss?: CacheMiss;
-  /** Present only when an explicit price is configured for the model. */
+  /** Present only when a price resolved for the model. */
   costUsd?: number;
   costIfNoCacheUsd?: number;
 }
@@ -100,7 +66,7 @@ export interface UsageLedger {
   record(record: UsageRecord): void;
   /** In-memory copy of recorded records, when the implementation keeps one. */
   records?: UsageRecord[];
-  /** Optional explicit prices, keyed by model id. Never fetched remotely. */
+  /** Explicit user prices, keyed by `provider/model` or bare model id. */
   prices?: PricingMap;
 }
 
@@ -129,7 +95,10 @@ export function recordModelUsage(
 ): void {
   if (!ledger) return;
   try {
-    const cost = computeUsageCost(ledger.prices?.[context.model], usage);
+    const pricing = resolveModelPricing(context.provider, context.model, {
+      userPrices: ledger.prices,
+    });
+    const cost = computeUsageCost(pricing?.pricing, usage);
     ledger.record({
       timestamp: new Date().toISOString(),
       ...context,

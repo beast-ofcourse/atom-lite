@@ -518,7 +518,7 @@ Settings for the optional per-call usage ledger. See [Telemetry](./telemetry.md)
 | `ledgerPath`    | non-empty string \| null | `null`  | Ledger file path. `null` uses the user config directory.        |
 | `prices`        | object                   | `{}`    | Per-model prices in USD per million tokens.                     |
 
-Each `prices` entry is keyed by model id and accepts these rates:
+Each `prices` entry is keyed by `provider/model` (or a bare model id) and overrides curated and models.dev rates. Without a matching entry, rates come from curated overrides and then the exact provider's models.dev catalog row; a model never borrows rates from another provider. Each entry accepts these rates:
 
 | Key          | Type        | Default | Description                            |
 | ------------ | ----------- | ------- | -------------------------------------- |

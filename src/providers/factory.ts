@@ -2,6 +2,7 @@ import type { Config } from "../config/schema.js";
 import type { ProviderCacheConfig } from "../types.js";
 import { resolveApiKey } from "../config/credentials.js";
 import { OpenAICompatibleAdapter } from "./openai-compatible.js";
+import { AnthropicAdapter } from "./anthropic.js";
 import { OllamaAdapter } from "./ollama.js";
 import { GeminiAdapter } from "./gemini.js";
 import { FakeProvider } from "./fake.js";
@@ -48,6 +49,22 @@ export function createProvider(
       supportsVision: pcfg.supportsVision,
       cache: pcfg.cache,
       modelCaches: pcfg.models,
+    });
+  }
+  if (pcfg.type === "anthropic") {
+    const apiKey = resolveApiKey(name, {
+      apiKeyEnv: pcfg.apiKeyEnv,
+      inline: pcfg.apiKey,
+    });
+    const model = modelOverride ?? pcfg.model ?? "";
+    return new AnthropicAdapter({
+      id: name,
+      baseUrl: pcfg.baseUrl,
+      model,
+      apiKey,
+      headers: pcfg.headers,
+      contextWindow: pcfg.contextWindow,
+      supportsVision: pcfg.supportsVision,
     });
   }
   if (pcfg.type === "ollama") {

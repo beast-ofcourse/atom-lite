@@ -107,7 +107,7 @@ import {
   type ValidatedGoalVerdict,
 } from "../runtime/goal-review.js";
 import { modelRequestOptions, runModelTurn } from "./model-turn.js";
-import { computeUsageCost } from "../usage/ledger.js";
+import { costForUsage } from "../usage/pricing.js";
 import { eventToMessage, type SessionEvent } from "../sessions/events.js";
 import {
   contextMessagesFromEntries,
@@ -3014,6 +3014,7 @@ export class AgentRuntime {
                     ((event: unknown) => void) | undefined,
                   extensionDispatch: this.extensionDispatch,
                   prices: this.usageLedger?.prices,
+                  provider: this.provider.id,
                   model: this.model,
                 });
                 await recoveryRecorder.recordAssistant(
@@ -3097,6 +3098,7 @@ export class AgentRuntime {
           onEvent: this.onEvent as ((event: unknown) => void) | undefined,
           extensionDispatch: this.extensionDispatch,
           prices: this.usageLedger?.prices,
+          provider: this.provider.id,
           model: this.model,
         });
         const text = await recorder.recordAssistant(response, streamedText);
@@ -3133,11 +3135,10 @@ export class AgentRuntime {
             this.cumulativeOutput += u.output ?? 0;
             this.cumulativeCacheRead += u.cacheRead ?? 0;
             this.cumulativeCacheWrite += u.cacheWrite ?? 0;
-            const pricing = this.usageLedger?.prices?.[this.model];
-            if (pricing) {
-              const cost = computeUsageCost(pricing, u);
-              if (cost) this.cumulativeCost += cost.costUsd;
-            }
+            const cost = costForUsage(this.provider.id, this.model, u, {
+              userPrices: this.usageLedger?.prices,
+            });
+            if (cost !== undefined) this.cumulativeCost += cost;
             this.latestCacheHitRate =
               promptTokens > 0
                 ? ((u.cacheRead ?? 0) / promptTokens) * 100

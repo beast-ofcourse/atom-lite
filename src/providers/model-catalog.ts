@@ -1,5 +1,6 @@
 import type { Model, ProviderMap, ReasoningOption } from "@opencode-ai/models";
 import { createRequire } from "node:module";
+import type { ModelPricing } from "../usage/pricing.js";
 import type { ModelInfo, ModelVariant, ThinkingLevelMap } from "../types.js";
 import {
   contextWindowFromModelEntry,
@@ -39,6 +40,8 @@ export interface CatalogEntry {
   reasoningOptions?: ReasoningOption[];
   thinkingLevelMap?: ThinkingLevelMap;
   supportsVision?: boolean;
+  /** USD per million tokens, when the exact provider publishes rates. */
+  pricing?: ModelPricing;
 }
 
 const SEED: Record<string, CatalogEntry[]> = seed as Record<
@@ -123,10 +126,35 @@ export function clearRemoteCatalog(): void {
   remoteProviders = undefined;
 }
 
+export function getRemoteProviders(): ProviderMap | undefined {
+  return remoteProviders;
+}
+
 function positive(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : undefined;
+}
+
+function nonNegativeRate(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function pricingFromCost(cost: Model["cost"]): ModelPricing | undefined {
+  if (!cost) return undefined;
+  const input = nonNegativeRate(cost.input);
+  const output = nonNegativeRate(cost.output);
+  const cacheRead = nonNegativeRate(cost.cache_read);
+  const cacheWrite = nonNegativeRate(cost.cache_write);
+  if (input === undefined && output === undefined) return undefined;
+  const pricing: ModelPricing = {};
+  if (input !== undefined) pricing.input = input;
+  if (output !== undefined) pricing.output = output;
+  if (cacheRead !== undefined) pricing.cacheRead = cacheRead;
+  if (cacheWrite !== undefined) pricing.cacheWrite = cacheWrite;
+  return pricing;
 }
 
 function catalogProviderId(provider: string): string {
@@ -151,6 +179,7 @@ function legacyLookup(
 }
 
 function fromSdkModel(model: Model): CatalogEntry {
+  const pricing = pricingFromCost(model.cost);
   return {
     id: model.id,
     contextWindow: positive(model.limit?.context),
@@ -158,6 +187,7 @@ function fromSdkModel(model: Model): CatalogEntry {
     reasoning: model.reasoning === true,
     reasoningOptions: model.reasoning_options,
     supportsVision: supportsVisionFromModelEntry(model),
+    ...(pricing ? { pricing } : {}),
   };
 }
 

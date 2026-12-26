@@ -1,6 +1,6 @@
 import type { Message } from "../types.js";
 import type { AtomEvent } from "../extensions/types.js";
-import { computeUsageCost } from "../usage/ledger.js";
+import { costForUsage, type PricingMap } from "../usage/pricing.js";
 
 export interface TurnRecorderOptions {
   session: {
@@ -13,6 +13,7 @@ export interface TurnRecorderOptions {
     payload: any,
   ) => Promise<any[]> | any[];
   prices?: Record<string, unknown> | undefined;
+  provider?: string;
   model?: string;
 }
 
@@ -21,6 +22,7 @@ export class TurnRecorder {
   private onEvent: TurnRecorderOptions["onEvent"];
   private extensionDispatch: TurnRecorderOptions["extensionDispatch"];
   private prices: TurnRecorderOptions["prices"];
+  private provider: TurnRecorderOptions["provider"];
   private model: TurnRecorderOptions["model"];
 
   constructor(options: TurnRecorderOptions) {
@@ -28,6 +30,7 @@ export class TurnRecorder {
     this.onEvent = options.onEvent;
     this.extensionDispatch = options.extensionDispatch;
     this.prices = options.prices;
+    this.provider = options.provider;
     this.model = options.model;
   }
 
@@ -97,10 +100,12 @@ export class TurnRecorder {
           ? message.content
           : "");
     if (response.usage) {
-      const pricing = this.prices?.[this.model ?? ""];
-      const cost = pricing
-        ? computeUsageCost(pricing as any, response.usage as any)?.costUsd
-        : undefined;
+      const cost = costForUsage(
+        this.provider,
+        this.model ?? "",
+        response.usage,
+        { userPrices: this.prices as PricingMap | undefined },
+      );
       const usageEvent = {
         type: "usage",
         input: response.usage.input,
@@ -108,6 +113,7 @@ export class TurnRecorder {
         cacheRead: response.usage.cacheRead,
         cacheWrite: response.usage.cacheWrite,
         cost,
+        ...(this.provider ? { provider: this.provider } : {}),
         model: this.model,
         elapsedMs: response.elapsedMs,
         thinkingMs: response.thinkingMs,

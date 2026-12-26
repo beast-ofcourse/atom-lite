@@ -80,7 +80,7 @@ export interface CommandContext {
     entryId: string,
     options?: TreeNavigationOptions,
   ): void | Promise<void>;
-  showUsage(): void;
+  showUsage(): void | Promise<void>;
   searchSessions(query: string): void;
   renameSession(title: string): void;
   listExtensions(): string;
@@ -893,7 +893,7 @@ export function createCommandRegistry(
     description: "show per-model usage breakdown",
     category: "Session",
     run(ctx) {
-      ctx.showUsage();
+      return ctx.showUsage();
     },
   });
 

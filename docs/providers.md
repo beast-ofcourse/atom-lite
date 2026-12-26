@@ -27,6 +27,23 @@ A provider profile names an endpoint, a model, and a credential source.
 
 Every profile requires `type` and `model`. `baseUrl` defaults per adapter. A profile can also set `headers`, `options`, `think`, `keepAlive`, `cache`, and `contextWindow`. See [Config](./config.md#providersname) for the full field table.
 
+## models.dev catalog
+
+Atom-lite loads the [models.dev](https://models.dev) catalog (`/api.json`) and derives a provider for every entry that publishes an OpenAI-compatible or Anthropic API shape and a valid HTTPS (or loopback HTTP) `api` URL. The curated presets in `src/providers/catalog.ts` take precedence for their slugs; catalog providers fill the rest, sorted by id. Each derived provider uses the catalog's `name`, `api`, `env` key variable, and chat models.
+
+The catalog is cached in the user cache directory for 24 hours and falls back to the bundled `@opencode-ai/models` snapshot when offline. Model facts resolve per field with this priority: explicit config, live `/models` metadata, curated presets and pricing overrides, then models.dev, then defaults with no cost estimate.
+
+Use any catalog provider by id:
+
+```bash
+export GROQ_API_KEY="..."
+atom-lite --provider groq
+```
+
+Or pick it from `/provider`. Pricing for `/usage` resolves from `usage.prices` in config first, then curated overrides in `src/usage/pricing-overrides.json`, then the exact provider's models.dev rates; a model never borrows rates from another provider. Provider-reported per-response costs (for example OpenRouter's `usage.cost`) take precedence over table rates.
+
+`/usage` shows the session total, cache hit rate, cost, per-provider/model rows, and live quota when the provider exposes an endpoint. Providers without a quota endpoint print `no usage endpoint`.
+
 ## Default provider
 
 The built-in `kilo` profile points at `https://api.kilo.ai/api/gateway` with `kilo-auto/free`. It needs no key and is rate-limited for anonymous use. Override for one run:

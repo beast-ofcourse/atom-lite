@@ -97,7 +97,6 @@ import {
 import type { Theme } from "./theme.js";
 import { purgeOrphanCheckpoints } from "../runtime/legacy-checkpoint-purge.js";
 import type { ApprovalDecision } from "./approval-prompt.js";
-import { formatTokens } from "../providers/context-window.js";
 import {
   DEFAULT_VARIANT_ID,
   resolveModelCapabilities,
@@ -113,7 +112,15 @@ import {
 import { exitHeadless } from "./headless-exit.js";
 import { runSessionListRequest } from "./session-list.js";
 import type { WebModel } from "../web/protocol.js";
-import { getUsageBreakdown } from "../usage/ledger.js";
+import {
+  buildSessionUsageSummary,
+  formatSessionUsage,
+} from "../usage/session-summary.js";
+import {
+  fetchProviderUsage,
+  hasQuotaEndpoint,
+  type ProviderUsageState,
+} from "../providers/quota.js";
 
 import { AgentRuntime, sessionSelectionForSession } from "../agent/loop.js";
 import { generateBranchSummary } from "../sessions/branch-summary.js";
@@ -200,13 +207,13 @@ import { rewritePrompt } from "../prompt-rewrite.js";
 import { setHeader } from "../providers/http-headers.js";
 import {
   availableProviderNames,
+  allProviderPresets,
   getPreset,
   listModelsForProvider,
   materializeProviderConfig,
   presetModelDefaults,
   probeApiKey,
   providerLabel,
-  PROVIDER_PRESETS,
   type ProviderPreset,
 } from "../providers/catalog.js";
 import {
@@ -385,9 +392,13 @@ export async function run(args: string[]): Promise<void> {
     return;
   }
 
-  void import("../providers/remote-catalog.js")
-    .then((module) => module.startRemoteCatalogRefresh())
-    .catch(() => {});
+  try {
+    const remoteCatalog = await import("../providers/remote-catalog.js");
+    remoteCatalog.ensureRemoteCatalogLoaded();
+    remoteCatalog.startRemoteCatalogRefresh();
+  } catch {
+    // Offline or broken cache: provider lookups fall back to bundled data.
+  }
 
   const configWarnings: string[] = [];
   let config = loadConfig({
@@ -1441,7 +1452,7 @@ export async function run(args: string[]): Promise<void> {
       };
     };
     const webProviders = () =>
-      PROVIDER_PRESETS.map((preset) => {
+      allProviderPresets().map((preset) => {
         const key = preset.requiresKey
           ? resolveApiKey(preset.id, { apiKeyEnv: preset.keyEnv })
           : null;
@@ -3150,19 +3161,46 @@ export async function run(args: string[]): Promise<void> {
     applyBashOnly(config.runtime.bashOnly);
   }
 
-  function showUsage(): void {
-    const records = usageLedger?.records ?? [];
-    const breakdown = getUsageBreakdown(records);
-    if (breakdown.length === 0) {
-      appendLine("no recorded usage");
-      return;
+  async function showUsage(): Promise<void> {
+    const summary = buildSessionUsageSummary(session.events ?? [], {
+      currentProvider: provider.id,
+      currentModel: currentModelLabel(),
+      includeProvider: provider.id,
+    });
+    const quotas: Record<string, ProviderUsageState> = {};
+    for (const section of summary.providers) {
+      quotas[section.provider] = hasQuotaEndpoint(section.provider)
+        ? { status: "loading" }
+        : { status: "unsupported" };
     }
-    appendLine("usage by model:");
-    for (const e of breakdown) {
-      appendLine(
-        `  ${e.key}: $${e.cost.toFixed(3)} (${formatTokens(e.tokens)} tokens)`,
-      );
-    }
+    const render = () =>
+      formatSessionUsage(summary, {
+        currentProvider: provider.id,
+        quotas,
+      }).join("\n");
+    const block = new Text(theme.tokens.text(render()));
+    transcript.add(block);
+    tui.requestRender();
+    await Promise.all(
+      summary.providers.map(async (section) => {
+        const slug = section.provider;
+        if (!hasQuotaEndpoint(slug)) return;
+        const preset = getPreset(slug);
+        const pcfg = profileConfig(slug);
+        const apiKey = resolveApiKey(slug, {
+          apiKeyEnv:
+            (typeof pcfg?.apiKeyEnv === "string" ? pcfg.apiKeyEnv : null) ??
+            preset?.keyEnv ??
+            null,
+          inline: typeof pcfg?.apiKey === "string" ? pcfg.apiKey : null,
+        });
+        quotas[slug] = await fetchProviderUsage(slug, {
+          apiKey: apiKey ?? undefined,
+        });
+      }),
+    );
+    block.setText(theme.tokens.text(render()));
+    tui.requestRender();
   }
 
   function syncGoalPanel(): void {
@@ -3593,7 +3631,7 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function providerItems(): PickerItem[] {
-    return PROVIDER_PRESETS.map((preset) => {
+    return allProviderPresets().map((preset) => {
       const configured = Boolean(profileConfig(preset.id));
       const key = preset.requiresKey
         ? resolveApiKey(preset.id, { apiKeyEnv: preset.keyEnv })

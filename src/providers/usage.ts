@@ -59,7 +59,89 @@ export function parseOpenAIUsage(raw: any): TokenUsage | undefined {
 
   if (cached !== undefined) usage.cacheRead = cached;
   if (write !== undefined) usage.cacheWrite = write;
+  if (
+    typeof raw.cost === "number" &&
+    Number.isFinite(raw.cost) &&
+    raw.cost > 0
+  ) {
+    usage.cost = raw.cost;
+  }
 
+  return usage;
+}
+
+/**
+ * Normalize Anthropic Messages usage (`message_start` + `message_delta`).
+ * Anthropic's `input_tokens` excludes cache reads/writes already.
+ */
+export function parseAnthropicUsage(raw: any): TokenUsage | undefined {
+  if (!raw) return undefined;
+  const input =
+    typeof raw.input_tokens === "number" ? raw.input_tokens : undefined;
+  const output =
+    typeof raw.output_tokens === "number" ? raw.output_tokens : undefined;
+  const cacheRead =
+    typeof raw.cache_read_input_tokens === "number"
+      ? raw.cache_read_input_tokens
+      : undefined;
+  const cacheWrite =
+    typeof raw.cache_creation_input_tokens === "number"
+      ? raw.cache_creation_input_tokens
+      : undefined;
+  if (
+    input === undefined &&
+    output === undefined &&
+    cacheRead === undefined &&
+    cacheWrite === undefined
+  ) {
+    return undefined;
+  }
+  const usage: TokenUsage = {
+    input,
+    output,
+    total: (input ?? 0) + (output ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0),
+  };
+  if (cacheRead !== undefined) usage.cacheRead = cacheRead;
+  if (cacheWrite !== undefined) usage.cacheWrite = cacheWrite;
+  if (
+    typeof raw.cost === "number" &&
+    Number.isFinite(raw.cost) &&
+    raw.cost > 0
+  ) {
+    usage.cost = raw.cost;
+  }
+  return usage;
+}
+
+/** Normalize OpenAI Responses API usage (`input_tokens` includes cached). */
+export function parseResponsesUsage(raw: any): TokenUsage | undefined {
+  if (!raw) return undefined;
+  const cached =
+    typeof raw.input_tokens_details?.cached_tokens === "number"
+      ? raw.input_tokens_details.cached_tokens
+      : undefined;
+  const prompt =
+    typeof raw.input_tokens === "number" ? raw.input_tokens : undefined;
+  const output =
+    typeof raw.output_tokens === "number" ? raw.output_tokens : undefined;
+  if (prompt === undefined && output === undefined) return undefined;
+  const usage: TokenUsage = {
+    input:
+      prompt === undefined ? undefined : Math.max(0, prompt - (cached ?? 0)),
+    output,
+    total:
+      typeof raw.total_tokens === "number"
+        ? raw.total_tokens
+        : (prompt ?? 0) + (output ?? 0),
+  };
+  if (cached !== undefined) usage.cacheRead = cached;
+  if (
+    typeof raw.cost === "number" &&
+    Number.isFinite(raw.cost) &&
+    raw.cost > 0
+  ) {
+    usage.cost = raw.cost;
+  }
   return usage;
 }
 
