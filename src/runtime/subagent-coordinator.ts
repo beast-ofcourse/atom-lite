@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import {
+  readdir as readdirAsync,
+  readlink as readlinkAsync,
+  stat as statAsync,
+} from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent, SubagentStartInfo } from "../agent/types.js";
@@ -247,32 +252,55 @@ function excerpt(bytes: string): string {
 type WorkspaceManifest = Map<string, string>;
 
 /**
- * Content manifest for workspaces without git. Snapshot-based isolation
+ * Metadata manifest for workspaces without git. Snapshot-based isolation
  * would silently skip detection there, so non-git runs compare this instead.
+ * Size, nanosecond timestamps, inode and mode detect a write without reading
+ * every file; ctime changes even when a tool restores mtime.
  */
-function captureWorkspaceManifest(root: string): WorkspaceManifest {
+async function captureWorkspaceManifest(
+  root: string,
+): Promise<WorkspaceManifest> {
   const manifest: WorkspaceManifest = new Map();
-  const walk = (dir: string, prefix: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )) {
-      if (entry.name === ".git") continue;
-      const absolute = join(dir, entry.name);
-      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        manifest.set(`${relativePath}/`, "directory");
-        walk(absolute, relativePath);
-      } else if (entry.isSymbolicLink()) {
-        manifest.set(relativePath, `symlink:${readlinkSync(absolute)}`);
-      } else if (entry.isFile()) {
-        manifest.set(
-          relativePath,
-          createHash("sha1").update(readFileSync(absolute)).digest("hex"),
-        );
-      }
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await readdirAsync(dir, { withFileTypes: true });
+    } catch {
+      return;
     }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    await Promise.all(
+      entries.map(async (entry) => {
+        if (entry.name === ".git") return;
+        const absolute = join(dir, entry.name);
+        const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          manifest.set(`${relativePath}/`, "directory");
+          await walk(absolute, relativePath);
+        } else if (entry.isSymbolicLink()) {
+          try {
+            manifest.set(
+              relativePath,
+              `symlink:${await readlinkAsync(absolute)}`,
+            );
+          } catch {
+            manifest.set(relativePath, "symlink:unreadable");
+          }
+        } else if (entry.isFile()) {
+          try {
+            const stat = await statAsync(absolute, { bigint: true });
+            manifest.set(
+              relativePath,
+              `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}:${stat.mode}`,
+            );
+          } catch {
+            manifest.set(relativePath, "unreadable");
+          }
+        }
+      }),
+    );
   };
-  walk(root, "");
+  await walk(root, "");
   return manifest;
 }
 
@@ -593,7 +621,7 @@ export class SubagentCoordinator {
       const baselineTreeId = await Snapshot.capture(ctx.workspace);
       throwIfAborted(controller.signal);
       if (!baselineTreeId)
-        baselineManifest = captureWorkspaceManifest(ctx.workspace);
+        baselineManifest = await captureWorkspaceManifest(ctx.workspace);
       if (!baselineTreeId && isolation === "worktree") {
         throw new SubagentWorktreeError(
           "ISOLATION_UNAVAILABLE",
@@ -857,7 +885,7 @@ export class SubagentCoordinator {
               })
             : manifestChanges(
                 baselineManifest ?? new Map(),
-                captureWorkspaceManifest(ctx.workspace),
+                await captureWorkspaceManifest(ctx.workspace),
               );
           if (changed.length > 0) {
             throw Object.assign(
@@ -1253,7 +1281,7 @@ export class SubagentCoordinator {
       if (!input.baselineManifest) return { changedFiles: [] };
       const changedFiles = manifestChanges(
         input.baselineManifest,
-        captureWorkspaceManifest(taskRoot),
+        await captureWorkspaceManifest(taskRoot),
       );
       return {
         changedFiles,
