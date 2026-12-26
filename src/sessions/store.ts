@@ -826,19 +826,10 @@ function summarizeEvents(
   };
 }
 
-// Metadata contract for logs past the full-parse window: non-tree logs are
-// scanned raw for metadata and counts in one pass. Tree logs need parent links
-// for the active-branch count, so they are parsed once from the same buffer.
-// Search text stays lazy (full parse on demand) because listing does not need it.
-function scanLargeLog(
-  filePath: string,
-  fallbackUpdatedAt: string,
+function summarizeScanned(
+  scanned: ReturnType<typeof scanLogMetadata>,
+  messageCount?: number,
 ): LargeLogSummary {
-  const buffer = readFileSync(filePath);
-  if (buffer.includes('"parentId"')) {
-    return summarizeEvents(parseEventsBuffer(buffer), fallbackUpdatedAt);
-  }
-  const scanned = scanLogMetadata(buffer);
   const started = scanned.started;
   return {
     workspace:
@@ -856,10 +847,32 @@ function scanLargeLog(
       ),
     ),
     eventCount: scanned.eventCount,
-    messageCount: scanned.messageCount,
+    messageCount: messageCount ?? scanned.messageCount,
     parentSession: scanned.parentSession,
     role: scanned.role,
   };
+}
+
+// Metadata contract for logs past the full-parse window: one raw scan finds
+// the newest rename/directory change anywhere in the log (never only the
+// head/tail), so listing and resumeLatest agree with a full parse. The scan
+// follows tree parent links from the serialized id/parentId tail; logs whose
+// tail shape is not recognized fall back to one full parse from the same
+// buffer. Search text stays lazy (full parse on demand) because listing does
+// not need it.
+function scanLargeLog(
+  filePath: string,
+  fallbackUpdatedAt: string,
+): LargeLogSummary {
+  const buffer = readFileSync(filePath);
+  const scanned = scanLogMetadata(buffer);
+  if (scanned.hasTreeFields) {
+    if (scanned.treeMessageCount !== undefined) {
+      return summarizeScanned(scanned, scanned.treeMessageCount);
+    }
+    return summarizeEvents(parseEventsBuffer(buffer), fallbackUpdatedAt);
+  }
+  return summarizeScanned(scanned);
 }
 
 /** Workspace and last-event time for resumeLatest, from one raw scan. */
