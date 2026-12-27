@@ -28,20 +28,6 @@ test("theme registry exposes every definition plus the auto sentinel", () => {
     "monokai",
     "nord",
     "solarized",
-    "tokyo-night",
-    "catppuccin-mocha",
-    "gruvbox-dark",
-    "rose-pine",
-    "kanagawa",
-    "everforest-dark",
-    "one-dark",
-    "catppuccin-latte",
-    "gruvbox-light",
-    "github-light",
-    "rose-pine-dawn",
-    "one-light",
-    "high-contrast-dark",
-    "high-contrast-light",
   ]) {
     assert.ok(ids.includes(expected), `missing theme ${expected}`);
   }

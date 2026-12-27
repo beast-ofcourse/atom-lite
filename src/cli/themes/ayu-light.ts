@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "ayu-light",
+  label: "Ayu Light",
+  description: "Warm light palette with orange, blue, and green accents",
+  mode: "light",
+  colors: {
+    text: "#5c6166",
+    user: "#399ee6",
+    dim: "#8a8f94",
+    accent: "#fa8d3e",
+    success: "#86b300",
+    warning: "#f2ae49",
+    error: "#f07171",
+    border: "#d8d9da",
+    selection: "default",
+    status: "#8a8f94",
+    banner: "#a37acc",
+    heading: "#399ee6",
+    link: "#399ee6",
+    code: "#86b300",
+    quote: "#8a8f94",
+    diffAdded: "#86b300",
+    diffRemoved: "#f07171",
+    diffContext: "#8a8f94",
+    approval: "#f2ae49",
+  },
+  surfaces: {
+    toolPending: "#e8e9ea",
+    toolSuccess: "#e1ebd6",
+    toolError: "#f4dfe0",
+    diffAdded: "#86b300",
+    diffRemoved: "#f07171",
+  },
+});

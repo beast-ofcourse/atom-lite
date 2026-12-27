@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "zenburn",
+  label: "Zenburn",
+  description: "Low-contrast muted palette for long sessions",
+  mode: "dark",
+  colors: {
+    text: "#dcdccc",
+    user: "#8cd0d3",
+    dim: "#8f8f8f",
+    accent: "#93e0e3",
+    success: "#7f9f7f",
+    warning: "#f0dfaf",
+    error: "#cc9393",
+    border: "#5f5f5f",
+    selection: "default",
+    status: "#8f8f8f",
+    banner: "#dc8cc3",
+    heading: "#f0dfaf",
+    link: "#8cd0d3",
+    code: "#7f9f7f",
+    quote: "#8f8f8f",
+    diffAdded: "#7f9f7f",
+    diffRemoved: "#cc9393",
+    diffContext: "#8f8f8f",
+    approval: "#dfaf8f",
+  },
+  surfaces: {
+    toolPending: "#4a4a4a",
+    toolSuccess: "#3f5545",
+    toolError: "#5c3f3f",
+    diffAdded: "#7f9f7f",
+    diffRemoved: "#cc9393",
+  },
+});

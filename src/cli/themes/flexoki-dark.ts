@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "flexoki-dark",
+  label: "Flexoki Dark",
+  description: "Ink-black dark palette with warm paper accents",
+  mode: "dark",
+  colors: {
+    text: "#cecdc3",
+    user: "#4385be",
+    dim: "#6f6e69",
+    accent: "#da702c",
+    success: "#879a39",
+    warning: "#d0a215",
+    error: "#d14d41",
+    border: "#343331",
+    selection: "default",
+    status: "#6f6e69",
+    banner: "#8b7ec8",
+    heading: "#da702c",
+    link: "#4385be",
+    code: "#879a39",
+    quote: "#6f6e69",
+    diffAdded: "#879a39",
+    diffRemoved: "#d14d41",
+    diffContext: "#6f6e69",
+    approval: "#d0a215",
+  },
+  surfaces: {
+    toolPending: "#1c1b1a",
+    toolSuccess: "#24301f",
+    toolError: "#38201e",
+    diffAdded: "#879a39",
+    diffRemoved: "#d14d41",
+  },
+});

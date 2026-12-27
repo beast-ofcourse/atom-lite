@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "solarized-dark",
+  label: "Solarized Dark",
+  description: "Warm deep-teal dark palette from the Solarized family",
+  mode: "dark",
+  colors: {
+    text: "#839496",
+    user: "#268bd2",
+    dim: "#586e75",
+    accent: "#268bd2",
+    success: "#859900",
+    warning: "#b58900",
+    error: "#dc322f",
+    border: "#073642",
+    selection: "default",
+    status: "#586e75",
+    banner: "#d33682",
+    heading: "#268bd2",
+    link: "#2aa198",
+    code: "#859900",
+    quote: "#586e75",
+    diffAdded: "#859900",
+    diffRemoved: "#dc322f",
+    diffContext: "#586e75",
+    approval: "#b58900",
+  },
+  surfaces: {
+    toolPending: "#073642",
+    toolSuccess: "#18382f",
+    toolError: "#3a2227",
+    diffAdded: "#859900",
+    diffRemoved: "#dc322f",
+  },
+});

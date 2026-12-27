@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "papercolor-light",
+  label: "PaperColor Light",
+  description: "High-clarity light palette with blue and magenta accents",
+  mode: "light",
+  colors: {
+    text: "#444444",
+    user: "#0087af",
+    dim: "#808080",
+    accent: "#0087af",
+    success: "#008700",
+    warning: "#d7af00",
+    error: "#af0000",
+    border: "#d0d0d0",
+    selection: "default",
+    status: "#808080",
+    banner: "#d70087",
+    heading: "#0087af",
+    link: "#005f87",
+    code: "#008700",
+    quote: "#808080",
+    diffAdded: "#008700",
+    diffRemoved: "#af0000",
+    diffContext: "#808080",
+    approval: "#d75f00",
+  },
+  surfaces: {
+    toolPending: "#e4e4e4",
+    toolSuccess: "#d9e6d9",
+    toolError: "#efdada",
+    diffAdded: "#008700",
+    diffRemoved: "#af0000",
+  },
+});

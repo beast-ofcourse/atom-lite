@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "vitesse-light",
+  label: "Vitesse Light",
+  description: "Structured light palette with subdued green and blue accents",
+  mode: "light",
+  colors: {
+    text: "#393a34",
+    user: "#2e6f9e",
+    dim: "#8c8c8c",
+    accent: "#2e6f9e",
+    success: "#59873a",
+    warning: "#b07c00",
+    error: "#ab5959",
+    border: "#e0e0e0",
+    selection: "default",
+    status: "#8c8c8c",
+    banner: "#7a4f9e",
+    heading: "#2e6f9e",
+    link: "#2a8086",
+    code: "#59873a",
+    quote: "#8c8c8c",
+    diffAdded: "#59873a",
+    diffRemoved: "#ab5959",
+    diffContext: "#8c8c8c",
+    approval: "#a65e00",
+  },
+  surfaces: {
+    toolPending: "#f0f0ef",
+    toolSuccess: "#e2ead9",
+    toolError: "#f3e0df",
+    diffAdded: "#59873a",
+    diffRemoved: "#ab5959",
+  },
+});

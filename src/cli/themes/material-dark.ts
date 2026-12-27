@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "material-dark",
+  label: "Material Dark",
+  description: "Cool purple-dark palette with soft pastel accents",
+  mode: "dark",
+  colors: {
+    text: "#a6accd",
+    user: "#82aaff",
+    dim: "#676e95",
+    accent: "#82aaff",
+    success: "#c3e88d",
+    warning: "#ffcb6b",
+    error: "#f07178",
+    border: "#444267",
+    selection: "default",
+    status: "#676e95",
+    banner: "#c792ea",
+    heading: "#c792ea",
+    link: "#89ddff",
+    code: "#c3e88d",
+    quote: "#676e95",
+    diffAdded: "#c3e88d",
+    diffRemoved: "#f07178",
+    diffContext: "#676e95",
+    approval: "#ffcb6b",
+  },
+  surfaces: {
+    toolPending: "#343a4d",
+    toolSuccess: "#2f4535",
+    toolError: "#4a2c35",
+    diffAdded: "#c3e88d",
+    diffRemoved: "#f07178",
+  },
+});

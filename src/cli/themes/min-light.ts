@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "min-light",
+  label: "Min Light",
+  description: "Minimal light palette with crisp primary accents",
+  mode: "light",
+  colors: {
+    text: "#2b2e33",
+    user: "#2f6feb",
+    dim: "#8e8e8e",
+    accent: "#2f6feb",
+    success: "#50a14f",
+    warning: "#d6a400",
+    error: "#e45649",
+    border: "#e5e5e5",
+    selection: "default",
+    status: "#8e8e8e",
+    banner: "#a626a4",
+    heading: "#2f6feb",
+    link: "#12a5b3",
+    code: "#50a14f",
+    quote: "#8e8e8e",
+    diffAdded: "#50a14f",
+    diffRemoved: "#e45649",
+    diffContext: "#8e8e8e",
+    approval: "#d18616",
+  },
+  surfaces: {
+    toolPending: "#f2f2f2",
+    toolSuccess: "#e1ebe1",
+    toolError: "#f4e0df",
+    diffAdded: "#50a14f",
+    diffRemoved: "#e45649",
+  },
+});

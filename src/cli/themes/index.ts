@@ -1,10 +1,15 @@
 import type { Theme, ThemeOptions } from "./define.js";
 import ansi from "./ansi.js";
+import ayuDark from "./ayu-dark.js";
+import ayuLight from "./ayu-light.js";
 import catppuccinLatte from "./catppuccin-latte.js";
 import catppuccinMocha from "./catppuccin-mocha.js";
 import dark from "./dark.js";
 import dracula from "./dracula.js";
 import everforestDark from "./everforest-dark.js";
+import flexokiDark from "./flexoki-dark.js";
+import flexokiLight from "./flexoki-light.js";
+import githubDark from "./github-dark.js";
 import githubLight from "./github-light.js";
 import gruvboxDark from "./gruvbox-dark.js";
 import gruvboxLight from "./gruvbox-light.js";
@@ -12,14 +17,24 @@ import highContrastDark from "./high-contrast-dark.js";
 import highContrastLight from "./high-contrast-light.js";
 import kanagawa from "./kanagawa.js";
 import light from "./light.js";
+import materialDark from "./material-dark.js";
+import materialLight from "./material-light.js";
+import minLight from "./min-light.js";
 import monokai from "./monokai.js";
+import nightOwl from "./night-owl.js";
 import nord from "./nord.js";
+import nordLight from "./nord-light.js";
 import oneDark from "./one-dark.js";
 import oneLight from "./one-light.js";
+import papercolorLight from "./papercolor-light.js";
 import rosePine from "./rose-pine.js";
 import rosePineDawn from "./rose-pine-dawn.js";
 import solarized from "./solarized.js";
+import solarizedDark from "./solarized-dark.js";
+import synthwave84 from "./synthwave-84.js";
 import tokyoNight from "./tokyo-night.js";
+import vitesseLight from "./vitesse-light.js";
+import zenburn from "./zenburn.js";
 
 export const themes: readonly Theme[] = [
   dark,
@@ -43,6 +58,21 @@ export const themes: readonly Theme[] = [
   oneLight,
   highContrastDark,
   highContrastLight,
+  ayuDark,
+  ayuLight,
+  flexokiDark,
+  flexokiLight,
+  githubDark,
+  materialDark,
+  materialLight,
+  minLight,
+  nightOwl,
+  nordLight,
+  papercolorLight,
+  solarizedDark,
+  synthwave84,
+  vitesseLight,
+  zenburn,
 ];
 
 const themeById = new Map(themes.map((theme) => [theme.id, theme]));

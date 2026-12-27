@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "material-light",
+  label: "Material Light",
+  description: "Clean light palette with blue, teal, and green accents",
+  mode: "light",
+  colors: {
+    text: "#546e7a",
+    user: "#6182b8",
+    dim: "#90a4ae",
+    accent: "#6182b8",
+    success: "#91b859",
+    warning: "#f6a434",
+    error: "#e53935",
+    border: "#cfd8dc",
+    selection: "default",
+    status: "#90a4ae",
+    banner: "#7c4dff",
+    heading: "#7c4dff",
+    link: "#39adb5",
+    code: "#91b859",
+    quote: "#90a4ae",
+    diffAdded: "#91b859",
+    diffRemoved: "#e53935",
+    diffContext: "#90a4ae",
+    approval: "#f76d47",
+  },
+  surfaces: {
+    toolPending: "#eceff1",
+    toolSuccess: "#e3ebd9",
+    toolError: "#f6dada",
+    diffAdded: "#91b859",
+    diffRemoved: "#e53935",
+  },
+});

@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "night-owl",
+  label: "Night Owl",
+  description: "High-contrast navy dark palette tuned for night use",
+  mode: "dark",
+  colors: {
+    text: "#d6deeb",
+    user: "#82aaff",
+    dim: "#637777",
+    accent: "#82aaff",
+    success: "#addb67",
+    warning: "#ecc48d",
+    error: "#ef5350",
+    border: "#1d3b53",
+    selection: "default",
+    status: "#637777",
+    banner: "#c792ea",
+    heading: "#82aaff",
+    link: "#7fdbca",
+    code: "#addb67",
+    quote: "#637777",
+    diffAdded: "#addb67",
+    diffRemoved: "#ef5350",
+    diffContext: "#637777",
+    approval: "#f78c6c",
+  },
+  surfaces: {
+    toolPending: "#0b253a",
+    toolSuccess: "#12352f",
+    toolError: "#3a1f2b",
+    diffAdded: "#addb67",
+    diffRemoved: "#ef5350",
+  },
+});

@@ -572,8 +572,8 @@ The default theme is `nord`. The built-in themes are:
 
 | Mode      | Themes                                                                                                                                                                |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dark      | `dark`, `dracula`, `monokai`, `nord`, `tokyo-night`, `catppuccin-mocha`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `everforest-dark`, `one-dark`, `high-contrast-dark` |
-| Light     | `light`, `solarized`, `catppuccin-latte`, `gruvbox-light`, `github-light`, `rose-pine-dawn`, `one-light`, `high-contrast-light`                                       |
+| Dark      | `dark`, `dracula`, `monokai`, `nord`, `tokyo-night`, `catppuccin-mocha`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `everforest-dark`, `one-dark`, `high-contrast-dark`, `ayu-dark`, `github-dark`, `night-owl`, `material-dark`, `zenburn`, `flexoki-dark`, `synthwave-84`, `solarized-dark` |
+| Light     | `light`, `solarized`, `catppuccin-latte`, `gruvbox-light`, `github-light`, `rose-pine-dawn`, `one-light`, `high-contrast-light`, `ayu-light`, `material-light`, `flexoki-light`, `papercolor-light`, `min-light`, `nord-light`, `vitesse-light` |
 | No colour | `ansi`                                                                                                                                                                |
 
 A theme definition is one file in `src/cli/themes/` registered in

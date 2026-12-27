@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "github-dark",
+  label: "GitHub Dark",
+  description: "GitHub's dark interface palette",
+  mode: "dark",
+  colors: {
+    text: "#c9d1d9",
+    user: "#58a6ff",
+    dim: "#8b949e",
+    accent: "#58a6ff",
+    success: "#3fb950",
+    warning: "#d29922",
+    error: "#f85149",
+    border: "#30363d",
+    selection: "default",
+    status: "#8b949e",
+    banner: "#bc8cff",
+    heading: "#58a6ff",
+    link: "#58a6ff",
+    code: "#79c0ff",
+    quote: "#8b949e",
+    diffAdded: "#3fb950",
+    diffRemoved: "#f85149",
+    diffContext: "#8b949e",
+    approval: "#d29922",
+  },
+  surfaces: {
+    toolPending: "#161b22",
+    toolSuccess: "#12261a",
+    toolError: "#3b1e22",
+    diffAdded: "#3fb950",
+    diffRemoved: "#f85149",
+  },
+});

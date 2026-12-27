@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "synthwave-84",
+  label: "Synthwave 84",
+  description: "Neon purple and pink palette with bright cyan accents",
+  mode: "dark",
+  colors: {
+    text: "#f0eff1",
+    user: "#36f9f6",
+    dim: "#848bbd",
+    accent: "#ff7edb",
+    success: "#72f1b8",
+    warning: "#fede5d",
+    error: "#fe4450",
+    border: "#3d2b56",
+    selection: "default",
+    status: "#848bbd",
+    banner: "#ff7edb",
+    heading: "#ff7edb",
+    link: "#36f9f6",
+    code: "#72f1b8",
+    quote: "#848bbd",
+    diffAdded: "#72f1b8",
+    diffRemoved: "#fe4450",
+    diffContext: "#848bbd",
+    approval: "#ff8b39",
+  },
+  surfaces: {
+    toolPending: "#241633",
+    toolSuccess: "#1f3b35",
+    toolError: "#3f1c30",
+    diffAdded: "#72f1b8",
+    diffRemoved: "#fe4450",
+  },
+});

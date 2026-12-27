@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "flexoki-light",
+  label: "Flexoki Light",
+  description: "Warm paper light palette with ink-black text",
+  mode: "light",
+  colors: {
+    text: "#100f0f",
+    user: "#205ea6",
+    dim: "#6f6e69",
+    accent: "#bc5215",
+    success: "#66800b",
+    warning: "#ad8301",
+    error: "#af3029",
+    border: "#dad8ce",
+    selection: "default",
+    status: "#6f6e69",
+    banner: "#5e409d",
+    heading: "#bc5215",
+    link: "#205ea6",
+    code: "#66800b",
+    quote: "#6f6e69",
+    diffAdded: "#66800b",
+    diffRemoved: "#af3029",
+    diffContext: "#6f6e69",
+    approval: "#ad8301",
+  },
+  surfaces: {
+    toolPending: "#f2f0e5",
+    toolSuccess: "#e6ead8",
+    toolError: "#f3dedd",
+    diffAdded: "#66800b",
+    diffRemoved: "#af3029",
+  },
+});

@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "nord-light",
+  label: "Nord Light",
+  description: "Cool light variant of the Nord palette",
+  mode: "light",
+  colors: {
+    text: "#2e3440",
+    user: "#5e81ac",
+    dim: "#7b8798",
+    accent: "#5e81ac",
+    success: "#4c7a5a",
+    warning: "#b07d3a",
+    error: "#b3444d",
+    border: "#d8dee9",
+    selection: "default",
+    status: "#7b8798",
+    banner: "#7a5f9e",
+    heading: "#5e81ac",
+    link: "#3f7c85",
+    code: "#4c7a5a",
+    quote: "#7b8798",
+    diffAdded: "#4c7a5a",
+    diffRemoved: "#b3444d",
+    diffContext: "#7b8798",
+    approval: "#b07d3a",
+  },
+  surfaces: {
+    toolPending: "#e5e9f0",
+    toolSuccess: "#dfe9df",
+    toolError: "#f0dfe1",
+    diffAdded: "#4c7a5a",
+    diffRemoved: "#b3444d",
+  },
+});

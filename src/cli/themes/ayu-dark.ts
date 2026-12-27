@@ -1,0 +1,36 @@
+import { defineTheme } from "./define.js";
+
+export default defineTheme({
+  id: "ayu-dark",
+  label: "Ayu Dark",
+  description: "Warm dark palette with amber, cyan, and coral accents",
+  mode: "dark",
+  colors: {
+    text: "#bfbdb6",
+    user: "#59c2ff",
+    dim: "#565b66",
+    accent: "#e6b450",
+    success: "#aad94c",
+    warning: "#ffb454",
+    error: "#f07178",
+    border: "#565b66",
+    selection: "default",
+    status: "#626a73",
+    banner: "#ff8f40",
+    heading: "#59c2ff",
+    link: "#39bae6",
+    code: "#aad94c",
+    quote: "#626a73",
+    diffAdded: "#aad94c",
+    diffRemoved: "#f07178",
+    diffContext: "#626a73",
+    approval: "#ffb454",
+  },
+  surfaces: {
+    toolPending: "#131721",
+    toolSuccess: "#1c3326",
+    toolError: "#3a2024",
+    diffAdded: "#aad94c",
+    diffRemoved: "#f07178",
+  },
+});
