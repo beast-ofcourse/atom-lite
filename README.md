@@ -119,26 +119,23 @@ Atom-lite is local-first. It needs no cloud account and no control plane. Usage 
 
 ## Benchmarks
 
-Most of our Terminal-Bench 2.1 evaluation used **SubQ Savant 1.4**, a free model, and reached **86%**. You can use a stronger model to increase the score.
-
-The dated run below used SubQ Savant 1.4 at low reasoning effort, one sample per task:
+The Terminal-Bench 2.1 run below used **SubQ Savant 1.5** at low reasoning effort in bash-only mode, one sample per task.
 
 | Benchmark | Result | Notes |
 | --- | --- | --- |
-| Terminal-Bench 2.1 | 59 of 85 solved (69.4% mean reward) | 85 of 89 tasks; four skipped for image size. Two failures are task verifier defects (`qemu-startup`, `qemu-alpine-ssh`), one is an agent timeout, the rest are wrong or incomplete answers. |
-| Terminal-Bench 2.1, 8-task subset | 7 of 8 solved | `raman-fitting` is the known flaky task. |
+| Terminal-Bench 2.1 | 60 of 85 solved (74.1% mean reward) | 85 of 89 tasks; four skipped for image size. Four tasks failed Node bootstrap, eight hit agent timeouts, and the rest were wrong or incomplete answers. |
 | SWE-bench Lite | 258 of 300 resolved (86.0%) | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%\].&#32; |
 
 Terminal-Bench 2.1 was run with the [harness in this repository](./evals/terminal-bench/README.md); SWE-bench Lite with the official `swebench` harness through the [SWE-bench pipeline](./evals/swe-bench/).
 
-These are single-sample numbers, not the benchmark's official repeated-attempt protocol, so treat them as a signal rather than a leaderboard entry. Full records: [Terminal-Bench run report](./evals/terminal-bench/results/full-run-2026-12-21.md), [Terminal-Bench CI run](https://github.com/beast-ofcourse/atom-lite/actions/runs/50723192432), [SWE-bench Lite run report](./evals/swe-bench/results/full-run-2026-12-21.md), [SWE-bench CI run 1](https://github.com/beast-ofcourse/atom-lite/actions/runs/50806080644), [SWE-bench CI run 2](https://github.com/beast-ofcourse/atom-lite/actions/runs/50836818049).
+These are single-sample numbers, not the benchmark's official repeated-attempt protocol, so treat them as a signal rather than a leaderboard entry. Full records: [Terminal-Bench CI run](https://github.com/beast-ofcourse/atom-lite/actions/runs/52061604618), [SWE-bench Lite run report](./evals/swe-bench/results/full-run-2026-12-21.md), [SWE-bench CI run 1](https://github.com/beast-ofcourse/atom-lite/actions/runs/50806080644), [SWE-bench CI run 2](https://github.com/beast-ofcourse/atom-lite/actions/runs/50836818049).
 
 <details>
 <summary>Per-task results (85 tasks)</summary>
 
-Solved (59): `bn-fit-modify` `break-filter-js-from-html` `build-cython-ext` `build-pmars` `caffe-cifar-10` `cancel-async-tasks` `circuit-fibsqrt` `cobol-modernization` `code-from-image` `compile-compcert` `constraints-scheduling` `count-dataset-tokens` `crack-7z-hash` `custom-memory-heap-crash` `distribution-search` `extract-elf` `feal-differential-cryptanalysis` `feal-linear-cryptanalysis` `filter-js-from-html` `financial-document-processor` `fix-code-vulnerability` `fix-git` `fix-ocaml-gc` `git-leak-recovery` `git-multibranch` `headless-terminal` `install-windows-3.11` `kv-store-grpc` `largest-eigenval` `log-summary-date-ranges` `mailman` `mcmc-sampling-stan` `merge-diff-arc-agi-task` `modernize-scientific-stack` `multi-source-data-merger` `nginx-request-logging` `openssl-selfsigned-cert` `overfull-hbox` `password-recovery` `path-tracing` `polyglot-c-py` `polyglot-rust-c` `portfolio-optimization` `protein-assembly` `prove-plus-comm` `pypi-server` `regex-log` `reshard-c4-data` `rstan-to-pystan` `sam-cell-seg` `sanitize-git-repo` `sqlite-db-truncate` `sqlite-with-gcov` `torch-pipeline-parallelism` `torch-tensor-parallelism` `tune-mjcf` `video-processing` `vulnerable-secret` `winning-avg-corewars`
+Solved (60): `adaptive-rejection-sampler` `bn-fit-modify` `break-filter-js-from-html` `build-cython-ext` `caffe-cifar-10` `circuit-fibsqrt` `code-from-image` `compile-compcert` `configure-git-webserver` `constraints-scheduling` `count-dataset-tokens` `crack-7z-hash` `custom-memory-heap-crash` `db-wal-recovery` `distribution-search` `feal-differential-cryptanalysis` `feal-linear-cryptanalysis` `financial-document-processor` `fix-code-vulnerability` `fix-git` `fix-ocaml-gc` `git-leak-recovery` `git-multibranch` `headless-terminal` `kv-store-grpc` `large-scale-text-editing` `largest-eigenval` `log-summary-date-ranges` `mcmc-sampling-stan` `merge-diff-arc-agi-task` `model-extraction-relu-logits` `modernize-scientific-stack` `multi-source-data-merger` `nginx-request-logging` `openssl-selfsigned-cert` `overfull-hbox` `password-recovery` `polyglot-c-py` `polyglot-rust-c` `portfolio-optimization` `prove-plus-comm` `pypi-server` `pytorch-model-cli` `raman-fitting` `regex-chess` `regex-log` `reshard-c4-data` `rstan-to-pystan` `sam-cell-seg` `sanitize-git-repo` `schemelike-metacircular-eval` `sparql-university` `sqlite-db-truncate` `sqlite-with-gcov` `torch-tensor-parallelism` `train-fasttext` `tune-mjcf` `vulnerable-secret` `winning-avg-corewars` `write-compressor`
 
-Not solved (26): `adaptive-rejection-sampler` `build-pov-ray` `chess-best-move` `configure-git-webserver` `db-wal-recovery` `dna-assembly` `dna-insert` `extract-moves-from-video` `gcode-to-text` `gpt2-codegolf` `large-scale-text-editing` `llm-inference-batching-scheduler` `make-doom-for-mips` `make-mips-interpreter` `model-extraction-relu-logits` `path-tracing-reverse` `pytorch-model-cli` `qemu-alpine-ssh` `qemu-startup` `query-optimize` `raman-fitting` `regex-chess` `schemelike-metacircular-eval` `sparql-university` `train-fasttext` `write-compressor`
+Not solved (25): `build-pmars` `build-pov-ray` `cancel-async-tasks` `chess-best-move` `cobol-modernization` `dna-assembly` `dna-insert` `extract-elf` `extract-moves-from-video` `filter-js-from-html` `gcode-to-text` `gpt2-codegolf` `install-windows-3.11` `llm-inference-batching-scheduler` `mailman` `make-doom-for-mips` `make-mips-interpreter` `path-tracing` `path-tracing-reverse` `protein-assembly` `qemu-alpine-ssh` `qemu-startup` `query-optimize` `torch-pipeline-parallelism` `video-processing`
 
 </details>
 
