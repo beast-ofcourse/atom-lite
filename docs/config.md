@@ -585,9 +585,11 @@ The picker, command list, and web mapping need no changes when you add a theme.
 
 `atom-lite --serve [port]` uses the same configuration. The configured theme
 seeds the browser: themes with a light mode, plus `ansi` and a forced no-colour
-run, give the light web theme; dark themes give the dark web theme. An in-page
-System/Light/Dark choice is stored in browser `localStorage` without changing
-the config. The web
+run, give the light web mode; dark themes give the dark web mode. The Settings
+gear holds a System/Light/Dark mode control and a 23-family theme picker (each
+theme has a light and dark appearance, covering all 36 TUI theme names). Both
+choices are stored in browser `localStorage` without changing the config. The
+web
 server inherits the session settings above and takes the same per-session lock
 as the terminal. Files attached from the composer are written under
 `<workspace>/.atom-lite/attachments/<session>/` so the agent's tools can read

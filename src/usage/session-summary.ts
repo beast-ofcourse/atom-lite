@@ -3,15 +3,8 @@ import type {
   ProviderUsageLimit,
   ProviderUsageState,
 } from "../providers/quota.js";
+import { markdownTable } from "../markdown-table.js";
 
-const PREFIX = "  ";
-const MODEL_COL_MIN = 16;
-const NUM_COL = 7;
-const COL_GAP = 2;
-const QUOTA_LABEL = "quota";
-const QUOTA_CONT = "          ";
-const QUOTA_GAP = 4;
-const SUB_LABEL_GAP = "   ";
 const NO_RATE = "-";
 const PERCENT = 100;
 const SECONDS_PER_HOUR = 3600;
@@ -205,21 +198,8 @@ export function formatUsageTokens(value: number): string {
   return `${(value / 1_000_000).toFixed(1)}m`;
 }
 
-function pad7(value: number): string {
-  return formatUsageTokens(value).padEnd(NUM_COL, " ");
-}
-
 function formatHit(rate: number | undefined): string {
   return rate === undefined ? NO_RATE : `${rate.toFixed(1)}%`;
-}
-
-function totalsLine(total: UsageTotals): string {
-  const counters =
-    `in ${pad7(total.input)} out ${pad7(total.output)} ` +
-    `cache read ${pad7(total.cacheRead)} cache write ${pad7(total.cacheWrite)} ` +
-    `total ${pad7(total.total)} hit ${formatHit(total.hitRate)}`;
-  if (total.cost === undefined) return `${PREFIX}${counters}`;
-  return `${PREFIX}${counters}  $${total.cost.toFixed(3)}`;
 }
 
 function formatReset(epochMs: number, now: number): string {
@@ -243,93 +223,59 @@ function formatReset(epochMs: number, now: number): string {
   })}, ${clock}`;
 }
 
-function shareText(percentage: number): string {
-  return `${String(percentage).padStart(3)}%`;
+function totalsTable(total: UsageTotals): string {
+  return markdownTable(
+    ["In", "Out", "Cache read", "Cache write", "Hit", "Total", "Cost"],
+    [
+      [
+        formatUsageTokens(total.input),
+        formatUsageTokens(total.output),
+        formatUsageTokens(total.cacheRead),
+        formatUsageTokens(total.cacheWrite),
+        formatHit(total.hitRate),
+        formatUsageTokens(total.total),
+        total.cost === undefined ? "-" : `$${total.cost.toFixed(3)}`,
+      ],
+    ],
+    ["right", "right", "right", "right", "right", "right", "right"],
+  );
 }
 
-function quotaLimitLines(
-  limits: readonly ProviderUsageLimit[],
-  now: number,
-): string[] {
-  const labelWidth = Math.max(0, ...limits.map((l) => l.label.length));
-  const shareWidth = Math.max(
-    0,
-    ...limits
-      .filter((l) => l.percentage !== undefined)
-      .map((l) => `${shareText(l.percentage!)} used`.length),
+function modelTable(rows: readonly UsageModelRow[]): string {
+  return markdownTable(
+    ["Model", "In", "Out", "Cache", "Hit", "Total", "Cost"],
+    rows.map((row) => [
+      row.model,
+      formatUsageTokens(row.input),
+      formatUsageTokens(row.output),
+      formatUsageTokens(row.cacheRead),
+      formatHit(row.hitRate),
+      formatUsageTokens(row.total),
+      row.cost === undefined ? "-" : row.cost.toFixed(3),
+    ]),
+    ["left", "right", "right", "right", "right", "right", "right"],
   );
-  const lines: string[] = [];
-  for (const limit of limits) {
-    let line = limit.label.padEnd(labelWidth);
-    if (limit.percentage !== undefined) {
-      line += " ".repeat(QUOTA_GAP) + shareText(limit.percentage) + " used";
-    }
-    const sharePad =
-      limit.percentage !== undefined
-        ? QUOTA_GAP + shareWidth - `${shareText(limit.percentage)} used`.length
-        : shareWidth > 0
-          ? QUOTA_GAP + shareWidth + QUOTA_GAP
-          : QUOTA_GAP;
-    if (limit.detail !== undefined || limit.resetAt !== undefined) {
-      line += " ".repeat(sharePad);
-    }
-    if (limit.detail !== undefined) line += limit.detail;
-    if (limit.resetAt !== undefined) {
-      if (limit.detail !== undefined) line += " ".repeat(QUOTA_GAP);
-      line += `Resets ${formatReset(limit.resetAt, now)}`;
-    }
-    lines.push(line);
+}
+
+function limitValue(limit: ProviderUsageLimit, now: number): string {
+  const parts: string[] = [];
+  if (limit.percentage !== undefined) parts.push(`${limit.percentage}% used`);
+  if (limit.detail !== undefined) parts.push(limit.detail);
+  if (limit.resetAt !== undefined)
+    parts.push(`Resets ${formatReset(limit.resetAt, now)}`);
+  return parts.join(" · ");
+}
+
+function quotaRows(state: ProviderUsageState, now: number): [string, string][] {
+  if (state.status === "loading") return [["Status", "loading…"]];
+  if (state.status === "unsupported") return [["Status", "no usage endpoint"]];
+  if (state.status === "error") return [["Status", state.message]];
+  const rows: [string, string][] = [];
+  if (state.usage.plan) rows.push(["Plan", state.usage.plan]);
+  for (const limit of state.usage.limits) {
+    rows.push([limit.label, limitValue(limit, now)]);
   }
-  return lines;
-}
-
-function quotaLines(state: ProviderUsageState, now: number): string[] {
-  if (state.status === "loading") return ["loading…"];
-  if (state.status === "unsupported") return ["no usage endpoint"];
-  if (state.status === "error") return [state.message];
-  const lines: string[] = [];
-  if (state.usage.plan) lines.push(`plan: ${state.usage.plan}`);
-  lines.push(...quotaLimitLines(state.usage.limits, now));
-  return lines;
-}
-
-function quotaBlock(state: ProviderUsageState, now: number): string[] {
-  const block = quotaLines(state, now);
-  if (block.length === 0) return [];
-  return block.map((line, index) =>
-    index === 0
-      ? `${PREFIX}${QUOTA_LABEL}${SUB_LABEL_GAP}${line}`
-      : `${QUOTA_CONT}${line}`,
-  );
-}
-
-function modelColWidth(rows: readonly UsageModelRow[]): number {
-  return Math.max(MODEL_COL_MIN, ...rows.map((row) => row.model.length));
-}
-
-function headerRow(modelWidth: number): string {
-  const gap = " ".repeat(COL_GAP);
-  const col = (label: string) => label.padStart(NUM_COL, " ");
-  return (
-    `${PREFIX}${"model".padEnd(modelWidth)}${gap}` +
-    `${col("in")}${gap}${col("out")}${gap}${col("cache")}${gap}` +
-    `${col("hit")}${gap}${col("total")}${gap}${"cost".padStart(6, " ")}`
-  );
-}
-
-function modelRow(row: UsageModelRow, modelWidth: number): string {
-  const gap = " ".repeat(COL_GAP);
-  const num = (value: number) =>
-    formatUsageTokens(value).padStart(NUM_COL, " ");
-  const cost =
-    row.cost === undefined
-      ? "-".padStart(6, " ")
-      : row.cost.toFixed(3).padStart(6, " ");
-  return (
-    `${PREFIX}${row.model.padEnd(modelWidth)}${gap}` +
-    `${num(row.input)}${gap}${num(row.output)}${gap}${num(row.cacheRead)}${gap}` +
-    `${formatHit(row.hitRate).padStart(NUM_COL, " ")}${gap}${num(row.total)}${gap}${cost}`
-  );
+  return rows;
 }
 
 export interface FormatOptions {
@@ -338,29 +284,33 @@ export interface FormatOptions {
   now?: number;
 }
 
-/** Render the Maki-style `/usage` block: session total, per-provider quota, and per-model rows. */
+/** Render the `/usage` block as Markdown tables: session total, per-provider quota, and per-model rows. */
 export function formatSessionUsage(
   summary: SessionUsageSummary,
   options: FormatOptions = {},
-): string[] {
+): string {
   const now = options.now ?? Date.now();
-  const lines: string[] = [`${PREFIX}Session total`, totalsLine(summary.total)];
+  const blocks: string[] = [
+    "## Usage",
+    "",
+    "**Session total**",
+    "",
+    totalsTable(summary.total),
+  ];
   for (const section of summary.providers) {
     const quota = options.quotas?.[section.provider];
     if (section.rows.length === 0 && !quota) continue;
     const active =
       section.provider === options.currentProvider ? " (active)" : "";
-    lines.push("");
-    lines.push(`${PREFIX}${providerLabel(section.provider)}${active}`);
-    if (quota) lines.push(...quotaBlock(quota, now));
-    if (section.rows.length === 0) continue;
-    lines.push("");
-    lines.push(`${PREFIX}this session`);
-    const width = modelColWidth(section.rows);
-    lines.push(headerRow(width));
-    for (const row of section.rows) {
-      lines.push(modelRow(row, width));
+    blocks.push("", `### ${providerLabel(section.provider)}${active}`);
+    if (quota) {
+      const rows = quotaRows(quota, now);
+      if (rows.length > 0) {
+        blocks.push("", markdownTable(["Quota", "Value"], rows));
+      }
     }
+    if (section.rows.length === 0) continue;
+    blocks.push("", "#### This session", "", modelTable(section.rows));
   }
-  return lines;
+  return blocks.join("\n");
 }

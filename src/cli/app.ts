@@ -1540,7 +1540,12 @@ export async function run(args: string[]): Promise<void> {
       return { agent: persona.name, agents: webAgentList(registry) };
     };
 
-    const { startWebServer, webThemeFor } = await import("../web/server.js");
+    const { startWebServer, webThemeFor, webThemeNameFor } =
+      await import("../web/server.js");
+    const resolvedWebTheme = (await import("./theme.js")).resolveTheme(
+      themeOverride ?? config.ui.theme,
+      { noColor, env: process.env },
+    );
     const server = await startWebServer({
       runtime,
       session,
@@ -1672,12 +1677,8 @@ export async function run(args: string[]): Promise<void> {
         config.modelVariants?.[`${profile}/${model}`] ?? DEFAULT_VARIANT_ID,
       store: sessionsEnabled ? store : undefined,
       workspace: process.cwd(),
-      theme: webThemeFor(
-        (await import("./theme.js")).resolveTheme(
-          themeOverride ?? config.ui.theme,
-          { noColor, env: process.env },
-        ).mode,
-      ),
+      theme: webThemeFor(resolvedWebTheme.mode),
+      themeName: webThemeNameFor(resolvedWebTheme.id),
       port: servePort ?? 7317,
       openBrowser: !shareMode && !noBrowser,
       bindHost: shareMode ? "0.0.0.0" : undefined,
@@ -3274,8 +3275,10 @@ export async function run(args: string[]): Promise<void> {
       formatSessionUsage(summary, {
         currentProvider: provider.id,
         quotas,
-      }).join("\n");
-    const block = new Text(theme.tokens.text(render()));
+      });
+    const block = new Markdown(render(), 0, 0, markdownThemeFor(theme), {
+      color: theme.tokens.text,
+    });
     transcript.add(block);
     tui.requestRender();
     await Promise.all(
@@ -3296,7 +3299,7 @@ export async function run(args: string[]): Promise<void> {
         });
       }),
     );
-    block.setText(theme.tokens.text(render()));
+    block.setText(render());
     tui.requestRender();
   }
 

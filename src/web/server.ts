@@ -115,8 +115,10 @@ export interface WebServerOptions {
   store?: JsonlSessionStore;
   /** Workspace that scopes session listings; defaults to the session's. */
   workspace?: string;
-  /** Web colour theme; the CLI maps config.ui.theme into this. */
+  /** Web colour mode; the CLI maps the resolved UI theme into this. */
   theme?: "light" | "dark";
+  /** Web colour theme family id; defaults to the Atom palette. */
+  themeName?: string;
   /** Provider/model pairs offered by the web picker. */
   models?: WebModel[];
   /** Switch the live runtime model; persistence belongs to the caller. */
@@ -343,6 +345,7 @@ const FILE_EXTENSIONS = new Set([
 
 const TOKEN_PLACEHOLDER = "__ATOM_LITE_TOKEN__";
 const THEME_PLACEHOLDER = "__ATOM_LITE_THEME__";
+const THEME_NAME_PLACEHOLDER = "__ATOM_LITE_THEME_NAME__";
 const COOKIE_NAME = "atom_lite_token";
 // Static client assets are immutable per server run but revalidated every
 // load: a strong content ETag turns a reload into 304s, and gzip (memoized
@@ -427,6 +430,62 @@ const naturalCompare = new Intl.Collator("en", {
 /** Map a resolved UI theme mode onto the web surface. */
 export function webThemeFor(mode: "dark" | "light" | "ansi"): "light" | "dark" {
   return mode === "light" || mode === "ansi" ? "light" : "dark";
+}
+
+const WEB_THEME_FAMILY_BY_TERMINAL_THEME: Record<string, string> = {
+  dark: "atom",
+  light: "atom",
+  ansi: "atom",
+  ayu: "ayu",
+  "ayu-dark": "ayu",
+  "ayu-light": "ayu",
+  catppuccin: "catppuccin",
+  "catppuccin-latte": "catppuccin",
+  "catppuccin-mocha": "catppuccin",
+  dracula: "dracula",
+  everforest: "everforest",
+  "everforest-dark": "everforest",
+  flexoki: "flexoki",
+  "flexoki-dark": "flexoki",
+  "flexoki-light": "flexoki",
+  github: "github",
+  "github-dark": "github",
+  "github-light": "github",
+  gruvbox: "gruvbox",
+  "gruvbox-dark": "gruvbox",
+  "gruvbox-light": "gruvbox",
+  "high-contrast": "high-contrast",
+  "high-contrast-dark": "high-contrast",
+  "high-contrast-light": "high-contrast",
+  kanagawa: "kanagawa",
+  material: "material",
+  "material-dark": "material",
+  "material-light": "material",
+  min: "min",
+  "min-light": "min",
+  monokai: "monokai",
+  "night-owl": "night-owl",
+  nord: "nord",
+  "nord-light": "nord",
+  one: "one",
+  "one-dark": "one",
+  "one-light": "one",
+  papercolor: "papercolor",
+  "papercolor-light": "papercolor",
+  "rose-pine": "rose-pine",
+  "rose-pine-dawn": "rose-pine",
+  solarized: "solarized",
+  "solarized-dark": "solarized",
+  "synthwave-84": "synthwave-84",
+  "tokyo-night": "tokyo-night",
+  vitesse: "vitesse",
+  "vitesse-light": "vitesse",
+  zenburn: "zenburn",
+};
+
+/** Map a resolved terminal theme id onto its web theme family. */
+export function webThemeNameFor(terminalTheme: string): string {
+  return WEB_THEME_FAMILY_BY_TERMINAL_THEME[terminalTheme] ?? "atom";
 }
 
 /** The packaged static client, resolved relative to this module. */
@@ -1026,6 +1085,10 @@ export async function startWebServer(
   const isAllowedRequest = createHostCheck(options.allowedHost);
   const clientDir = defaultClientDir();
   const theme = options.theme === "light" ? "light" : "dark";
+  const themeName =
+    options.themeName && /^[a-z0-9-]+$/.test(options.themeName)
+      ? options.themeName
+      : "atom";
   const maxClients = Math.max(1, options.maxClients ?? 32);
   // Attachments travel as base64 in one frame; 20 MB of file is ~27 MB of
   // text, so the default frame budget is larger than the text-only protocol.
@@ -2928,6 +2991,7 @@ export async function startWebServer(
           .toString("utf8")
           .replaceAll(TOKEN_PLACEHOLDER, token)
           .replaceAll(THEME_PLACEHOLDER, theme)
+          .replaceAll(THEME_NAME_PLACEHOLDER, themeName)
           .replace(/\b(src|href)="\/([^"?]+)"/g, `$1="/$2?token=${token}"`);
         const plain = Buffer.from(html, "utf8");
         const gzipped =

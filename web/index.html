@@ -1,5 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="__ATOM_LITE_THEME__">
+<html
+  lang="en"
+  data-theme="__ATOM_LITE_THEME__"
+  data-theme-name="__ATOM_LITE_THEME_NAME__"
+>
   <head>
     <meta charset="utf-8" />
     <meta
@@ -21,11 +25,16 @@
             ? "dark"
             : "light";
         }
+        const storedTheme = localStorage.getItem("atom-lite.web.themeName");
+        if (storedTheme && /^[a-z0-9-]+$/.test(storedTheme)) {
+          document.documentElement.dataset.themeName = storedTheme;
+        }
       } catch {
         /* use the server theme */
       }
     </script>
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/themes.css" />
     <link rel="stylesheet" href="/workbench.css" />
     <link rel="stylesheet" href="/files.css" />
     <link rel="stylesheet" href="/previews.css" />
@@ -344,18 +353,6 @@
                 <use href="#i-settings"></use>
               </svg>
             </button>
-            <button
-              class="icon-btn theme-toggle"
-              id="theme-toggle"
-              type="button"
-              aria-label="Theme: system"
-              aria-haspopup="menu"
-              aria-expanded="false"
-            >
-              <svg class="icon" aria-hidden="true">
-                <use href="#i-monitor"></use>
-              </svg>
-            </button>
           </div>
         </div>
         <div
@@ -666,51 +663,6 @@
     </div>
 
     <div
-      class="popover theme-menu"
-      id="theme-menu"
-      role="menu"
-      aria-label="Theme"
-      hidden
-    >
-      <button
-        class="popover-item"
-        type="button"
-        data-theme-mode="system"
-        role="menuitemradio"
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>
-        <span>System</span>
-        <svg class="icon popover-check" aria-hidden="true">
-          <use href="#i-check"></use>
-        </svg>
-      </button>
-      <button
-        class="popover-item"
-        type="button"
-        data-theme-mode="light"
-        role="menuitemradio"
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-sun"></use></svg>
-        <span>Light</span>
-        <svg class="icon popover-check" aria-hidden="true">
-          <use href="#i-check"></use>
-        </svg>
-      </button>
-      <button
-        class="popover-item"
-        type="button"
-        data-theme-mode="dark"
-        role="menuitemradio"
-      >
-        <svg class="icon" aria-hidden="true"><use href="#i-moon"></use></svg>
-        <span>Dark</span>
-        <svg class="icon popover-check" aria-hidden="true">
-          <use href="#i-check"></use>
-        </svg>
-      </button>
-    </div>
-
-    <div
       class="popover slash-menu"
       id="slash-menu"
       role="listbox"
@@ -999,6 +951,64 @@
             <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
           </button>
         </div>
+        <div class="settings-row settings-row-top">
+          <div class="settings-copy">
+            <span id="mode-label">Mode</span>
+            <span class="settings-hint" id="mode-hint">
+              Light or dark appearance for the interface.
+            </span>
+          </div>
+          <div
+            class="segmented"
+            id="mode-control"
+            role="radiogroup"
+            aria-labelledby="mode-label"
+            aria-describedby="mode-hint"
+          >
+            <button
+              class="segment"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-theme-mode="system"
+            >
+              System
+            </button>
+            <button
+              class="segment"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-theme-mode="light"
+            >
+              Light
+            </button>
+            <button
+              class="segment"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-theme-mode="dark"
+            >
+              Dark
+            </button>
+          </div>
+        </div>
+        <section class="settings-section" aria-labelledby="theme-label">
+          <div class="settings-copy">
+            <span id="theme-label">Theme</span>
+            <span class="settings-hint" id="theme-hint">
+              Applies to both light and dark modes.
+            </span>
+          </div>
+          <div
+            class="theme-grid"
+            id="theme-grid"
+            role="radiogroup"
+            aria-labelledby="theme-label"
+            aria-describedby="theme-hint"
+          ></div>
+        </section>
         <div class="settings-row">
           <div class="settings-copy">
             <span id="suppressed-label">Suppressed chat</span>

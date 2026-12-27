@@ -64,17 +64,25 @@ Adapted for Atom-lite truth:
   would be dead controls.
 - Tool cards, thinking disclosure, queued steering messages, and the approval
   dialog are first-class in the ChatGPT vocabulary rather than removed.
-- Theme starts from the terminal configuration, then offers a three-state
-  `System / Light / Dark` switch in the sidebar with the choice persisted
-  locally; the terminal value is only the first default, not a lock.
+- Mode starts from the terminal configuration, then offers a three-state
+  `System / Light / Dark` control inside the Settings gear with the choice
+  persisted locally; the terminal value is only the first default, not a lock.
+  Theme is a separate axis: a named palette from the 23-theme family roster,
+  each with its own light and dark appearance, also chosen in Settings.
 - Söhne is proprietary and is not vendored. The stack names it first, then
   falls back through the same Helvetica/Segoe/system grotesques ChatGPT uses
   on platforms without the face. Local-first means no hosted font request.
 
 ## Tokens
 
-All values live in `styles.css` as custom properties on `:root` (dark) with a
-`:root[data-theme="light"]` override. Components use tokens only.
+All values live in `styles.css` and `themes.css` as custom properties. The
+base Atom palette is on `:root` (dark) with a `:root[data-theme="light"]`
+override. The other 22 theme families add both
+`:root[data-theme="dark"][data-theme-name="<id>"]` and
+`:root[data-theme="light"][data-theme-name="<id>"]` blocks; the mode attribute
+selects the appearance and `data-theme-name` selects the family. Shared derived
+tokens in `themes.css` compute borders, syntax, diff, glass, office, and aurora
+values from each theme's primitives. Components use tokens only.
 
 ### Colour
 
@@ -538,23 +546,27 @@ the next turn and are frozen while a turn runs; viewer tabs cannot toggle.
 
 The sidebar footer gear opens a centered 620px **Settings** overlay on the
 shared modal scrim, with the same focus trap, Escape and backdrop close, and
-focus return to the gear as the other overlays. It carries one setting today,
-**Suppressed chat**, as a labelled switch row with a hint beneath the label.
+focus return to the gear as the other overlays. It carries three settings:
+**Mode** (`System / Light / Dark` segmented control, persisted under
+`atom-lite.web.theme`), **Theme** (a responsive grid of all 23 theme cards with
+mode-aware swatches and roving-focus arrow keys, persisted under
+`atom-lite.web.themeName`), and **Suppressed chat** as a labelled switch row.
 Future settings add rows in the same overlay, separated by hairlines, instead
 of growing a popover off the gear.
 
 ### Slash commands and command palette
 
 Typing `/` in the composer opens an anchored autocomplete list built from one
-client registry: `/new`, `/help`, `/stop`, `/model`, `/theme`, `/cwd`,
-`/rename`, `/delete`, `/search`, `/export`, `/effort`, `/mode`, `/skills`,
-`/mcp`, `/tools`. Arrow keys move, Tab completes, Enter runs,
-Escape closes. `Ctrl/Cmd+K` opens the same registry in a centered command
-palette with a search field and keyboard navigation. Mutating commands are
-hidden from a read-only viewer. Unknown slash commands never reach the agent;
-they produce a toast pointing to `/help`. `/search` filters the sidebar,
-`/theme` accepts `system|light|dark`, `/stop` cancels the running turn, and
-`/export` downloads a Markdown transcript generated in the browser.
+client registry: `/new`, `/help`, `/stop`, `/model`, `/cwd`, `/rename`,
+`/delete`, `/search`, `/export`, `/effort`, `/mode`, `/skills`, `/mcp`,
+`/tools`. Arrow keys move, Tab completes, Enter runs, Escape closes.
+`Ctrl/Cmd+K` opens the same registry in a centered command palette with a
+search field and keyboard navigation. Mutating commands are hidden from a
+read-only viewer. Unknown slash commands never reach the agent; they produce a
+toast pointing to `/help`. `/search` filters the sidebar, `/stop` cancels the
+running turn, and `/export` downloads a Markdown transcript generated in the
+browser. There is no `/theme` command in the web client; mode and theme are
+changed only from the Settings gear.
 
 ### Right-hand workbench
 
@@ -596,7 +608,9 @@ DOCX, XLSX, and PPTX previews render paged pages, a sheet grid, and slides with
 navigation and zoom; pinned engines load lazily from the token-guarded,
 same-origin `/engine` route, one worker per format, and the worker ends with
 its tab. Engine output is drawn to canvases and text layers built as DOM nodes,
-never injected as markup. Corrupt, encrypted, and legacy Office files fall back
+never injected as markup. Spreadsheet headers read the `--office-*` tokens on
+each paint and repaint when the mode or theme changes. Corrupt, encrypted, and
+legacy Office files fall back
 to the no-preview card, which also covers media over the 256 MB streaming cap
 and shows name, kind, size, Download, and Copy path.
 
@@ -610,8 +624,9 @@ open-file action. A terminal tab replaces the earlier ANSI log with a lazily
 loaded `ghostty-web` screen-buffer emulator: one shared load from the
 same-origin `/engine` route, full-screen programs and alternate screens, 10,000
 lines of scrollback, a blinking bar cursor, a 14px mono font, and foreground,
-background, and selection colours read from the surface tokens at open so the
-pane matches the active theme and repaints on replay. The chrome is the tab
+background, and selection colours read from the surface tokens at open and
+again when `data-theme` or `data-theme-name` changes, so the pane matches the
+active theme and repaints on replay. The chrome is the tab
 title alone; there is no
 fake prompt row, short identifier, or status badge. Loading, refused, failed,
 and exited states occupy the pane, with Retry where recovery is possible. When
@@ -665,18 +680,32 @@ offset; disabled controls dim but retain their shape.
 
 ## Theme mapping
 
-The server maps the configured terminal theme:
+Two independent client axes:
 
-- `light`, `solarized`, `ansi`, or `--no-color` / `NO_COLOR` → **light**
-- every other theme (`dark`, `dracula`, `monokai`, `nord`, `auto` resolved
-  dark) → **dark**
+- **Mode** (`system | light | dark`): resolved into `<html data-theme="light"
+| "dark">`, with `color-scheme` following the resolved value. The server
+  seeds the default from the configured terminal theme: `light`, `solarized`,
+  `ansi`, or `--no-color` / `NO_COLOR` → **light**; every other theme →
+  **dark**. `System` follows `prefers-color-scheme` live.
+- **Theme** (`data-theme-name`): one of 23 families covering all 36 TUI theme
+  names. The server seeds a matching family with `webThemeNameFor()`: `dark`,
+  `light`, and `ansi` map to `atom`; TUI light/dark pairs collapse into one
+  family (for example `nord` + `nord-light` → `nord`, `catppuccin-mocha` +
+  `catppuccin-latte` → `catppuccin`); unknown ids fall back to `atom`.
 
-The resolved value is injected as `<html data-theme="…">` when served as the
-first default, and an inline head script applies any locally stored override
-before the stylesheet paints. A three-state control in the sidebar footer
-cycles System / Light / Dark; `System` follows `prefers-color-scheme` live, and
-explicit choices are persisted in `localStorage` under `atom-lite.web.theme`.
-`color-scheme` follows the resolved theme so native controls match.
+`web/index.html` receives `<html data-theme="__ATOM_LITE_THEME__"
+data-theme-name="__ATOM_LITE_THEME_NAME__">` from `src/web/server.ts`. An
+inline head script restores stored values before first paint. Both choices are
+changed only in the Settings gear: mode persists under
+`localStorage["atom-lite.web.theme"]` and theme under
+`localStorage["atom-lite.web.themeName"]`. Mode changes reinitialize Mermaid and
+push tokens to inline previews; theme changes do the same and also repaint open
+terminals through the `data-theme-name` mutation observer.
+
+The 23 families are Atom (default), Nord, Dracula, Monokai, Solarized, Tokyo
+Night, Catppuccin, Gruvbox, Rosé Pine, Kanagawa, Everforest, One, GitHub, Ayu,
+Flexoki, Material, Vitesse, Zenburn, Night Owl, Synthwave 84, Min, PaperColor,
+and High Contrast.
 
 ## Session history
 
@@ -741,9 +770,9 @@ real screen-buffer emulator without a separate asset or build step.
 - Status is text plus colour, never colour alone.
 - The transcript is one reading column at every width; the only side pane is
   the user-toggled goal panel on the right, never a dashboard grid.
-- Client-owned preferences (theme, sidebar state, goal-panel state and width)
-  live in `localStorage`; server-owned state (model, agent profile, workspace,
-  sessions, approvals, goal) is remote and broadcast to every tab.
+- Client-owned preferences (mode, theme, sidebar state, goal-panel state and
+  width) live in `localStorage`; server-owned state (model, agent profile,
+  workspace, sessions, approvals, goal) is remote and broadcast to every tab.
 - Scrolling and streaming rendering are coalesced into one animation frame;
   the sidebar is rebuilt only on session data changes, never on control
   changes or every keystroke.
@@ -977,6 +1006,27 @@ and the fake provider, dark and light, 1440×900 and 390×844.
   code block, inline preview, copy/stats row, thinking block, suppressed line,
   and suppressed summary all share the transcript column edges (400–1300 at
   1440; 12–378 at 390); no horizontal overflow, no console errors.
+
+- **Web themes (2026-12-27):** the Settings gear now owns both independent
+  axes: Mode (`System / Light / Dark`) and a 23-family Theme grid covering all
+  36 TUI theme names, each family with dark and light CSS token blocks in
+  `web/themes.css`. The sidebar footer theme toggle and the `/theme` slash
+  command were removed, and `office-view.js` repaints spreadsheet previews on
+  theme changes. Verified in headless Chromium (Playwright) against the real
+  server at 1440×900 and 390×844: 23 cards and 3 mode segments render, Nord
+  dark/light and High Contrast dark switch computed tokens, arrow/Home/End keys
+  move selection, choices persist across reload, the mobile grid is two columns
+  with no overflow, the slash menu has no `/theme`, and there are zero
+  console/page errors or failed requests. Live refresh with all three surfaces
+  open verified across Atom dark → Nord dark → Nord light → Dracula light →
+  Dracula dark: inline iframe `--bg` followed every change; the terminal canvas
+  was recreated and its background pixel followed (`[33,33,33]` →
+  `[46,52,64]` → `[236,239,244]` → `[255,251,235]` → `[40,42,54]`); the XLSX
+  header pixel followed (`[47,47,47]` → `[63,69,81]` → `[226,229,234]` →
+  `[243,239,224]` → `[61,63,73]`); zero console/page errors. `tests/web/themes.test.mjs`
+  checks token completeness, swatch parity, WCAG AA contrast (≥4.5:1) for
+  text/status tokens, TUI-to-family mapping, and the removed controls;
+  `tests/web/*` pass (174 tests).
 
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
   buildShortcutRows,
+  formatShortcutsMarkdown,
   ShortcutTable,
   type ShortcutGroup,
 } from "../../dist/cli/shortcuts.js";
@@ -22,10 +23,8 @@ function stripAnsi(text: string): string {
 
 test("background shell keybinding defaults to alt+b and can be disabled", () => {
   assert.equal(
-    findRow(
-      buildShortcutRows({}),
-      "Move running shell command to background",
-    )?.key,
+    findRow(buildShortcutRows({}), "Move running shell command to background")
+      ?.key,
     "alt+b",
   );
   assert.equal(
@@ -109,6 +108,30 @@ test("unknown configured bindings are appended under Configured", () => {
   assert.deepEqual(configured?.rows, [{ key: "ctrl+k", action: "myThing" }]);
 });
 
+test("shortcuts format as GFM tables grouped by section", () => {
+  const markdown = formatShortcutsMarkdown(
+    buildShortcutRows({ toggleThinking: null }),
+  );
+  assert.ok(markdown.startsWith("## Keyboard shortcuts"));
+  assert.match(markdown, /### Prompt\n\n\| Key \| Action \|/);
+  assert.match(markdown, /\| --- \| --- \|/);
+  assert.match(markdown, /\| `enter` \| Submit prompt/);
+  assert.match(markdown, /### Turn and view/);
+  assert.match(markdown, /### Editor/);
+  assert.match(markdown, /\| \(disabled\) \| Toggle thinking display \|/);
+  assert.ok(markdown.includes("| `ctrl+b` | Jump to transcript bottom |"));
+});
+
+test("shortcut markdown escapes table pipes and newlines in cells", () => {
+  const markdown = formatShortcutsMarkdown([
+    {
+      title: "Custom",
+      rows: [{ key: "ctrl+x", action: "Run a | b\nnext line" }],
+    },
+  ]);
+  assert.ok(markdown.includes("Run a \\| b next line"));
+});
+
 // Contract: table renders aligned Key/Action columns with group headers and
 // never exceeds the terminal width, wrapping long actions at narrow widths.
 test("table renders grouped columns within width", () => {
@@ -120,11 +143,11 @@ test("table renders grouped columns within width", () => {
   const wide = table.render(80).map(stripAnsi);
   assert.ok(wide.some((line) => line.includes("Keyboard shortcuts")));
   assert.ok(
-    wide.some((line) => line.includes("KEY") && line.includes("ACTION")),
+    wide.some((line) => line.includes("Key") && line.includes("Action")),
   );
-  assert.ok(wide.some((line) => line.trim() === "Prompt"));
-  assert.ok(wide.some((line) => line.trim() === "Turn and view"));
-  assert.ok(wide.some((line) => line.trim() === "Editor"));
+  assert.ok(wide.some((line) => line.includes("Prompt")));
+  assert.ok(wide.some((line) => line.includes("Turn and view")));
+  assert.ok(wide.some((line) => line.includes("Editor")));
   assert.ok(wide.some((line) => line.includes("ctrl+b")));
   assert.ok(wide.some((line) => line.includes("(disabled)")));
   for (const line of table.render(80)) {
@@ -137,7 +160,7 @@ test("table renders grouped columns within width", () => {
   }
   const narrow = narrowLines.map(stripAnsi);
   assert.ok(
-    narrow.some((line) => line.startsWith(" ")),
-    "wrapped actions indent under the action column",
+    narrow.some((line) => line.includes("│") && line.includes("Submit")),
+    "table rows wrap inside the action column",
   );
 });

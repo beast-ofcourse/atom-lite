@@ -100,7 +100,7 @@ than a lock-in.
   into the steering queue, reconnect with active-turn replay, model facts and
   variant selection in the composer, plan/yolo switching, native file
   attachments, skills and MCP overlays, a workspace explorer, slash commands and
-  a command palette, and System/Light/Dark theming. Explicit opt-in share mode
+  a command palette, and System/Light/Dark modes with 23 web themes. Explicit opt-in share mode
   binds that surface on the LAN and prints a QR code for phone access.
   A right-hand workbench adds tabs, a workspace file tree and read-only preview with guarded edit mode, PDF preview with annotations, a diff review tab, PTY-backed terminal tabs, and an `@` file picker. Extension widgets stay deferred.
 - **Constraints:** TypeScript strict on NodeNext ESM; the small-core principle

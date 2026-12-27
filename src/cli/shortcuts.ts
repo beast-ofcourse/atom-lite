@@ -1,6 +1,7 @@
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Markdown, type Component } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../config/defaults.js";
-import type { Theme } from "./theme.js";
+import { markdownTable } from "../markdown-table.js";
+import { markdownThemeFor, type Theme } from "./theme.js";
 
 export interface ShortcutRow {
   key: string;
@@ -146,69 +147,41 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
   return groups;
 }
 
-function wrapText(text: string, width: number): string[] {
-  const lines: string[] = [];
-  let current = "";
-  const push = (line: string): void => {
-    if (line) lines.push(line);
-  };
-  for (const word of text.split(" ")) {
-    if (word.length > width) {
-      push(current);
-      current = "";
-      for (let i = 0; i < word.length; i += width) {
-        push(word.slice(i, i + width));
-      }
-      continue;
-    }
-    if (!current) current = word;
-    else if (current.length + 1 + word.length <= width) current += ` ${word}`;
-    else {
-      push(current);
-      current = word;
-    }
+export function formatShortcutsMarkdown(groups: ShortcutGroup[]): string {
+  const blocks: string[] = ["## Keyboard shortcuts"];
+  for (const group of groups) {
+    blocks.push("", `### ${group.title}`, "");
+    blocks.push(
+      markdownTable(
+        ["Key", "Action"],
+        group.rows.map((row) => [
+          row.disabled ? row.key : `\`${row.key}\``,
+          row.action,
+        ]),
+      ),
+    );
   }
-  push(current);
-  return lines.length > 0 ? lines : [""];
+  return blocks.join("\n");
 }
 
 export class ShortcutTable implements Component {
-  constructor(
-    private readonly theme: Theme,
-    private readonly groups: ShortcutGroup[],
-  ) {}
+  private readonly markdown: Markdown;
 
-  render(width: number): string[] {
-    const tokens = this.theme.tokens;
-    const gap = 2;
-    let keyCol = "KEY".length;
-    for (const group of this.groups) {
-      for (const row of group.rows) {
-        keyCol = Math.max(keyCol, row.key.length);
-      }
-    }
-    const actionWidth = Math.max(8, width - keyCol - gap);
-    const lines: string[] = [
-      tokens.heading("Keyboard shortcuts"),
-      "",
-      `${tokens.dim("KEY".padEnd(keyCol))}  ${tokens.dim("ACTION")}`,
-      `${tokens.dim("─".repeat(keyCol))}  ${tokens.dim("─".repeat(6))}`,
-    ];
-    for (const group of this.groups) {
-      lines.push(tokens.heading(group.title));
-      for (const row of group.rows) {
-        const keyText = row.disabled
-          ? tokens.dim(row.key.padEnd(keyCol))
-          : tokens.accent(row.key.padEnd(keyCol));
-        const wrapped = wrapText(row.action, actionWidth);
-        lines.push(`${keyText}  ${tokens.text(wrapped[0])}`);
-        for (const continuation of wrapped.slice(1)) {
-          lines.push(`${" ".repeat(keyCol)}  ${tokens.text(continuation)}`);
-        }
-      }
-    }
-    return lines.map((line) => truncateToWidth(line, width));
+  constructor(theme: Theme, groups: ShortcutGroup[]) {
+    this.markdown = new Markdown(
+      formatShortcutsMarkdown(groups),
+      0,
+      0,
+      markdownThemeFor(theme),
+      { color: theme.tokens.text },
+    );
   }
 
-  invalidate(): void {}
+  render(width: number): string[] {
+    return [...this.markdown.render(width)];
+  }
+
+  invalidate(): void {
+    this.markdown.invalidate();
+  }
 }

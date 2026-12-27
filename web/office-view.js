@@ -138,6 +138,7 @@ function createOfficeViewer(context) {
   let position;
   let zoomLabel;
   let tabStrip;
+  let repaintOnTheme;
 
   const fail = (reason) => {
     if (destroyed) return;
@@ -539,6 +540,7 @@ function createOfficeViewer(context) {
         };
         buildToolbar("Sheet", renderSpreadsheet, tabStrip);
         syncTabs();
+        repaintOnTheme = renderSpreadsheet;
         await renderSpreadsheet();
       }
       resizeObserver = new ResizeObserver(() => {
@@ -571,6 +573,14 @@ function createOfficeViewer(context) {
     }
   });
 
+  const themeObserver = new MutationObserver(() => {
+    if (!destroyed && repaintOnTheme) void repaintOnTheme();
+  });
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme", "data-theme-mode", "data-theme-name"],
+  });
+
   void start();
 
   return {
@@ -579,6 +589,7 @@ function createOfficeViewer(context) {
       destroyed = true;
       controller.abort();
       renderId += 1;
+      themeObserver.disconnect();
       resizeObserver?.disconnect();
       rpc?.close();
       rpc = undefined;

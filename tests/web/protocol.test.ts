@@ -27,7 +27,11 @@ import {
   JsonlSessionStore,
   type Session,
 } from "../../dist/sessions/store.js";
-import { startWebServer, webThemeFor } from "../../dist/web/server.js";
+import {
+  startWebServer,
+  webThemeFor,
+  webThemeNameFor,
+} from "../../dist/web/server.js";
 import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
 import { subagentViews } from "../../dist/runtime/subagent-view.js";
 import { SubagentTranscriptService } from "../../dist/runtime/subagent-transcript.js";
@@ -95,6 +99,7 @@ async function start(
   extras: {
     store?: JsonlSessionStore;
     theme?: "light" | "dark";
+    themeName?: string;
     approvalGraceMs?: number;
     maxClients?: number;
     maxMessageBytes?: number;
@@ -136,6 +141,7 @@ async function start(
     store: extras.store,
     workspace: built.workspace,
     theme: extras.theme,
+    themeName: extras.themeName,
     models: extras.models,
     switchModel: extras.switchModel,
     agent: extras.agent,
@@ -644,6 +650,7 @@ test("the page is served only with the run token", async () => {
     const html = await withToken.text();
     assert.match(html, /<html/i);
     assert.match(html, /data-theme="dark"/);
+    assert.match(html, /data-theme-name="atom"/);
     assert.match(
       html,
       new RegExp(`window\\.__ATOM_TOKEN__ = "${server.token}";`),
@@ -656,6 +663,10 @@ test("the page is served only with the run token", async () => {
     assert.ok(
       !html.includes("__ATOM_LITE_TOKEN__"),
       "token placeholder replaced",
+    );
+    assert.ok(
+      !html.includes("__ATOM_LITE_THEME"),
+      "theme placeholders replaced",
     );
     assert.match(html, /\/app\.js\?token=/, "assets carry the token");
     assert.match(
@@ -760,6 +771,28 @@ test("the web theme follows the configured theme", async () => {
   try {
     const html = await (await fetch(server.url)).text();
     assert.match(html, /data-theme="light"/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("the web theme name follows the configured terminal theme", async () => {
+  assert.equal(webThemeNameFor("dark"), "atom");
+  assert.equal(webThemeNameFor("light"), "atom");
+  assert.equal(webThemeNameFor("ansi"), "atom");
+  assert.equal(webThemeNameFor("nord"), "nord");
+  assert.equal(webThemeNameFor("nord-light"), "nord");
+  assert.equal(webThemeNameFor("catppuccin-mocha"), "catppuccin");
+  assert.equal(webThemeNameFor("catppuccin-latte"), "catppuccin");
+  assert.equal(webThemeNameFor("tokyo-night"), "tokyo-night");
+  assert.equal(webThemeNameFor("unknown-theme"), "atom");
+
+  const built = buildRuntime([{ text: "hi" }]);
+  const server = await start(built, { theme: "dark", themeName: "nord" });
+  try {
+    const html = await (await fetch(server.url)).text();
+    assert.match(html, /data-theme="dark"/);
+    assert.match(html, /data-theme-name="nord"/);
   } finally {
     await server.close();
   }

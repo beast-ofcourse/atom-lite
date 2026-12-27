@@ -5,6 +5,12 @@ import {
   formatSessionUsage,
 } from "../../dist/usage/session-summary.js";
 import type { ProviderUsageState } from "../../dist/providers/quota.js";
+import {
+  Markdown,
+  stripTerminalSequences,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
+import { darkTheme, markdownThemeFor } from "../../dist/cli/theme.js";
 
 const SAMPLE_USAGE = {
   input: 38300,
@@ -38,27 +44,40 @@ test("session total computes context total and cache hit rate like Maki", () => 
   assert.equal(summary.total.cost, 0.006376);
 });
 
-test("formats the exact Maki-style block for the pasted sample", () => {
+test("formats the sample as Markdown tables", () => {
   const summary = buildSessionUsageSummary(SAMPLE_EVENTS, {
     currentProvider: "subq",
     includeProvider: "subq",
   });
-  const lines = formatSessionUsage(summary, {
+  const markdown = formatSessionUsage(summary, {
     currentProvider: "subq",
     quotas: { subq: { status: "unsupported" } },
     now: NOW,
   });
-  assert.deepEqual(lines, [
-    "  Session total",
-    "  in 38.3k   out 3.1k    cache read 99.6k   cache write 0       total 141.0k  hit 72.2%  $0.006",
-    "",
-    "  SubQ (active)",
-    "  quota   no usage endpoint",
-    "",
-    "  this session",
-    "  model                  in      out    cache      hit    total    cost",
-    "  subq-savant-1.5     38.3k     3.1k    99.6k    72.2%   141.0k   0.006",
-  ]);
+  assert.equal(
+    markdown,
+    [
+      "## Usage",
+      "",
+      "**Session total**",
+      "",
+      "| In | Out | Cache read | Cache write | Hit | Total | Cost |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| 38.3k | 3.1k | 99.6k | 0 | 72.2% | 141.0k | $0.006 |",
+      "",
+      "### SubQ (active)",
+      "",
+      "| Quota | Value |",
+      "| --- | --- |",
+      "| Status | no usage endpoint |",
+      "",
+      "#### This session",
+      "",
+      "| Model | In | Out | Cache | Hit | Total | Cost |",
+      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| subq-savant-1.5 | 38.3k | 3.1k | 99.6k | 72.2% | 141.0k | 0.006 |",
+    ].join("\n"),
+  );
 });
 
 test("groups rows per provider, marks only the active provider, sorts rows by total", () => {
@@ -95,41 +114,52 @@ test("groups rows per provider, marks only the active provider, sorts rows by to
     openai?.rows.map((r) => r.model),
     ["gpt-4o", "gpt-4o-mini"],
   );
-  const lines = formatSessionUsage(summary, {
+  const markdown = formatSessionUsage(summary, {
     currentProvider: "openai",
     quotas: {},
     now: NOW,
   });
-  assert.ok(lines.includes("  OpenAI (active)"));
-  assert.ok(lines.includes("  Anthropic"));
-  assert.ok(!lines.includes("  Anthropic (active)"));
-  const unpricedRow = lines.find((line) =>
-    line.trim().startsWith("claude-sonnet-4-5"),
-  );
-  assert.match(unpricedRow ?? "", /\s-\s*$/);
-  assert.ok(lines.some((line) => line.includes("$0.012")));
+  assert.match(markdown, /^### OpenAI \(active\)$/m);
+  assert.match(markdown, /^### Anthropic$/m);
+  assert.ok(!markdown.includes("### Anthropic (active)"));
+  const unpricedRow = markdown
+    .split("\n")
+    .find((line) => line.startsWith("| claude-sonnet-4-5 "));
+  assert.match(unpricedRow ?? "", /\|\s*-\s*\|$/);
+  assert.ok(markdown.includes("$0.012"));
 });
 
-test("a provider with no recorded rows still renders its quota block", () => {
+test("a provider with no recorded rows still renders its quota table", () => {
   const summary = buildSessionUsageSummary([], {
     currentProvider: "subq",
     includeProvider: "subq",
   });
-  const lines = formatSessionUsage(summary, {
+  const markdown = formatSessionUsage(summary, {
     currentProvider: "subq",
     quotas: { subq: { status: "unsupported" } },
     now: NOW,
   });
-  assert.deepEqual(lines, [
-    "  Session total",
-    "  in 0       out 0       cache read 0       cache write 0       total 0       hit -",
-    "",
-    "  SubQ (active)",
-    "  quota   no usage endpoint",
-  ]);
+  assert.equal(
+    markdown,
+    [
+      "## Usage",
+      "",
+      "**Session total**",
+      "",
+      "| In | Out | Cache read | Cache write | Hit | Total | Cost |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| 0 | 0 | 0 | 0 | - | 0 | - |",
+      "",
+      "### SubQ (active)",
+      "",
+      "| Quota | Value |",
+      "| --- | --- |",
+      "| Status | no usage endpoint |",
+    ].join("\n"),
+  );
 });
 
-test("ready quota lines render plan, percentages and reset", () => {
+test("ready quota rows render plan, percentages and reset", () => {
   const state: ProviderUsageState = {
     status: "ready",
     usage: {
@@ -147,29 +177,81 @@ test("ready quota lines render plan, percentages and reset", () => {
   const summary = buildSessionUsageSummary(SAMPLE_EVENTS, {
     currentProvider: "subq",
   });
-  const lines = formatSessionUsage(summary, {
+  const markdown = formatSessionUsage(summary, {
     currentProvider: "subq",
     quotas: { subq: state },
     now: NOW,
   });
-  assert.deepEqual(lines.slice(3, 7), [
-    "  SubQ (active)",
-    "  quota   plan: lite",
-    "          5-hour     16% used    Resets in 2 hr 30 min",
-    "          Weekly      4% used",
-  ]);
+  assert.ok(
+    markdown.includes(
+      [
+        "| Quota | Value |",
+        "| --- | --- |",
+        "| Plan | lite |",
+        "| 5-hour | 16% used · Resets in 2 hr 30 min |",
+        "| Weekly | 4% used |",
+      ].join("\n"),
+    ),
+  );
 });
 
 test("error quota state is shown verbatim under quota", () => {
   const summary = buildSessionUsageSummary(SAMPLE_EVENTS, {
     currentProvider: "subq",
   });
-  const lines = formatSessionUsage(summary, {
+  const markdown = formatSessionUsage(summary, {
     currentProvider: "subq",
     quotas: { subq: { status: "error", message: "HTTP 429" } },
     now: NOW,
   });
-  assert.ok(lines.includes("  quota   HTTP 429"));
+  assert.ok(markdown.includes("| Status | HTTP 429 |"));
+});
+
+test("usage table cells escape pipes and newlines", () => {
+  const summary = buildSessionUsageSummary(
+    [
+      {
+        type: "usage",
+        provider: "subq",
+        model: "model|name",
+        input: 10,
+      },
+    ],
+    { currentProvider: "subq" },
+  );
+  const markdown = formatSessionUsage(summary, {
+    currentProvider: "subq",
+    quotas: { subq: { status: "error", message: "bad | line\ndetail" } },
+    now: NOW,
+  });
+  assert.ok(markdown.includes("| model\\|name |"));
+  assert.ok(markdown.includes("| Status | bad \\| line detail |"));
+});
+
+test("formatted usage renders as a width-bounded Markdown table", () => {
+  const summary = buildSessionUsageSummary(SAMPLE_EVENTS, {
+    currentProvider: "subq",
+    includeProvider: "subq",
+  });
+  const markdown = new Markdown(
+    formatSessionUsage(summary, {
+      currentProvider: "subq",
+      quotas: { subq: { status: "unsupported" } },
+      now: NOW,
+    }),
+    0,
+    0,
+    markdownThemeFor(darkTheme),
+    { color: darkTheme.tokens.text },
+  );
+  for (const width of [80, 60]) {
+    const lines = markdown.render(width);
+    const plain = lines.map(stripTerminalSequences).join("\n");
+    assert.ok(plain.includes("Session total"));
+    assert.ok(plain.includes("│"));
+    if (width === 80) assert.ok(plain.includes("subq-savant-1.5"));
+    for (const line of lines) assert.ok(visibleWidth(line) <= width);
+  }
 });
 
 test("loading quota state renders while the endpoint resolves", () => {
@@ -177,16 +259,27 @@ test("loading quota state renders while the endpoint resolves", () => {
     currentProvider: "zai",
     includeProvider: "zai",
   });
-  const lines = formatSessionUsage(summary, {
+  const markdown = formatSessionUsage(summary, {
     currentProvider: "zai",
     quotas: { zai: { status: "loading" } },
     now: NOW,
   });
-  assert.deepEqual(lines, [
-    "  Session total",
-    "  in 0       out 0       cache read 0       cache write 0       total 0       hit -",
-    "",
-    "  Z.ai (active)",
-    "  quota   loading…",
-  ]);
+  assert.equal(
+    markdown,
+    [
+      "## Usage",
+      "",
+      "**Session total**",
+      "",
+      "| In | Out | Cache read | Cache write | Hit | Total | Cost |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| 0 | 0 | 0 | 0 | - | 0 | - |",
+      "",
+      "### Z.ai (active)",
+      "",
+      "| Quota | Value |",
+      "| --- | --- |",
+      "| Status | loading… |",
+    ].join("\n"),
+  );
 });

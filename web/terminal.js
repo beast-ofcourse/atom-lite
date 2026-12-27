@@ -474,7 +474,7 @@ function createTerminalPane(deps, tab) {
     themeObserver = new MutationObserver(onThemeChange);
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme", "data-theme-mode"],
+      attributeFilter: ["data-theme", "data-theme-mode", "data-theme-name"],
     });
     cleanups.push(() => themeObserver.disconnect());
   }

@@ -50,6 +50,14 @@ import {
 import { replaceSpeechSegment, speechSegment } from "./speech-text.js";
 import { TERMINAL_QUOTE_MAX_CHARS } from "./terminal-quote.js";
 import {
+  DEFAULT_WEB_THEME,
+  WEB_THEME_NAME_STORAGE_KEY,
+  WEB_THEME_STORAGE_KEY,
+  WEB_THEMES,
+  isWebThemeId,
+  isWebThemeMode,
+} from "./themes.js";
+import {
   applySubagentEvent,
   createSubagentsPane,
   refreshSubagents,
@@ -133,11 +141,11 @@ const fileInput = document.getElementById("file-input");
 const attachmentsEl = document.getElementById("attachments");
 const workspacePathEl = document.getElementById("workspace-path");
 const workspacePathText = document.getElementById("workspace-path-text");
-const themeToggle = document.getElementById("theme-toggle");
-const themeMenu = document.getElementById("theme-menu");
 const settingsToggle = document.getElementById("settings-toggle");
 const settingsModal = document.getElementById("settings-modal");
 const suppressedToggle = document.getElementById("suppressed-toggle");
+const modeControl = document.getElementById("mode-control");
+const themeGrid = document.getElementById("theme-grid");
 const sessionMenu = document.getElementById("session-menu");
 const sessionPinLabel = document.getElementById("session-pin-label");
 const slashMenu = document.getElementById("slash-menu");
@@ -256,6 +264,7 @@ let scrollFrame = null;
 let scrollSettleFrames = 0;
 let lastScrollTop = 0;
 let themeMode = "system";
+let themeName = DEFAULT_WEB_THEME;
 let currentVariant = "default";
 let currentMode = "yolo";
 let mermaidPromise = null;
@@ -338,23 +347,112 @@ function resolveTheme(mode) {
   return mode;
 }
 
+function resolvedThemeMode() {
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
 function applyTheme(mode, persist = true) {
+  if (!isWebThemeMode(mode)) return;
   themeMode = mode;
   const resolved = resolveTheme(mode);
   document.documentElement.dataset.theme = resolved;
   document.documentElement.dataset.themeMode = mode;
   document.documentElement.style.colorScheme = resolved;
-  if (persist) storageSet("atom-lite.web.theme", mode);
-  const glyph = mode === "light" ? "sun" : mode === "dark" ? "moon" : "monitor";
-  const use = themeToggle.querySelector("use");
-  if (use) use.setAttribute("href", `#i-${glyph}`);
-  themeToggle.setAttribute("aria-label", `Theme: ${mode} — change`);
-  themeToggle.title = `Theme: ${mode}`;
-  for (const item of themeMenu.querySelectorAll("[data-theme-mode]")) {
-    item.setAttribute("aria-checked", String(item.dataset.themeMode === mode));
+  if (persist) storageSet(WEB_THEME_STORAGE_KEY, mode);
+  for (const button of modeControl.querySelectorAll("[data-theme-mode]")) {
+    const selected = button.dataset.themeMode === mode;
+    button.setAttribute("aria-checked", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+  updateThemeSwatches();
+  resetMermaidBlocks();
+  updateInlinePreviewTheme();
+}
+
+function applyThemeName(name, persist = true) {
+  const next = isWebThemeId(name) ? name : DEFAULT_WEB_THEME;
+  themeName = next;
+  document.documentElement.dataset.themeName = next;
+  if (persist) storageSet(WEB_THEME_NAME_STORAGE_KEY, next);
+  for (const card of themeGrid.querySelectorAll("[data-theme-option]")) {
+    const selected = card.dataset.themeOption === next;
+    card.setAttribute("aria-checked", String(selected));
+    card.classList.toggle("is-selected", selected);
+    card.tabIndex = selected ? 0 : -1;
   }
   resetMermaidBlocks();
   updateInlinePreviewTheme();
+}
+
+function updateThemeSwatches() {
+  const mode = resolvedThemeMode();
+  for (const card of themeGrid.querySelectorAll("[data-theme-option]")) {
+    const theme = WEB_THEMES.find(
+      (item) => item.id === card.dataset.themeOption,
+    );
+    if (!theme) continue;
+    const [bg, surface, accent] = theme.swatch[mode];
+    card.style.setProperty("--swatch-bg", bg);
+    card.style.setProperty("--swatch-surface", surface);
+    card.style.setProperty("--swatch-accent", accent);
+  }
+}
+
+function renderThemeGrid() {
+  themeGrid.replaceChildren();
+  for (const theme of WEB_THEMES) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "theme-card";
+    button.dataset.themeOption = theme.id;
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", "false");
+    button.tabIndex = -1;
+
+    const swatch = document.createElement("span");
+    swatch.className = "theme-swatch";
+    swatch.setAttribute("aria-hidden", "true");
+    const surface = document.createElement("span");
+    surface.className = "theme-swatch-surface";
+    const accent = document.createElement("span");
+    accent.className = "theme-swatch-accent";
+    swatch.append(surface, accent);
+
+    const label = document.createElement("span");
+    label.className = "theme-card-label";
+    label.textContent = theme.label;
+
+    const check = icon("check", "icon theme-card-check");
+    button.append(swatch, label, check);
+    button.addEventListener("click", () => applyThemeName(theme.id));
+    themeGrid.append(button);
+  }
+  bindRadioKeys(themeGrid, "[data-theme-option]", (card) =>
+    applyThemeName(card.dataset.themeOption),
+  );
+}
+
+function bindRadioKeys(container, selector, choose) {
+  container.addEventListener("keydown", (event) => {
+    const current = event.target.closest(selector);
+    if (!current) return;
+    const items = [...container.querySelectorAll(selector)];
+    const index = items.indexOf(current);
+    let next = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      next = items[(index + 1) % items.length];
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      next = items[(index - 1 + items.length) % items.length];
+    } else if (event.key === "Home") {
+      next = items[0];
+    } else if (event.key === "End") {
+      next = items[items.length - 1];
+    }
+    if (!next) return;
+    event.preventDefault();
+    choose(next);
+    next.focus();
+  });
 }
 
 function applySuppressedChat(on, persist = true) {
@@ -369,13 +467,23 @@ function applySuppressedChat(on, persist = true) {
   if (persist) storageSet(SUPPRESSED_KEY, on ? "1" : "0");
 }
 
-const storedTheme = storageGet("atom-lite.web.theme");
+renderThemeGrid();
+const storedTheme = storageGet(WEB_THEME_STORAGE_KEY);
+const storedThemeName = storageGet(WEB_THEME_NAME_STORAGE_KEY);
 applyTheme(
-  storedTheme === "light" || storedTheme === "dark" || storedTheme === "system"
+  isWebThemeMode(storedTheme)
     ? storedTheme
     : document.documentElement.dataset.theme === "light"
       ? "light"
       : "dark",
+  false,
+);
+applyThemeName(
+  isWebThemeId(storedThemeName)
+    ? storedThemeName
+    : isWebThemeId(document.documentElement.dataset.themeName)
+      ? document.documentElement.dataset.themeName
+      : DEFAULT_WEB_THEME,
   false,
 );
 window
@@ -387,7 +495,7 @@ window
 applySuppressedChat(storageGet(SUPPRESSED_KEY) === "1", false);
 
 function allPopovers() {
-  return [themeMenu, sessionMenu, slashMenu, effortMenu, modeMenu];
+  return [sessionMenu, slashMenu, effortMenu, modeMenu];
 }
 
 function closePopovers(except = null) {
@@ -400,7 +508,6 @@ function closePopovers(except = null) {
       ?.classList.remove("menu-open");
     sessionMenuTarget = null;
   }
-  themeToggle.setAttribute("aria-expanded", String(!themeMenu.hidden));
   effortButton.setAttribute("aria-expanded", String(!effortMenu.hidden));
   modeButton.setAttribute("aria-expanded", String(!modeMenu.hidden));
 }
@@ -3238,14 +3345,6 @@ function openAgentModal() {
   send({ type: "list_agents" });
 }
 
-function openThemeMenu() {
-  closePopovers(themeMenu);
-  themeMenu.hidden = false;
-  placePopover(themeMenu, themeToggle, true);
-  themeToggle.setAttribute("aria-expanded", "true");
-  themeMenu.querySelector(`[data-theme-mode="${themeMode}"]`)?.focus();
-}
-
 function openSettingsModal() {
   closePopovers();
   openModal(settingsModal);
@@ -4108,17 +4207,6 @@ const COMMANDS = [
     },
   },
   {
-    name: "theme",
-    description: "Set theme: system, light, dark",
-    run(args) {
-      if (args === "system" || args === "light" || args === "dark") {
-        applyTheme(args);
-      } else {
-        openThemeMenu();
-      }
-    },
-  },
-  {
     name: "cwd",
     aliases: ["workspace", "w"],
     description: "Change working directory",
@@ -4279,7 +4367,6 @@ const COMMANDS = [
 
 const READ_ONLY_COMMANDS = [
   "help",
-  "theme",
   "search",
   "export",
   "skills",
@@ -5557,12 +5644,6 @@ agentButton.addEventListener("click", (event) => {
   openAgentModal();
 });
 
-themeToggle.addEventListener("click", (event) => {
-  event.stopPropagation();
-  if (themeMenu.hidden) openThemeMenu();
-  else closePopovers();
-});
-
 settingsToggle.addEventListener("click", (event) => {
   event.stopPropagation();
   if (settingsModal.hidden) openSettingsModal();
@@ -5591,12 +5672,12 @@ modeButton.addEventListener("click", (event) => {
   else closePopovers();
 });
 
-for (const button of themeMenu.querySelectorAll("[data-theme-mode]")) {
-  button.addEventListener("click", () => {
-    applyTheme(button.dataset.themeMode);
-    closePopovers();
-  });
+for (const button of modeControl.querySelectorAll("[data-theme-mode]")) {
+  button.addEventListener("click", () => applyTheme(button.dataset.themeMode));
 }
+bindRadioKeys(modeControl, "[data-theme-mode]", (button) =>
+  applyTheme(button.dataset.themeMode),
+);
 
 sessionMenu
   .querySelector('[data-session-action="pin"]')
@@ -5697,7 +5778,7 @@ document.addEventListener("click", (event) => {
   if (event.target.closest(".popover")) return;
   if (
     event.target.closest(
-      "#model-button, #theme-toggle, #settings-toggle, #workspace-path, #input, .session-menu-btn, #effort-button, #mode-button",
+      "#model-button, #settings-toggle, #workspace-path, #input, .session-menu-btn, #effort-button, #mode-button",
     )
   ) {
     return;
