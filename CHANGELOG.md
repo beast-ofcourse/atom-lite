@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.1.5 — 2026-12-27
+
+### Added
+
+- `tui`: declarative theme registry under `src/cli/themes/` with 36 built-in themes: the base `dark`, `light`, and `ansi` themes plus Dracula, Monokai, Nord, Solarized, Tokyo Night, Catppuccin, Gruvbox, Rosé Pine, Kanagawa, Everforest, One, GitHub, Ayu, Flexoki, Material, Vitesse, Zenburn, Night Owl, Synthwave 84, Min, PaperColor, High Contrast, and their light/dark counterparts. `/theme` and `--theme` accept any built-in name, and the picker lists every theme with its mode.
+- `tui`: `/shortcuts` and `/usage` render as Markdown tables through pi-tui's Markdown renderer, preserving grouping, sorting, quota states, reset text, and costs. `src/markdown-table.ts` provides shared escaping for pipes and newlines.
+- `web`: 23 WebUI theme families covering all 36 TUI theme names, each with light and dark token sets. Mode (`System / Light / Dark`) and Theme are independent axes and live in the Settings gear with `localStorage` persistence; the server seeds `data-theme-name` from the resolved TUI theme. Open terminals, inline previews, and Office spreadsheet previews repaint on mode or theme change.
+- `runtime`: `task followup` sends another prompt to a subagent by task id or child session id, queued while it runs and otherwise reopening the same conversation for another round. Each subagent round emits a completion notice carrying the round number, child session id, and bounded last assistant text.
+- `runtime`: `/undo` and `/redo` work outside Git repositories using private temporary snapshots stored outside the workspace. Snapshot capture and restore ignore Git `assume-unchanged` and `skip-worktree` index flags.
+- `tui`: `alt+b` (configurable via `keybindings.backgroundShell`) moves a running foreground shell command from TUI shell mode, main-agent `bash`, or a foreground subagent's `bash` to the background job system. User-backgrounded commands tell the model what happened, completion notices route to the owning runtime, and TUI-only shell notices never enter agent context.
+- `providers`: OpenCode-style retry policy for retryable provider failures: 10 retries with 2s exponential backoff capped at 10s, `Retry-After` honored up to 15 minutes, 3 transport timeout retries, and a separate one-hour budget for unreachable hosts. `x-should-retry` is supported, and the new `provider_retry` extension hook can force or veto a retry or override the delay.
+- `eval`: Terminal-Bench defaults to SubQ Savant 1.5 in bash-only mode; workflow inputs expose provider, model, and bash-only, and the `subq` preset gains `subq-savant-1.5` model defaults.
+
+### Changed
+
+- `tui`: theme resolution, picker entries, command palette entries, and the web theme seed now come from the declarative registry. Adding a theme is one file in `src/cli/themes/` plus registration in `src/cli/themes/index.ts`.
+- `web`: removed the `/theme` slash command; mode and theme change only from the Settings gear. Removed the sidebar footer theme toggle and its popover.
+- `docs`: README expanded with built-in commands and feature overview; Terminal-Bench 2.1 result updated to 60 of 85 solved (74.1% mean reward) with SubQ Savant 1.5 in bash-only mode; web, config, CLI, and command docs updated for the theme registry, Settings gear, and background shell shortcut.
+
+### Fixed
+
+- `runtime`: snapshot capture and restore ignore Git index flags (`assume-unchanged`, `skip-worktree`) so undo and redo do not silently drop or restore wrong file contents.
+
+### Breaking
+
+- `context`: removed the repo map feature, including `context.repoMap` configuration and its injection into model input; remove any `context.repoMap` block from config.
+
 ## v1.1.4 — 2026-12-26
 
 ### Added
