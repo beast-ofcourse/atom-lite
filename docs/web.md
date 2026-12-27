@@ -117,7 +117,7 @@ Activating a terminal focuses the emulator's text area. Pointer-down in the pane
 
 ### Goal
 
-The goal renders in the Goal tab. It shows the goal statement, status, criteria, and constraints, and a context notice reports compaction starting or failing. Goal state is restored on resume. `/goal` works in the browser with the same forms as the terminal; like other mutators, it is refused for read-only viewers and while a turn runs.
+The goal renders in the Goal tab. It shows the goal statement, status, criteria, and constraints, and a context notice reports compaction starting or failing. Goal state is restored on resume. `/goal` works in the browser with the same forms as the terminal. `/goal pause` and `/goal resume` work while a turn runs; other goal mutators are refused while a turn runs, and all are refused for read-only viewers.
 
 ### Subagents
 

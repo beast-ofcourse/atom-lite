@@ -64,6 +64,6 @@ Independent of goals, a final answer that comes right after a failed `bash`, `wr
 
 ## Interface
 
-The goal panel opens beside the transcript whenever a goal exists. It shows the statement, status, review state (attempts, last verdict, provenance), criteria, and constraints. `ctrl+j` toggles it. The browser shows the same goal state in its right-hand panel and accepts the same `/goal` subcommands; criteria may be separated by `;` or `,`, and constraints require a value. Mutators there are refused for read-only viewers and while a turn runs.
+The goal panel opens beside the transcript whenever a goal exists. It shows the statement, status, review state (attempts, last verdict, provenance), criteria, and constraints. `ctrl+j` toggles it. The browser shows the same goal state in its right-hand panel and accepts the same `/goal` subcommands; criteria may be separated by `;` or `,`, and constraints require a value. `/goal pause` and `/goal resume` are accepted while a turn runs; other goal mutators are refused while a turn runs, and all are refused for read-only viewers.
 
 After each compaction, one continuation instruction is injected into model context and mirrored into the transcript. It names the goal, criteria, and next action, and tells the agent to continue without redoing completed work.

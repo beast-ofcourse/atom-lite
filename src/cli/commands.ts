@@ -682,8 +682,14 @@ export function createCommandRegistry(
         runtime.setGoalConstraints(rest, ctx.session);
         ctx.appendLine(rest ? `constraints: ${rest}` : "constraints cleared");
       } else if (sub === "pause") {
-        runtime.pauseGoal(ctx.session);
-        ctx.appendLine("goal paused");
+        const paused = runtime.pauseGoal(ctx.session);
+        if (!paused) {
+          ctx.appendLine("no goal set");
+        } else if (paused.status === "paused") {
+          ctx.appendLine("goal paused");
+        } else {
+          ctx.appendLine(`goal not paused (status: ${paused.status})`);
+        }
       } else if (sub === "resume") {
         const before = runtime.getGoal?.();
         runtime.resumeGoal(ctx.session);

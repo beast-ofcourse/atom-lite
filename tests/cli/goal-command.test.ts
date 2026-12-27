@@ -134,6 +134,21 @@ test("pause, resume, and clear change runtime state", async () => {
   assert.equal(h.goalStore.get(), null);
 });
 
+test("pause reports when no goal is set or the goal is not active", async () => {
+  const empty = await goal("pause");
+  assert.match(empty.lines[0], /no goal set/);
+  assert.equal(empty.goalStore.get(), null);
+
+  const h = await goal("set Ship it");
+  await goal("complete --force", h);
+  const completed = await goal("pause", h);
+  assert.match(
+    completed.lines[completed.lines.length - 1],
+    /goal not paused \(status: complete\)/,
+  );
+  assert.equal(h.goalStore.status, "complete");
+});
+
 test("resume does not start a new turn while one is active", async () => {
   const h = harness();
   h.ctx.isTurnActive = () => true;

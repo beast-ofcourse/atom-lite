@@ -4278,6 +4278,143 @@ test("goal mutators are refused for viewers and while a turn runs", async () => 
   }
 });
 
+// Reason: regression — pause/resume must be available while a goal turn is
+// running, while other goal mutators stay blocked until the turn ends.
+test("goal pause during a turn stops before the next model call", async () => {
+  const log: string[] = [];
+  const provider = new FakeProvider([
+    { toolCalls: [{ id: "g1", name: "mutate", arguments: {} }] },
+    { text: "should not run" },
+  ]);
+  const built = buildRuntime([], { provider, tools: [mutatingTool(log)] });
+  built.runtime.setGoal("Ship it", built.session);
+  built.runtime.setGoalCriteria(["tests pass"], built.session);
+  const server = await start(built);
+  const controller = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    await controller.waitFor("hello");
+
+    controller.send({ type: "input", text: "mutate please" });
+    const request = await controller.waitFor("approval_request");
+
+    const pauseIndex = controller.messages.length;
+    controller.send({ type: "goal_action", action: "pause" });
+    const paused = await controller.waitForMatchingFrom(
+      pauseIndex,
+      (m) =>
+        m.type === "event" &&
+        m.event.type === "goal_state" &&
+        m.event.goal?.status === "paused",
+    );
+    assert.equal(paused.event.goal.status, "paused");
+    const notice = await controller.waitForMatchingFrom(
+      pauseIndex,
+      (m) => m.type === "notice" && /Goal paused/.test(m.message),
+    );
+    assert.match(notice.message, /stopping after the current step/);
+    assert.equal(built.runtime.getGoal()?.status, "paused");
+
+    const refusalIndex = controller.messages.length;
+    controller.send({ type: "set_goal", statement: "mid-turn must not set" });
+    const refusal = await controller.waitForMatchingFrom(
+      refusalIndex,
+      (m) => m.type === "error",
+    );
+    assert.match(refusal.message, /while a turn is running/);
+
+    controller.send({
+      type: "approval",
+      id: request.id,
+      turnId: request.turnId,
+      decision: "approve",
+    });
+    await controller.waitFor("turn_end");
+    assert.equal(provider.calls, 1);
+    assert.deepEqual(log, ["allowed"]);
+    assert.equal(built.runtime.getGoal()?.status, "paused");
+  } finally {
+    controller.close();
+    await server.close();
+  }
+});
+
+test("goal resume while a turn runs clears pause without starting a second turn", async () => {
+  const log: string[] = [];
+  const provider = new FakeProvider([
+    { toolCalls: [{ id: "g1", name: "mutate", arguments: {} }] },
+    { text: "done" },
+  ]);
+  const built = buildRuntime([], { provider, tools: [mutatingTool(log)] });
+  built.runtime.setGoal("Ship it", built.session);
+  const server = await start(built);
+  const controller = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    await controller.waitFor("hello");
+
+    controller.send({ type: "input", text: "mutate please" });
+    const request = await controller.waitFor("approval_request");
+
+    const pauseIndex = controller.messages.length;
+    controller.send({ type: "goal_action", action: "pause" });
+    await controller.waitForMatchingFrom(
+      pauseIndex,
+      (m) =>
+        m.type === "event" &&
+        m.event.type === "goal_state" &&
+        m.event.goal?.status === "paused",
+    );
+
+    const resumeIndex = controller.messages.length;
+    controller.send({ type: "goal_action", action: "resume" });
+    await controller.waitForMatchingFrom(
+      resumeIndex,
+      (m) =>
+        m.type === "event" &&
+        m.event.type === "goal_state" &&
+        m.event.goal?.status === "active",
+    );
+    await controller.waitForMatchingFrom(
+      resumeIndex,
+      (m) => m.type === "notice" && m.message === "Goal resumed",
+    );
+    assert.equal(provider.calls, 1);
+
+    controller.send({
+      type: "approval",
+      id: request.id,
+      turnId: request.turnId,
+      decision: "approve",
+    });
+    await controller.waitFor("turn_end");
+    assert.equal(provider.calls, 2);
+    assert.deepEqual(log, ["allowed"]);
+    assert.equal(built.runtime.getGoal()?.status, "active");
+  } finally {
+    controller.close();
+    await server.close();
+  }
+});
+
+test("goal pause with no goal reports an error in the browser", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const controller = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    await controller.waitFor("hello");
+    const errorWait = controller.waitFor("error");
+    controller.send({ type: "goal_action", action: "pause" });
+    const error = await errorWait;
+    assert.match(error.message, /no goal set/);
+    assert.equal(built.runtime.getGoal(), null);
+  } finally {
+    controller.close();
+    await server.close();
+  }
+});
+
 // Reason: regression — compaction was invisible on the web surface. The server
 // broadcasts every AgentEvent; this proves the compaction fields pass through
 // unchanged and no summary or native payload is added.

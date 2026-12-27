@@ -3438,8 +3438,8 @@ export async function startWebServer(
         return;
       case "goal_action":
         if (!requireController(client)) return;
-        if (rejectWhileTurnRunning(client)) return;
         if (message.action === "complete") {
+          if (rejectWhileTurnRunning(client)) return;
           const result = options.runtime.completeGoal(undefined, session, {
             force: message.force === true,
           });
@@ -3451,10 +3451,36 @@ export async function startWebServer(
             });
           }
         } else if (message.action === "pause") {
-          options.runtime.pauseGoal(session);
+          const before = goalOf(session);
+          const paused = options.runtime.pauseGoal(session);
+          if (!before || !paused) {
+            sendTo(client, { type: "error", message: "no goal set" });
+          } else if (paused.status === "paused") {
+            broadcast({
+              type: "notice",
+              message:
+                before.status === "paused"
+                  ? "Goal already paused"
+                  : turnRunning
+                    ? "Goal paused; stopping after the current step"
+                    : "Goal paused",
+            });
+          } else {
+            broadcast({
+              type: "notice",
+              message: `Goal not paused (status: ${paused.status})`,
+            });
+          }
         } else if (message.action === "resume") {
           const before = goalOf(session);
           options.runtime.resumeGoal(session);
+          if (before?.status === "paused") {
+            broadcast({ type: "notice", message: "Goal resumed" });
+          } else if (before?.review?.state === "exhausted") {
+            broadcast({ type: "notice", message: "Goal review rearmed" });
+          } else {
+            broadcast({ type: "notice", message: "Goal not paused" });
+          }
           if (
             (before?.status === "paused" ||
               before?.review?.state === "exhausted") &&
@@ -3466,6 +3492,7 @@ export async function startWebServer(
             });
           }
         } else {
+          if (rejectWhileTurnRunning(client)) return;
           options.runtime.clearGoal(session);
         }
         return;
