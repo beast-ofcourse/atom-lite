@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { withProviderRetry } from "../../dist/providers/retry.js";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
@@ -191,11 +192,15 @@ test("retry reuses the same request id", async () => {
         baseUrl: `http://127.0.0.1:${port}`,
         model: "m",
       });
-      const r = await adapter.generate({
-        model: "m",
-        messages: [userMessage],
-        requestId: "rid-retry",
-      });
+      const r = await withProviderRetry(
+        () =>
+          adapter.generate({
+            model: "m",
+            messages: [userMessage],
+            requestId: "rid-retry",
+          }),
+        { jitter: false, sleep: async () => {} },
+      );
       assert.equal(seen.length, 2);
       assert.deepEqual(seen, ["rid-retry", "rid-retry"]);
       assert.equal(r.requestId, "rid-retry");

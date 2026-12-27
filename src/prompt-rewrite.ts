@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./providers/types.js";
+import { retryOneShot } from "./providers/retry.js";
 import type { ModelRequest } from "./types.js";
 
 export const PROMPT_REWRITE_SYSTEM_PROMPT = `You are an expert prompt engineer rewriting a user's draft prompt for a coding agent.
@@ -62,7 +63,9 @@ export async function rewritePrompt(
     signal: options.signal,
   };
 
-  const response = await provider.generate(request);
+  const response = await retryOneShot(() => provider.generate(request), {
+    signal: options.signal,
+  });
   const rewritten = unwrapFence(extractText(response));
   if (rewritten.length === 0) {
     throw new Error("prompt rewrite produced empty output");

@@ -532,7 +532,7 @@ marks which methods have an effect.
 
 - Lifecycle: `extension_load`, `extension_activate`, `extension_unload`, `extension_error`, `session_start`, `session_end`, `session_shutdown`
 - Turn: `turn_start`, `turn_end`, `agent_before_settle`, `agent_settled`, `context_build`
-- Provider: `before_provider_request`, `after_provider_response`
+- Provider: `before_provider_request`, `after_provider_response`, `provider_retry`
 - Message: `message_start`, `message_end`
 - Tools: `tool_call`, `tool_result`, `tool_execution_start`, `tool_execution_end`, `tool_execution_update`
 - Settings: `config_change`
@@ -541,6 +541,8 @@ marks which methods have an effect.
 - `off(event, handler)`
 
 On `tool_call`, a handler may return `{ input }` to rewrite arguments, `{ block: true }` (or `{ block: "reason" }`) to block, or `{ terminate: true }`. Blocking covers every call source: a blocked tool never runs, and a Code Mode `execute` script calling it fails with the block reason. Input rewriting applies to script inner calls too.
+
+On `provider_retry`, the payload includes `attempt`, `delayMs`, `at`, `status` when present, `reason`, `kind`, `decision`, and error details. A handler may return `{ retry: boolean }` to force or veto the retry and `{ delayMs }` to override the wait. Retryable provider failures follow the OpenCode-style policy: 10 retries with 2s exponential backoff capped at 10s, Retry-After honored up to 15 minutes, 3 timeout retries, and a separate one-hour window for unreachable hosts. Authentication, quota, content-policy, and invalid-request errors are not retried by default; the hook can override that explicitly.
 
 **Code Mode inner calls.** While a Code Mode `execute` script runs, each inner tool call emits `tool_call` then `tool_result`, plus `tool_execution_start` then `tool_execution_end`, with the same payloads as a direct call; no new event type. Inner events carry the tool name and the arguments the model supplied. Inner event ids are namespaced under the parent `execute` call as `<executeCallId>::inner::<key>`, so they cannot collide with direct-call ids; a script with no inner calls emits no extra events. The session still records a single `execute` tool message.
 

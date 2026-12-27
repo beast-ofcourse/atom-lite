@@ -7,6 +7,7 @@ import type {
   ToolDefinition,
 } from "../types.js";
 import type { ProviderAdapter } from "../providers/types.js";
+import { retryOneShot } from "../providers/retry.js";
 import { realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -1131,7 +1132,10 @@ export class ContextManager {
       await this.modelRequestObserver?.onStart(summaryReq);
       let resp;
       try {
-        resp = await this.opts.provider.generate(summaryReq);
+        resp = await retryOneShot(
+          () => this.opts.provider.generate(summaryReq),
+          { signal: summaryReq.signal },
+        );
       } finally {
         this.modelRequestObserver?.onEnd();
       }

@@ -16,6 +16,7 @@ export type AtomEvent =
   | "config_change"
   | "before_provider_request"
   | "after_provider_response"
+  | "provider_retry"
   | "agent_before_settle"
   | "agent_settled"
   | "tool_execution_start"

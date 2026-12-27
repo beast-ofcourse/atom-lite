@@ -347,7 +347,7 @@ class FailingProvider implements ProviderAdapter {
   readonly model = "fail-model";
 
   async generate(_request: ModelRequest): Promise<ModelResponse> {
-    throw new Error("provider exploded");
+    throw new Error("PROVIDER_AUTH_FAILED: provider exploded");
   }
 }
 

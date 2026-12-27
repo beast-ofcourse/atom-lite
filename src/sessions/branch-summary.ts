@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { retryOneShot } from "../providers/retry.js";
 import type {
   Message,
   ModelRequest,
@@ -230,7 +231,10 @@ async function callProvider(
   request: ModelRequest,
 ): Promise<ModelResponse> {
   if (typeof provider.generate === "function") {
-    return provider.generate(request);
+    const generate = provider.generate.bind(provider);
+    return retryOneShot(() => generate(request), {
+      signal: request.signal,
+    });
   }
   if (typeof provider.stream === "function") {
     let streamedText = "";

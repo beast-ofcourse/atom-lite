@@ -11,13 +11,11 @@ import type {
 import { MODEL_LIST_TIMEOUT_MS, type ProviderAdapter } from "./types.js";
 import { parseArgs } from "./tool-calls.js";
 import { knownVisionModel } from "./context-window.js";
+import { nextStreamChunk, resolveStreamIdleMs } from "./retry.js";
 import {
-  isRetryableStatus,
-  retryDelayMs,
-  delay,
-  nextStreamChunk,
-  resolveStreamIdleMs,
-} from "./retry.js";
+  providerConnectionError,
+  providerHttpError,
+} from "./provider-error.js";
 import { resolveFinishReason } from "./finish-reason.js";
 import {
   applyRequestId,
@@ -400,64 +398,35 @@ export class OllamaAdapter implements ProviderAdapter {
     }
   }
 
+  private async post(
+    url: string,
+    body: unknown,
+    request: ModelRequest,
+    requestId: string,
+    overlayHeaders?: Record<string, string>,
+  ): Promise<Response> {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: this.buildHeaders(requestId, overlayHeaders),
+        body: serializeBody(body, request.onSerialized),
+        signal: request.signal,
+      });
+    } catch (err) {
+      throw providerConnectionError(err);
+    }
+    if (res.ok) return res;
+    const text = await res.text().catch(() => "");
+    throw providerHttpError(res.status, text, res.headers);
+  }
+
   async generate(request: ModelRequest): Promise<ModelResponse> {
     const url = `${this.baseUrl}/api/chat`;
     const body = this.buildBody(request, false);
     const overlay = variantOverlay(request);
     const requestId = resolveRequestId(request.requestId);
-    let res: Response | undefined;
-    let lastErr: Error | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        res = await fetch(url, {
-          method: "POST",
-          headers: this.buildHeaders(requestId, overlay.headers),
-          body: serializeBody(body, request.onSerialized),
-          signal: request.signal,
-        });
-      } catch (err) {
-        lastErr = new Error(
-          `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        if (attempt < 2) {
-          const delayMs = 200 * (attempt + 1);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            reason: "connection failed",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw lastErr;
-      }
-      if (res.ok) break;
-      const text = await res.text().catch(() => "");
-      if (res.status === 401 || res.status === 403)
-        throw new Error(`PROVIDER_AUTH_FAILED: ${text}`);
-      if (isRetryableStatus(res.status)) {
-        lastErr = new Error(
-          res.status === 429
-            ? `PROVIDER_RATE_LIMITED: ${text}`
-            : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
-        );
-        if (attempt < 2) {
-          const delayMs = retryDelayMs(res, attempt, 500);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            status: res.status,
-            reason: res.status === 429 ? "rate limited" : "provider overloaded",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw lastErr;
-      }
-      throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);
-    }
-    if (!res || !res.ok)
-      throw lastErr ?? new Error("PROVIDER_INVALID_RESPONSE");
+    const res = await this.post(url, body, request, requestId, overlay.headers);
     const json = (await res.json()) as any;
     const toolCalls = this.parseToolCalls(json);
     const text = json?.message?.content ?? "";
@@ -493,65 +462,10 @@ export class OllamaAdapter implements ProviderAdapter {
     const body = this.buildBody(request, true);
     const overlay = variantOverlay(request);
     const requestId = resolveRequestId(request.requestId);
-    let res: Response | undefined;
-    let lastErr: Error | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        res = await fetch(url, {
-          method: "POST",
-          headers: this.buildHeaders(requestId, overlay.headers),
-          body: serializeBody(body, request.onSerialized),
-          signal: request.signal,
-        });
-      } catch (err) {
-        lastErr = new Error(
-          `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        if (attempt < 2) {
-          const delayMs = 200 * (attempt + 1);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            reason: "connection failed",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw lastErr;
-      }
-      if (res.ok) break;
+    const res = await this.post(url, body, request, requestId, overlay.headers);
+    if (!res.body) {
       const text = await res.text().catch(() => "");
-      if (res.status === 401 || res.status === 403) {
-        throw new Error(`PROVIDER_AUTH_FAILED: ${text}`);
-      }
-      if (isRetryableStatus(res.status)) {
-        lastErr = new Error(
-          res.status === 429
-            ? `PROVIDER_RATE_LIMITED: ${text}`
-            : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
-        );
-        if (attempt < 2) {
-          const delayMs = retryDelayMs(res, attempt, 500);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            status: res.status,
-            reason: res.status === 429 ? "rate limited" : "provider overloaded",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw lastErr;
-      }
-      throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);
-    }
-    if (!res || !res.ok || !res.body) {
-      const text = (await res?.text().catch(() => "")) ?? "";
-      throw new Error(
-        res
-          ? `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`
-          : "PROVIDER_INVALID_RESPONSE",
-      );
+      throw providerHttpError(res.status, text, res.headers);
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

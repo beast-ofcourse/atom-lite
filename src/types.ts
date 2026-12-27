@@ -112,8 +112,12 @@ export interface ProviderRetryInfo {
   attempt: number;
   /** How long the provider waits before the next attempt. */
   delayMs: number;
+  /** Epoch millis when the next attempt is scheduled. */
+  at?: number;
   status?: number;
   reason: string;
+  /** Classified provider error kind, when known. */
+  kind?: string;
 }
 
 export type CacheMarkerFormat = "none" | "anthropic" | "alibaba";

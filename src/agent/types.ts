@@ -49,8 +49,10 @@ export type AgentEvent =
       type: "provider_retry";
       attempt: number;
       delayMs: number;
+      at?: number;
       status?: number;
       reason: string;
+      kind?: string;
     }
   | { type: "turn_timing"; timing: TurnTiming }
   | { type: "assistant_delta"; text: string }
@@ -292,6 +294,8 @@ export interface AgentRuntimeOptions {
   goalReviewer?: import("../runtime/goal-review.js").GoalReviewerSpawner;
   /** Optional steering queue drained into the turn between iterations. */
   steeringQueue?: string[];
+  /** Retry policy overrides for provider calls (tests/tuning). */
+  retry?: Partial<import("../providers/retry.js").ProviderRetryOptions>;
   /** Optional product-telemetry emitter. Inert when absent. */
   telemetry?: import("../telemetry/client.js").TelemetryEmitter;
   /** Optional dispatcher for typed extension events. */

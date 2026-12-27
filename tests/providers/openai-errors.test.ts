@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.js";
+import { withProviderRetry } from "../../dist/providers/retry.js";
 
 async function withServer(
   handler: (req: any, res: any) => void,
@@ -71,10 +72,16 @@ test("retryable 500 then success", async () => {
         baseUrl: `http://127.0.0.1:${port}`,
         model: "m",
       });
-      const r = await adapter.generate({
-        model: "m",
-        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
-      });
+      const r = await withProviderRetry(
+        () =>
+          adapter.generate({
+            model: "m",
+            messages: [
+              { role: "user", content: [{ type: "text", text: "hi" }] },
+            ],
+          }),
+        { jitter: false, sleep: async () => {} },
+      );
       assert.equal(r.message.content[0].text, "ok");
       assert.equal(requests, 2);
     },

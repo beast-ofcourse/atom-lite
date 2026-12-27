@@ -196,7 +196,7 @@ test("baseline write refused when trials error at the provider", async () => {
     const failing: any = {
       id: "subq",
       stream: async function* () {
-        throw new Error("PROVIDER_RATE_LIMITED: quota");
+        throw new Error("PROVIDER_AUTH_FAILED: provider rejected the key");
       },
     };
     await assert.rejects(

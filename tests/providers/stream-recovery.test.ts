@@ -13,7 +13,7 @@ import { OpenAICompatibleAdapter } from "../../dist/providers/openai-compatible.
 import { GeminiAdapter } from "../../dist/providers/gemini.js";
 import { OllamaAdapter } from "../../dist/providers/ollama.js";
 import { runModelTurn } from "../../dist/agent/model-turn.js";
-import { retryDelayMs } from "../../dist/providers/retry.js";
+import { retryDelayMs, withProviderRetry } from "../../dist/providers/retry.js";
 
 async function withServer(
   handler: (req: IncomingMessage, res: ServerResponse) => void,
@@ -70,7 +70,7 @@ test(
           model: "test-model",
         });
         await assert.rejects(
-          streamEvents(adapter, request({ streamIdleMs: 50 })),
+          streamEvents(adapter, request({ streamIdleMs: 250 })),
           /PROVIDER_STREAM_IDLE_TIMEOUT/,
         );
       },
@@ -148,7 +148,7 @@ test(
   },
 );
 
-test("retryDelayMs honors Retry-After up to 60s", () => {
+test("retryDelayMs honors Retry-After up to 15 minutes", () => {
   const res60 = {
     headers: { get: (name: string) => (name === "retry-after" ? "60" : null) },
   } as Parameters<typeof retryDelayMs>[0];
@@ -157,6 +157,12 @@ test("retryDelayMs honors Retry-After up to 60s", () => {
     headers: { get: (name: string) => (name === "retry-after" ? "5" : null) },
   } as Parameters<typeof retryDelayMs>[0];
   assert.equal(retryDelayMs(res5, 0, 500), 5_000);
+  const resLong = {
+    headers: {
+      get: (name: string) => (name === "retry-after" ? "99999" : null),
+    },
+  } as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(resLong, 0, 500), 900_000);
 });
 
 // Reason: spec — measured Kilo free-lane occupancy is tens of seconds, so a
@@ -221,8 +227,8 @@ test(
         }),
         /PROVIDER_CONNECTION_FAILED/,
       );
-      assert.equal(slow.requests(), 3);
-      assert.equal(retries.length, 2);
+      assert.equal(slow.requests(), 1);
+      assert.equal(retries.length, 0);
     });
   },
 );
@@ -275,17 +281,24 @@ test(
           model: "test-model",
         });
         const retries: Array<{ status?: number; delayMs: number }> = [];
-        const response = doneResponse(
-          await streamEvents(adapter, {
-            ...request(),
+        const events = await withProviderRetry(
+          () =>
+            streamEvents(adapter, {
+              ...request(),
+              onRetry: (info) => retries.push(info),
+            }),
+          {
+            jitter: false,
+            sleep: async () => {},
             onRetry: (info) => retries.push(info),
-          }),
+          },
         );
+        const response = doneResponse(events);
         assert.equal(response.finishReason, "stop");
         assert.equal(requests, 2);
         assert.equal(retries.length, 1);
         assert.equal(retries[0].attempt, 1);
-        assert.equal(retries[0].delayMs, 0);
+        assert.equal(retries[0].delayMs, 2000);
         assert.equal(retries[0].status, 503);
       },
     );

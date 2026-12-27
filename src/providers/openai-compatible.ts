@@ -15,13 +15,12 @@ import {
   supportsVisionFromModelEntry,
   knownVisionModel,
 } from "./context-window.js";
+import { nextStreamChunk, resolveStreamIdleMs } from "./retry.js";
 import {
-  isRetryableStatus,
-  retryDelayMs,
-  delay,
-  nextStreamChunk,
-  resolveStreamIdleMs,
-} from "./retry.js";
+  providerConnectionError,
+  providerHttpError,
+  ProviderError,
+} from "./provider-error.js";
 import { resolveFinishReason } from "./finish-reason.js";
 import {
   parseArgs,
@@ -518,59 +517,19 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     return wire;
   }
 
-  private async fetchWithRetry(
+  private async fetchResponse(
     url: string,
     init: RequestInit,
-    onRetry?: ModelRequest["onRetry"],
   ): Promise<Response> {
-    const maxAttempts = 3;
-    let lastErr: Error | undefined;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      let res: Response;
-      try {
-        res = await fetch(url, init);
-      } catch (err) {
-        lastErr = new Error(
-          `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        if (attempt < maxAttempts - 1) {
-          const delayMs = 200 * (attempt + 1);
-          onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            reason: "connection failed",
-          });
-          await delay(delayMs, init.signal as AbortSignal | undefined);
-          continue;
-        }
-        throw lastErr;
-      }
-      if (res.ok) return res;
-      const text = await res.text().catch(() => "");
-      if (res.status === 401 || res.status === 403)
-        throw new Error(`PROVIDER_AUTH_FAILED: ${text}`);
-      if (isRetryableStatus(res.status)) {
-        lastErr = new Error(
-          res.status === 429
-            ? `PROVIDER_RATE_LIMITED: ${text}`
-            : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
-        );
-        if (attempt < maxAttempts - 1) {
-          const delayMs = retryDelayMs(res, attempt, 500);
-          onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            status: res.status,
-            reason: res.status === 429 ? "rate limited" : "provider overloaded",
-          });
-          await delay(delayMs, init.signal as AbortSignal | undefined);
-          continue;
-        }
-        throw lastErr;
-      }
-      throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);
+    let res: Response;
+    try {
+      res = await fetch(url, init);
+    } catch (err) {
+      throw providerConnectionError(err);
     }
-    throw lastErr ?? new Error("PROVIDER_INVALID_RESPONSE");
+    if (res.ok) return res;
+    const text = await res.text().catch(() => "");
+    throw providerHttpError(res.status, text, res.headers);
   }
 
   async generate(request: ModelRequest): Promise<ModelResponse> {
@@ -599,21 +558,17 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const wireBody = mergeVariantBody(body, overlay.body);
 
     const requestId = resolveRequestId(request.requestId);
-    const res = await this.fetchWithRetry(
-      url,
-      {
-        method: "POST",
-        headers: this.buildHeaders(
-          requestId,
-          overlay.headers,
-          request.sessionId,
-          cacheProfile,
-        ),
-        body: serializeBody(wireBody, request.onSerialized),
-        signal: request.signal,
-      },
-      request.onRetry,
-    );
+    const res = await this.fetchResponse(url, {
+      method: "POST",
+      headers: this.buildHeaders(
+        requestId,
+        overlay.headers,
+        request.sessionId,
+        cacheProfile,
+      ),
+      body: serializeBody(wireBody, request.onSerialized),
+      signal: request.signal,
+    });
     const json = (await res.json()) as any;
     const choice = json.choices?.[0];
     const msg = choice?.message ?? {};
@@ -690,17 +645,21 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const wireBody = mergeVariantBody(body, overlay.body);
     const requestId = resolveRequestId(request.requestId);
     const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
-    const post = async () => {
+    const post = async (): Promise<Response> => {
       const controller = new AbortController();
       // Gateways that queue free-tier requests withhold response headers
       // until the first token is ready; aborting at a short fixed timeout
       // discards that queue progress and restarts it. Bound the header wait
       // by the same idle budget as chunk waits instead.
-      const timer = setTimeout(() => controller.abort(), idleMs);
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, idleMs);
       const onAbort = () => controller.abort();
       request.signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        return await fetch(url, {
+        const res = await fetch(url, {
           method: "POST",
           headers: this.buildHeaders(
             requestId,
@@ -711,52 +670,18 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           body: serializeBody(wireBody, request.onSerialized),
           signal: controller.signal,
         });
+        return res;
+      } catch (err) {
+        if (request.signal?.aborted) throw err;
+        throw providerConnectionError(err, { timeout: timedOut });
       } finally {
         clearTimeout(timer);
         request.signal?.removeEventListener("abort", onAbort);
       }
     };
-    let res: Response | undefined;
+    let res: Response;
     try {
-      // Retry the initial request on transient failures.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          res = await post();
-        } catch (err) {
-          if (attempt < 2) {
-            const delayMs = 200 * (attempt + 1);
-            request.onRetry?.({
-              attempt: attempt + 1,
-              delayMs,
-              reason: "connection failed",
-            });
-            await delay(delayMs, request.signal);
-            continue;
-          }
-          throw new Error(
-            `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-        if (res.ok || !isRetryableStatus(res.status)) break;
-        const text = await res.text().catch(() => "");
-        if (attempt < 2) {
-          const delayMs = retryDelayMs(res, attempt, 500);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            status: res.status,
-            reason: res.status === 429 ? "rate limited" : "provider overloaded",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw new Error(
-          res.status === 429
-            ? `PROVIDER_RATE_LIMITED: ${text}`
-            : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
-        );
-      }
-      if (!res) throw new Error("PROVIDER_INVALID_RESPONSE");
+      res = await post();
       // Not every OpenAI-compatible gateway accepts stream_options. Retry
       // once without it so chat keeps working (usage will simply be absent).
       if (
@@ -772,27 +697,26 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           delete wireBody.stream_options;
           res = await post();
         } else {
-          throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);
+          throw providerHttpError(res.status, text, res.headers);
         }
+      }
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw providerHttpError(res.status, text, res.headers);
       }
     } catch (err) {
       if (
-        err instanceof Error &&
-        (err.message.startsWith("PROVIDER_") ||
-          err.message === "USER_CANCELLED")
+        err instanceof ProviderError ||
+        (err instanceof Error &&
+          (err.message.startsWith("PROVIDER_") ||
+            err.message === "USER_CANCELLED"))
       )
         throw err;
-      throw new Error(
-        `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      throw providerConnectionError(err);
     }
-    if (!res) throw new Error("PROVIDER_INVALID_RESPONSE");
-    if (!res.ok || !res.body) {
+    if (!res.body) {
       const text = await res.text().catch(() => "");
-      if (res.status === 401 || res.status === 403)
-        throw new Error(`PROVIDER_AUTH_FAILED: ${text}`);
-      if (res.status === 429) throw new Error(`PROVIDER_RATE_LIMITED: ${text}`);
-      throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);
+      throw providerHttpError(res.status, text, res.headers);
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

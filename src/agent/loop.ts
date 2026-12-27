@@ -15,7 +15,13 @@ import type {
   ToolDefinition,
 } from "../types.js";
 import { DEFAULT_VARIANT_ID } from "../providers/model-catalog.js";
-import { isRetryableStreamError } from "../providers/retry.js";
+import {
+  delay,
+  ProviderRetryPolicy,
+  withProviderRetry,
+  type ProviderRetryOptions,
+} from "../providers/retry.js";
+import { toProviderError } from "../providers/provider-error.js";
 import type {
   Tool,
   ToolContext,
@@ -623,6 +629,7 @@ export class AgentRuntime {
   private codeModeOptionsValue: AgentRuntimeOptions["codeMode"];
   private limits: AgentLimits;
   private extensionDispatch: ExtensionDispatchFn | undefined;
+  private retryOptions: Partial<ProviderRetryOptions> | undefined;
   private usageLedger: AgentRuntimeOptions["usageLedger"];
   private lockManager: LockManager;
   private steeringQueue: string[] | undefined;
@@ -775,6 +782,7 @@ export class AgentRuntime {
     this.setTools(options.tools);
     this.limits = { ...DEFAULT_LIMITS, ...(options.limits ?? {}) };
     this.extensionDispatch = options.extensionDispatch;
+    this.retryOptions = options.retry;
     this.usageLedger = options.usageLedger;
     this.lockManager = options.lockManager ?? new LockManager();
     this.steeringQueue = options.steeringQueue;
@@ -2749,8 +2757,8 @@ export class AgentRuntime {
     const maxOverflowRetries = 1;
     let emptyResponses = 0;
     const maxEmptyResponses = 2;
-    let streamRetries = 0;
     let errorRetries = 0;
+    let modelRetryPolicy: ProviderRetryPolicy | undefined;
     let extensionContinuations = 0;
     let lastBatchSignature: string | null = null;
     let repeatCount = 0;
@@ -2991,62 +2999,132 @@ export class AgentRuntime {
           ) {
             overflowRetries++;
             this.contextManager.setForceCompact(true);
+            modelRetryPolicy = undefined;
             continue;
           }
-          if (
-            !signal.aborted &&
-            isRetryableStreamError(modelError) &&
-            streamRetries < 2
-          ) {
-            streamRetries++;
-            this.onEvent?.({
-              type: "provider_retry",
-              attempt: streamRetries,
-              delayMs: 0,
-              reason: "connection dropped — retrying",
+          if (!signal.aborted) {
+            const outputStarted = Boolean(streamedText || thinkingBuffer);
+            const classified = toProviderError(modelError, {
+              interruptedStream: outputStarted,
             });
-            if (streamedText || thinkingBuffer) {
-              try {
-                const recoveryRecorder = new TurnRecorder({
-                  session,
-                  onEvent: this.onEvent as
-                    ((event: unknown) => void) | undefined,
-                  extensionDispatch: this.extensionDispatch,
-                  prices: this.usageLedger?.prices,
-                  provider: this.provider.id,
-                  model: this.model,
-                });
-                await recoveryRecorder.recordAssistant(
-                  {
-                    message: {
-                      role: "assistant",
-                      content: streamedText
-                        ? [{ type: "text", text: streamedText }]
-                        : undefined,
-                      thinking: thinkingBuffer || undefined,
-                    },
-                    toolCalls: [],
-                    finishReason: "error",
-                  } as any,
-                  streamedText,
-                );
-              } catch {
-                throw modelError;
-              }
-            }
-            session.appendMessage({
-              role: "user",
-              content: [
+            modelRetryPolicy ??= new ProviderRetryPolicy(this.retryOptions);
+            let decision = modelRetryPolicy.decide(classified, {
+              allowRetry: classified.isRetryable,
+            });
+            if (!decision.exhausted) {
+              const hookResults = await this.dispatchExtension(
+                "provider_retry",
                 {
-                  type: "text",
-                  text: "Your previous response was interrupted by a provider connection drop. Continue from where you stopped, concisely.",
+                  type: "provider_retry",
+                  attempt: decision.attempt,
+                  delayMs: decision.delayMs,
+                  at: decision.at,
+                  ...(classified.status !== undefined
+                    ? { status: classified.status }
+                    : {}),
+                  reason: classified.reason,
+                  kind: classified.kind,
+                  decision: {
+                    retry: decision.retry,
+                    delayMs: decision.delayMs,
+                  },
+                  error: {
+                    kind: classified.kind,
+                    message: classified.message,
+                    ...(classified.status !== undefined
+                      ? { status: classified.status }
+                      : {}),
+                  },
                 },
-              ],
-            });
-            continue;
+              );
+              let retryOverride: boolean | undefined;
+              let delayOverride: number | undefined;
+              for (const result of hookResults ?? []) {
+                if (!result || typeof result !== "object") continue;
+                const override = result as {
+                  retry?: unknown;
+                  delayMs?: unknown;
+                };
+                if (typeof override.retry === "boolean") {
+                  retryOverride = override.retry;
+                }
+                if (
+                  typeof override.delayMs === "number" &&
+                  Number.isFinite(override.delayMs) &&
+                  override.delayMs >= 0
+                ) {
+                  delayOverride = Math.ceil(override.delayMs);
+                }
+              }
+              const retry = retryOverride ?? decision.retry;
+              const delayMs =
+                retryOverride === false
+                  ? 0
+                  : (delayOverride ?? decision.delayMs);
+              decision = {
+                ...decision,
+                retry,
+                delayMs,
+                at: Date.now() + delayMs,
+              };
+            }
+            if (decision.retry) {
+              this.onEvent?.({
+                type: "provider_retry",
+                attempt: decision.attempt,
+                delayMs: decision.delayMs,
+                at: decision.at,
+                ...(classified.status !== undefined
+                  ? { status: classified.status }
+                  : {}),
+                reason: classified.reason,
+                kind: classified.kind,
+              });
+              if (outputStarted) {
+                try {
+                  const recoveryRecorder = new TurnRecorder({
+                    session,
+                    onEvent: this.onEvent as
+                      ((event: unknown) => void) | undefined,
+                    extensionDispatch: this.extensionDispatch,
+                    prices: this.usageLedger?.prices,
+                    provider: this.provider.id,
+                    model: this.model,
+                  });
+                  await recoveryRecorder.recordAssistant(
+                    {
+                      message: {
+                        role: "assistant",
+                        content: streamedText
+                          ? [{ type: "text", text: streamedText }]
+                          : undefined,
+                        thinking: thinkingBuffer || undefined,
+                      },
+                      toolCalls: [],
+                      finishReason: "error",
+                    } as any,
+                    streamedText,
+                  );
+                } catch {
+                  throw modelError;
+                }
+                session.appendMessage({
+                  role: "user",
+                  content: [
+                    {
+                      type: "text",
+                      text: "Your previous response was interrupted by a provider connection drop. Continue from where you stopped, concisely.",
+                    },
+                  ],
+                });
+              }
+              await delay(decision.delayMs, signal);
+              continue;
+            }
           }
           throw modelError;
         }
+        modelRetryPolicy = undefined;
         this.pendingToolChangeDetail = undefined;
 
         if (response) {
@@ -3088,7 +3166,6 @@ export class AgentRuntime {
           } else {
             emptyResponses = 0;
             overflowRetries = 0;
-            streamRetries = 0;
             errorRetries = 0;
           }
         }
@@ -3577,7 +3654,6 @@ export class AgentRuntime {
 
         emptyResponses = 0;
         overflowRetries = 0;
-        streamRetries = 0;
         errorRetries = 0;
 
         const diagnosticTargets = execResults.flatMap((r) => {
@@ -3736,47 +3812,59 @@ export class AgentRuntime {
     );
     this.consumeEnabledToolsHint();
 
-    let streamedText = "";
-    let finalText = "";
-    let response: {
-      message?: { content?: Array<{ type: string; text?: string }> };
-    } | null = null;
     await this.beginWarming(messages, toolDefs, session);
-    try {
-      const toolChangeDetail = this.pendingToolChangeDetail;
-      for await (const ev of runModelTurn({
-        provider: this.provider,
-        model: this.model,
-        messages,
-        tools: toolDefs,
-        effort: this.effort,
-        reasoning: this.reasoning,
-        variant: this.currentVariant(),
-        temperature: this.persona?.temperature,
-        signal,
-        requestId,
-        usageLedger: this.usageLedger,
-        cacheTracker: this.cacheTracker,
-        toolChangeDetail,
-        sessionId: sessionAffinityId(session),
-        usageSessionId: this.usageSessionId,
-        usageAttribution: this.usageAttribution,
-      })) {
-        if (ev.type === "assistant_delta") {
-          streamedText += ev.text;
-        } else if (ev.type === "assistant_text") {
-          streamedText = ev.text;
-        } else if (ev.type === "final") {
-          response = ev.response as {
-            message?: { content?: Array<{ type: string; text?: string }> };
-          };
-          streamedText = ev.streamedText || streamedText;
+    const { streamedText, response } = await withProviderRetry(
+      async () => {
+        let attemptText = "";
+        let attemptResponse: {
+          message?: { content?: Array<{ type: string; text?: string }> };
+        } | null = null;
+        try {
+          const toolChangeDetail = this.pendingToolChangeDetail;
+          for await (const ev of runModelTurn({
+            provider: this.provider,
+            model: this.model,
+            messages,
+            tools: toolDefs,
+            effort: this.effort,
+            reasoning: this.reasoning,
+            variant: this.currentVariant(),
+            temperature: this.persona?.temperature,
+            signal,
+            requestId,
+            usageLedger: this.usageLedger,
+            cacheTracker: this.cacheTracker,
+            toolChangeDetail,
+            sessionId: sessionAffinityId(session),
+            usageSessionId: this.usageSessionId,
+            usageAttribution: this.usageAttribution,
+          })) {
+            if (ev.type === "assistant_delta") {
+              attemptText += ev.text;
+            } else if (ev.type === "assistant_text") {
+              attemptText = ev.text;
+            } else if (ev.type === "final") {
+              attemptResponse = ev.response as {
+                message?: { content?: Array<{ type: string; text?: string }> };
+              };
+              attemptText = ev.streamedText || attemptText;
+            }
+          }
+        } finally {
+          void this.warmer?.endRequest();
         }
-      }
-    } finally {
-      void this.warmer?.endRequest();
-    }
+        return { streamedText: attemptText, response: attemptResponse };
+      },
+      {
+        ...this.retryOptions,
+        signal,
+        onRetry: (info) => {
+          this.onEvent?.({ type: "provider_retry", ...info });
+        },
+      },
+    );
     this.pendingToolChangeDetail = undefined;
+    let finalText = "";
     if (response?.message?.content) {
       const text = response.message.content
         .map((part) => (part.type === "text" ? (part.text ?? "") : ""))

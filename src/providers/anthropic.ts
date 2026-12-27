@@ -12,13 +12,11 @@ import { MODEL_LIST_TIMEOUT_MS, type ProviderAdapter } from "./types.js";
 import { parseAnthropicUsage } from "./usage.js";
 import { parseArgs } from "./tool-calls.js";
 import { resolveFinishReason } from "./finish-reason.js";
+import { nextStreamChunk, resolveStreamIdleMs } from "./retry.js";
 import {
-  isRetryableStatus,
-  retryDelayMs,
-  delay,
-  nextStreamChunk,
-  resolveStreamIdleMs,
-} from "./retry.js";
+  providerConnectionError,
+  providerHttpError,
+} from "./provider-error.js";
 import {
   applyRequestId,
   mergeHeaders,
@@ -256,66 +254,27 @@ export class AnthropicAdapter implements ProviderAdapter {
     return mergeVariantBody(body, overlay.body);
   }
 
-  private async postWithRetries(
+  private async post(
     url: string,
     body: unknown,
     requestId: string,
     request: ModelRequest,
     variantHeaders: Record<string, string>,
   ): Promise<Response> {
-    let res: Response | undefined;
-    let lastErr: Error | undefined;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        res = await fetch(url, {
-          method: "POST",
-          headers: this.buildHeaders(requestId, variantHeaders),
-          body: serializeBody(body, request.onSerialized),
-          signal: request.signal,
-        });
-      } catch (err) {
-        lastErr = new Error(
-          `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        if (attempt < 2) {
-          const delayMs = 200 * (attempt + 1);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            reason: "connection failed",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw lastErr;
-      }
-      if (res.ok) return res;
-      const text = await res.text().catch(() => "");
-      if (res.status === 401 || res.status === 403) {
-        throw new Error(`PROVIDER_AUTH_FAILED: ${text}`);
-      }
-      if (isRetryableStatus(res.status)) {
-        lastErr = new Error(
-          res.status === 429
-            ? `PROVIDER_RATE_LIMITED: ${text}`
-            : `PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`,
-        );
-        if (attempt < 2) {
-          const delayMs = retryDelayMs(res, attempt, 500);
-          request.onRetry?.({
-            attempt: attempt + 1,
-            delayMs,
-            status: res.status,
-            reason: res.status === 429 ? "rate limited" : "provider overloaded",
-          });
-          await delay(delayMs, request.signal);
-          continue;
-        }
-        throw lastErr;
-      }
-      throw new Error(`PROVIDER_INVALID_RESPONSE: ${res.status} ${text}`);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: this.buildHeaders(requestId, variantHeaders),
+        body: serializeBody(body, request.onSerialized),
+        signal: request.signal,
+      });
+    } catch (err) {
+      throw providerConnectionError(err);
     }
-    throw lastErr ?? new Error("PROVIDER_INVALID_RESPONSE");
+    if (res.ok) return res;
+    const text = await res.text().catch(() => "");
+    throw providerHttpError(res.status, text, res.headers);
   }
 
   async listModels(): Promise<string[]> {
@@ -352,7 +311,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     const overlay = variantOverlay(request);
     const body = this.buildBody(request);
     const requestId = resolveRequestId(request.requestId);
-    const res = await this.postWithRetries(
+    const res = await this.post(
       `${this.apiRoot()}/messages`,
       body,
       requestId,
@@ -399,7 +358,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     const overlay = variantOverlay(request);
     const body = { ...this.buildBody(request), stream: true };
     const requestId = resolveRequestId(request.requestId);
-    const res = await this.postWithRetries(
+    const res = await this.post(
       `${this.apiRoot()}/messages`,
       body,
       requestId,

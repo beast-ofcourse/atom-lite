@@ -163,7 +163,11 @@ test("mid-stream provider drop retries before tokens", async () => {
     0,
     4,
   );
-  const runtime = new AgentRuntime({ provider, tools: [] });
+  const runtime = new AgentRuntime({
+    provider,
+    tools: [],
+    retry: { baseDelayMs: 1, maxDelayMs: 1, jitter: false },
+  });
   const result = await runtime.runAgentTurn(
     "go",
     session(workspace()),
@@ -178,7 +182,11 @@ test("mid-stream provider drop preserves partial output and continues", async ()
     1,
     8,
   );
-  const runtime = new AgentRuntime({ provider, tools: [] });
+  const runtime = new AgentRuntime({
+    provider,
+    tools: [],
+    retry: { baseDelayMs: 1, maxDelayMs: 1, jitter: false },
+  });
   const s = session(workspace());
   const result = await runtime.runAgentTurn(
     "go",
