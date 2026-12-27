@@ -2503,6 +2503,12 @@ body.is-empty .home {
   position: relative;
 }
 
+.rewrite-pixels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .rewrite-pixels i {
   position: absolute;
   width: 4px;
