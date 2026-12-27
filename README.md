@@ -65,6 +65,18 @@ Other methods and the default provider are in [Install](./docs/install.md).
 
 See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 
+Try the built-in commands in a session:
+
+```text
+/goal set Ship the login fix        # durable goal + auto reviewer
+/btw what does this config do?      # side question, no history
+/bash-only on                        # shell-only, lowest token cost
+/tools                                 # toggle any tool
+/codemode hybrid                     # Code Mode surface
+/subagents                            # watch delegated agents
+/undo                                  # revert the last turn and put its prompt back
+```
+
 ## Features
 
 ### Agent loop and tools
@@ -80,6 +92,7 @@ See [Quick start](./docs/quickstart.md) and [CLI](./docs/cli.md).
 - **Goal continuity with an auto reviewer.** `/goal` pins a durable statement, success criteria, and constraints that survive compaction and session resume. When the agent tries to finish, an independent hidden reviewer audits the work in a fresh session, runs your tests, typecheck, or build, and only `PROMISE-DONE` completes the goal. A `NOT-YET` verdict sends concrete findings back to the agent for another round.
 - **Subagents with visible transcripts.** Delegate bounded jobs to `mode: subagent` personas through the `task` tool. Watch each worker's live transcript — prompt, thinking, tool calls, diffs, final result — in the terminal subagent panel or the browser Subagents tab, and stop workers individually or all at once. Run subagents in parallel as background jobs, or in sequence when one depends on another. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
 - **`/btw` side questions.** Ask a quick question from session context without derailing the main task: no tools, no history pollution, just the answer.
+- **`/undo` and `/redo` for whole turns.** `/undo` reverts the last turn: file changes are restored, the turn's rows leave the transcript, and its prompt goes back into the composer so you can edit and resend. `/redo` restores the files and transcript rows and clears the composer if it still holds that prompt. Undo applies to the active branch only.
 
 ### Prompting and customization
 
