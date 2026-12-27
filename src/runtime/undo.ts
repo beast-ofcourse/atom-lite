@@ -28,6 +28,10 @@ function workspaceOf(session: SessionLike): string {
   return session.workspace ?? process.cwd();
 }
 
+function snapshotFor(session: SessionLike): Snapshot {
+  return new Snapshot(workspaceOf(session), { allowSyntheticRepo: true });
+}
+
 function undoStack(session: SessionLike): UndoRecord[] {
   session.undoStack ??= [];
   return session.undoStack;
@@ -60,7 +64,7 @@ async function truncateSessionMessages(
 
 export class UndoManager {
   async captureBefore(session: SessionLike): Promise<string | undefined> {
-    const snapshot = await Snapshot.capture(workspaceOf(session));
+    const snapshot = await snapshotFor(session).capture();
     session.pendingSnapshot = snapshot;
     session.pendingMessageCount = session.messages.length;
     return snapshot;
@@ -79,8 +83,8 @@ export class UndoManager {
   ): Promise<UndoRecord | undefined> {
     const before = options.before ?? session.pendingSnapshot;
     if (!before) return undefined;
-    const workspace = workspaceOf(session);
-    const after = options.after ?? (await Snapshot.capture(workspace));
+    const snapshot = snapshotFor(session);
+    const after = options.after ?? (await snapshot.capture());
     if (!after) return undefined;
     const changed = before !== after;
     const record: UndoRecord = {
@@ -89,12 +93,8 @@ export class UndoManager {
         `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       snapshot: before,
       afterSnapshot: after,
-      files: changed
-        ? await Snapshot.files({ from: before, to: after, workspace })
-        : [],
-      diff: changed
-        ? await Snapshot.diff({ from: before, to: after, workspace })
-        : [],
+      files: changed ? await snapshot.files({ from: before, to: after }) : [],
+      diff: changed ? await snapshot.diff({ from: before, to: after }) : [],
       messageCountBefore:
         options.messageCountBefore ??
         session.pendingMessageCount ??
@@ -128,9 +128,8 @@ export class UndoManager {
     const record = undoStack(session).pop();
     if (!record) return undefined;
     if (record.snapshot && record.files.length > 0) {
-      await Snapshot.restore({
+      await snapshotFor(session).restore({
         files: new Map(record.files.map((file) => [file, record.snapshot])),
-        workspace: workspaceOf(session),
       });
     }
     record.droppedMessages = session.messages.slice(record.messageCountBefore);
@@ -143,11 +142,10 @@ export class UndoManager {
     const record = redoStack(session).pop();
     if (!record) return undefined;
     if (record.afterSnapshot && record.files.length > 0) {
-      await Snapshot.restore({
+      await snapshotFor(session).restore({
         files: new Map(
           record.files.map((file) => [file, record.afterSnapshot]),
         ),
-        workspace: workspaceOf(session),
       });
     }
     if (record.droppedMessages?.length) {

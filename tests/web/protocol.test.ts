@@ -1465,6 +1465,7 @@ test("edit_last_prompt refuses when the last turn cannot be rewound", async () =
     await client.open();
     client.send({ type: "input", text: "keep this" });
     await client.waitFor("turn_end");
+    (built.session as unknown as { undoStack?: unknown[] }).undoStack = [];
     client.send({ type: "edit_last_prompt", text: "changed" });
     const err = await client.waitForNext("error");
     assert.match(err.message, /cannot be rewound/);

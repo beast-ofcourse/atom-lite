@@ -84,7 +84,7 @@ Criteria may span multiple lines. `/goal set` starts a turn with the statement w
 | `/usage`                                                     | Show session token and cost totals, cache hit rate, per-model rows, and provider quota when available. |
 | `/steer <message>`                                           | Inject a message into the active turn.                                                                 |
 
-`/undo` also removes the last turn's rows from the TUI transcript and puts its prompt back in the input. `/redo` re-inserts those rows and clears the input if it still holds that prompt.
+`/undo` also removes the last turn's rows from the TUI transcript and puts its prompt back in the input. `/redo` re-inserts those rows and clears the input if it still holds that prompt. Both work outside git repositories by keeping private temporary snapshots outside the workspace.
 
 `/steer` queues the message if a turn is running; otherwise it starts a new turn. Press `alt+x` to pull the newest undelivered queued message back into the input for editing; in the web UI, each queued message row also has a revert icon that pulls back that message.
 

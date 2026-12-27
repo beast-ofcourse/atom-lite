@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UndoManager } from "../../dist/runtime/undo.js";
@@ -53,6 +59,45 @@ test("undo restores files and message pointer, redo restores both", async () => 
     assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
     assert.equal(session.messages.length, 2);
     assert.equal(manager.hasUndo(session), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("undo and redo work outside a git repository", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-undo-nogit-"));
+  try {
+    writeFileSync(join(dir, "file.txt"), "original\n");
+    const session = {
+      workspace: dir,
+      messages: [] as Message[],
+    };
+    const manager = new UndoManager();
+    await manager.captureBefore(session);
+    session.messages.push(user("do it"), assistant("done"));
+    writeFileSync(join(dir, "file.txt"), "edited\n");
+    writeFileSync(join(dir, "new.txt"), "created\n");
+
+    const record = await manager.commitTurn(session, {
+      messageID: "m1",
+      prompt: "do it",
+    });
+    assert.ok(record);
+    assert.deepEqual(record.files, ["file.txt", "new.txt"]);
+    assert.equal(existsSync(join(dir, ".git")), false);
+
+    const undone = await manager.undo(session);
+    assert.equal(undone?.prompt, "do it");
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "original\n");
+    assert.equal(existsSync(join(dir, "new.txt")), false);
+    assert.equal(session.messages.length, 0);
+
+    const redone = await manager.redo(session);
+    assert.equal(redone?.prompt, "do it");
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(dir, "new.txt"), "utf8"), "created\n");
+    assert.equal(session.messages.length, 2);
+    assert.equal(existsSync(join(dir, ".git")), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

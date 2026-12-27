@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { copyFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,6 +9,15 @@ export interface SnapshotDiff {
   file: string;
   diff: string;
   patch: string;
+}
+
+export interface SnapshotOptions {
+  allowSyntheticRepo?: boolean;
+}
+
+interface RepoContext {
+  env?: NodeJS.ProcessEnv;
+  gitDir?: string;
 }
 
 interface DiffInput {
@@ -121,9 +131,13 @@ async function clearIndexFlags(
   );
 }
 
-async function tryGit(cwd: string, args: string[]): Promise<string> {
+async function tryGit(
+  cwd: string,
+  args: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
   try {
-    return await runGit(cwd, args);
+    return await runGit(cwd, args, env);
   } catch (error: unknown) {
     const stdout = (error as { stdout?: unknown })?.stdout;
     return typeof stdout === "string" ? stdout : "";
@@ -136,22 +150,90 @@ function splitNul(output: string): string[] {
 
 const gitIndexPaths = new Map<string, string>();
 
-async function resolveGitIndexPath(cwd: string): Promise<string> {
-  const key = path.resolve(cwd);
+async function resolveGitIndexPath(
+  cwd: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<string> {
+  const key = `${path.resolve(cwd)}\0${env?.GIT_DIR ?? ""}`;
   const cached = gitIndexPaths.get(key);
   if (cached !== undefined) return cached;
-  const raw = (await runGit(cwd, ["rev-parse", "--git-path", "index"])).trim();
+  const raw = (
+    await runGit(cwd, ["rev-parse", "--git-path", "index"], env)
+  ).trim();
   if (!raw) throw new Error("git index path unavailable");
   const resolved = path.resolve(cwd, raw);
   gitIndexPaths.set(key, resolved);
   return resolved;
 }
 
+let syntheticRoot: string | undefined;
+const syntheticRepos = new Map<string, Promise<string>>();
+
+function ensureSyntheticRoot(): string {
+  if (!syntheticRoot) {
+    syntheticRoot = mkdtempSync(path.join(tmpdir(), "atom-lite-snapshots-"));
+    const root = syntheticRoot;
+    process.once("exit", () => {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch {
+        // best effort
+      }
+    });
+  }
+  return syntheticRoot;
+}
+
+function syntheticRepoFor(workspace: string): Promise<string> {
+  const key = path.resolve(workspace);
+  const existing = syntheticRepos.get(key);
+  if (existing) return existing;
+  const hash = createHash("sha256").update(key).digest("hex").slice(0, 16);
+  const gitDir = path.join(ensureSyntheticRoot(), hash);
+  const pending = runGit(workspace, [
+    "init",
+    "--bare",
+    "--template=",
+    "-q",
+    gitDir,
+  ]).then(() => gitDir);
+  pending.catch(() => {
+    if (syntheticRepos.get(key) === pending) syntheticRepos.delete(key);
+  });
+  syntheticRepos.set(key, pending);
+  return pending;
+}
+
 export class Snapshot {
   readonly workspace: string;
+  private readonly allowSyntheticRepo: boolean;
 
-  constructor(workspace?: string) {
+  constructor(workspace?: string, options: SnapshotOptions = {}) {
     this.workspace = workspace ?? process.cwd();
+    this.allowSyntheticRepo = options.allowSyntheticRepo !== false;
+  }
+
+  private async repoContext(): Promise<RepoContext> {
+    const cwd = this.workspace;
+    const inside = (
+      await tryGit(cwd, ["rev-parse", "--is-inside-work-tree"])
+    ).trim();
+    if (inside === "true") {
+      const top = (await tryGit(cwd, ["rev-parse", "--show-toplevel"])).trim();
+      const atTop = !top || path.resolve(top) === path.resolve(cwd);
+      if (atTop || !this.allowSyntheticRepo) return {};
+    } else if (!this.allowSyntheticRepo) {
+      return {};
+    }
+    const gitDir = await syntheticRepoFor(cwd);
+    return {
+      gitDir,
+      env: {
+        ...process.env,
+        GIT_DIR: gitDir,
+        GIT_WORK_TREE: path.resolve(cwd),
+      },
+    };
   }
 
   async capture(): Promise<string | undefined> {
@@ -160,9 +242,10 @@ export class Snapshot {
       tmpdir(),
       `atom-snapshot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
-    const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
     try {
-      const gitIndexPath = await resolveGitIndexPath(cwd);
+      const context = await this.repoContext();
+      const env = { ...(context.env ?? process.env), GIT_INDEX_FILE: tmpIndex };
+      const gitIndexPath = await resolveGitIndexPath(cwd, context.env);
       try {
         copyFileSync(gitIndexPath, tmpIndex);
       } catch {
@@ -172,6 +255,17 @@ export class Snapshot {
       await clearIndexFlags(cwd, env);
       await runGit(cwd, ["add", "-A"], env);
       const tree = (await runGit(cwd, ["write-tree"], env)).trim();
+      if (context.gitDir && tree) {
+        try {
+          renameSync(tmpIndex, gitIndexPath);
+        } catch {
+          try {
+            copyFileSync(tmpIndex, gitIndexPath);
+          } catch {
+            // Next capture just rehashes the workspace.
+          }
+        }
+      }
       return tree || undefined;
     } catch {
       return undefined;
@@ -184,6 +278,7 @@ export class Snapshot {
   async restore(input: RestoreInput): Promise<void> {
     const cwd = this.workspace;
     const root = path.resolve(cwd);
+    const context = await this.repoContext();
     for (const [relativePath, treeId] of input.files) {
       const rel = relativePath.replace(/^\.?\//, "");
       const absolute = path.resolve(cwd, rel);
@@ -197,20 +292,20 @@ export class Snapshot {
         continue;
       }
       try {
-        await runGit(cwd, [
-          "restore",
-          "--source",
-          treeId,
-          "--worktree",
-          "--",
-          rel,
-        ]);
+        await runGit(
+          cwd,
+          ["restore", "--source", treeId, "--worktree", "--", rel],
+          context.env,
+        );
       } catch {
         const tmpIndex = path.join(
           tmpdir(),
           `atom-restore-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         );
-        const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
+        const env = {
+          ...(context.env ?? process.env),
+          GIT_INDEX_FILE: tmpIndex,
+        };
         let restored = false;
         try {
           await runGit(cwd, ["read-tree", treeId], env);
@@ -225,7 +320,7 @@ export class Snapshot {
         }
         if (!restored) {
           try {
-            await runGit(cwd, ["checkout", treeId, "--", rel]);
+            await runGit(cwd, ["checkout", treeId, "--", rel], context.env);
           } catch {
             try {
               rmSync(absolute, { recursive: true, force: true });
@@ -241,26 +336,22 @@ export class Snapshot {
   async restoreToTree(targetTreeId: string): Promise<void> {
     const current = await this.capture();
     if (!current || current === targetTreeId) return;
+    const context = await this.repoContext();
     const changed = splitNul(
-      await runGit(this.workspace, [
-        "diff",
-        "--name-only",
-        "-z",
-        "--no-renames",
-        targetTreeId,
-        current,
-      ]),
+      await runGit(
+        this.workspace,
+        ["diff", "--name-only", "-z", "--no-renames", targetTreeId, current],
+        context.env,
+      ),
     );
     if (changed.length === 0) return;
     const targetFiles = new Set(
       splitNul(
-        await runGit(this.workspace, [
-          "ls-tree",
-          "-r",
-          "-z",
-          "--name-only",
-          targetTreeId,
-        ]),
+        await runGit(
+          this.workspace,
+          ["ls-tree", "-r", "-z", "--name-only", targetTreeId],
+          context.env,
+        ),
       ),
     );
     const files = new Map<string, string | undefined>();
@@ -278,14 +369,11 @@ export class Snapshot {
         });
         continue;
       }
-      await runGit(this.workspace, [
-        "restore",
-        "--source",
-        treeId,
-        "--worktree",
-        "--",
-        relativePath,
-      ]);
+      await runGit(
+        this.workspace,
+        ["restore", "--source", treeId, "--worktree", "--", relativePath],
+        context.env,
+      );
     }
   }
 
@@ -294,7 +382,8 @@ export class Snapshot {
     if (input.binary) args.push("--binary");
     args.push(input.from, input.to);
     if (input.paths && input.paths.length > 0) args.push("--", ...input.paths);
-    const output = await tryGit(this.workspace, args);
+    const context = await this.repoContext();
+    const output = await tryGit(this.workspace, args, context.env);
     const diffs: SnapshotDiff[] = [];
     for (const chunk of output.split(/(?=^diff --git )/m)) {
       const match = /^diff --git a\/(.+?) b\/(.+)$/m.exec(chunk);
@@ -311,19 +400,18 @@ export class Snapshot {
     if (input.binary) args.push("--binary");
     args.push(input.from, input.to);
     if (input.paths && input.paths.length > 0) args.push("--", ...input.paths);
-    return runGit(this.workspace, args);
+    const context = await this.repoContext();
+    return runGit(this.workspace, args, context.env);
   }
 
   async files(input: FilesInput): Promise<string[]> {
+    const context = await this.repoContext();
     return splitNul(
-      await tryGit(this.workspace, [
-        "diff",
-        "--name-only",
-        "-z",
-        "--no-renames",
-        input.from,
-        input.to,
-      ]),
+      await tryGit(
+        this.workspace,
+        ["diff", "--name-only", "-z", "--no-renames", input.from, input.to],
+        context.env,
+      ),
     );
   }
 

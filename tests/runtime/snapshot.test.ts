@@ -226,10 +226,90 @@ test("capture detects changes to assume-unchanged and skip-worktree entries", as
   }
 });
 
-test("capture returns undefined outside a git repository", async () => {
+test("snapshot inside a git repository subdirectory is scoped to that directory", async () => {
+  const dir = gitTempRepo();
+  const sub = join(dir, "sub");
+  try {
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, "file.txt"), "before\n");
+    const snapshot = new Snapshot(sub);
+    const before = await snapshot.capture();
+    assert.ok(before);
+    writeFileSync(join(sub, "file.txt"), "after\n");
+    const after = await snapshot.capture();
+    assert.ok(after);
+    assert.deepEqual(await snapshot.files({ from: before!, to: after! }), [
+      "file.txt",
+    ]);
+    await snapshot.restore({
+      files: new Map([["file.txt", before!]]),
+    });
+    assert.equal(readFileSync(join(sub, "file.txt"), "utf8"), "before\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capture returns undefined outside a git repository when synthetic repo disabled", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-nogit-"));
   try {
-    assert.equal(await Snapshot.capture(dir), undefined);
+    assert.equal(
+      await new Snapshot(dir, { allowSyntheticRepo: false }).capture(),
+      undefined,
+    );
+    assert.ok(await Snapshot.capture(dir));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("snapshot captures, diffs, restores and round-trips outside a git repository", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-nogit-snapshot-"));
+  try {
+    writeFileSync(join(dir, "file.txt"), "before\n");
+    writeFileSync(join(dir, "gone.txt"), "soon deleted\n");
+    const snapshot = new Snapshot(dir);
+
+    const before = await snapshot.capture();
+    assert.ok(before);
+    assert.equal(existsSync(join(dir, ".git")), false);
+
+    writeFileSync(join(dir, "file.txt"), "after\n");
+    writeFileSync(join(dir, "new.txt"), "created\n");
+    rmSync(join(dir, "gone.txt"), { force: true });
+    const after = await snapshot.capture();
+    assert.ok(after);
+    assert.notEqual(before, after);
+
+    assert.deepEqual(await snapshot.files({ from: before!, to: after! }), [
+      "file.txt",
+      "gone.txt",
+      "new.txt",
+    ]);
+    const diffs = await snapshot.diff({ from: before!, to: after! });
+    assert.ok(diffs.some((entry) => entry.path === "file.txt"));
+    assert.match(
+      diffs.find((entry) => entry.path === "file.txt")!.diff,
+      /\+after/,
+    );
+
+    await snapshot.restore({
+      files: new Map([
+        ["file.txt", before!],
+        ["gone.txt", before!],
+        ["new.txt", before!],
+      ]),
+    });
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "before\n");
+    assert.equal(readFileSync(join(dir, "gone.txt"), "utf8"), "soon deleted\n");
+    assert.equal(existsSync(join(dir, "new.txt")), false);
+
+    writeFileSync(join(dir, "file.txt"), "changed again\n");
+    writeFileSync(join(dir, "new.txt"), "created again\n");
+    await snapshot.restoreToTree(before!);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "before\n");
+    assert.equal(existsSync(join(dir, "new.txt")), false);
+    assert.equal(existsSync(join(dir, ".git")), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

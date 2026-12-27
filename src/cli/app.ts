@@ -3012,6 +3012,7 @@ export async function run(args: string[]): Promise<void> {
     }
     session.workspace = resolved;
     runtime.setWorkspace(resolved);
+    undoManager.clear(session);
     refreshStartupSummary();
     cwdLabel = headerLabel();
     const event = { type: "session_directory_changed", directory: resolved };
