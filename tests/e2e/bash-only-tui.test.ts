@@ -260,6 +260,8 @@ test("TUI /bash-only toggles the shell-only surface and status line live", async
   const afterPrompt = tui.length();
   tui.proc.write("inspect note.txt\r");
   await tui.waitFor("TUI-BASH-ONLY-OK", afterPrompt, "bash-only turn reply");
+  await tui.waitFor("tok/s", afterPrompt, "bash-only turn finished");
+  await sleep(300);
   assert.equal(stub.requests.length, 3);
   assert.deepEqual(toolNames(stub.requests[0]!), ["bash"]);
   assert.ok(
@@ -284,6 +286,8 @@ test("TUI /bash-only toggles the shell-only surface and status line live", async
   const afterSecondPrompt = tui.length();
   tui.proc.write("inspect note.txt\r");
   await tui.waitFor("AFTER-OFF-OK", afterSecondPrompt, "post-toggle reply");
+  await tui.waitFor("tok/s", afterSecondPrompt, "post-toggle turn finished");
+  await sleep(300);
   assert.equal(stub.requests.length, 4);
   const afterOffNames = toolNames(stub.requests[3]!);
   assert.ok(afterOffNames.includes("bash"), afterOffNames.join(","));
@@ -333,6 +337,7 @@ test("TUI session resume resets bash-only to the config default", async () => {
   const afterFirstPrompt = tui.length();
   tui.proc.write("unique-first-prompt\r");
   await tui.waitFor("FIRST-SESSION-OK", afterFirstPrompt, "first reply");
+  await tui.waitFor("tok/s", afterFirstPrompt, "first turn finished");
   assert.ok(toolNames(stub.requests[0]!).includes("read"));
 
   tui.proc.write("/new\r");
@@ -388,6 +393,7 @@ test("TUI /new resets bash-only to config true after a session toggle off", asyn
   const afterFirst = tui.length();
   tui.proc.write("first\r");
   await tui.waitFor("CONFIG-ON-OK", afterFirst, "config-on reply");
+  await tui.waitFor("tok/s", afterFirst, "config-on turn finished");
   assert.deepEqual(toolNames(stub.requests[0]!), ["bash"]);
   assert.ok(hasBashOnlyInstruction(stub.requests[0]!));
 
@@ -401,6 +407,7 @@ test("TUI /new resets bash-only to config true after a session toggle off", asyn
   const afterSecond = tui.length();
   tui.proc.write("second\r");
   await tui.waitFor("TOGGLED-OFF-OK", afterSecond, "toggled-off reply");
+  await tui.waitFor("tok/s", afterSecond, "toggled-off turn finished");
   const offNames = toolNames(stub.requests[1]!);
   assert.ok(offNames.includes("read"), offNames.join(","));
   assert.ok(!hasBashOnlyInstruction(stub.requests[1]!));

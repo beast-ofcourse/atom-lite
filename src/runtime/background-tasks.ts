@@ -89,6 +89,30 @@ export interface BackgroundTask {
   timeoutMs?: number | null;
 }
 
+export interface AdoptShellOptions {
+  /**
+   * Receives the settled record instead of the manager-wide onComplete callback.
+   * Returning false falls back to the manager-wide callback.
+   */
+  onComplete?: (task: BackgroundTask) => boolean | void;
+}
+
+export interface ForegroundShellHost {
+  adopt(
+    command: string,
+    child: ReturnType<typeof spawn>,
+    priorOutput: string,
+    startedAt: number,
+    options?: AdoptShellOptions,
+  ): BackgroundTask;
+  registerForegroundShell(handoff: () => boolean): () => void;
+}
+
+export interface ForegroundShellHandoffOutcome {
+  backgrounded: number;
+  failed: number;
+}
+
 export interface StartJobInput {
   kind: JobKind;
   run: () => Promise<string>;
@@ -144,6 +168,7 @@ interface InternalTask extends BackgroundTask {
   cancelJob?: (reason?: JobCancelReason) => void;
   supervised?: SupervisedProcess;
   pollTimer?: NodeJS.Timeout;
+  onComplete?: (task: BackgroundTask) => boolean | void;
 }
 
 export interface WaitOutcome {
@@ -247,6 +272,7 @@ export class BackgroundTaskManager {
   private counter = 0;
   private completedQueue: string[] = [];
   private onComplete?: (task: BackgroundTask) => void;
+  private foregroundShellHandoffs = new Set<() => boolean>();
   private subscribers = new Set<(views: SubagentView[]) => void>();
   private store?: TaskStore;
   private recoverers = new Map<JobKind, JobRecoverer>();
@@ -265,6 +291,24 @@ export class BackgroundTaskManager {
 
   setOnComplete(callback: (task: BackgroundTask) => void): void {
     this.onComplete = callback;
+  }
+
+  registerForegroundShell(handoff: () => boolean): () => void {
+    this.foregroundShellHandoffs.add(handoff);
+    return () => this.foregroundShellHandoffs.delete(handoff);
+  }
+
+  handoffForegroundShells(): ForegroundShellHandoffOutcome {
+    let backgrounded = 0;
+    let failed = 0;
+    for (const handoff of [...this.foregroundShellHandoffs]) {
+      try {
+        if (handoff()) backgrounded++;
+      } catch {
+        failed++;
+      }
+    }
+    return { backgrounded, failed };
   }
 
   subscribe(listener: (views: SubagentView[]) => void): () => void {
@@ -585,6 +629,7 @@ export class BackgroundTaskManager {
     child: ReturnType<typeof spawn>,
     priorOutput: string,
     startedAt: number,
+    options: AdoptShellOptions = {},
   ): BackgroundTask {
     // No capacity check: the command is already running in the foreground,
     // so refusing adoption would orphan it. Retention still prunes.
@@ -604,6 +649,7 @@ export class BackgroundTaskManager {
       child: null,
       timer: null,
       waiters: [],
+      ...(options.onComplete ? { onComplete: options.onComplete } : {}),
     };
     this.tasks.set(id, task);
     this.attach(task, child, priorOutput);
@@ -1026,7 +1072,11 @@ export class BackgroundTaskManager {
     task.waiters = [];
     for (const waiter of waiters) waiter(settled);
     try {
-      this.onComplete?.(settled);
+      if (task.onComplete) {
+        if (task.onComplete(settled) === false) this.onComplete?.(settled);
+      } else {
+        this.onComplete?.(settled);
+      }
     } catch {
       // Observers must not break settlement; the job is already recorded
       // and its waiters resolved.

@@ -286,6 +286,7 @@ test("TUI /lsp removes and restores LSP tools for the next turn and persists", a
     since = tui.rawLength();
     tui.proc.write("first question\r");
     await tui.waitFor("REPLY-1", since, "first reply");
+    await sleep(300);
     const first = stub.requests[0];
     assert.ok(
       !requestToolNames(first).some((name) => LSP_TOOLS.includes(name)),
@@ -307,6 +308,7 @@ test("TUI /lsp removes and restores LSP tools for the next turn and persists", a
     since = tui.rawLength();
     tui.proc.write("second question\r");
     await tui.waitFor("REPLY-2", since, "second reply");
+    await sleep(300);
     const second = stub.requests[1];
     for (const tool of LSP_TOOLS) {
       assert.ok(
@@ -330,6 +332,7 @@ test("TUI /lsp removes and restores LSP tools for the next turn and persists", a
     since = tui.rawLength();
     tui.proc.write("third question\r");
     await tui.waitFor("REPLY-3", since, "third reply");
+    await sleep(300);
     const third = stub.requests[2];
     assert.ok(
       !requestToolNames(third).some((name) => LSP_TOOLS.includes(name)),

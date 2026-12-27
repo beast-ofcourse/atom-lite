@@ -17,7 +17,10 @@ import {
   terminateProcessTree,
   type ShellConfig,
 } from "../security/process.js";
-import { writeOutputFile } from "../runtime/background-tasks.js";
+import {
+  writeOutputFile,
+  type BackgroundTask,
+} from "../runtime/background-tasks.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -404,47 +407,28 @@ export const bashTool: Tool = {
         consume(target, s);
         if (truncated) startArtifact();
       };
-      child.stdout?.on("data", (c: Buffer) => append("out", c));
-      child.stderr?.on("data", (c: Buffer) => append("err", c));
+      const onStdoutData = (c: Buffer) => append("out", c);
+      const onStderrData = (c: Buffer) => append("err", c);
+      child.stdout?.on("data", onStdoutData);
+      child.stderr?.on("data", onStderrData);
       let timedOut = false;
       let killedByAbort = false;
+      let aborted = false;
+      let unregisterForegroundShell: (() => void) | undefined;
       const timer = setTimeout(() => {
-        if (ctx.backgroundTasks) {
-          handedOff = true;
-          child.stdout?.removeAllListeners("data");
-          child.stderr?.removeAllListeners("data");
-          const adopted = ctx.backgroundTasks.adopt(
-            command,
-            child,
-            stdout + stderr,
-            start,
-          );
-          child.stdout?.resume();
-          child.stderr?.resume();
-          artifact?.destroy();
-          bufferedChunks.length = 0;
-          flushNow();
-          finish({
-            toolCallId: call.id,
-            name: "bash",
-            content: JSON.stringify({
-              task_id: adopted.id,
-              status: "running",
-              command,
-              timed_out: true,
-              timeout_ms: timeout,
-              outputPath: adopted.outputPath,
-              pid: child.pid,
-              notice: `Command exceeded its ${timeout} ms timeout and moved to the background. Do not start another copy. You will be notified when it finishes; do not poll.`,
-            }),
-          });
-          return;
-        }
+        if (aborted || settled) return;
+        // Timeout auto-adoption stays limited to runtimes with a full background
+        // manager; the foreground-shell host is for an explicit user handoff.
+        if (ctx.backgroundTasks && handoffToBackground("timeout")) return;
+        if (handedOff || settled) return;
         timedOut = true;
         terminateProcessTree(child, "SIGTERM");
         setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
       }, timeout);
       const onAbort = () => {
+        aborted = true;
+        unregisterForegroundShell?.();
+        unregisterForegroundShell = undefined;
         killedByAbort = true;
         terminateProcessTree(child, "SIGTERM");
         setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
@@ -479,9 +463,80 @@ export const bashTool: Tool = {
         settled = true;
         clearTimeout(timer);
         if (closeGuard) clearTimeout(closeGuard);
+        unregisterForegroundShell?.();
+        unregisterForegroundShell = undefined;
         ctx.signal.removeEventListener("abort", onAbort);
         resolvePromise(result);
       };
+      const handoffToBackground = (reason: "timeout" | "user"): boolean => {
+        if (aborted || handedOff || settled) return false;
+        const adopt = ctx.adoptForegroundShell
+          ? ctx.adoptForegroundShell
+          : ctx.backgroundTasks
+            ? (
+                command: string,
+                child: ReturnType<typeof spawn>,
+                priorOutput: string,
+                startedAt: number,
+              ) =>
+                ctx.backgroundTasks!.adopt(
+                  command,
+                  child,
+                  priorOutput,
+                  startedAt,
+                )
+            : undefined;
+        if (!adopt) return false;
+        child.stdout?.removeAllListeners("data");
+        child.stderr?.removeAllListeners("data");
+        let adopted: BackgroundTask;
+        try {
+          adopted = adopt(command, child, stdout + stderr, start);
+        } catch (err) {
+          child.stdout?.on("data", onStdoutData);
+          child.stderr?.on("data", onStderrData);
+          if (reason === "timeout") return false;
+          throw err;
+        }
+        handedOff = true;
+        child.stdout?.resume();
+        child.stderr?.resume();
+        artifact?.destroy();
+        bufferedChunks.length = 0;
+        flushNow();
+        finish({
+          toolCallId: call.id,
+          name: "bash",
+          content: JSON.stringify(
+            reason === "timeout"
+              ? {
+                  task_id: adopted.id,
+                  status: "running",
+                  command,
+                  timed_out: true,
+                  timeout_ms: timeout,
+                  outputPath: adopted.outputPath,
+                  pid: child.pid,
+                  notice: `Command exceeded its ${timeout} ms timeout and moved to the background. Do not start another copy. You will be notified when it finishes; do not poll.`,
+                }
+              : {
+                  task_id: adopted.id,
+                  status: "running",
+                  command,
+                  backgrounded: true,
+                  backgrounded_by: "user",
+                  outputPath: adopted.outputPath,
+                  pid: child.pid,
+                  notice:
+                    "The user moved this command to the background. Do not start another copy. You will be notified when it finishes; do not poll.",
+                },
+          ),
+        });
+        return true;
+      };
+      unregisterForegroundShell = ctx.registerForegroundShell?.(() =>
+        handoffToBackground("user"),
+      );
       child.on("error", (err) => {
         flushNow();
         artifact?.destroy();

@@ -624,6 +624,7 @@ Keyboard shortcut overrides. All fields are nullable; set a field to `null` to d
 | `cycleThinking`       | string or null | `null`        | Legacy alias for `cycleVariant`.                |
 | `toggleGoalPanel`     | string or null | `"ctrl+j"`    | Toggle the goal panel.                          |
 | `toggleSubagentPanel` | string or null | `"ctrl+g"`    | Toggle the subagent panel.                      |
+| `backgroundShell`    | string or null | `"alt+b"`     | Move the running foreground shell command to the background. |
 | `inputHistoryUp`      | string or null | `"up"`        | Previous input history.                         |
 | `inputHistoryDown`    | string or null | `"down"`      | Next input history.                             |
 

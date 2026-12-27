@@ -26,6 +26,7 @@ const CONFIGURABLE_ACTIONS = [
   "toggleThinking",
   "toggleGoalPanel",
   "toggleSubagentPanel",
+  "backgroundShell",
   "inputHistoryUp",
   "inputHistoryDown",
   "cycleVariant",
@@ -82,6 +83,11 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
     boundRow(keybindings, "toggleThinking", "Toggle thinking display"),
     boundRow(keybindings, "toggleGoalPanel", "Toggle goal panel"),
     boundRow(keybindings, "toggleSubagentPanel", "Focus subagent panel"),
+    boundRow(
+      keybindings,
+      "backgroundShell",
+      "Move running shell command to background",
+    ),
   ];
   if (typeof keybindings.cycleVariant === "string") {
     turnAndView.push({

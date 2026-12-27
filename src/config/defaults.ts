@@ -97,6 +97,7 @@ export const DEFAULT_CONFIG = {
     toggleThinking: "ctrl+t",
     toggleGoalPanel: "ctrl+j",
     toggleSubagentPanel: "ctrl+g",
+    backgroundShell: "alt+b",
     inputHistoryUp: "up",
     inputHistoryDown: "down",
   },

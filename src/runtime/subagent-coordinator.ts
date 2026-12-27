@@ -1236,6 +1236,7 @@ export class SubagentCoordinator {
           warming: false,
           allowWarming: false,
           backgroundTasks: null,
+          foregroundShellHost: this.backgroundTasks,
           steeringQueue: steering,
           telemetry: childTelemetry,
           extensionDispatch: childExtensionDispatch(

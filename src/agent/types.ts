@@ -266,6 +266,8 @@ export interface AgentRuntimeOptions {
   /** Background task manager override (defaults to a new manager). */
   backgroundTasks?:
     import("../runtime/background-tasks.js").BackgroundTaskManager | null;
+  /** Host that adopts foreground shells without exposing full background task access. */
+  foregroundShellHost?: import("../runtime/background-tasks.js").ForegroundShellHost;
   /**
    * Host hook that captures an immutable start context for a produced
    * subagent job. Called when `task` starts a subagent, never later.

@@ -2095,3 +2095,58 @@ test("followup in shared isolation reuses the workspace", async () => {
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("a foreground subagent shell can be moved to the shared background manager", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "coord-fg-bg-"));
+  try {
+    const requests: any[] = [];
+    const responses: FakeResponse[] = [
+      call("bash", {
+        command: `node -e "setTimeout(()=>console.log('SUB-BG-DONE'), 400)"`,
+      }),
+      call("bash", {
+        command: `node -e "setTimeout(()=>{}, 500)"`,
+      }),
+      submit(undefined, "sub done"),
+    ];
+    const provider = new FakeProvider(responses, {
+      respond: (request) => {
+        requests.push(request);
+        return undefined;
+      },
+    });
+    const { mgr, start } = harness({
+      workspace,
+      responses,
+      provider,
+    });
+    const globalSeen: string[] = [];
+    mgr.setOnComplete((t) => globalSeen.push(`${t.id}:${t.type}`));
+    const task = start({ prompt: "run shell", isolation: "shared" });
+    let count = 0;
+    const deadline = Date.now() + 5000;
+    while (count === 0 && Date.now() < deadline) {
+      count = mgr.handoffForegroundShells().backgrounded;
+      if (count === 0) await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(count, 1, "subagent foreground shell handed off");
+    const done = await settled(mgr, task);
+    assert.equal(done?.status, "completed", done?.error?.message);
+    assert.equal(done?.envelope?.summary, "sub done");
+    const shell = mgr
+      .list()
+      .find((t) => t.type === "shell" && t.command.includes("SUB-BG-DONE"));
+    assert.ok(shell);
+    assert.equal(shell.status, "completed");
+    assert.match(shell.output, /SUB-BG-DONE/);
+    assert.ok(
+      globalSeen.every((entry) => !entry.endsWith(":shell")),
+      "subagent shell completion does not use the parent onComplete",
+    );
+    const childMessages = JSON.stringify(requests[2]?.messages ?? []);
+    assert.match(childMessages, /SUB-BG-DONE/);
+    assert.match(childMessages, /\[background task completed\]/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});

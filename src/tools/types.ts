@@ -80,6 +80,10 @@ export interface ToolContext {
   questions?: import("../runtime/questions.js").QuestionContext;
   /** Background task manager, if available. */
   backgroundTasks?: import("../runtime/background-tasks.js").BackgroundTaskManager;
+  /** Adopt a live foreground shell as a background job. */
+  adoptForegroundShell?: import("../runtime/background-tasks.js").ForegroundShellHost["adopt"];
+  /** Register a running foreground shell the client can hand off. */
+  registerForegroundShell?: import("../runtime/background-tasks.js").ForegroundShellHost["registerForegroundShell"];
   /** Session goal, if available. */
   goal?: import("../runtime/goal.js").GoalStore;
   toolSearch?: ToolSearch;

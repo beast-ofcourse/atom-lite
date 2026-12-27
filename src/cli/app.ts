@@ -47,6 +47,7 @@ import {
 import {
   BackgroundTaskManager,
   createTaskStore,
+  type BackgroundTask,
 } from "../runtime/background-tasks.js";
 import { UndoManager, type UndoRecord } from "../runtime/undo.js";
 import { subagentViews } from "../runtime/subagent-view.js";
@@ -3023,6 +3024,37 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
+  function formatShellCommandResult(result: {
+    code: number | null;
+    signal: string | null;
+    stdout: string;
+    stderr: string;
+    truncated: boolean;
+    durationMs: number;
+  }): string {
+    const parts: string[] = [];
+    parts.push(`exit_code: ${result.code ?? "null"}`);
+    if (result.signal) parts.push(`signal: ${result.signal}`);
+    if (result.truncated) parts.push("OUTPUT_TRUNCATED");
+    parts.push(`duration_ms: ${result.durationMs}`);
+    if (result.stdout) parts.push(`stdout:\n${result.stdout}`);
+    if (result.stderr) parts.push(`stderr:\n${result.stderr}`);
+    return parts.join("\n");
+  }
+
+  function formatBackgroundShellResult(task: BackgroundTask): string {
+    const parts: string[] = [];
+    parts.push(`status: ${task.status}`);
+    parts.push(`exit_code: ${task.exitCode ?? "null"}`);
+    if (task.signal) parts.push(`signal: ${task.signal}`);
+    if (task.error) parts.push(`error: ${task.error}`);
+    if (task.truncated) parts.push("OUTPUT_TRUNCATED");
+    parts.push(`duration_ms: ${task.durationMs ?? 0}`);
+    if (task.output) parts.push(`output:\n${task.output}`);
+    if (task.outputPath) parts.push(`outputPath: ${task.outputPath}`);
+    return parts.join("\n");
+  }
+
   /** Run a shell command directly (shell mode / `!` prefix). */
   async function runShellCommand(command: string): Promise<void> {
     const start = Date.now();
@@ -3067,6 +3099,13 @@ export async function run(args: string[]): Promise<void> {
         tui.requestRender();
       }
     };
+    type ShellOutcome =
+      | {
+          kind: "foreground";
+          code: number | null;
+          signal: string | null;
+        }
+      | { kind: "background"; task: BackgroundTask };
     try {
       const { shell, args, options } = shellInvocation(command, config.shell);
       const child = spawn(shell, args, {
@@ -3075,41 +3114,99 @@ export async function run(args: string[]): Promise<void> {
         detached: process.platform !== "win32",
         ...options,
       });
-      child.stdout?.on("data", (c: Buffer) => append("out", c));
-      child.stderr?.on("data", (c: Buffer) => append("err", c));
-      const exit = await new Promise<{
-        code: number | null;
-        signal: string | null;
-      }>((resolve) => {
-        const timer = setTimeout(() => {
-          terminateProcessTree(child, "SIGTERM");
-          setTimeout(
-            () => terminateProcessTree(child, "SIGKILL"),
-            1000,
-          ).unref();
-          resolve({ code: null, signal: "SIGTERM" });
-        }, 120000);
-        timer.unref();
-        child.on("exit", (code, signal) => {
-          clearTimeout(timer);
-          resolve({ code, signal });
-        });
-        child.on("error", (err) => {
-          clearTimeout(timer);
-          resolve({ code: null, signal: null });
-          stderr = `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`;
-        });
+      const onStdout = (c: Buffer) => append("out", c);
+      const onStderr = (c: Buffer) => append("err", c);
+      child.stdout?.on("data", onStdout);
+      child.stderr?.on("data", onStderr);
+      let settled = false;
+      let resolveExit!: (outcome: ShellOutcome) => void;
+      const exit = new Promise<ShellOutcome>((resolve) => {
+        resolveExit = resolve;
       });
-      const parts: string[] = [];
-      parts.push(`exit_code: ${exit.code ?? "null"}`);
-      if (exit.signal) parts.push(`signal: ${exit.signal}`);
-      if (truncated) parts.push("OUTPUT_TRUNCATED");
-      parts.push(`duration_ms: ${Date.now() - start}`);
-      if (stdout) parts.push(`stdout:\n${stdout}`);
-      if (stderr) parts.push(`stderr:\n${stderr}`);
-      const content = parts.join("\n");
+      const timer = setTimeout(() => {
+        terminateProcessTree(child, "SIGTERM");
+        setTimeout(() => terminateProcessTree(child, "SIGKILL"), 1000).unref();
+        settle({ kind: "foreground", code: null, signal: "SIGTERM" });
+      }, 120000);
+      timer.unref();
+      const settle = (outcome: ShellOutcome) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolveExit(outcome);
+      };
+      child.on("exit", (code, signal) =>
+        settle({ kind: "foreground", code, signal }),
+      );
+      child.on("error", (err) => {
+        if (!settled) {
+          stderr = `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`;
+        }
+        settle({ kind: "foreground", code: null, signal: null });
+      });
+      const handoffToBackground = (): boolean => {
+        if (settled) return false;
+        child.stdout?.removeAllListeners("data");
+        child.stderr?.removeAllListeners("data");
+        try {
+          const task = backgroundTasks.adopt(
+            command,
+            child,
+            stdout + stderr,
+            start,
+            {
+              onComplete: (settled) => {
+                box.setResult(formatBackgroundShellResult(settled), {
+                  isError: settled.status !== "completed",
+                });
+                appendLine(
+                  `background task ${settled.id}: ${settled.status} (exit ${settled.exitCode ?? "null"})`,
+                  theme.tokens.dim,
+                );
+                tui.requestRender();
+              },
+            },
+          );
+          box.setResult(
+            `moved to background: ${task.id}\noutputPath: ${task.outputPath ?? "(none)"}`,
+          );
+          appendLine(
+            `moved shell command to background: ${task.id}`,
+            theme.tokens.dim,
+          );
+          settle({ kind: "background", task });
+          return true;
+        } catch (err) {
+          child.stdout?.on("data", onStdout);
+          child.stderr?.on("data", onStderr);
+          throw err;
+        }
+      };
+      const unregister = backgroundTasks.registerForegroundShell(
+        handoffToBackground,
+      );
+      let outcome: ShellOutcome;
+      try {
+        outcome = await exit;
+      } finally {
+        unregister();
+      }
+      if (outcome.kind === "background") {
+        cwdLabel = headerLabel();
+        updateStatus();
+        tui.requestRender();
+        return;
+      }
+      const content = formatShellCommandResult({
+        code: outcome.code,
+        signal: outcome.signal,
+        stdout,
+        stderr,
+        truncated,
+        durationMs: Date.now() - start,
+      });
       box.setResult(content, {
-        isError: !(exit.code === 0 && !exit.signal && !stderr),
+        isError: !(outcome.code === 0 && !outcome.signal && !stderr),
       });
     } catch (err) {
       box.setResult(
@@ -5441,6 +5538,20 @@ export async function run(args: string[]): Promise<void> {
           subagentPanel.blur();
           tui.requestRender();
         }
+        return { consume: true };
+      }
+    }
+
+    if (matchesBinding("backgroundShell") && !uiModalOpen) {
+      const outcome = backgroundTasks.handoffForegroundShells();
+      if (outcome.failed > 0) {
+        appendLine(
+          `failed to move ${outcome.failed} shell command(s) to background`,
+          theme.tokens.error,
+        );
+      }
+      if (outcome.backgrounded > 0 || outcome.failed > 0) {
+        tui.requestRender();
         return { consume: true };
       }
     }

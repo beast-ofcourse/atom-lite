@@ -899,3 +899,199 @@ test("subagent completion notice carries round, child session id, and last text"
   );
   assert.ok(notice, `notice missing: ${JSON.stringify(steering)}`);
 });
+
+test("user background request returns a hint and keeps agent completion notification", async () => {
+  const tasks = new BackgroundTaskManager();
+  const steering: string[] = [];
+  const events: any[] = [];
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "c1",
+          name: "bash",
+          arguments: {
+            command: `node -e "setTimeout(()=>console.log('late-main'), 250)"`,
+          },
+        },
+      ],
+    },
+    { text: "final" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: process.cwd(),
+    tools: [bashTool],
+    backgroundTasks: tasks,
+    steeringQueue: steering,
+    onEvent: (e) => events.push(e),
+  });
+  const session = new InMemorySession("s-bg-main", process.cwd());
+  const turn = runtime.runAgentTurn(
+    "run",
+    session,
+    new AbortController().signal,
+  );
+  let count = 0;
+  const deadline = Date.now() + 3000;
+  while (count === 0 && Date.now() < deadline) {
+    count = tasks.handoffForegroundShells().backgrounded;
+    if (count === 0) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(count, 1, "foreground bash handed off");
+  assert.equal(await turn, "final");
+  assert.ok(
+    session.messages.some(
+      (m: any) =>
+        m.role === "tool" &&
+        String(m.content).includes('"backgrounded":true') &&
+        String(m.content).includes('"backgrounded_by":"user"'),
+    ),
+    "model-visible tool result carries the user-backgrounded hint",
+  );
+  const task = tasks.list().find((t) => t.command.includes("late-main"));
+  assert.ok(task);
+  const done = await tasks.wait(task.id, 5000);
+  assert.equal(done?.status, "completed");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(
+    steering.some(
+      (s) => s.includes("late-main") && s.includes("completed"),
+    ),
+    "main agent receives the completion notice",
+  );
+  assert.ok(
+    events.some(
+      (e) =>
+        e.type === "background_task_complete" &&
+        e.id === task.id &&
+        e.status === "completed",
+    ),
+  );
+});
+
+test("subagent foreground shell handoff notifies the child runtime, not the parent callback", async () => {
+  const tasks = new BackgroundTaskManager();
+  const globalSeen: string[] = [];
+  const events: any[] = [];
+  tasks.setOnComplete((t) => globalSeen.push(t.id));
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "c1",
+          name: "bash",
+          arguments: {
+            command: `node -e "setTimeout(()=>console.log('late-child'), 250)"`,
+          },
+        },
+      ],
+    },
+    {
+      toolCalls: [
+        {
+          id: "c2",
+          name: "bash",
+          arguments: {
+            command: `node -e "setTimeout(()=>{}, 400)"`,
+          },
+        },
+      ],
+    },
+    { text: "child final" },
+  ]);
+  const child = new AgentRuntime({
+    provider,
+    workspace: process.cwd(),
+    tools: [bashTool],
+    backgroundTasks: null,
+    foregroundShellHost: tasks,
+    onEvent: (e) => events.push(e),
+  });
+  const session = new InMemorySession("s-bg-child", process.cwd());
+  const turn = child.runAgentTurn("run", session, new AbortController().signal);
+  let count = 0;
+  const deadline = Date.now() + 3000;
+  while (count === 0 && Date.now() < deadline) {
+    count = tasks.handoffForegroundShells().backgrounded;
+    if (count === 0) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(count, 1, "subagent foreground bash handed off");
+  assert.equal(await turn, "child final");
+  assert.ok(
+    session.messages.some(
+      (m: any) =>
+        m.role === "tool" &&
+        String(m.content).includes('"backgrounded_by":"user"'),
+    ),
+    "subagent tool result carries the user-backgrounded hint",
+  );
+  const task = tasks.list().find((t) => t.command.includes("late-child"));
+  assert.ok(task);
+  const done = await tasks.wait(task.id, 5000);
+  assert.equal(done?.status, "completed");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(globalSeen, []);
+  assert.ok(
+    session.messages.some(
+      (m: any) =>
+        String(m.content).includes("late-child") &&
+        String(m.content).includes("[background task completed]"),
+    ),
+    "subagent receives the completion notice",
+  );
+  assert.ok(
+    events.some(
+      (e) =>
+        e.type === "background_task_complete" &&
+        e.id === task.id &&
+        e.status === "completed",
+    ),
+  );
+});
+
+test("finished subagent shell completion falls back to parent onComplete", async () => {
+  const tasks = new BackgroundTaskManager();
+  const globalSeen: string[] = [];
+  tasks.setOnComplete((t) => globalSeen.push(t.id));
+  const provider = new FakeProvider([
+    {
+      toolCalls: [
+        {
+          id: "c1",
+          name: "bash",
+          arguments: {
+            command: `node -e "setTimeout(()=>console.log('after-child'), 250)"`,
+          },
+        },
+      ],
+    },
+    { text: "child final" },
+  ]);
+  const child = new AgentRuntime({
+    provider,
+    workspace: process.cwd(),
+    tools: [bashTool],
+    backgroundTasks: null,
+    foregroundShellHost: tasks,
+  });
+  const session = new InMemorySession("s-bg-child-gone", process.cwd());
+  const turn = child.runAgentTurn("run", session, new AbortController().signal);
+  let count = 0;
+  const deadline = Date.now() + 3000;
+  while (count === 0 && Date.now() < deadline) {
+    count = tasks.handoffForegroundShells().backgrounded;
+    if (count === 0) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(count, 1);
+  assert.equal(await turn, "child final");
+  const task = tasks.list().find((t) => t.command.includes("after-child"));
+  assert.ok(task);
+  const done = await tasks.wait(task.id, 5000);
+  assert.equal(done?.status, "completed");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(
+    globalSeen.includes(task.id),
+    "late subagent shell completion falls back to the parent callback",
+  );
+});

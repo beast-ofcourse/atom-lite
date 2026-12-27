@@ -96,7 +96,11 @@ import {
   withRuntimeEnvironment,
 } from "./system-prompt.js";
 import { defaultShell, shellDisplayName } from "../security/process.js";
-import { BackgroundTaskManager } from "../runtime/background-tasks.js";
+import {
+  BackgroundTaskManager,
+  type BackgroundTask,
+  type ForegroundShellHost,
+} from "../runtime/background-tasks.js";
 import { formatSubagentCompletionNotice } from "../runtime/subagent-envelope.js";
 import {
   GoalStore,
@@ -638,6 +642,7 @@ export class AgentRuntime {
   private usageSessionId: string | undefined;
   private usageAttribution: AgentRuntimeOptions["usageAttribution"];
   private turnToolRuns = 0;
+  private turnActive = false;
 
   private contextWindow: number | undefined;
   private contextUsed: number | undefined;
@@ -650,6 +655,7 @@ export class AgentRuntime {
   private cumulativeCacheHitRate: number | undefined;
   private supportsVision: boolean | undefined;
   private backgroundTasks: BackgroundTaskManager | undefined;
+  private foregroundShellHost: ForegroundShellHost | undefined;
   private currentSession?: Pick<
     AgentSession,
     "appendMessage" | "appendEvent" | "id" | "parentSession"
@@ -756,28 +762,11 @@ export class AgentRuntime {
       options.backgroundTasks === null
         ? undefined
         : (options.backgroundTasks ?? new BackgroundTaskManager());
-    this.backgroundTasks?.setOnComplete((t) => {
-      this.onEvent?.({
-        type: "background_task_complete",
-        id: t.id,
-        kind: t.type,
-        status: t.status,
-        exitCode: t.exitCode,
-      });
-      // Cancelled jobs need no steering notice: a task-tool cancel already
-      // reported itself to the model, and abort-path cancelAll would
-      // otherwise inject one stale notice per job into the next turn.
-      if (t.status === "cancelled") return;
-      const notice = t.envelope
-        ? formatSubagentCompletionNotice(t.id, t.envelope)
-        : `[background task completed] Task ${t.id} (${t.type}) finished with status ${t.status} (exit ${t.exitCode ?? "null"}). Output:\n${t.output}\nContinue only if the result changes what you are doing; otherwise answer the user.`;
-      if (this.steeringQueue) this.steeringQueue.push(notice);
-      else
-        this.currentSession?.appendMessage({
-          role: "system",
-          content: notice,
-        });
-    });
+    this.foregroundShellHost =
+      options.foregroundShellHost ?? this.backgroundTasks;
+    this.backgroundTasks?.setOnComplete((t) =>
+      this.notifyBackgroundCompletion(t),
+    );
 
     this.setTools(options.tools);
     this.limits = { ...DEFAULT_LIMITS, ...(options.limits ?? {}) };
@@ -808,6 +797,29 @@ export class AgentRuntime {
         },
       });
     }
+  }
+
+  private notifyBackgroundCompletion(t: BackgroundTask): void {
+    this.onEvent?.({
+      type: "background_task_complete",
+      id: t.id,
+      kind: t.type,
+      status: t.status,
+      exitCode: t.exitCode,
+    });
+    // Cancelled jobs need no steering notice: a task-tool cancel already
+    // reported itself to the model, and abort-path cancelAll would
+    // otherwise inject one stale notice per job into the next turn.
+    if (t.status === "cancelled") return;
+    const notice = t.envelope
+      ? formatSubagentCompletionNotice(t.id, t.envelope)
+      : `[background task completed] Task ${t.id} (${t.type}) finished with status ${t.status} (exit ${t.exitCode ?? "null"}). Output:\n${t.output}\nContinue only if the result changes what you are doing; otherwise answer the user.`;
+    if (this.steeringQueue) this.steeringQueue.push(notice);
+    else
+      this.currentSession?.appendMessage({
+        role: "system",
+        content: notice,
+      });
   }
 
   switchModel(provider: AgentRuntimeOptions["provider"], model?: string): void {
@@ -2556,6 +2568,7 @@ export class AgentRuntime {
   ): Promise<string> {
     const startedAt = Date.now();
     this.turnToolRuns = 0;
+    this.turnActive = true;
     this.armTimeBudget();
     let outcome: "completed" | "aborted" | "error" = "completed";
     let errorClass: ErrorClass | undefined;
@@ -2566,6 +2579,7 @@ export class AgentRuntime {
       if (outcome === "error") errorClass = classifyError(err);
       throw err;
     } finally {
+      this.turnActive = false;
       if (outcome === "completed" && signal.aborted) outcome = "aborted";
       this.telemetry?.turnEnd({
         outcome,
@@ -3401,6 +3415,33 @@ export class AgentRuntime {
           formatter: this.formatter,
           supportsVision: this.supportsVision,
           backgroundTasks: this.backgroundTasks,
+          ...(this.foregroundShellHost
+            ? {
+                registerForegroundShell: (handoff: () => boolean) =>
+                  this.foregroundShellHost!.registerForegroundShell(handoff),
+                adoptForegroundShell: (
+                  command: string,
+                  child: ReturnType<typeof import("node:child_process").spawn>,
+                  priorOutput: string,
+                  startedAt: number,
+                ) =>
+                  this.foregroundShellHost!.adopt(
+                    command,
+                    child,
+                    priorOutput,
+                    startedAt,
+                    this.foregroundShellHost === this.backgroundTasks
+                      ? undefined
+                      : {
+                          onComplete: (task: BackgroundTask) => {
+                            if (!this.turnActive) return false;
+                            this.notifyBackgroundCompletion(task);
+                            return true;
+                          },
+                        },
+                  ),
+              }
+            : {}),
           goal: this.goalStore,
           goalReviewConfigured: this.goalReviewer !== undefined,
           signal,

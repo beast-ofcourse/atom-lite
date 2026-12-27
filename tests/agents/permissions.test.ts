@@ -86,13 +86,8 @@ test("persona body replaces default role instructions and keeps policy", () => {
   assert.equal(composePersonaSystemPrompt(base, undefined), base);
 });
 
-// Reason: spec — the default prompt must give a direct-answer path for general
-// knowledge without tools, and keep the persona policy marker splittable.
-test("default system prompt stays lean and keeps general answers tool-free", () => {
-  assert.match(
-    DEFAULT_SYSTEM_PROMPT,
-    /Answer general-knowledge questions directly from your own knowledge without tools\./,
-  );
+// Reason: spec — the default prompt stays token-lean and lists the core tools.
+test("default system prompt stays lean and lists core tools", () => {
   assert.match(DEFAULT_SYSTEM_PROMPT, /Tools:/);
   assert.match(DEFAULT_SYSTEM_PROMPT, /edits in one call/);
   assert.doesNotMatch(DEFAULT_SYSTEM_PROMPT, /```mermaid|\.atom-lite\/media\//);

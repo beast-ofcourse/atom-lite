@@ -222,6 +222,84 @@ test("adopt takes over a running process and captures later output", async () =>
   assert.match(readFileSync(done!.outputPath!, "utf8"), /adopted/);
 });
 
+test("adopt per-task completion overrides the global agent notification", async () => {
+  const mgr = new BackgroundTaskManager();
+  const globalSeen: string[] = [];
+  const localSeen: string[] = [];
+  mgr.setOnComplete((t) => globalSeen.push(t.id));
+  const child = spawn(
+    process.env.SHELL ?? "/bin/sh",
+    ["-c", `node -e "setTimeout(()=>console.log('adopted-option'),40)"`],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const task = mgr.adopt("adopted option", child, "seed", Date.now(), {
+    onComplete: (t) => localSeen.push(t.id),
+  });
+  const done = await mgr.wait(task.id, 5000);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(done?.status, "completed");
+  assert.match(done?.output ?? "", /adopted-option/);
+  assert.deepEqual(globalSeen, []);
+  assert.deepEqual(localSeen, [task.id]);
+});
+
+test("adopt per-task completion falls back to global when it returns false", async () => {
+  const mgr = new BackgroundTaskManager();
+  const globalSeen: string[] = [];
+  mgr.setOnComplete((t) => globalSeen.push(t.id));
+  const child = spawn(process.env.SHELL ?? "/bin/sh", ["-c", "echo fallback"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const task = mgr.adopt("fallback adopt", child, "", Date.now(), {
+    onComplete: () => false,
+  });
+  await mgr.wait(task.id, 5000);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(globalSeen, [task.id]);
+});
+
+test("adopt notifies the global onComplete by default", async () => {
+  const mgr = new BackgroundTaskManager();
+  const globalSeen: string[] = [];
+  mgr.setOnComplete((t) => globalSeen.push(t.id));
+  const child = spawn(process.env.SHELL ?? "/bin/sh", ["-c", "echo default"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const task = mgr.adopt("default adopt", child, "", Date.now());
+  await mgr.wait(task.id, 5000);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(globalSeen, [task.id]);
+});
+
+test("foreground shell handoffs register, report outcomes, and unregister", () => {
+  const mgr = new BackgroundTaskManager();
+  const calls: string[] = [];
+  const unregisterA = mgr.registerForegroundShell(() => {
+    calls.push("a");
+    return true;
+  });
+  mgr.registerForegroundShell(() => {
+    calls.push("b");
+    return false;
+  });
+  mgr.registerForegroundShell(() => {
+    calls.push("c");
+    throw new Error("boom");
+  });
+  assert.deepEqual(mgr.handoffForegroundShells(), {
+    backgrounded: 1,
+    failed: 1,
+  });
+  assert.deepEqual(calls, ["a", "b", "c"]);
+  unregisterA();
+  calls.length = 0;
+  assert.deepEqual(mgr.handoffForegroundShells(), {
+    backgrounded: 0,
+    failed: 1,
+  });
+  assert.deepEqual(calls, ["b", "c"]);
+});
+
 test("cancel propagates to produced work", async () => {
   const mgr = new BackgroundTaskManager();
   let cancelled = false;

@@ -136,7 +136,7 @@ Each result is capped at `runtime.maxToolOutputBytes` (default `30000`). When ou
 { "command": "npm run build", "background": true }
 ```
 
-`bash` starts the process and returns a task id. The session is notified automatically when the task finishes, so you do not need to poll for completion. A record carries `status`, `exit_code`, `signal`, `output`, `duration_ms`, `truncated`, and `outputPath` with the full uncapped stream. Failures also carry `error`; a wait that reaches its deadline reports `timed_out`.
+`bash` starts the process and returns a task id. The session is notified automatically when the task finishes, so you do not need to poll for completion. In the terminal UI, pressing `alt+b` (or `keybindings.backgroundShell`) moves a running foreground `bash` call to the background; the tool result tells the model the user did it and returns a task id. The same shortcut covers foreground `bash` calls inside foreground subagents, whose completion notice goes back to that subagent. A record carries `status`, `exit_code`, `signal`, `output`, `duration_ms`, `truncated`, and `outputPath` with the full uncapped stream. Failures also carry `error`; a wait that reaches its deadline reports `timed_out`.
 
 Use `task` to inspect or control tracked work:
 

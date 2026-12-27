@@ -20,6 +20,23 @@ function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
+test("background shell keybinding defaults to alt+b and can be disabled", () => {
+  assert.equal(
+    findRow(
+      buildShortcutRows({}),
+      "Move running shell command to background",
+    )?.key,
+    "alt+b",
+  );
+  assert.equal(
+    findRow(
+      buildShortcutRows({ backgroundShell: null }),
+      "Move running shell command to background",
+    )?.disabled,
+    true,
+  );
+});
+
 test("subagent panel keybinding defaults to ctrl+g and can be disabled", () => {
   assert.equal(
     findRow(buildShortcutRows({}), "Focus subagent panel")?.key,
