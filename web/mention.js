@@ -18,14 +18,8 @@ export function createMentionPicker(deps, inputEl) {
   picker.hidden = true;
   document.body.append(picker);
 
-  const chipsEl = document.createElement("div");
-  chipsEl.className = "mention-chips";
-  chipsEl.setAttribute("aria-label", "Referenced files");
-  inputEl.insertAdjacentElement("afterend", chipsEl);
-
   const entriesCache = new Map();
   const inFlight = new Map();
-  const chips = [];
   const collator = new Intl.Collator(undefined, {
     numeric: true,
     sensitivity: "base",
@@ -238,50 +232,6 @@ export function createMentionPicker(deps, inputEl) {
     }
   }
 
-  function removeChip(path) {
-    const index = chips.findIndex((chip) => chip.path === path);
-    if (index < 0) return;
-    const [chip] = chips.splice(index, 1);
-    chip.element.remove();
-    const at = inputEl.value.indexOf(chip.text);
-    if (at >= 0) {
-      setText(
-        inputEl.value.slice(0, at) + inputEl.value.slice(at + chip.text.length),
-        at,
-      );
-    }
-    if (!chips.some((entry) => entry.path === path)) {
-      deps.send({ type: "remove_attachment", path });
-    }
-  }
-
-  function addChip(path) {
-    const element = document.createElement("span");
-    element.className = "mention-chip";
-    const label = document.createElement("span");
-    label.className = "mention-chip-label";
-    label.textContent = `@${path}`;
-    label.title = path;
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "mention-chip-remove";
-    remove.setAttribute("aria-label", `Remove reference to ${path}`);
-    remove.textContent = "×";
-    remove.addEventListener("click", () => removeChip(path));
-    element.append(label, remove);
-    chipsEl.append(element);
-    chips.push({ path, text: `@${path} `, element });
-  }
-
-  function pruneChips() {
-    for (const chip of [...chips]) {
-      if (!inputEl.value.includes(chip.text)) {
-        chips.splice(chips.indexOf(chip), 1);
-        chip.element.remove();
-      }
-    }
-  }
-
   async function addFileReference({ path, size, insert, attach, verify }) {
     close();
     const before = inputEl.value;
@@ -290,14 +240,13 @@ export function createMentionPicker(deps, inputEl) {
       return false;
     if (inputEl.value !== before) return false;
     insert(path);
-    addChip(path);
     if (oversized) {
       deps.toast(
         `${path} is larger than 20 MB; added as a reference only.`,
         "warn",
       );
     } else {
-      await attach();
+      await attach(`@${path} `);
     }
     return true;
   }
@@ -313,7 +262,7 @@ export function createMentionPicker(deps, inputEl) {
       path: entry.path,
       size: workspacePathSize(deps, entry.path),
       insert: (path) => replaceToken(current, `@${path} `),
-      attach: () => deps.attachFile(entry.path),
+      attach: (reference) => deps.attachFile(entry.path, reference),
     });
   }
 
@@ -344,7 +293,7 @@ export function createMentionPicker(deps, inputEl) {
           path: file.name,
           size: file.size,
           insert: (name) => insertDropReference(name, false),
-          attach: () => deps.attachFiles([file]),
+          attach: (reference) => deps.attachFiles([file], reference),
           verify: false,
         });
       }
@@ -368,7 +317,7 @@ export function createMentionPicker(deps, inputEl) {
         path: entry.path,
         size: workspacePathSize(deps, entry.path),
         insert: (path) => insertDropReference(path, false),
-        attach: () => deps.attachFile(entry.path),
+        attach: (reference) => deps.attachFile(entry.path, reference),
       });
     } finally {
       inputEl.focus();
@@ -412,7 +361,6 @@ export function createMentionPicker(deps, inputEl) {
   }
 
   function onInput() {
-    pruneChips();
     if (deps.getReadOnly()) {
       close();
       return;
@@ -502,7 +450,6 @@ export function createMentionPicker(deps, inputEl) {
       document.removeEventListener("drop", clearDrag);
       clearDrag();
       close();
-      chipsEl.remove();
       dropOverlay.remove();
       picker.remove();
     },

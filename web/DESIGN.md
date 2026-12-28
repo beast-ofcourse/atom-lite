@@ -514,8 +514,9 @@ the operating system inserts one `@name` reference per file and attaches each
 through the native picker flow. The drop target shows a striped `Drop files to
 add` overlay that Escape clears. A file over the 20 MB cap is referenced only,
 with a notice; read-only viewers cannot use either drop. The `@` picker and
-both drop paths share one reference helper, so they insert the same removable
-chips.
+both drop paths share one reference helper; the reference stays inline in the
+composer and the attached file appears once, as a removable chip above it.
+Removing that chip also removes its inline reference.
 
 ### Skills and MCP overlays
 
@@ -655,9 +656,8 @@ bounded at 20,000 characters, and inserts `> ` lines at the composer caret.
 Focus follows the emulator textarea with a retry after render, pointer-down
 takes control before focus, blur stops cursor blink, and reduced motion
 suppresses tab cross-fades and overlay transitions. Typing `@` in the composer
-opens a
-path picker backed by the same tree contract, inserts a `@path` chip, and uses
-the existing attachment flow.
+opens a path picker backed by the same tree contract, inserts a `@path`
+reference, and uses the existing attachment flow.
 
 Secondary copy in the tab strip and action cards uses `--text-dim`, not
 `--text-faint`, because raised surfaces reduce contrast.

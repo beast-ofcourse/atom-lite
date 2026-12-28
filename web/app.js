@@ -3660,6 +3660,15 @@ function renderAttachments() {
 }
 
 function removeAttachment(item) {
+  if (item.reference) {
+    const at = inputEl.value.indexOf(item.reference);
+    if (at >= 0) {
+      inputEl.value =
+        inputEl.value.slice(0, at) +
+        inputEl.value.slice(at + item.reference.length);
+      inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
   if (item.path) send({ type: "remove_attachment", path: item.path });
   else if (item.pending && item.id) cancelledUploads.add(item.id);
   attachments = attachments.filter((entry) => entry !== item);
@@ -3676,7 +3685,7 @@ function fileToBase64(file) {
   });
 }
 
-async function attachFiles(files) {
+async function attachFiles(files, reference) {
   for (const file of files) {
     if (attachments.length >= MAX_ATTACHMENTS) {
       showToast(`At most ${MAX_ATTACHMENTS} attachments per message.`, "warn");
@@ -3689,6 +3698,7 @@ async function attachFiles(files) {
       mime: file.type || "application/octet-stream",
       pending: true,
       error: file.size > MAX_ATTACHMENT_BYTES,
+      reference: files.length === 1 ? reference : undefined,
     };
     attachments.push(entry);
     renderAttachments();
@@ -6023,7 +6033,7 @@ function requestWithToken(path, init = {}) {
   return fetch(`${path}${joiner}token=${encodeURIComponent(TOKEN)}`, init);
 }
 
-async function attachWorkspaceFile(path) {
+async function attachWorkspaceFile(path, reference) {
   try {
     const response = await requestWithToken(
       `/file?path=${encodeURIComponent(path)}`,
@@ -6036,7 +6046,7 @@ async function attachWorkspaceFile(path) {
     const file = new File([await response.blob()], name, {
       type: response.headers.get("content-type") || "application/octet-stream",
     });
-    await attachFiles([file]);
+    await attachFiles([file], reference);
   } catch (error) {
     showToast(`Could not attach ${path}: ${error.message}`, "error");
   }
