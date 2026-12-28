@@ -287,6 +287,17 @@ export const LspConfigSchema = z
   })
   .strict();
 
+export const UiAttentionConfigSchema = z
+  .object({
+    notifications: z.boolean().default(false),
+    sound: z.boolean().default(false),
+    volume: z
+      .number()
+      .transform((value) => Math.min(1, Math.max(0, value)))
+      .default(0.5),
+  })
+  .strict();
+
 export const UiConfigSchema = z
   .object({
     theme: z.string().default("nord"),
@@ -297,6 +308,7 @@ export const UiConfigSchema = z
     startupTips: z.boolean().default(true),
     doubleEscapeAction: z.enum(["tree", "fork", "none"]).default("tree"),
     updateCheck: z.boolean().default(true),
+    attention: UiAttentionConfigSchema.prefault({}),
   })
   .strict();
 

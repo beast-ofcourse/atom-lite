@@ -190,6 +190,7 @@ import {
   parseSgrMouse,
   shouldEnableMouse,
 } from "./mouse.js";
+import { createAttention } from "./attention.js";
 import {
   readTool,
   writeTool,
@@ -1968,6 +1969,17 @@ export async function run(args: string[]): Promise<void> {
     stdoutIsTTY: process.stdout.isTTY === true,
   });
   const terminal = new ProcessTerminal();
+  const attention = createAttention({
+    notifications: config.ui.attention.notifications,
+    sound: config.ui.attention.sound,
+    volume: config.ui.attention.volume,
+    write: (data) => terminal.write(data),
+  });
+  process.stdin.on("data", (chunk: string | Buffer) => {
+    attention.handleRawInput(
+      typeof chunk === "string" ? chunk : chunk.toString("utf8"),
+    );
+  });
   const tui = new TuiAltScreen(terminal, false, undefined, {
     mouse: mouseEnabled,
     openUrl,
@@ -2813,6 +2825,7 @@ export async function run(args: string[]): Promise<void> {
     const preflightStartedAt = Date.now();
     let beforeSnapshot: string | undefined;
     let cancelled = false;
+    let failed = false;
     try {
       beforeSnapshot = await undoManager.captureBefore(session);
       if (useTools) {
@@ -2844,6 +2857,7 @@ export async function run(args: string[]): Promise<void> {
         cancelled = true;
         appendLine("cancelled");
       } else {
+        failed = true;
         appendLine(
           `atom-lite: ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -2892,6 +2906,11 @@ export async function run(args: string[]): Promise<void> {
         turnModelMs = 0;
         turnTimingRef.current = undefined;
       }
+      attention.notifyTurnComplete({
+        title: sessionTitleFromEvents(session.events),
+        failed,
+        cancelled,
+      });
       if (!cancelled && messageQueue.length > 0) {
         const next = messageQueue.shift()!;
         const mark = markTurnStart(next.text);
@@ -4553,6 +4572,7 @@ export async function run(args: string[]): Promise<void> {
     changeDirectory,
     isTurnActive: () => activeTurnController !== null,
     requestExit: () => {
+      attention.setActive(false);
       void closeInteractiveSession(
         extensionLoader,
         () =>
@@ -6662,6 +6682,7 @@ export async function run(args: string[]): Promise<void> {
     : undefined;
 
   process.on("SIGTERM", () => {
+    attention.setActive(false);
     void endTelemetry("abort")
       .then(() => mcpManager.close())
       .finally(() => {
@@ -6671,6 +6692,7 @@ export async function run(args: string[]): Promise<void> {
   });
 
   tui.start();
+  attention.enable();
   // Pay the one-time cold render at startup so the first keystroke or wheel
   // event does not stall on layout/JIT warm-up.
   (tui as unknown as { doRender(): void }).doRender();
@@ -6691,18 +6713,21 @@ export async function run(args: string[]): Promise<void> {
     appendLine(`atom-lite: ${configuredAgent.warning}`, theme.tokens.warning);
   }
   maybeReviewProjectTrust();
-  if (mouseEnabled) {
-    process.once("exit", () => mouseCapture.disable());
-    if (process.platform !== "win32") {
-      process.on("SIGTSTP", () => {
-        mouseCapture.disable();
-        process.kill(process.pid, "SIGSTOP");
-      });
-      process.on("SIGCONT", () => {
-        mouseCapture.enable();
-        tui.requestRender();
-      });
-    }
+  process.once("exit", () => {
+    attention.disable();
+    if (mouseEnabled) mouseCapture.disable();
+  });
+  if (process.platform !== "win32") {
+    process.on("SIGTSTP", () => {
+      attention.disable();
+      if (mouseEnabled) mouseCapture.disable();
+      process.kill(process.pid, "SIGSTOP");
+    });
+    process.on("SIGCONT", () => {
+      attention.enable();
+      if (mouseEnabled) mouseCapture.enable();
+      tui.requestRender();
+    });
   }
 
   // Some terminals answer OSC 11 but not the colour-scheme report. Query the

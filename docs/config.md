@@ -560,21 +560,74 @@ the holder. A lock left behind by a killed process is reclaimed automatically.
 | `startupTips`        | boolean                      | `true`      | Show a random one-line feature tip beside the startup banner. Set to `false` to hide it.                                                                                                                                                                   |
 | `doubleEscapeAction` | `"tree" \| "fork" \| "none"` | `"tree"`    | Action for two `Escape` presses in quick succession on an empty editor: `tree` opens `/tree`, `fork` opens the `/fork` picker, and `none` disables the gesture. See [Commands](./commands.md#session-tree).                                                |
 | `updateCheck`        | boolean                      | `true`      | Check npm once per day for a newer release and show a hint beside the startup banner. `/update` still works when off. `ATOM_LITE_NO_UPDATE_CHECK=1` disables it too.                                                                                       |
+| `attention`          | object                       | see below   | Turn-completion alerts in the interactive terminal. User config only. See [Turn-completion alerts](#turn-completion-alerts).                                                                                                                               |
 
 `auto` uses the terminal's colour-scheme report when available, then
 `COLORFGBG`, then falls back to `dark`. `--no-color` and a non-empty `NO_COLOR`
 environment variable force the `ansi` theme. The transcript, status line,
 banner, and pickers read semantic tokens rather than hardcoded escapes.
 
+### Turn-completion alerts
+
+`ui.attention` controls desktop notifications and an audible chime when an
+interactive turn finishes while the terminal is unfocused. `ui` is user-owned,
+so project config cannot change these settings. Values are read once at startup.
+
+| Key             | Type    | Default | Description                                                                                                            |
+| --------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `notifications` | boolean | `false` | Write a desktop notification through the terminal's OSC protocol when a turn finishes while the terminal is unfocused. |
+| `sound`         | boolean | `false` | Play a short two-tone chime when a turn finishes while the terminal is unfocused.                                      |
+| `volume`        | number  | `0.5`   | Chime volume, clamped to the range `0` to `1`. Values above `1` become `1` and negative values become `0`.             |
+
+```json
+{
+  "ui": {
+    "attention": {
+      "notifications": true,
+      "sound": true,
+      "volume": 0.5
+    }
+  }
+}
+```
+
+Both alerts fire only when the terminal reports that its window is blurred
+(unfocused or minimized). The focus state starts as `unknown` and stays silent
+until the terminal sends a focus report, so terminals that do not support
+focus reporting receive no alerts. Focus reporting is enabled independently of
+`ui.mouse` and disabled when Atom-lite exits. User-cancelled turns (Escape) do
+not alert; completed turns, token-budget stops, paused goals, and failures do.
+Failures use a short failed-state message. Notifications contain only the
+session title (falling back to `Atom-lite`) and a short completion body, never
+assistant output or workspace paths.
+
+Notifications use OSC 777 (`\x1b]777;notify;title;body\x07`) by default and
+OSC 9 for Apple Terminal and iTerm2. Sound is generated in memory and played
+with a detached native player (`paplay` or `aplay` on Linux, `afplay` on macOS,
+PowerShell `SoundPlayer` on Windows), falling back to the terminal bell when no
+player is available. In tmux, enable focus reporting and OSC passthrough in your
+tmux config, for example:
+
+```tmux
+set -g focus-events on
+set -g allow-passthrough on
+```
+
+Manual verification: in a terminal with focus reporting, set
+`ui.attention.notifications` and/or `ui.attention.sound` to `true`, start
+`atom-lite`, submit a turn, switch to another window or minimize the terminal,
+and wait for the turn to finish. Returning focus before the turn ends should
+suppress both alerts.
+
 ### Themes
 
 The default theme is `nord`. The built-in themes are:
 
-| Mode      | Themes                                                                                                                                                                |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mode      | Themes                                                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dark      | `dark`, `dracula`, `monokai`, `nord`, `tokyo-night`, `catppuccin-mocha`, `gruvbox-dark`, `rose-pine`, `kanagawa`, `everforest-dark`, `one-dark`, `high-contrast-dark`, `ayu-dark`, `github-dark`, `night-owl`, `material-dark`, `zenburn`, `flexoki-dark`, `synthwave-84`, `solarized-dark` |
-| Light     | `light`, `solarized`, `catppuccin-latte`, `gruvbox-light`, `github-light`, `rose-pine-dawn`, `one-light`, `high-contrast-light`, `ayu-light`, `material-light`, `flexoki-light`, `papercolor-light`, `min-light`, `nord-light`, `vitesse-light` |
-| No colour | `ansi`                                                                                                                                                                |
+| Light     | `light`, `solarized`, `catppuccin-latte`, `gruvbox-light`, `github-light`, `rose-pine-dawn`, `one-light`, `high-contrast-light`, `ayu-light`, `material-light`, `flexoki-light`, `papercolor-light`, `min-light`, `nord-light`, `vitesse-light`                                             |
+| No colour | `ansi`                                                                                                                                                                                                                                                                                      |
 
 A theme definition is one file in `src/cli/themes/` registered in
 `src/cli/themes/index.ts`. The registry drives the `/theme` picker, `/theme`

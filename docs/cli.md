@@ -124,6 +124,31 @@ Mouse wheel scrolling and click-to-focus work in interactive terminals. Set `ui.
 
 While a question prompt is open, number keys and arrows select an option, `Space` toggles a multi-select, `Enter` confirms or submits, `Tab` and `Shift+Tab` move between questions, and `Escape` dismisses. Non-interactive runs cannot answer questions; the model receives an error and continues without asking.
 
+### Turn-completion alerts
+
+The interactive TUI can notify you when a turn finishes while you are away.
+Alerts are off by default and configured under `ui.attention` in the user config
+(see [Config](./config.md#turn-completion-alerts)):
+
+| Key                          | Default | Behavior                                                                                |
+| ---------------------------- | ------- | --------------------------------------------------------------------------------------- |
+| `ui.attention.notifications` | `false` | Send a desktop notification with OSC 777, or OSC 9 on Apple Terminal and iTerm2.        |
+| `ui.attention.sound`         | `false` | Play a short two-tone chime through a native player, falling back to the terminal bell. |
+| `ui.attention.volume`        | `0.5`   | Chime volume, clamped to `0` to `1`.                                                    |
+
+Alerts fire only after a turn finishes while the terminal is unfocused or
+minimized. The terminal must report focus; unsupported terminals stay in the
+`unknown` focus state and receive no alerts. A turn cancelled with Escape does
+not alert. One-shot, `--json`, server, and web runs never send terminal alerts;
+browser behavior is unchanged. Project config cannot change `ui.attention`.
+
+Notifications carry only the session title and a short completion or failure
+body, with ANSI escapes, control characters, and line breaks stripped and
+lengths capped. Manual verification: enable the settings, run a turn, blur or
+minimize the terminal, and confirm the notification and/or chime; then refocus
+before a turn finishes and confirm both stay silent. In tmux, set
+`focus-events on` and `allow-passthrough on` in your tmux config.
+
 ## Modes
 
 - `plan` allows built-in read-only tools, `bash`, and any tool that declares `readOnlyHint`, including MCP and extension tools. `bash` still goes through the approval prompt outside yolo mode. A call to a blocked mutating tool (`write`, `edit`) returns an error that names the tool and tells the agent to press Tab to switch to `yolo`.

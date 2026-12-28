@@ -87,6 +87,11 @@ export const DEFAULT_CONFIG = {
     startupTips: true,
     doubleEscapeAction: "tree",
     updateCheck: true,
+    attention: {
+      notifications: false,
+      sound: false,
+      volume: 0.5,
+    },
   },
   keybindings: {
     jumpBottom: "ctrl+b",
