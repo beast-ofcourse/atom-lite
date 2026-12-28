@@ -34,6 +34,7 @@ import {
   openTerminalProcess,
   type TerminalProcess,
 } from "./terminal-process.js";
+import { TerminalReplayBuffer } from "./terminal-replay.js";
 import type { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent } from "../agent/types.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
@@ -417,8 +418,7 @@ const WORKSPACE_DIFF_MAX_FILES = 200;
 const WORKSPACE_DIFF_MAX_LINES = 20_000;
 const WORKSPACE_WRITE_BODY_MAX_BYTES = WORKSPACE_FILE_MAX_BYTES + 65_536;
 const TERMINAL_MAX_SESSIONS = 4;
-const TERMINAL_OUTPUT_MAX_CHARS = 60_000;
-const TERMINAL_REPLAY_MAX_CHARS = 32_000;
+const TERMINAL_REPLAY_MAX_CHARS = 64_000;
 const TERMINAL_INPUT_MAX_BYTES = 64 * 1024;
 const TERMINAL_INPUT_FRAME_INPUT = 1;
 const TERMINAL_INVOCATION = "web terminal";
@@ -1065,10 +1065,8 @@ interface TerminalSession {
   cols: number;
   rows: number;
   ownership: TerminalOwnership;
-  retained: Array<{ data: string; cursor: number }>;
-  retainedChars: number;
+  retained: TerminalReplayBuffer;
   cursor: number;
-  outputChars: number;
   capped: boolean;
   finished: boolean;
   exitCode: number | null;
@@ -1578,10 +1576,8 @@ export async function startWebServer(
           attachments: new Map(),
           revoked: new Set(),
         },
-        retained: [],
-        retainedChars: 0,
+        retained: new TerminalReplayBuffer(TERMINAL_REPLAY_MAX_CHARS),
         cursor: 0,
-        outputChars: 0,
         capped: false,
         finished: false,
         exitCode: null,
@@ -1590,36 +1586,21 @@ export async function startWebServer(
       };
       terminals.set(id, session);
       child.onData((data) => {
-        if (session.finished) return;
-        if (session.outputChars >= TERMINAL_OUTPUT_MAX_CHARS) {
-          if (!session.capped) {
-            session.capped = true;
-            sendToAttachments(session, {
-              type: "error",
-              message: `terminal output limit reached (${TERMINAL_OUTPUT_MAX_CHARS} characters)`,
-              id,
-            });
-          }
-          return;
-        }
-        const remaining = TERMINAL_OUTPUT_MAX_CHARS - session.outputChars;
-        const text = data.length > remaining ? data.slice(0, remaining) : data;
-        session.outputChars += text.length;
-        if (!text) return;
+        if (session.finished || !data) return;
         const cursor = ++session.cursor;
-        session.retained.push({ data: text, cursor });
-        session.retainedChars += text.length;
-        while (
-          session.retained.length > 1 &&
-          session.retainedChars > TERMINAL_REPLAY_MAX_CHARS
-        ) {
-          const dropped = session.retained.shift();
-          if (dropped) session.retainedChars -= dropped.data.length;
+        session.retained.append(data);
+        if (session.retained.truncated && !session.capped) {
+          session.capped = true;
+          sendToAttachments(session, {
+            type: "error",
+            message: `terminal output limit reached (${TERMINAL_REPLAY_MAX_CHARS} characters retained)`,
+            id,
+          });
         }
         sendToAttachments(session, {
           type: "terminal_output",
           id,
-          data: text,
+          data,
           cursor,
         });
       });
@@ -1662,14 +1643,21 @@ export async function startWebServer(
     client: WebSocket,
     cursor: number,
   ): void => {
-    for (const frame of session.retained) {
-      if (frame.cursor <= cursor) continue;
-      sendTo(client, {
-        type: "terminal_output",
-        id: session.id,
-        data: frame.data,
-        cursor: frame.cursor,
-      });
+    const text = session.retained.content;
+    if (cursor < session.cursor && text) {
+      const chunkSize = 8192;
+      const chunks = Math.ceil(text.length / chunkSize);
+      const firstCursor = Math.max(1, session.cursor - chunks + 1);
+      for (let index = 0; index < chunks; index += 1) {
+        const frameCursor = firstCursor + index;
+        if (frameCursor <= cursor) continue;
+        sendTo(client, {
+          type: "terminal_output",
+          id: session.id,
+          data: text.slice(index * chunkSize, (index + 1) * chunkSize),
+          cursor: frameCursor,
+        });
+      }
     }
     sendTo(client, { type: "terminal_replay_complete", id: session.id });
   };

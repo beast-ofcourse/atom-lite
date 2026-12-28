@@ -5,17 +5,8 @@ import { classifyTerminalError } from "./terminal-error.js";
 
 const RESIZE_DEBOUNCE_MS = 100;
 const FONT_SIZE = 14;
-const REPLAY_MAX_CHARS = 100_000;
-const CAPPED_NOTICE = "Output limit reached; earlier output was dropped.";
 const OPENED_KEY = "atom-lite.web.terminal.opened";
 const OSC8_PATTERN = /\x1b\]8;;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
-
-function trimReplay(text) {
-  if (text.length <= REPLAY_MAX_CHARS) return text;
-  const cut = text.length - REPLAY_MAX_CHARS;
-  const esc = text.indexOf("\x1b", cut);
-  return esc > cut ? text.slice(esc) : text.slice(cut);
-}
 
 const THEME_FALLBACKS = {
   dark: { fg: "#ececec", bg: "#212121", focus: "#a8c7fa" },
@@ -190,7 +181,6 @@ function createTerminalPane(deps, tab) {
   let fit = null;
   let connection = null;
   let quote = null;
-  let replayText = "";
   let unsub = null;
   let resizeObserver = null;
   let themeObserver = null;
@@ -204,7 +194,6 @@ function createTerminalPane(deps, tab) {
   let measuredOnce = false;
   let wasVisible = false;
   let everAttached = false;
-  let capped = false;
   const linkUris = [];
 
   function listen(target, type, handler, options) {
@@ -346,7 +335,7 @@ function createTerminalPane(deps, tab) {
     instanceCleanups.push(() => subscription.dispose());
   }
 
-  function createInstance(loaded, replay, size) {
+  function createInstance(loaded, size) {
     const theme = readTheme();
     appliedThemeKey = JSON.stringify(theme);
     lastDpr = window.devicePixelRatio || 1;
@@ -366,7 +355,6 @@ function createTerminalPane(deps, tab) {
     term.open(surface);
     if (size) term.resize(size.cols, size.rows);
     registerOsc8Links(term, linkUris);
-    if (replay) term.write(replay);
     bindInstance();
     term.options.cursorBlink = false;
     measure();
@@ -395,10 +383,9 @@ function createTerminalPane(deps, tab) {
     if (JSON.stringify(readTheme()) === appliedThemeKey) return;
     const size = { cols: term.cols, rows: term.rows };
     const hadFocus = surface.contains(document.activeElement);
-    const viewY = Math.round(term.viewportY || 0);
     disposeInstance();
-    createInstance(loadedEngine, replayText, size);
-    if (viewY > 0) term.scrollLines?.(-viewY);
+    createInstance(loadedEngine, size);
+    connection?.retry();
     if (hadFocus) focus();
   }
 
@@ -492,7 +479,6 @@ function createTerminalPane(deps, tab) {
           return;
         }
         trackOsc8(data, linkUris);
-        replayText = trimReplay(replayText + data);
         term.write(data, done);
       },
       applySize(size) {
@@ -517,13 +503,11 @@ function createTerminalPane(deps, tab) {
           showState("Restoring terminal…", false);
         } else if (value === "live") {
           measure();
-          if (capped) showState(CAPPED_NOTICE, false, "warn");
-          else hideState();
+          hideState();
         }
       },
       onCapped() {
-        capped = true;
-        showState(CAPPED_NOTICE, false, "warn");
+        deps.toast?.("Older terminal output dropped from replay.", "warn");
       },
       onRole(role) {
         surface.dataset.role = role;
@@ -538,19 +522,17 @@ function createTerminalPane(deps, tab) {
         showState(`Process exited${suffix}.`, false);
       },
     });
-    createInstance(loaded, "", null);
+    createInstance(loaded, null);
     bindUi();
   }
 
   function start() {
     if (disposed) return;
-    capped = false;
     if (term && connection && loadedEngine) {
       const size = { cols: term.cols, rows: term.rows };
-      replayText = "";
       linkUris.length = 0;
       disposeInstance();
-      createInstance(loadedEngine, "", size);
+      createInstance(loadedEngine, size);
       connection.retry();
       return;
     }
@@ -567,7 +549,16 @@ function createTerminalPane(deps, tab) {
   }
 
   retry.addEventListener("click", start);
-  unsub = deps.onSocket((message) => connection?.handleMessage(message));
+  unsub = deps.onSocket((message) => {
+    if (
+      message.type === "approval_request" &&
+      !isLive &&
+      stateText.textContent.startsWith("Connecting")
+    ) {
+      showState("Waiting for approval…", false);
+    }
+    connection?.handleMessage(message);
+  });
   start();
 
   return {

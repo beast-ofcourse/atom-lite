@@ -102,7 +102,6 @@ export const COMMANDS = [
   "effort",
   "thinking",
   "codemode",
-  "agents",
   "agent",
   "goal",
   "rename",

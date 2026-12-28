@@ -4975,7 +4975,7 @@ export async function run(args: string[]): Promise<void> {
   function renameSession(title: string): void {
     const trimmed = title.trim();
     if (!trimmed) {
-      appendLine("usage: /session rename <title>");
+      appendLine("usage: /rename rename <title>");
       return;
     }
     session.appendEvent?.({ type: "session_renamed", title: trimmed });

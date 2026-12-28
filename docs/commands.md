@@ -12,7 +12,7 @@ Type `/help` in the prompt to list every command grouped by category. `ctrl+p` o
 
 | Command                         | Behavior                                                         |
 | ------------------------------- | ---------------------------------------------------------------- |
-| `/help` (alias `/?`)            | Show the grouped command list.                                   |
+| `/help`                         | Show the grouped command list.                                   |
 | `/init [focus]`                 | Guided `AGENTS.md` setup.                                        |
 | `/review [target]`              | Review changes (`commit`, `branch`, `PR`, or uncommitted).       |
 | `/doctor`                       | Run diagnostics.                                                 |
@@ -45,7 +45,6 @@ Both are built-in commands, not prompt files. They run through the same turn run
 
 | Command              | Behavior                            |
 | -------------------- | ----------------------------------- |
-| `/agents`            | List primary agent personas.        |
 | `/agent [name]`      | Open a picker, or switch to `name`. |
 | `/goal [subcommand]` | Read or control the session goal.   |
 
@@ -67,7 +66,7 @@ Criteria may span multiple lines. `/goal set` starts a turn with the statement w
 
 | Command                                                      | Behavior                                                                                               |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `/rename [rename <title>]` (alias `/session`)                | Show session info or set the title.                                                                    |
+| `/rename [rename <title>]`                                   | Show session info or set the title.                                                                    |
 | `/sessions [all]`                                            | Resume a session from this workspace, or from all workspaces.                                          |
 | `/tree [entry-id] [--summarize\|--no-summary]`               | Browse the session tree, or navigate directly to an entry.                                             |
 | `/fork`                                                      | Fork the session before a chosen user message.                                                         |

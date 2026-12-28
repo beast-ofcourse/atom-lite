@@ -1,4 +1,5 @@
 import { spawn as spawnChild } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export interface TerminalProcess {
   pid?: number;
@@ -35,12 +36,20 @@ export function createPipeTerminal(
     exitCode = code;
     for (const listener of exitListeners) listener(code);
   };
-  const emitData = (chunk: Buffer): void => {
-    for (const listener of dataListeners) listener(chunk.toString("utf8"));
+  const bindStream = (stream: NodeJS.ReadableStream | null): void => {
+    if (!stream) return;
+    const decoder = new StringDecoder("utf8");
+    stream.on("data", (chunk: Buffer | string) => {
+      const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+      if (text) for (const listener of dataListeners) listener(text);
+    });
+    stream.on("end", () => {
+      const text = decoder.end();
+      if (text) for (const listener of dataListeners) listener(text);
+    });
   };
-
-  child.stdout?.on("data", emitData);
-  child.stderr?.on("data", emitData);
+  bindStream(child.stdout);
+  bindStream(child.stderr);
   const handleStreamError = (): void => emitExit(-1);
   child.stdin?.on("error", handleStreamError);
   child.stdout?.on("error", handleStreamError);

@@ -39,7 +39,7 @@ export const STARTUP_TIPS: readonly string[] = [
   "/model provider/model switches models directly",
   "/provider sets up a provider and stores its key in credentials.json",
   "/variants, /thinking, and /effort pick a model variant or effort",
-  "/agent switches personas; /agents lists them",
+  "/agent switches personas",
   "/skills lists skills; any skill also runs by bare name",
   "Add .md files to .atom-lite/prompts/ to create slash commands",
   "/tools toggles tools; runtime.disabledTools makes it persist",

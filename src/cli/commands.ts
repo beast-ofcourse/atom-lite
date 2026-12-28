@@ -482,7 +482,6 @@ export function createCommandRegistry(
 
   registry.register({
     name: "help",
-    aliases: ["?"],
     description: "show commands",
     category: "General",
     run(ctx) {
@@ -581,29 +580,6 @@ export function createCommandRegistry(
     argumentHint: "[on|off|direct|hybrid|execute|status]",
     run(ctx, args) {
       ctx.setCodeMode(args.trim());
-    },
-  });
-
-  registry.register({
-    name: "agents",
-    description: "list primary agents",
-    category: "Agent",
-    run(ctx) {
-      const agents = ctx
-        .listAgents()
-        .filter((agent) => agent.mode === "primary");
-      if (agents.length === 0) {
-        ctx.appendLine("no primary agents found");
-        return;
-      }
-      const width = Math.max(...agents.map((agent) => agent.name.length));
-      const lines = ["Agents:"];
-      for (const agent of agents) {
-        const marker = agent.active ? "*" : " ";
-        const description = agent.description ? `  ${agent.description}` : "";
-        lines.push(`  ${marker} ${agent.name.padEnd(width)}${description}`);
-      }
-      ctx.appendLine(lines.join("\n"));
     },
   });
 
@@ -768,7 +744,6 @@ export function createCommandRegistry(
 
   registry.register({
     name: "rename",
-    aliases: ["session"],
     description: "session info or rename",
     category: "Session",
     argumentHint: "[rename <title>]",

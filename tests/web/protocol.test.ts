@@ -5592,8 +5592,8 @@ test("server shutdown kills every shell", async () => {
   }
 });
 
-// Reason: a chatty command must not grow the browser buffer without bound.
-test("terminal output is capped per session", async () => {
+// Reason: replay stays bounded without freezing live output of a chatty command.
+test("terminal replay is bounded while live output continues", async () => {
   const built = buildRuntime([]);
   const server = await start(built);
   const client = new Client(server.wsUrl);
@@ -5612,7 +5612,7 @@ test("terminal output is capped per session", async () => {
     const sent = client.messages
       .filter((m) => m.type === "terminal_output" && m.id === "capped1")
       .reduce((total, m) => total + m.data.length, 0);
-    assert.ok(sent <= 60_000, `${sent} characters sent`);
+    assert.ok(sent >= 70_000, `${sent} characters sent`);
     assert.ok(
       client.messages.some(
         (m) => m.type === "error" && /output limit/.test(m.message),
@@ -5621,8 +5621,14 @@ test("terminal output is capped per session", async () => {
 
     const late = new Client(server.wsUrl);
     await late.open();
+    const before = late.messages.length;
     const attached = await attachTerminal(late, "capped1", "capped-late");
     assert.equal(attached.capped, true);
+    const replay = late.messages
+      .slice(before)
+      .filter((m) => m.type === "terminal_output" && m.id === "capped1")
+      .reduce((total, m) => total + m.data.length, 0);
+    assert.ok(replay <= 64_000, `${replay} replay characters`);
     late.close();
     assert.ok(
       !bystander.messages.some((m) => m.type === "error" && m.id === "capped1"),

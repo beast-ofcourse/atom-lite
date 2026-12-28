@@ -5,7 +5,6 @@ Agent personas are reusable prompt and permission presets for the one Atom-lite 
 Primary personas drive the main session and are selected with `/agent`. Subagent personas are selected by the `task` tool when it delegates work. Both use the same registry, discovery, precedence, and trust rules.
 
 ```text
-/agents
 /agent reviewer
 ```
 
@@ -14,9 +13,6 @@ The active persona appears as `agent:<name>` in the status line.
 ## Quick start
 
 ```sh
-# List primary personas and mark the active one.
-/agents
-
 # Open an interactive picker, or switch directly.
 /agent
 /agent reviewer
@@ -54,7 +50,7 @@ directories:
 
 Later entries override earlier ones by persona name:
 bundled → global → `.opencode` → `.atom-lite`. Only `.md` files with a valid
-`mode` frontmatter field (`primary` or `subagent`) become personas. `/agents`
+`mode` frontmatter field (`primary` or `subagent`) become personas. `/agent`
 and `runtime.agent` select primary personas. The `task` tool selects subagent
 personas by name.
 
@@ -98,7 +94,7 @@ Report findings with file and line references. Do not rewrite unrelated code.
 | Field         | Type       | Required | Description                                                                              |
 | ------------- | ---------- | -------- | ---------------------------------------------------------------------------------------- |
 | `name`        | string     | no       | Persona name. Defaults to the file name without `.md`.                                   |
-| `description` | string     | no       | One-line summary shown by `/agents`.                                                     |
+| `description` | string     | no       | One-line summary shown in the `/agent` picker.                                           |
 | `mode`        | string     | yes      | `primary` for the main session or `subagent` for delegated work. Invalid modes are ignored. |
 | `model`       | string     | no       | Default model id or `subagents.modelRoles` key for this persona.                          |
 | `temperature` | number     | no       | Sampling temperature forwarded on every model turn.                                      |

@@ -4154,7 +4154,6 @@ const COMMANDS = [
   },
   {
     name: "help",
-    aliases: ["?"],
     description: "Show available commands",
     run() {
       openPalette();

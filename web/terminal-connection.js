@@ -54,6 +54,10 @@ function createWriter(write) {
       status = "cleared";
       queue.length = 0;
     },
+    reset() {
+      queue.length = 0;
+      status = "idle";
+    },
   };
 }
 
@@ -307,7 +311,7 @@ export function createTerminalConnection(input) {
     },
     retry() {
       if (disposed) return;
-      writer.clear();
+      writer.reset();
       phase = "attaching";
       role = "observer";
       canonical = null;

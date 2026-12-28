@@ -138,7 +138,6 @@ test("registry lists every built-in command plus skills", () => {
     "thinking",
     "codemode",
     "theme",
-    "agents",
     "agent",
     "skills",
     "skill",
@@ -254,17 +253,28 @@ test("skills dispatch through the registry with no separate handler", async () =
   ]);
 });
 
-test("/agents lists primary agents and marks the active one", async () => {
+test("/?, /session and /agents are not commands", async () => {
   const registry = createCommandRegistry();
   const { ctx, lines } = fakeContext();
+  const autocomplete = new Set(registry.autocomplete().map((e) => e.name));
+  const helpCommands = registry
+    .helpText()
+    .split("\n")
+    .filter((line) => /^\s{4}\//.test(line))
+    .map((line) => line.trim().split(/\s/)[0]!.slice(1));
 
-  await registry.dispatch("/agents", ctx);
-
-  const output = lines.at(-1) ?? "";
-  assert.match(output, /^Agents:/);
-  assert.match(output, /\* default\s+general coding agent/);
-  assert.match(output, /  reviewer\s+review code/);
-  assert.ok(!output.includes("helper"));
+  for (const command of ["/?", "/session", "/agents"]) {
+    const name = command.slice(1);
+    assert.equal(registry.get(name), undefined);
+    assert.ok(!autocomplete.has(name), `${command} in autocomplete`);
+    assert.ok(!helpCommands.includes(name), `${command} in help`);
+    const result = await registry.dispatch(command, ctx);
+    assert.equal(result.unknown, true);
+    assert.match(lines.at(-1) ?? "", /unknown command: /);
+  }
+  assert.equal(registry.get("help")?.name, "help");
+  assert.equal(registry.get("rename")?.name, "rename");
+  assert.equal(registry.get("agent")?.name, "agent");
 });
 
 test("/agent switches to a primary agent and rejects bad names", async () => {
