@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.1.6 — 2026-12-28
+
+### Changed
+
+- `web`: terminal replay is bounded to 64,000 characters retained server-side, and replay frames are chunked on attach. Trimming happens only at safe boundaries so replay never starts inside an ANSI escape sequence, and the dropped-output notice is now a toast.
+- `cli`: removed the `/agents` command, the `/help` alias `/?`, and the `/rename` alias `/session`. `/agent` is the single agent picker and `/rename` is the single session rename command. Telemetry allowlists and docs match.
+
+### Fixed
+
+- `web`: live terminal output keeps streaming after the replay cap is reached instead of stopping at 60,000 characters; only the retained replay buffer is trimmed.
+- `web`: terminal output decodes multibyte UTF-8 characters split across chunks instead of emitting replacement characters.
+- `web`: retrying a terminal connection restores the writer and leaves the restoring state, so replayed output after a retry is written and the pane reaches the live state.
+- `web`: the composer rewrite bulb icon is centered inside its button.
+- `goal`: `/goal pause` and `/goal resume` are accepted while a turn runs in both the TUI and the browser, with explicit notices for no goal, already paused, paused, resumed, and rearmed review states.
+
+### Breaking
+
+- `cli`: removed the `/agents` command, `/help` alias `/?`, and `/rename` alias `/session`; use `/agent`, `/help`, and `/rename` instead.
+
 ## v1.1.5 — 2026-12-27
 
 ### Added
