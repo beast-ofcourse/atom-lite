@@ -569,6 +569,10 @@ running turn, and `/export` downloads a Markdown transcript generated in the
 browser. There is no `/theme` command in the web client; mode and theme are
 changed only from the Settings gear.
 
+### Side questions (`/btw`)
+
+`/btw <question>` asks a side question from the current conversation context and keeps the exchange out of the transcript and durable history. The answer opens in a centered 620px `/btw` dialog using the shared elevated modal surface, with the question as quiet context and the answer rendered by the chat Markdown rules. Bare `/btw` shows a single field to enter the question. While waiting, the dialog reads `thinking… (Esc to cancel)`; Cancel, the header close button, and Escape abort the request. Only the controlling tab can ask; it works while a turn is running.
+
 ### Right-hand workbench
 
 The header workbench toggle or `Ctrl/Cmd+Shift+R` opens a right dock;

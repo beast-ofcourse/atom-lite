@@ -77,6 +77,7 @@ import {
 import type { QuestionContext, QuestionOutcome } from "../runtime/questions.js";
 import type { GoalState } from "../runtime/goal.js";
 import { UndoManager } from "../runtime/undo.js";
+import { buildBtwPrompt } from "../agent/btw.js";
 import { isAndroid, pickNativeDirectory } from "./native-picker.js";
 import {
   clampVariant,
@@ -1122,6 +1123,10 @@ export async function startWebServer(
   const clients = new Set<WebSocket>();
   const pendingApprovals = new Map<string, PendingApproval>();
   const pendingQuestions = new Map<string, PendingQuestion>();
+  const pendingBtw = new Map<
+    string,
+    { client: WebSocket; controller: AbortController }
+  >();
   const steeringQueue: string[] = [];
   const undoManager = new UndoManager();
   let session = options.session;
@@ -3429,6 +3434,59 @@ export async function startWebServer(
         })();
         return;
       }
+      case "btw": {
+        if (!requireController(client)) return;
+        if (pendingBtw.has(message.id)) {
+          sendTo(client, {
+            type: "btw_error",
+            id: message.id,
+            question: message.question,
+            message: "btw request id already in use",
+          });
+          return;
+        }
+        const abortController = new AbortController();
+        const question = message.question;
+        pendingBtw.set(message.id, { client, controller: abortController });
+        void (async () => {
+          try {
+            const answer = await options.runtime.generate(
+              buildBtwPrompt(question),
+              session,
+              abortController.signal,
+              { tools: options.runtime.getTools() },
+            );
+            if (abortController.signal.aborted) return;
+            sendTo(client, {
+              type: "btw_answer",
+              id: message.id,
+              question,
+              answer,
+            });
+          } catch (err) {
+            if (abortController.signal.aborted) return;
+            sendTo(client, {
+              type: "btw_error",
+              id: message.id,
+              question,
+              message: `btw failed: ${errorText(err)}`,
+            });
+          } finally {
+            if (pendingBtw.get(message.id)?.controller === abortController) {
+              pendingBtw.delete(message.id);
+            }
+          }
+        })();
+        return;
+      }
+      case "cancel_btw": {
+        if (!requireController(client)) return;
+        const pending = pendingBtw.get(message.id);
+        if (!pending || pending.client !== client) return;
+        pendingBtw.delete(message.id);
+        pending.controller.abort();
+        return;
+      }
       case "set_goal": {
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;
@@ -3741,6 +3799,11 @@ export async function startWebServer(
     });
 
     ws.on("close", () => {
+      for (const [id, pending] of pendingBtw) {
+        if (pending.client !== ws) continue;
+        pendingBtw.delete(id);
+        pending.controller.abort();
+      }
       detachSocket(ws);
       clients.delete(ws);
       if (controller === ws) {
@@ -3815,6 +3878,10 @@ export async function startWebServer(
         // the session log stays resumable. A turn that ignores the signal is
         // bounded by a short shutdown timeout rather than blocking exit.
         activeAbort?.abort();
+        for (const pending of pendingBtw.values()) {
+          pending.controller.abort();
+        }
+        pendingBtw.clear();
         // A tool may be blocked on an approval or question; settle both so
         // the turn can unwind instead of waiting for the shutdown timeout.
         denyPendingApprovals();

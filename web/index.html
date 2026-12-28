@@ -1195,6 +1195,58 @@
       </div>
     </div>
 
+    <div class="modal-layer" id="btw-modal" hidden>
+      <div
+        class="modal modal-wide btw-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="btw-title"
+        tabindex="-1"
+      >
+        <div class="modal-head">
+          <h2 id="btw-title">/btw</h2>
+          <button
+            class="icon-btn modal-close"
+            id="btw-close"
+            type="button"
+            data-close-modal="btw-modal"
+            aria-label="Close side question"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+        <p class="btw-question" id="btw-question" hidden></p>
+        <form class="btw-prompt" id="btw-form" hidden>
+          <label class="field-label" for="btw-input">Side question</label>
+          <div class="btw-prompt-row">
+            <input
+              class="field"
+              id="btw-input"
+              type="text"
+              autocomplete="off"
+              placeholder="Ask about this conversation…"
+            />
+            <button class="btn btn-primary" id="btw-ask" type="submit">
+              Ask
+            </button>
+          </div>
+          <p class="modal-hint">
+            Uses this conversation's context. Not added to history.
+          </p>
+        </form>
+        <div class="btw-result" id="btw-result">
+          <div class="btw-loading" id="btw-loading" hidden>
+            thinking… (Esc to cancel)
+          </div>
+          <div class="msg-body msg-markdown" id="btw-answer" hidden></div>
+          <p class="btw-error" id="btw-error" role="alert" hidden></p>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="btw-dismiss" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal-layer" id="question-modal" hidden>
       <div
         class="modal modal-wide question-modal"

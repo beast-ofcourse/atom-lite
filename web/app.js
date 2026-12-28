@@ -7,6 +7,7 @@
 //             | session_changed | workspace_changed
 //             | model_changed | runtime_state | models | notice
 //             | prompt_rewritten | prompt_rewrite_failed
+//             | btw_answer | btw_error
 //             | agents | agent_changed | attachment | attachment_removed
 //             | skills | mcp | tools | subagents | subagents_transcript
 //             | directory | control | error
@@ -19,7 +20,7 @@
 //             | rename_session | delete_session | switch_model | list_agents
 //             | switch_agent | pick_workspace | browse_directory
 //             | switch_workspace | set_variant | set_effort | set_mode
-//             | rewrite_prompt
+//             | rewrite_prompt | btw | cancel_btw
 //             | set_goal | set_goal_criteria | set_goal_constraints
 //             | goal_action | refresh_models | attach_file | remove_attachment
 //             | list_skills | list_mcp | set_mcp_enabled
@@ -105,6 +106,14 @@ const questionClose = document.getElementById("question-close");
 const questionCancel = document.getElementById("question-cancel");
 const questionSubmit = document.getElementById("question-submit");
 const questionProgress = document.getElementById("question-progress");
+const btwModal = document.getElementById("btw-modal");
+const btwQuestionEl = document.getElementById("btw-question");
+const btwForm = document.getElementById("btw-form");
+const btwInput = document.getElementById("btw-input");
+const btwLoadingEl = document.getElementById("btw-loading");
+const btwAnswerEl = document.getElementById("btw-answer");
+const btwErrorEl = document.getElementById("btw-error");
+const btwDismiss = document.getElementById("btw-dismiss");
 const toastEl = document.getElementById("toast");
 const modelButton = document.getElementById("model-button");
 const modelModal = document.getElementById("model-modal");
@@ -299,6 +308,7 @@ const SpeechRecognitionCtor =
 let recognition = null;
 let listening = false;
 let rewriting = false;
+let btwRequest = null;
 let rewriteFlashTimer = null;
 let lastUserWrap = null;
 let editingLastPrompt = false;
@@ -1335,6 +1345,72 @@ function requestRewrite() {
   rewriting = true;
   syncSendState();
   send({ type: "rewrite_prompt", draft });
+}
+
+/* ---------------- /btw side questions ---------------- */
+
+function newBtwRequestId() {
+  return (
+    window.crypto?.randomUUID?.() ??
+    `btw-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+}
+
+function resetBtwView() {
+  btwQuestionEl.textContent = "";
+  btwQuestionEl.hidden = true;
+  btwForm.hidden = true;
+  btwLoadingEl.hidden = true;
+  btwAnswerEl.replaceChildren();
+  btwAnswerEl.hidden = true;
+  btwErrorEl.textContent = "";
+  btwErrorEl.hidden = true;
+  btwDismiss.textContent = "Cancel";
+}
+
+function startBtwRequest(question) {
+  if (readOnly) {
+    showToast("This tab is a read-only viewer.", "warn");
+    return;
+  }
+  const id = newBtwRequestId();
+  btwRequest = { id, loading: true };
+  btwQuestionEl.textContent = question;
+  btwQuestionEl.hidden = false;
+  btwForm.hidden = true;
+  btwLoadingEl.hidden = false;
+  btwAnswerEl.replaceChildren();
+  btwAnswerEl.hidden = true;
+  btwErrorEl.textContent = "";
+  btwErrorEl.hidden = true;
+  btwDismiss.textContent = "Cancel";
+  send({ type: "btw", id, question });
+}
+
+function openBtwModal(question = "") {
+  const trimmed = String(question ?? "").trim();
+  resetBtwView();
+  openModal(btwModal);
+  if (!trimmed) {
+    btwForm.hidden = false;
+    btwInput.value = "";
+    btwInput.focus();
+    return;
+  }
+  startBtwRequest(trimmed);
+}
+
+function cancelActiveBtw() {
+  if (!btwRequest?.loading) return;
+  send({ type: "cancel_btw", id: btwRequest.id });
+}
+
+function settleBtwRequest(id) {
+  if (!btwRequest || btwRequest.id !== id) return false;
+  btwRequest = { ...btwRequest, loading: false };
+  btwLoadingEl.hidden = true;
+  btwDismiss.textContent = "Close";
+  return true;
 }
 
 function resizeInput() {
@@ -3515,13 +3591,23 @@ function openModal(layer) {
     (open) => open !== layer && !open.hidden,
   );
   if (otherLayers.length === 0) modalReturnFocus = document.activeElement;
-  for (const open of otherLayers) hideLayer(open);
+  for (const open of otherLayers) {
+    if (open === btwModal) {
+      cancelActiveBtw();
+      btwRequest = null;
+    }
+    hideLayer(open);
+  }
   layer.hidden = false;
   layer.querySelector(".modal")?.focus();
 }
 
 function closeModal(layer) {
   if (layer.hidden) return;
+  if (layer === btwModal) {
+    cancelActiveBtw();
+    btwRequest = null;
+  }
   hideLayer(layer);
   const stillOpen = [...document.querySelectorAll(".modal-layer")].some(
     (open) => !open.hidden,
@@ -4198,6 +4284,13 @@ const COMMANDS = [
     },
   },
   {
+    name: "btw",
+    description: "Ask a side question (not added to history)",
+    run(args) {
+      openBtwModal(args);
+    },
+  },
+  {
     name: "model",
     aliases: ["m"],
     description: "Switch provider or model",
@@ -4865,6 +4958,19 @@ function handleMessage(message) {
       flashRewrite("failed");
       syncSendState();
       showToast(message.message, "error");
+      break;
+    case "btw_answer":
+      if (!settleBtwRequest(message.id)) break;
+      btwAnswerEl.innerHTML = renderChatMarkdown(
+        message.answer.trim() || "(no answer)",
+      );
+      btwAnswerEl.hidden = false;
+      btwAnswerEl.closest(".modal")?.focus();
+      break;
+    case "btw_error":
+      if (!settleBtwRequest(message.id)) break;
+      btwErrorEl.textContent = message.message;
+      btwErrorEl.hidden = false;
       break;
     case "models":
       modelsCache = Array.isArray(message.models) ? message.models : [];
@@ -5691,6 +5797,19 @@ sessionMenu
     closePopovers();
     if (target) openDeleteModal(target.id, target.title);
   });
+
+btwForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = btwInput.value.trim();
+  if (!question) {
+    btwInput.focus();
+    return;
+  }
+  btwInput.value = "";
+  startBtwRequest(question);
+});
+
+btwDismiss.addEventListener("click", () => closeModal(btwModal));
 
 for (const button of document.querySelectorAll("[data-close-modal]")) {
   button.addEventListener("click", () => {

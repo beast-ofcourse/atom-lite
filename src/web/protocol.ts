@@ -206,6 +206,8 @@ export type ClientMessage =
   | { type: "set_effort"; effort: string }
   | { type: "set_mode"; mode: "plan" | "yolo" }
   | { type: "rewrite_prompt"; draft: string }
+  | { type: "btw"; id: string; question: string }
+  | { type: "cancel_btw"; id: string }
   | { type: "set_goal"; statement: string }
   | { type: "set_goal_criteria"; criteria: string[] }
   | { type: "set_goal_constraints"; constraints: string }
@@ -367,6 +369,8 @@ export type ServerMessage =
   | { type: "notice"; message: string }
   | { type: "prompt_rewritten"; draft: string; text: string }
   | { type: "prompt_rewrite_failed"; draft: string; message: string }
+  | { type: "btw_answer"; id: string; question: string; answer: string }
+  | { type: "btw_error"; id: string; question: string; message: string }
   | { type: "models"; models: WebModel[] }
   | { type: "providers"; providers: WebProvider[] }
   | {
@@ -638,6 +642,21 @@ export function parseClientMessage(raw: string): ClientParseResult {
         return { error: "rewrite_prompt needs a non-empty draft" };
       }
       return { message: { type: "rewrite_prompt", draft: value.draft } };
+    case "btw": {
+      const id = shortId(value.id);
+      if (!id) return { error: "btw needs an id" };
+      if (typeof value.question !== "string" || !value.question.trim()) {
+        return { error: "btw needs a non-empty question" };
+      }
+      return {
+        message: { type: "btw", id, question: value.question.trim() },
+      };
+    }
+    case "cancel_btw": {
+      const id = shortId(value.id);
+      if (!id) return { error: "cancel_btw needs an id" };
+      return { message: { type: "cancel_btw", id } };
+    }
     case "set_goal":
       if (typeof value.statement !== "string" || !value.statement.trim()) {
         return { error: "set_goal needs a statement" };

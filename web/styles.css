@@ -3453,6 +3453,41 @@ body.is-empty .home {
   margin-top: var(--space-5);
 }
 
+.btw-question {
+  margin: 0 0 var(--space-4);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.btw-prompt-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.btw-prompt-row .field {
+  flex: 1 1 auto;
+}
+
+.btw-result {
+  max-height: min(54vh, 520px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.btw-loading {
+  padding: var(--space-4) 0;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+.btw-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
 .question-modal .modal-head {
   margin-bottom: 14px;
   padding-bottom: 14px;

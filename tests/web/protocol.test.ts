@@ -2524,6 +2524,177 @@ test("prompt rewrite runs through the hidden model and stays controller-only", a
   }
 });
 
+test("/btw answers a side question without touching session history", async () => {
+  const calls: ModelRequest[] = [];
+  const built = buildRuntime([], {
+    provider: new FakeProvider([{ text: "side answer" }], {
+      respond: (request) => {
+        calls.push(request);
+        return undefined;
+      },
+    }),
+  });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  const viewer = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+    await viewer.open();
+    await viewer.waitFor("hello");
+    const historyBefore = built.session.events.length;
+
+    client.send({ type: "btw", id: "btw-1", question: "what changed?" });
+    const answer = await client.waitForMatching(
+      (message) => message.type === "btw_answer" && message.id === "btw-1",
+    );
+    assert.equal(answer.question, "what changed?");
+    assert.equal(answer.answer, "side answer");
+    assert.equal(built.session.events.length, historyBefore);
+    assert.equal(
+      calls.some((request) =>
+        JSON.stringify(request.messages).includes("quick side question"),
+      ),
+      true,
+    );
+    assert.equal(
+      viewer.messages.some((message) => message.type === "btw_answer"),
+      false,
+    );
+    assert.equal(
+      client.messages.some((message) => message.type === "user_input"),
+      false,
+    );
+  } finally {
+    client.close();
+    viewer.close();
+    await server.close();
+  }
+});
+
+test("/btw reports provider failures and rejects read-only viewers", async () => {
+  const built = buildRuntime([], { provider: new FailingProvider() });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  const viewer = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+    await viewer.open();
+    await viewer.waitFor("hello");
+
+    client.send({ type: "btw", id: "btw-fail", question: "why?" });
+    const failed = await client.waitForMatching(
+      (message) => message.type === "btw_error" && message.id === "btw-fail",
+    );
+    assert.match(failed.message, /^btw failed: /);
+
+    viewer.send({ type: "btw", id: "btw-viewer", question: "why?" });
+    const denied = await viewer.waitFor("error");
+    assert.match(denied.message, /read-only/);
+    assert.equal(built.session.events.length, 0);
+  } finally {
+    client.close();
+    viewer.close();
+    await server.close();
+  }
+});
+
+test("/btw runs while a turn is active and cancel_btw aborts it", async () => {
+  const gated = new GatedProvider();
+  const built = buildRuntime([], { provider: gated });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+    client.send({ type: "input", text: "main prompt" });
+    await client.waitFor("turn_start");
+    const eventsDuringTurn = built.session.events.length;
+
+    client.send({ type: "btw", id: "btw-live", question: "quick?" });
+    const answer = await client.waitForMatching(
+      (message) => message.type === "btw_answer" && message.id === "btw-live",
+    );
+    assert.equal(answer.answer, "reply 2");
+    assert.equal(built.session.events.length, eventsDuringTurn);
+    assert.equal(
+      client.messages.some((message) => message.type === "turn_end"),
+      false,
+    );
+    gated.open();
+    await client.waitFor("turn_end");
+  } finally {
+    client.close();
+    await server.close();
+  }
+
+  let aborted = false;
+  const blocking: ProviderAdapter = {
+    id: "blocking",
+    model: "blocking-model",
+    async generate(request: ModelRequest): Promise<ModelResponse> {
+      return new Promise((_resolve, reject) => {
+        request.signal.addEventListener(
+          "abort",
+          () => {
+            aborted = true;
+            reject(new Error("USER_CANCELLED"));
+          },
+          { once: true },
+        );
+      });
+    },
+  };
+  const built2 = buildRuntime([], { provider: blocking });
+  const server2 = await start(built2);
+  const client2 = new Client(server2.wsUrl);
+  try {
+    await client2.open();
+    await client2.waitFor("hello");
+    client2.send({ type: "btw", id: "btw-cancel", question: "wait" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    client2.send({ type: "cancel_btw", id: "btw-cancel" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(aborted, true);
+    assert.equal(
+      client2.messages.some((message) => message.type === "btw_answer"),
+      false,
+    );
+  } finally {
+    client2.close();
+    await server2.close();
+  }
+});
+
+test("btw and cancel_btw frames validate at the wire boundary", () => {
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "btw", id: "req-1", question: "  why?  " }),
+    ),
+    { message: { type: "btw", id: "req-1", question: "why?" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "cancel_btw", id: "req-1" })),
+    { message: { type: "cancel_btw", id: "req-1" } },
+  );
+  for (const frame of [
+    { type: "btw" },
+    { type: "btw", question: "why?" },
+    { type: "btw", id: "", question: "why?" },
+    { type: "btw", id: "x".repeat(129), question: "why?" },
+    { type: "btw", id: "req-1", question: "" },
+    { type: "btw", id: "req-1", question: "   " },
+    { type: "btw", id: "req-1", question: 7 },
+    { type: "cancel_btw" },
+    { type: "cancel_btw", id: "" },
+    { type: "cancel_btw", id: 7 },
+  ]) {
+    const result = parseClientMessage(JSON.stringify(frame));
+    assert.ok("error" in result, JSON.stringify(frame));
+  }
+});
+
 test("rewrite_prompt frames validate the draft at the wire boundary", () => {
   assert.deepEqual(
     parseClientMessage(

@@ -131,6 +131,7 @@ import {
 } from "../providers/quota.js";
 
 import { AgentRuntime, sessionSelectionForSession } from "../agent/loop.js";
+import { buildBtwPrompt } from "../agent/btw.js";
 import { generateBranchSummary } from "../sessions/branch-summary.js";
 import {
   applyTreeLabel,
@@ -1768,9 +1769,14 @@ export async function run(args: string[]): Promise<void> {
         const q = trimmedOneShot.slice(4).trim();
         if (!q) throw new Error("usage: /btw <question>");
         if (!session) throw new Error("no active session");
-        const answer = await runtime.generate(q, session, controller.signal, {
-          tools: runtime.getTools(),
-        });
+        const answer = await runtime.generate(
+          buildBtwPrompt(q),
+          session,
+          controller.signal,
+          {
+            tools: runtime.getTools(),
+          },
+        );
         if (jsonMode) emitJsonResult(answer, session.id);
         else process.stdout.write(answer + "\n");
       } else if (parsedOneShot?.name === "tools") {
@@ -3131,13 +3137,9 @@ export async function run(args: string[]): Promise<void> {
       dropdownContainer.clear();
       uiModalOpen = false;
     };
-    const btwInstructions =
-      "The user is asking a quick side question about the conversation so far. " +
-      "Answer directly and concisely in markdown from what you already know. " +
-      "Do not call any tools and do not take any actions.";
     try {
       const answer = await runtime.generate(
-        `${btwInstructions}\n\n${q}`,
+        buildBtwPrompt(q),
         session,
         controller.signal,
         { tools: runtime.getTools() },
