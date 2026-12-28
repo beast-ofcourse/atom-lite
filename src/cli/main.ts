@@ -11,7 +11,8 @@ if (args.includes("--version")) {
       "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +
       "atom-lite remove|uninstall <id|source>  remove an installed extension\n" +
       "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]\n" +
-      "atom-lite extension test <path>  run an extension fixture without a provider\n",
+      "atom-lite extension test <path>  run an extension fixture without a provider\n" +
+      "atom-lite export [session-id] [--format md|json|html] [--out path] [--force] [--no-redact]\n",
   );
 } else {
   // An exclusive listing invocation never needs the full CLI import graph.

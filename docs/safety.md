@@ -43,7 +43,9 @@ User, global, and CLI extensions load normally. Project-local extensions and per
 
 ## Secrets
 
-Interactive provider setup stores API keys in `~/.config/atom-lite/credentials.json` with `0600` permissions. Environment variables named by `apiKeyEnv` take precedence. Secrets are never written to project config, session files, or exported transcripts. See [Providers](./providers.md#credentials).
+Interactive provider setup stores API keys in `~/.config/atom-lite/credentials.json` with `0600` permissions. Environment variables named by `apiKeyEnv` take precedence. API keys are never written to project config or session files by the runtime. Exported transcripts redact secret-looking values by default; `--no-redact` disables redaction and prints a warning. See [Providers](./providers.md#credentials).
+
+Clipboard images pasted into the TUI are saved inside the workspace under `.atom-lite/attachments/<session-id>/`; they are ordinary workspace files that the `read` tool can inspect. `@` mentions reference workspace files in place without copying them.
 
 ## Local-first
 

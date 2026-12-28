@@ -27,6 +27,7 @@ const CONFIGURABLE_ACTIONS = [
   "toggleThinking",
   "toggleGoalPanel",
   "toggleSubagentPanel",
+  "pasteImage",
   "backgroundShell",
   "inputHistoryUp",
   "inputHistoryDown",
@@ -60,6 +61,7 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
       action: "Pull newest queued message back for editing",
     },
     { key: "shift+tab", action: "Rewrite draft with promptRewrite model" },
+    boundRow(keybindings, "pasteImage", "Paste clipboard image or file"),
     boundRow(keybindings, "inputHistoryUp", "Previous input history"),
     boundRow(keybindings, "inputHistoryDown", "Next input history"),
   ];

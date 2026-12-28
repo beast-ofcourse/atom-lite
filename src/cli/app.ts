@@ -60,7 +60,14 @@ import { StreamCoalescer } from "./stream-coalescer.js";
 import type { Component } from "@earendil-works/pi-tui";
 import type { GoalReviewPacket } from "../runtime/goal-review.js";
 import { registerLazySubagents } from "../runtime/lazy-subagents.js";
-import { redactSecrets } from "../security/redaction.js";
+import { isTranscriptFormat, renderTranscript } from "../sessions/export.js";
+import {
+  appendAttachmentSuffix,
+  formatMentionToken,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  stripAttachmentSuffix,
+  validateAttachmentPath,
+} from "../sessions/attachments.js";
 import {
   pruneRecallStack,
   recallLastQueued,
@@ -240,6 +247,12 @@ export async function closeInteractiveSession(
 }
 
 export async function run(args: string[]): Promise<void> {
+  if (args[0] === "export") {
+    const { runExportCommand } = await import("./export-command.js");
+    const code = await runExportCommand(args.slice(1));
+    if (code !== 0) process.exitCode = code;
+    return;
+  }
   // Harness subcommand: dispatch before any provider, session store or TUI is
   // created so a fixture test needs no network or user configuration.
   if (args[0] === "extension" && args[1] !== "test") {
@@ -372,7 +385,8 @@ export async function run(args: string[]): Promise<void> {
           "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +
           "atom-lite remove|uninstall <id|source>  remove an installed extension\n" +
           "atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]\n" +
-          "atom-lite extension test <path>  run an extension fixture without a provider\n",
+          "atom-lite extension test <path>  run an extension fixture without a provider\n" +
+          "atom-lite export [session-id] [--format md|json|html] [--out path] [--force] [--no-redact]\n",
       );
       return;
     } else if (a.startsWith("--")) {
@@ -1886,6 +1900,8 @@ export async function run(args: string[]): Promise<void> {
     { openCommandPalette },
     { SecretInput },
     { SelectionEditor },
+    { AtAutocompleteProvider },
+    { importClipboardAttachments, nativeClipboardPort },
     { StatusLine },
     { ConfigWarning },
     { Footer },
@@ -1919,6 +1935,8 @@ export async function run(args: string[]): Promise<void> {
     import("./palette.js"),
     import("./secret-input.js"),
     import("./selection-editor.js"),
+    import("./at-completion.js"),
+    import("./clipboard-paste.js"),
     import("./status-line.js"),
     import("./config-warning.js"),
     import("./footer.js"),
@@ -2069,6 +2087,156 @@ export async function run(args: string[]): Promise<void> {
   const input = new SelectionEditor(tui, editorTheme, {});
   const { CombinedAutocompleteProvider } =
     await import("@earendil-works/pi-tui");
+  type PendingAttachment = {
+    path: string;
+    relativePath: string;
+    token?: string;
+    kind: "image" | "file";
+  };
+  const pendingAttachments: PendingAttachment[] = [];
+  let suppressAttachmentPrune = false;
+  const resetPendingAttachments = (): void => {
+    pendingAttachments.length = 0;
+  };
+  const prunePendingAttachments = (text: string): void => {
+    for (let index = pendingAttachments.length - 1; index >= 0; index -= 1) {
+      const entry = pendingAttachments[index];
+      if (entry.token && !text.includes(entry.token)) {
+        pendingAttachments.splice(index, 1);
+      }
+    }
+  };
+  const recordPendingAttachment = (
+    entry: PendingAttachment,
+  ): string | undefined => {
+    if (pendingAttachments.some((item) => item.path === entry.path)) {
+      return undefined;
+    }
+    pendingAttachments.push(entry);
+    if (pendingAttachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      return "attachment unavailable: at most 10 attachments per message";
+    }
+    return undefined;
+  };
+  const createAutocompleteProvider = () =>
+    new AtAutocompleteProvider({
+      basePath: process.cwd(),
+      delegate: new CombinedAutocompleteProvider(
+        commandRegistry.autocomplete() as any,
+        process.cwd(),
+        fdPath,
+      ),
+      fdPath,
+      onFileSelected: (path, insertedText) => {
+        const validated = validateAttachmentPath(process.cwd(), path);
+        if (!validated.ok) {
+          recordPendingAttachment({
+            path: resolve(process.cwd(), path),
+            relativePath: path,
+            token: insertedText,
+            kind: "file",
+          });
+          appendLine(validated.error, theme.tokens.error);
+          tui.requestRender();
+          return;
+        }
+        const error = recordPendingAttachment({
+          path: validated.path,
+          relativePath: validated.relativePath,
+          token: insertedText,
+          kind: "file",
+        });
+        if (error) {
+          appendLine(error, theme.tokens.error);
+        } else {
+          appendLine(
+            `attached file: ${validated.relativePath}`,
+            theme.tokens.dim,
+          );
+        }
+        tui.requestRender();
+      },
+    });
+  const takePromptAttachments = ():
+    | {
+        ok: true;
+        relativePaths: string[];
+      }
+    | { ok: false; error: string } => {
+    if (pendingAttachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      return {
+        ok: false,
+        error: "attachment unavailable: at most 10 attachments per message",
+      };
+    }
+    const relativePaths: string[] = [];
+    for (const entry of pendingAttachments) {
+      const validated = validateAttachmentPath(process.cwd(), entry.path);
+      if (!validated.ok) return { ok: false, error: validated.error };
+      relativePaths.push(validated.relativePath);
+    }
+    return { ok: true, relativePaths };
+  };
+  const attachFileFromCommand = (path: string): void => {
+    const trimmed = path.trim();
+    if (!trimmed) {
+      appendLine("usage: /attach <path>");
+      return;
+    }
+    const validated = validateAttachmentPath(process.cwd(), trimmed);
+    if (!validated.ok) {
+      appendLine(validated.error, theme.tokens.error);
+      tui.requestRender();
+      return;
+    }
+    const error = recordPendingAttachment({
+      path: validated.path,
+      relativePath: validated.relativePath,
+      kind: "file",
+    });
+    if (error) appendLine(error, theme.tokens.error);
+    else
+      appendLine(`attached file: ${validated.relativePath}`, theme.tokens.dim);
+    tui.requestRender();
+  };
+  const pasteClipboardAttachments = async (): Promise<void> => {
+    if (uiModalOpen) return;
+    const remaining = MAX_ATTACHMENTS_PER_MESSAGE - pendingAttachments.length;
+    if (remaining <= 0) {
+      appendLine(
+        "attachment unavailable: at most 10 attachments per message",
+        theme.tokens.error,
+      );
+      tui.requestRender();
+      return;
+    }
+    const { attachments, errors } = await importClipboardAttachments({
+      workspace: process.cwd(),
+      sessionId: session.id,
+      clipboard: nativeClipboardPort(),
+      maxCount: remaining,
+    });
+    for (const error of errors) appendLine(error, theme.tokens.error);
+    for (const attachment of attachments) {
+      const token = formatMentionToken(attachment.relativePath).slice(1);
+      const error = recordPendingAttachment({
+        path: attachment.path,
+        relativePath: attachment.relativePath,
+        token,
+        kind: attachment.kind,
+      });
+      if (error) {
+        appendLine(error, theme.tokens.error);
+        continue;
+      }
+      input.insertTextAtCursor(`${token} `);
+      appendLine(
+        `${attachment.kind === "image" ? "attached image" : "attached file"}: ${attachment.relativePath}`,
+        theme.tokens.dim,
+      );
+    }
+    tui.requestRender();
+  };
   let skillSignature = skillCacheSignature(process.cwd());
   let skillReg = new DefaultSkillRegistry(process.cwd());
   function cachedSkillRegistry(): InstanceType<typeof DefaultSkillRegistry> {
@@ -2241,13 +2409,7 @@ export async function run(args: string[]): Promise<void> {
     registerMcpPromptCommands(commandRegistry);
     reportShadowedBuiltinTemplates(refreshedTemplates);
     registrySkillSignature = sig;
-    input.setAutocompleteProvider(
-      new CombinedAutocompleteProvider(
-        commandRegistry.autocomplete() as any,
-        process.cwd(),
-        fdPath,
-      ),
-    );
+    input.setAutocompleteProvider(createAutocompleteProvider());
   }
   const fdPath = (() => {
     for (const bin of ["fd", "fdfind"]) {
@@ -2263,13 +2425,7 @@ export async function run(args: string[]): Promise<void> {
     }
     return null;
   })();
-  input.setAutocompleteProvider(
-    new CombinedAutocompleteProvider(
-      commandRegistry.autocomplete() as any,
-      process.cwd(),
-      fdPath,
-    ),
-  );
+  input.setAutocompleteProvider(createAutocompleteProvider());
 
   // Skills should autocomplete (fill the input) rather than execute immediately
   // when selected from the autocomplete list; Enter on a typed command still
@@ -2630,7 +2786,7 @@ export async function run(args: string[]): Promise<void> {
   ): Component | undefined {
     const mark = transcript.mark();
     for (let i = 0; i < spacerCount; i++) transcript.add(new Spacer(1));
-    transcript.add(new UserBox(`> ${prompt}`));
+    transcript.add(new UserBox(`> ${stripAttachmentSuffix(prompt)}`));
     tui.requestRender();
     return mark;
   }
@@ -2739,7 +2895,7 @@ export async function run(args: string[]): Promise<void> {
       if (!cancelled && messageQueue.length > 0) {
         const next = messageQueue.shift()!;
         const mark = markTurnStart(next.text);
-        void runTurn(next.text, next.submittedAt, {
+        void runTurn(next.modelText ?? next.text, next.submittedAt, {
           mark,
           prompt: next.text,
         }).catch((err) => {
@@ -2771,6 +2927,7 @@ export async function run(args: string[]): Promise<void> {
     }
     const view = turnViews.get(record);
     if (view) view.removed = transcript.rewindTo(view.mark);
+    resetPendingAttachments();
     if (record.prompt) {
       input.setText(record.prompt);
       refreshInputBorder(record.prompt);
@@ -3183,9 +3340,8 @@ export async function run(args: string[]): Promise<void> {
           throw err;
         }
       };
-      const unregister = backgroundTasks.registerForegroundShell(
-        handoffToBackground,
-      );
+      const unregister =
+        backgroundTasks.registerForegroundShell(handoffToBackground);
       let outcome: ShellOutcome;
       try {
         outcome = await exit;
@@ -4201,6 +4357,7 @@ export async function run(args: string[]): Promise<void> {
       const next = store.create(process.cwd(), provider.id);
       session.releaseLock?.();
       session = next;
+      resetPendingAttachments();
       syncBackgroundTasks();
       sessionTrusted = false;
       session.messages.length = 0;
@@ -4280,6 +4437,7 @@ export async function run(args: string[]): Promise<void> {
     resetTools: resetToolsFromUi,
     openToolsPicker: () => openToolsPickerFlow(),
     openSubagentsPanel: () => focusSubagentPanel(),
+    attachFile: attachFileFromCommand,
     listExtensions: () => {
       const report = extensionLoader.report();
       if (report.length === 0) return "No extensions discovered.";
@@ -4459,7 +4617,7 @@ export async function run(args: string[]): Promise<void> {
       }
 
       if (message.role === "user") {
-        const text = textOf(message.content).trim();
+        const text = stripAttachmentSuffix(textOf(message.content)).trim();
         if (text) {
           transcript.add(new Spacer(1));
           transcript.add(new UserBox(`> ${text}`));
@@ -4547,6 +4705,7 @@ export async function run(args: string[]): Promise<void> {
     );
     const previous = session;
     session = next;
+    resetPendingAttachments();
     syncBackgroundTasks();
     previous.releaseLock?.();
     if (session.workspace !== process.cwd()) {
@@ -4618,6 +4777,7 @@ export async function run(args: string[]): Promise<void> {
       cwdLabel = headerLabel();
       runtime.resetContextUsage();
       runtime.restoreSessionState(next);
+      resetPendingAttachments();
       resetBashOnly();
       undoManager.clear(next);
       syncGoalPanel();
@@ -4861,6 +5021,7 @@ export async function run(args: string[]): Promise<void> {
       { provider: provider.id, model: currentModelLabel(), variant: variantId },
       sessionSelectionForSession(session),
     );
+    resetPendingAttachments();
     runtime.resetContextUsage();
     runtime.restoreSessionState(session);
     undoManager.clear(session);
@@ -5616,6 +5777,10 @@ export async function run(args: string[]): Promise<void> {
         tui.requestRender();
         return { consume: true };
       }
+      if (matchesBinding("pasteImage")) {
+        void pasteClipboardAttachments();
+        return { consume: true };
+      }
     }
 
     // Ctrl+P opens the command palette unless a modal owns the keyboard.
@@ -5628,8 +5793,12 @@ export async function run(args: string[]): Promise<void> {
       toggleTools();
       return { consume: true };
     }
-    // Tab toggles plan/yolo mode.
-    if (matchesKey(data, Key.tab) && !uiModalOpen) {
+    // Tab toggles plan/yolo mode unless the editor's completion menu owns it.
+    if (
+      matchesKey(data, Key.tab) &&
+      !uiModalOpen &&
+      !(input as any).isShowingAutocomplete?.()
+    ) {
       currentMode = currentMode === "plan" ? "yolo" : "plan";
       runtime.setMode(currentMode);
       updateStatus();
@@ -6186,9 +6355,13 @@ export async function run(args: string[]): Promise<void> {
         positional.push(t);
       }
     }
-    const isJson = format === "json";
-    const ext = isJson ? "json" : "md";
-    const outPath = positional[0] || `${session.id}.${ext}`;
+    if (!isTranscriptFormat(format)) {
+      appendLine(
+        `unsupported export format: ${format} (use md, json, or html)`,
+      );
+      return;
+    }
+    const outPath = positional[0] || `${session.id}.${format}`;
 
     if (existsSync(outPath) && !force) {
       appendLine(`export refused: ${outPath} already exists (use --force)`);
@@ -6199,118 +6372,18 @@ export async function run(args: string[]): Promise<void> {
       appendLine("warning: redaction disabled; secrets may be written to disk");
     }
 
-    const secretPatterns = [
-      /sk-[A-Za-z0-9_-]{8,}/g,
-      /ghp_[A-Za-z0-9]{20,}/g,
-      /gho_[A-Za-z0-9]{20,}/g,
-      /github_pat_[A-Za-z0-9_]{20,}/g,
-      /AKIA[0-9A-Z]{16}/g,
-      /xox[baprs]-[A-Za-z0-9-]{10,}/g,
-      /Bearer\s+[A-Za-z0-9._-]+/g,
-    ];
-    const redactText = (value: string): string => {
-      if (!redact) return value;
-      let out = value;
-      for (const pattern of secretPatterns) {
-        out = out.replace(pattern, "[REDACTED]");
-      }
-      // Shared key=token-value redaction (api key / token / secret /
-      // password / authorization in `key: value` or `key=value` forms).
-      return redactSecrets(out);
-    };
-
-    const messageText = (message: any): string => {
-      const content = message?.content;
-      if (Array.isArray(content)) {
-        return content
-          .map((p: any) => (p?.type === "text" ? p.text : ""))
-          .join("");
-      }
-      return typeof content === "string" ? content : "";
-    };
-
-    if (isJson) {
-      const events =
-        typeof (session as any).events !== "undefined"
-          ? (session as any).events
-          : [];
-      const payload = {
-        version: 1,
-        session: {
-          id: session.id,
-          workspace: session.workspace,
-          provider: session.provider,
-          messageCount: session.messages.length,
-        },
+    const content = renderTranscript(
+      {
+        id: session.id,
+        title: sessionTitleFromEvents(session.events),
+        workspace: session.workspace,
+        provider: session.provider,
         messages: session.messages,
-        events,
-      };
-      let json = JSON.stringify(payload, null, 2);
-      if (redact) json = redactText(json);
-      writeFileSync(outPath, json + "\n", "utf8");
-      appendLine(`exported session to ${outPath}`);
-      return;
-    }
-
-    const lines: string[] = [];
-    lines.push(`# Session ${session.id}`);
-    lines.push("");
-    lines.push(`- Workspace: ${session.workspace}`);
-    lines.push(`- Provider: ${session.provider}`);
-    lines.push(`- Messages: ${session.messages.length}`);
-    lines.push(`- Exported: ${new Date().toISOString()}`);
-    lines.push("");
-    lines.push("## Table of contents");
-    lines.push("");
-    let turn = 0;
-    for (const message of session.messages) {
-      if (message.role === "user") {
-        turn++;
-        const snippet = redactText(messageText(message))
-          .split("\\n")[0]
-          .slice(0, 80);
-        lines.push(`${turn}. ${snippet || "(empty)"}`);
-      }
-    }
-    lines.push("");
-    lines.push("## Transcript");
-    lines.push("");
-    for (const message of session.messages) {
-      if (message.role === "user") {
-        lines.push("### User");
-        lines.push("");
-        lines.push(redactText(messageText(message)));
-        lines.push("");
-      } else if (message.role === "assistant") {
-        lines.push("### Assistant");
-        lines.push("");
-        const text = redactText(messageText(message));
-        if (text.trim()) lines.push(text);
-        if (Array.isArray(message.toolCalls) && message.toolCalls.length) {
-          lines.push("");
-          lines.push("Tool calls:");
-          for (const call of message.toolCalls) {
-            lines.push(
-              `- \`${call.name}\` ${JSON.stringify(call.arguments ?? {})}`,
-            );
-          }
-        }
-        lines.push("");
-      } else if (message.role === "tool") {
-        lines.push(`### Tool result: ${message.name}`);
-        lines.push("");
-        const content = redactText(String(message.content ?? ""));
-        const truncated =
-          content.length > 4000
-            ? content.slice(0, 4000) + "\\n… (truncated)"
-            : content;
-        lines.push("```");
-        lines.push(truncated);
-        lines.push("```");
-        lines.push("");
-      }
-    }
-    writeFileSync(outPath, lines.join("\\n"), "utf8");
+        events: session.events,
+      },
+      { format, redact },
+    );
+    writeFileSync(outPath, content, "utf8");
     appendLine(`exported session to ${outPath}`);
   }
 
@@ -6388,6 +6461,9 @@ export async function run(args: string[]): Promise<void> {
   }
 
   input.onChange = (text: string) => {
+    if (!suppressAttachmentPrune && text.length > 0) {
+      prunePendingAttachments(text);
+    }
     refreshInputBorder(text);
   };
 
@@ -6397,7 +6473,10 @@ export async function run(args: string[]): Promise<void> {
       return;
     }
     const trimmed = value.trim();
+    prunePendingAttachments(value);
+    suppressAttachmentPrune = true;
     input.setText("");
+    suppressAttachmentPrune = false;
     refreshInputBorder("");
     if (trimmed) {
       try {
@@ -6407,6 +6486,7 @@ export async function run(args: string[]): Promise<void> {
       }
     }
     if (!trimmed) {
+      resetPendingAttachments();
       tui.requestRender();
       return;
     }
@@ -6474,15 +6554,30 @@ export async function run(args: string[]): Promise<void> {
       return;
     }
 
+    const attached = takePromptAttachments();
+    if (!attached.ok) {
+      appendLine(attached.error, theme.tokens.error);
+      input.setText(value);
+      refreshInputBorder(value);
+      tui.requestRender();
+      return;
+    }
+    const modelText = appendAttachmentSuffix(trimmed, attached.relativePaths);
+    resetPendingAttachments();
+
     if (activeTurnController) {
-      messageQueue.push({ text: trimmed, submittedAt: Date.now() });
+      messageQueue.push({
+        text: trimmed,
+        modelText,
+        submittedAt: Date.now(),
+      });
       trackQueued(recallStack, messageQueue, steeringQueue, "queued", trimmed);
       appendLine(`queued: ${trimmed}`, theme.tokens.dim);
       tui.requestRender();
       return;
     }
     const mark = markTurnStart(trimmed);
-    await runTurn(trimmed, Date.now(), { mark, prompt: trimmed });
+    await runTurn(modelText, Date.now(), { mark, prompt: trimmed });
   };
 
   approvals.handler = interactive

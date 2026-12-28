@@ -99,6 +99,8 @@ export interface CommandContext {
   openToolsPicker?(): boolean;
   /** Focus the interactive subagent panel; false when not interactive. */
   openSubagentsPanel?(): boolean;
+  /** Attach a workspace file to the next prompt. */
+  attachFile?(path: string): void;
   switchModel(target: string): void;
   startProviderSetup(profile: string): void;
   setVariant(variant: string): void;
@@ -1130,10 +1132,24 @@ export function createCommandRegistry(
   });
 
   registry.register({
+    name: "attach",
+    description: "attach a workspace file to the next prompt",
+    category: "General",
+    argumentHint: "<path>",
+    run(ctx, args) {
+      if (typeof ctx.attachFile !== "function") {
+        ctx.appendLine("attach unavailable on this surface");
+        return;
+      }
+      ctx.attachFile(args);
+    },
+  });
+
+  registry.register({
     name: "export",
     description: "export session transcript",
     category: "Session",
-    argumentHint: "[path] [--format md|json] [--force] [--no-redact]",
+    argumentHint: "[path] [--format md|json|html] [--force] [--no-redact]",
     async run(ctx, args) {
       await ctx.runExport(args);
     },

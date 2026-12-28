@@ -49,6 +49,15 @@ import {
 } from "../sessions/store.js";
 import type { SessionEvent } from "../sessions/events.js";
 import { contentPartsText } from "../sessions/events.js";
+import { renderTranscript } from "../sessions/export.js";
+import { sessionTitleFromEvents } from "../sessions/search.js";
+import {
+  appendAttachmentSuffix,
+  attachmentDirectory,
+  ATTACHMENT_SUFFIX,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+} from "../sessions/attachments.js";
 import {
   providerSwitchNotice,
   sessionSelectionFromEvents,
@@ -1978,11 +1987,11 @@ export async function startWebServer(
   };
 
   const attachmentDir = (): string =>
-    join(workspace, ".atom-lite", "attachments", session.id);
+    attachmentDirectory(workspace, session.id);
 
   const removeAttachmentDirectory = (sessionId: string): void => {
     try {
-      rmSync(join(workspace, ".atom-lite", "attachments", sessionId), {
+      rmSync(attachmentDirectory(workspace, sessionId), {
         recursive: true,
         force: true,
       });
@@ -2013,7 +2022,7 @@ export async function startWebServer(
       throw new Error("attachment data is not valid base64");
     }
     const bytes = Buffer.from(data, "base64");
-    if (bytes.length === 0 || bytes.length > 20 * 1024 * 1024) {
+    if (bytes.length === 0 || bytes.length > MAX_ATTACHMENT_BYTES) {
       throw new Error("attachment must be between 1 byte and 20 MB");
     }
     const directory = attachmentDir();
@@ -2021,7 +2030,7 @@ export async function startWebServer(
     const path = join(directory, `${Date.now()}-${safe}`);
     writeFileSync(path, bytes);
     const paths = sessionAttachments.get(session.id) ?? [];
-    if (paths.length >= 10) {
+    if (paths.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       unlinkSync(path);
       throw new Error("at most 10 attachments per message");
     }
@@ -2221,9 +2230,7 @@ export async function startWebServer(
     turnSessionStart = session.events.length;
     const attachments = sessionAttachments.get(session.id) ?? [];
     sessionAttachments.delete(session.id);
-    const prompt = attachments.length
-      ? `${initial}\n\n[Attached local files]\n${attachments.map((path) => `- ${path}`).join("\n")}`
-      : initial;
+    const prompt = appendAttachmentSuffix(initial, attachments);
     turnInput = prompt;
     const controllerAbort = new AbortController();
     activeAbort = controllerAbort;
@@ -2331,8 +2338,6 @@ export async function startWebServer(
     }
   };
 
-  const ATTACHMENT_SUFFIX = "\n\n[Attached local files]\n";
-
   const plainQueuedText = (entry: string): string => {
     const suffixAt = entry.indexOf(ATTACHMENT_SUFFIX);
     return suffixAt > 0 ? entry.slice(0, suffixAt) : entry;
@@ -2421,9 +2426,7 @@ export async function startWebServer(
     if (turnRunning) {
       const attachments = sessionAttachments.get(session.id) ?? [];
       sessionAttachments.delete(session.id);
-      const queued = attachments.length
-        ? `${trimmed}\n\n[Attached local files]\n${attachments.map((path) => `- ${path}`).join("\n")}`
-        : trimmed;
+      const queued = appendAttachmentSuffix(trimmed, attachments);
       steeringQueue.push(queued);
       // Only the sender needs the pending row.
       sendTo(client, { type: "input_queued", text: trimmed, steer });
@@ -3271,6 +3274,31 @@ export async function startWebServer(
         if (rejectWhileTurnRunning(client)) return;
         void deleteSession(message.id).catch((err) => fail(client, err));
         return;
+      case "export_session": {
+        try {
+          const content = renderTranscript(
+            {
+              id: session.id,
+              title: sessionTitleFromEvents(session.events),
+              workspace,
+              provider: providerName,
+              messages: session.messages,
+              events: session.events,
+            },
+            { format: message.format, redact: true },
+          );
+          const safeId = session.id.replace(/[^A-Za-z0-9._-]+/g, "_");
+          sendTo(client, {
+            type: "export",
+            format: message.format,
+            filename: `atom-lite-${safeId}.${message.format}`,
+            content,
+          });
+        } catch (err) {
+          fail(client, err);
+        }
+        return;
+      }
       case "switch_model":
         if (!requireController(client)) return;
         if (rejectWhileTurnRunning(client)) return;

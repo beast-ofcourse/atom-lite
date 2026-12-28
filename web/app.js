@@ -4248,9 +4248,14 @@ const COMMANDS = [
   },
   {
     name: "export",
-    description: "Download this transcript",
-    run() {
-      exportTranscript();
+    description: "Download this transcript (/export [md|html])",
+    run(args) {
+      const format = (args || "md").trim().toLowerCase();
+      if (format !== "md" && format !== "html") {
+        showToast("usage: /export [md|html]", "warn");
+        return;
+      }
+      send({ type: "export_session", format });
     },
   },
   {
@@ -4401,47 +4406,6 @@ function runCommand(command, args = "") {
     return;
   }
   command.run(args);
-}
-
-function exportTranscript() {
-  const lines = ["# Atom-lite conversation", ""];
-  for (const node of transcriptEl.children) {
-    if (node.classList.contains("msg-user")) {
-      lines.push(
-        "## You",
-        "",
-        node.querySelector(".msg-body")?.textContent ?? "",
-        "",
-      );
-    } else if (node.classList.contains("msg-assistant")) {
-      lines.push(
-        "## Atom-lite",
-        "",
-        node.querySelector(".msg-markdown")?.dataset.raw ??
-          node.textContent ??
-          "",
-        "",
-      );
-    } else if (node.classList.contains("tool")) {
-      lines.push(
-        `> Tool: ${node.querySelector(".tool-name")?.textContent ?? "tool"}`,
-        "",
-        "```text",
-        node.querySelector(".tool-output")?.textContent ?? "",
-        "```",
-        "",
-      );
-    }
-  }
-  const url = URL.createObjectURL(
-    new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "atom-lite-chat.md";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast("Transcript exported.");
 }
 
 function placeSlashMenu() {
@@ -4928,6 +4892,22 @@ function handleMessage(message) {
       attachments = attachments.filter((item) => item.path !== message.path);
       renderAttachments();
       break;
+    case "export": {
+      const mime =
+        message.format === "html"
+          ? "text/html;charset=utf-8"
+          : "text/markdown;charset=utf-8";
+      const url = URL.createObjectURL(
+        new Blob([message.content ?? ""], { type: mime }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = message.filename || `atom-lite.${message.format || "md"}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Transcript exported.");
+      break;
+    }
     case "skills":
       renderSkills(message.skills);
       break;

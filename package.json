@@ -96,6 +96,7 @@
     "grok-mermaid": "^0.2.3",
     "htmlparser2": "^10.1.0",
     "jiti": "2.7.0",
+    "marked": "17.0.1",
     "node-pty": "^1.1.0",
     "qrcode": "^1.5.4",
     "turndown": "^7.2.4",

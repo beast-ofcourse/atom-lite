@@ -1686,6 +1686,33 @@ test("edit_last_prompt frames validate at the wire boundary", () => {
   );
 });
 
+// Reason: spec — export_session accepts only the two web formats; anything
+// else is refused before the server handler runs.
+test("export_session frames validate at the wire boundary", () => {
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "export_session", format: "md" }),
+    ),
+    { message: { type: "export_session", format: "md" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "export_session", format: "html" }),
+    ),
+    { message: { type: "export_session", format: "html" } },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "export_session", format: "pdf" }),
+    ),
+    { error: "unsupported export format: pdf (use md, or html)" },
+  );
+  assert.deepEqual(
+    parseClientMessage(JSON.stringify({ type: "export_session" })),
+    { error: "unsupported export format:  (use md, or html)" },
+  );
+});
+
 test("provider frames validate at the wire boundary", () => {
   assert.deepEqual(
     parseClientMessage(JSON.stringify({ type: "list_providers" })),

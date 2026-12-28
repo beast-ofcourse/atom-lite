@@ -114,6 +114,7 @@ export const BUILT_IN_COMMANDS = [
   "help",
   "init",
   "review",
+  "attach",
   "model",
   "provider",
   "variants",

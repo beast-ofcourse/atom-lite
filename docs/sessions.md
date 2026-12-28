@@ -13,14 +13,30 @@ atom-lite --search-sessions "auth"
 
 A new session stays in memory until its first message, so creating one and quitting leaves no file. The index derives a title from the first user message until `/rename rename <title>` overrides it.
 
-| Command                                                      | Behavior                                                              |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `/sessions [all]`                                            | Resume a session from this workspace, or all workspaces.              |
-| `/search <query>`                                            | Match titles, content, and workspace paths, ranking title hits first. |
-| `/new`                                                       | Start a new session and clear goal state.                             |
-| `/export [path] [--format md\|json] [--force] [--no-redact]` | Export the transcript.                                                |
+| Command                                                            | Behavior                                                              |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `/sessions [all]`                                                  | Resume a session from this workspace, or all workspaces.              |
+| `/search <query>`                                                  | Match titles, content, and workspace paths, ranking title hits first. |
+| `/new`                                                             | Start a new session and clear goal state.                             |
+| `/export [path] [--format md\|json\|html] [--force] [--no-redact]` | Export the transcript.                                                |
 
 `--list-sessions` and `--search-sessions` print stable tab-separated rows for scripts.
+
+## Export
+
+Export the active session from the TUI with `/export`, or from the shell for any stored session:
+
+```bash
+atom-lite export [session-id] [--format md|json|html] [--out path] [--force] [--no-redact]
+```
+
+With no session id, the most recent session in the current workspace is exported. The default format is `md`; the default output path is `<session-id>.<format>`. Formats:
+
+- `md` — Markdown transcript with header metadata, table of contents, user/assistant turns, tool calls, and tool results (truncated at 4000 characters).
+- `json` — `{ version, session, messages, events }` for the active branch.
+- `html` — one self-contained HTML file with inline CSS and no external requests: session metadata, table of contents, rendered Markdown, collapsible thinking blocks, tool calls with JSON arguments, tool results with diffs, truncation notes, and embedded tool-result images as data URIs. Raw HTML from the model is escaped and unsafe link schemes are dropped, so a transcript can be opened or shared safely.
+
+Redaction is on by default for every format; `--no-redact` prints a warning and disables it. An existing output file is refused unless `--force` is given. An unknown format prints `unsupported export format: <format> (use md, json, or html)` and writes nothing; a missing session prints `session not found: <id>`.
 
 Listing a large log (over 256 KiB) does not parse its message payloads: one raw scan of the log finds the newest rename and directory-change events anywhere in the file, derives the title and workspace from them, and counts events and messages exactly in the same pass — so the `MESSAGES` column and `/sessions` picker stay correct at any log size. Deep search text is parsed only when a search actually reads it. Listing never repairs a torn tail; resume does that.
 

@@ -96,6 +96,7 @@ export const COMMANDS = [
   "help",
   "init",
   "review",
+  "attach",
   "model",
   "provider",
   "variants",

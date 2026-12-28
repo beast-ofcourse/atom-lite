@@ -1,5 +1,7 @@
 export interface MessageQueueEntry {
   text: string;
+  /** Prompt actually sent to the model when it differs from the displayed text. */
+  modelText?: string;
   submittedAt: number;
 }
 

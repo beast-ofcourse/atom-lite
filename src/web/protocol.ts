@@ -188,6 +188,7 @@ export type ClientMessage =
   | { type: "resume_session"; id: string }
   | { type: "rename_session"; id: string; title: string }
   | { type: "delete_session"; id: string }
+  | { type: "export_session"; format: "md" | "html" }
   | { type: "switch_model"; provider: string; model: string }
   | { type: "list_agents" }
   | { type: "switch_agent"; name: string }
@@ -387,6 +388,12 @@ export type ServerMessage =
       mime: string;
     }
   | { type: "attachment_removed"; path: string }
+  | {
+      type: "export";
+      format: "md" | "html";
+      filename: string;
+      content: string;
+    }
   | { type: "skills"; skills: WebSkill[] }
   | { type: "mcp"; servers: WebMcpServer[] }
   | ({ type: "tools" } & WebToolSnapshot)
@@ -700,6 +707,15 @@ export function parseClientMessage(raw: string): ClientParseResult {
           ...(apiKey ? { apiKey } : {}),
         },
       };
+    }
+    case "export_session": {
+      const format = typeof value.format === "string" ? value.format : "";
+      if (format !== "md" && format !== "html") {
+        return {
+          error: `unsupported export format: ${format} (use md, or html)`,
+        };
+      }
+      return { message: { type: "export_session", format } };
     }
     case "attach_file":
       if (
