@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atom-lite brand sheet</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #ffffff;
+        --deep: #fbfbfb;
+        --ink: #0d0d0d;
+        --secondary: #5d5d5d;
+        --faint: #676767;
+        --accent: #b4471a;
+        --hairline: rgba(13, 13, 13, 0.1);
+        --mono:
+          "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+        --sans:
+          system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--sans);
+        font-size: 16px;
+        line-height: 1.5;
+      }
+      main {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 48px 32px 80px;
+      }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 24px;
+        padding-bottom: 32px;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .lockup {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .lockup img {
+        display: block;
+      }
+      .lockup .mark {
+        width: 48px;
+        height: 48px;
+      }
+      .lockup .word {
+        height: 28px;
+        width: auto;
+      }
+      .meta {
+        margin: 0;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 12px;
+        text-align: right;
+      }
+      h2 {
+        margin: 56px 0 8px;
+        font-family: var(--mono);
+        font-size: 14px;
+        font-weight: 500;
+      }
+      p.note {
+        margin: 0 0 24px;
+        max-width: 70ch;
+        color: var(--secondary);
+        font-size: 15px;
+      }
+      .sizes {
+        display: flex;
+        align-items: center;
+        gap: 32px;
+        flex-wrap: wrap;
+      }
+      .size {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      .sizes.dark img {
+        filter: none;
+      }
+      .panel {
+        padding: 32px;
+        border: 1px solid var(--hairline);
+        border-radius: 12px;
+        background: var(--deep);
+      }
+      .panel.dark {
+        border-color: rgba(255, 255, 255, 0.12);
+        background: #212121;
+        color: #ececec;
+      }
+      .panel.dark .size {
+        color: #b4b4b4;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 16px;
+      }
+      .swatch {
+        border: 1px solid var(--hairline);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .swatch .chip {
+        height: 72px;
+      }
+      .swatch .body {
+        padding: 12px;
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      .swatch strong {
+        display: block;
+        font-weight: 500;
+      }
+      .swatch span {
+        color: var(--faint);
+      }
+      .banners {
+        display: grid;
+        gap: 16px;
+      }
+      .banners img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border: 1px solid var(--hairline);
+        border-radius: 12px;
+      }
+      .avatars {
+        display: flex;
+        gap: 24px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .avatars img {
+        width: 120px;
+        height: 120px;
+        border-radius: 16px;
+        border: 1px solid var(--hairline);
+      }
+      .avatars img.round {
+        border-radius: 50%;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+      th,
+      td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--hairline);
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 12px;
+        font-weight: 500;
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 13px;
+        color: var(--accent);
+      }
+      .wordmark-large {
+        height: 56px;
+        width: auto;
+      }
+      .lockup-large {
+        width: 100%;
+        max-width: 640px;
+        height: auto;
+      }
+      @media (max-width: 720px) {
+        main {
+          padding: 28px 16px 56px;
+        }
+        header {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+        .meta {
+          text-align: left;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="lockup">
+          <img class="mark" src="./atom-lite-mark.svg" alt="Atom-lite mark" />
+          <img
+            class="word"
+            src="./atom-lite-wordmark.svg"
+            alt="Atom-lite wordmark"
+          />
+        </div>
+        <p class="meta">
+          Atom-lite brand sheet<br />
+          Local-first, model-agnostic coding agent
+        </p>
+      </header>
+
+      <h2>Mark</h2>
+      <p class="note">
+        An open orbit around a solid core. The ring spans 270 degrees on a 96
+        unit grid with a 16 unit stroke. The nucleus is a 24 unit square.
+      </p>
+      <div class="panel">
+        <div class="sizes">
+          <div class="size">
+            <img src="./atom-lite-mark.svg" width="16" height="16" alt="" />16
+          </div>
+          <div class="size">
+            <img src="./atom-lite-mark.svg" width="24" height="24" alt="" />24
+          </div>
+          <div class="size">
+            <img src="./atom-lite-mark.svg" width="32" height="32" alt="" />32
+          </div>
+          <div class="size">
+            <img src="./atom-lite-mark.svg" width="48" height="48" alt="" />48
+          </div>
+          <div class="size">
+            <img src="./atom-lite-mark.svg" width="64" height="64" alt="" />64
+          </div>
+          <div class="size">
+            <img src="./atom-lite-mark.svg" width="96" height="96" alt="" />96
+          </div>
+        </div>
+      </div>
+
+      <h2>Mark on dark</h2>
+      <div class="panel dark">
+        <div class="sizes">
+          <div class="size">
+            <img
+              src="./atom-lite-mark-dark.svg"
+              width="16"
+              height="16"
+              alt=""
+            />16
+          </div>
+          <div class="size">
+            <img
+              src="./atom-lite-mark-dark.svg"
+              width="24"
+              height="24"
+              alt=""
+            />24
+          </div>
+          <div class="size">
+            <img
+              src="./atom-lite-mark-dark.svg"
+              width="32"
+              height="32"
+              alt=""
+            />32
+          </div>
+          <div class="size">
+            <img
+              src="./atom-lite-mark-dark.svg"
+              width="48"
+              height="48"
+              alt=""
+            />48
+          </div>
+          <div class="size">
+            <img
+              src="./atom-lite-mark-dark.svg"
+              width="64"
+              height="64"
+              alt=""
+            />64
+          </div>
+          <div class="size">
+            <img
+              src="./atom-lite-mark-dark.svg"
+              width="96"
+              height="96"
+              alt=""
+            />96
+          </div>
+        </div>
+      </div>
+
+      <h2>Wordmark</h2>
+      <p class="note">
+        JetBrains Mono Medium outlines. Atom in primary ink, hyphen in Ember,
+        lite at 72 percent. Minimum height is 20px.
+      </p>
+      <div class="panel">
+        <img
+          class="wordmark-large"
+          src="./atom-lite-wordmark.svg"
+          alt="Atom-lite wordmark"
+        />
+      </div>
+      <h2>Wordmark on dark</h2>
+      <div class="panel dark">
+        <img
+          class="wordmark-large"
+          src="./atom-lite-wordmark-dark.svg"
+          alt="Atom-lite wordmark"
+        />
+      </div>
+
+      <h2>Lockup</h2>
+      <div class="panel">
+        <img
+          class="lockup-large"
+          src="./atom-lite-lockup.svg"
+          alt="Atom-lite lockup"
+        />
+      </div>
+      <div class="panel dark" style="margin-top: 16px">
+        <img
+          class="lockup-large"
+          src="./atom-lite-lockup-dark.svg"
+          alt="Atom-lite lockup"
+        />
+      </div>
+
+      <h2>Avatar</h2>
+      <p class="note">
+        Square 1024px avatars. The mark sits at 520px so the gap and nucleus
+        survive a circular crop.
+      </p>
+      <div class="avatars">
+        <img src="./atom-lite-avatar-ink.svg" alt="Atom-lite avatar, ink" />
+        <img
+          class="round"
+          src="./atom-lite-avatar-ink.svg"
+          alt="Atom-lite avatar, ink, round"
+        />
+        <img src="./atom-lite-avatar-paper.svg" alt="Atom-lite avatar, paper" />
+        <img
+          class="round"
+          src="./atom-lite-avatar-paper.svg"
+          alt="Atom-lite avatar, paper, round"
+        />
+      </div>
+
+      <h2>Banner</h2>
+      <div class="banners">
+        <img src="./atom-lite-banner.svg" alt="Atom-lite banner" />
+        <img src="./atom-lite-banner-dark.svg" alt="Atom-lite banner, dark" />
+      </div>
+
+      <h2>Colour</h2>
+      <div class="grid">
+        <div class="swatch">
+          <div class="chip" style="background: #0d0d0d"></div>
+          <div class="body">
+            <strong>Ink</strong><span>#0D0D0D · light</span>
+          </div>
+        </div>
+        <div class="swatch">
+          <div class="chip" style="background: #b4471a"></div>
+          <div class="body">
+            <strong>Ember</strong><span>#B4471A · light accent</span>
+          </div>
+        </div>
+        <div class="swatch">
+          <div class="chip" style="background: #212121"></div>
+          <div class="body">
+            <strong>Paper</strong><span>#212121 · dark</span>
+          </div>
+        </div>
+        <div class="swatch">
+          <div class="chip" style="background: #ececec"></div>
+          <div class="body">
+            <strong>Ink</strong><span>#ECECEC · dark</span>
+          </div>
+        </div>
+        <div class="swatch">
+          <div class="chip" style="background: #f08a55"></div>
+          <div class="body">
+            <strong>Ember</strong><span>#F08A55 · dark accent</span>
+          </div>
+        </div>
+        <div class="swatch">
+          <div class="chip" style="background: #5d5d5d"></div>
+          <div class="body">
+            <strong>Secondary</strong><span>#5D5D5D · light</span>
+          </div>
+        </div>
+      </div>
+
+      <h2>Rules</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Property</th>
+            <th>Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Name</td>
+            <td>
+              <strong>Atom-lite</strong> · lowercase <code>atom-lite</code> in
+              code
+            </td>
+          </tr>
+          <tr>
+            <td>Mark grid</td>
+            <td>
+              96 × 96 · ring r32 · stroke 16 · gap 90° at 12 o'clock · nucleus
+              24 × 24
+            </td>
+          </tr>
+          <tr>
+            <td>Mark sizes</td>
+            <td>16, 24, 32, 48, 64, 96 px · minimum 16 px</td>
+          </tr>
+          <tr>
+            <td>Clear space</td>
+            <td>One stroke (16 grid units) on every side</td>
+          </tr>
+          <tr>
+            <td>Wordmark</td>
+            <td>JetBrains Mono Medium · minimum 20 px high (134 px wide)</td>
+          </tr>
+          <tr>
+            <td>Accent</td>
+            <td>
+              Ember #B4471A light · Ember #F08A55 dark · one accent per surface
+            </td>
+          </tr>
+          <tr>
+            <td>Web tokens</td>
+            <td>
+              <code>--brand</code> <code>--font-brand</code> in
+              <code>web/styles.css</code>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </main>
+  </body>
+</html>

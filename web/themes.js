@@ -8,8 +8,8 @@ export const WEB_THEMES = [
     id: "atom",
     label: "Atom",
     swatch: {
-      dark: ["#212121", "#2f2f2f", "#a8c7fa"],
-      light: ["#ffffff", "#f4f4f4", "#0b57d0"],
+      dark: ["#212121", "#2f2f2f", "#f08a55"],
+      light: ["#ffffff", "#f4f4f4", "#b4471a"],
     },
   },
   {

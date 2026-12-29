@@ -20,7 +20,7 @@ Decisions below came from the live `chatgpt.com` document and stylesheet tokens
 - `chatgpt.com` live DOM and CSS custom properties: `--bg-surface-main`,
   `--bg-surface-sidebar`, `--message-user-surface`, `--composer-border`,
   `--composer-shadow`, `--sidebar-rail-width`, `--header-height`,
-  `--label-primary`, `--label-secondary`, `--glass-*`.
+  `--label-primary`, `--label-secondary`.
 - Refero Styles, "ChatGPT design system" (2026-02-14): `#f9f9f9` sidebar,
   `#ffffff` canvas, `#0d0d0d` ink, `#5d5d5d` secondary, `#8f8f8f` tertiary,
   `rgba(0,0,0,.1)` hairline, 10px control radius, 16px body.
@@ -45,14 +45,14 @@ Adopted from ChatGPT:
 - User prompts as right-aligned soft-gray bubbles; assistant replies as
   unframed prose, never a bubble.
 - 16px/1.75 prose, 14px UI, 12px metadata, 400/500/600 weights.
-- Centered 900px conversation column on desktop with a matching 900px,
-  28px-radius composer and a circular send button.
-- Centered "What can I help with?" empty state on a new conversation.
-- Dated, filterable chat history rows with 40px height and 10px radius.
-- Frosted-glass shells over a quiet aurora field on the page ground;
-  dialogs and overlays stay opaque. This replaces the earlier flat-surface
-  rule at user direction (2026-12-15), after a playground comparison
-  against flat, quiet-lift, and instrument-tray directions.
+- 900px conversation column on desktop with a matching 900px, 16px-radius
+  composer and a circular send button.
+- Workspace-scoped empty state naming the local working directory.
+- Dated, filterable chat history rows with 40px height and 10px radius,
+  44px on coarse pointers.
+- Opaque tinted-neutral surfaces separated by hairlines, with no backdrop
+  blur, aurora washes, or directional edge shadows. This replaces the
+  glass-islands rule from 2026-12-15 after the 2026-12-29 unslop audit.
 
 Adapted for Atom-lite truth:
 
@@ -69,9 +69,32 @@ Adapted for Atom-lite truth:
   persisted locally; the terminal value is only the first default, not a lock.
   Theme is a separate axis: a named palette from the 23-theme family roster,
   each with its own light and dark appearance, also chosen in Settings.
-- Söhne is proprietary and is not vendored. The stack names it first, then
-  falls back through the same Helvetica/Segoe/system grotesques ChatGPT uses
-  on platforms without the face. Local-first means no hosted font request.
+- Söhne is proprietary and is not vendored. The body stack names it first,
+  then falls back through Helvetica/Segoe/system grotesques. The mono stack is
+  JetBrains Mono, bundled locally at `web/fonts/` (SIL OFL 1.1), so code,
+  paths, counts, and the wordmark render the same everywhere without a hosted
+  font request. The full brand system lives in `assets/brand/BRAND.md`.
+
+## Brand
+
+The Atom-lite identity is an open orbit around a solid core: a 270-degree ring
+with its 90-degree gap at 12 o'clock and a 24-unit square nucleus, on a
+96-unit grid with a 16-unit stroke. The full system, asset index, clear space,
+whole-pixel sizes, avatar and banner guidance, and do/don't rules live in
+`assets/brand/BRAND.md`. The brand sheet is `assets/brand/preview.html`.
+
+In the web client:
+
+- `--brand` is the single accent. The default Atom theme uses Ember (`#f08a55`
+  dark, `#b4471a` light). The other 22 theme families map `--brand` to their
+  own `--link`, so each theme keeps one accent.
+- `--font-brand` is the bundled JetBrains Mono stack. The sidebar renders
+  `Atom-lite` with the hyphen in `--brand` and `lite` in `--text-dim`.
+- `#i-atom` is the mark on the 96 grid. Its nucleus fills with `var(--brand)`
+  and the ring inherits the text color. It appears in the sidebar, the model
+  chip, and the favicon.
+- Icons remain the authored 24×24 sprite at 1.75 stroke and take their text
+  role color. The brand never adds a colored icon.
 
 ## Tokens
 
@@ -81,51 +104,45 @@ override. The other 22 theme families add both
 `:root[data-theme="dark"][data-theme-name="<id>"]` and
 `:root[data-theme="light"][data-theme-name="<id>"]` blocks; the mode attribute
 selects the appearance and `data-theme-name` selects the family. Shared derived
-tokens in `themes.css` compute borders, syntax, diff, glass, office, and aurora
-values from each theme's primitives. Components use tokens only.
+tokens in `themes.css` compute borders, syntax, diff, and office values from
+each theme's primitives. Components use tokens only.
 
 ### Colour
 
-| Token              | Dark                                                           | Light                                                                | Use                               |
-| ------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------- |
-| `--bg`             | `#212121`                                                      | `#ffffff`                                                            | conversation canvas               |
-| `--sidebar-bg`     | `#171717`                                                      | `#f9f9f9`                                                            | navigation ground                 |
-| `--surface`        | `#2f2f2f`                                                      | `#f4f4f4`                                                            | chips, tool cards, inline code    |
-| `--user-bubble`    | `#303030`                                                      | `#f4f4f4`                                                            | user prompt bubble                |
-| `--composer-bg`    | `#303030`                                                      | `#ffffff`                                                            | composer ground                   |
-| `--hover`          | `#2a2a2a`                                                      | `#ececec`                                                            | sidebar and control hover         |
-| `--active`         | `#2f2f2f`                                                      | `#e8e8e8`                                                            | selected history row              |
-| `--border`         | `rgba(255,255,255,.12)`                                        | `rgba(13,13,13,.1)`                                                  | hairlines and card edges          |
-| `--border-strong`  | `rgba(255,255,255,.24)`                                        | `rgba(13,13,13,.2)`                                                  | control boundaries, scrollbar     |
-| `--text`           | `#ececec`                                                      | `#0d0d0d`                                                            | body, headings, icons             |
-| `--text-dim`       | `#b4b4b4`                                                      | `#5d5d5d`                                                            | secondary copy, metadata          |
-| `--text-faint`     | `#9c9c9c`                                                      | `#676767`                                                            | group labels, placeholders        |
-| `--link`           | `#7ab7ff`                                                      | `#0267ff`                                                            | inline links                      |
-| `--focus`          | `#a8c7fa`                                                      | `#0b57d0`                                                            | keyboard focus ring               |
-| `--send-bg`        | `#ffffff`                                                      | `#0d0d0d`                                                            | circular send button              |
-| `--send-fg`        | `#0d0d0d`                                                      | `#ffffff`                                                            | send glyph                        |
-| `--send-disabled`  | `#4d4d4d`                                                      | `#cccccc`                                                            | send at rest when empty           |
-| `--danger`         | `#ff6961`                                                      | `#c0392b`                                                            | failures, destructive states      |
-| `--warn`           | `#e2b25a`                                                      | `#8a5a00`                                                            | running, queued, read-only        |
-| `--ok`             | `#58cd78`                                                      | `#198038`                                                            | success and controlling state     |
-| `--code-bg`        | `#0d0d0d`                                                      | `#f7f7f7`                                                            | fenced code ground                |
-| `--code-head`      | `#171717`                                                      | `#efefef`                                                            | code block header                 |
-| `--inline-bg`      | `rgba(255,255,255,.08)`                                        | `rgba(13,13,13,.06)`                                                 | inline code                       |
-| `--diff-add-bg`    | `rgba(88,205,120,.10)`                                         | `rgba(25,128,56,.08)`                                                | added diff line                   |
-| `--diff-add-fg`    | `#b7e4c4`                                                      | `#17603a`                                                            | added diff text                   |
-| `--diff-del-bg`    | `rgba(255,105,97,.10)`                                         | `rgba(192,57,43,.07)`                                                | removed diff line                 |
-| `--diff-del-fg`    | `#f0b8b4`                                                      | `#8f2b22`                                                            | removed diff text                 |
-| `--overlay`        | `rgba(0,0,0,.5)`                                               | `rgba(0,0,0,.4)`                                                     | modal and drawer scrim            |
-| `--shadow`         | `0 8px 32px rgba(0,0,0,.4)`                                    | `0 8px 32px rgba(0,0,0,.14)`                                         | floating elevation only           |
-| `--glass-side`     | `rgba(23,23,23,.72)`                                           | `rgba(249,249,249,.74)`                                              | sidebar, goal, dock ground        |
-| `--glass-main`     | `rgba(33,33,33,.55)`                                           | `rgba(255,255,255,.58)`                                              | main column ground                |
-| `--glass-card`     | `rgba(47,47,47,.62)`                                           | `rgba(244,244,244,.66)`                                              | composer, tool cards, bubbles     |
-| `--glass-edge`     | `rgba(255,255,255,.14)`                                        | `rgba(13,13,13,.12)`                                                 | glass panel borders               |
-| `--aurora-a/b`     | white / blue-grey fields                                       | ink / blue fields                                                    | page-ground backdrop behind glass |
-| `--glass-shadow`   | `0 24px 48px -24px rgba(0,0,0,.65), 0 2px 8px rgba(0,0,0,.35)` | `0 24px 48px -24px rgba(13,13,13,.35), 0 2px 8px rgba(13,13,13,.12)` | floating glass elevation          |
-| `--separation-r/l` | `16px 0 32px -20px rgba(0,0,0,.55)` (mirrored)                 | `16px 0 32px -20px rgba(13,13,13,.18)`                               | flush panel edge shadows          |
-| `--selection`      | `rgba(168,199,250,.3)`                                         | `rgba(2,103,255,.18)`                                                | text selection                    |
-| `--scrollbar`      | `rgba(180,180,180,.35)`                                        | `rgba(13,13,13,.22)`                                                 | overlay-style scrollbar thumb     |
+| Token             | Dark                        | Light                        | Use                            |
+| ----------------- | --------------------------- | ---------------------------- | ------------------------------ |
+| `--bg`            | `#212121`                   | `#ffffff`                    | conversation canvas            |
+| `--sidebar-bg`    | `#171717`                   | `#f9f9f9`                    | navigation ground              |
+| `--surface`       | `#2f2f2f`                   | `#f4f4f4`                    | chips, tool cards, inline code |
+| `--user-bubble`   | `#303030`                   | `#f4f4f4`                    | user prompt bubble             |
+| `--composer-bg`   | `#303030`                   | `#ffffff`                    | dialogs, popovers, toasts      |
+| `--hover`         | `#2a2a2a`                   | `#ececec`                    | sidebar and control hover      |
+| `--active`        | `#2f2f2f`                   | `#e8e8e8`                    | selected history row           |
+| `--border`        | `rgba(255,255,255,.12)`     | `rgba(13,13,13,.1)`          | hairlines and card edges       |
+| `--border-strong` | `rgba(255,255,255,.24)`     | `rgba(13,13,13,.2)`          | control boundaries, scrollbar  |
+| `--text`          | `#ececec`                   | `#0d0d0d`                    | body, headings, icons          |
+| `--text-dim`      | `#b4b4b4`                   | `#5d5d5d`                    | secondary copy, metadata       |
+| `--text-faint`    | `#9c9c9c`                   | `#676767`                    | group labels, placeholders     |
+| `--brand`         | `#f08a55`                   | `#b4471a`                    | brand nucleus, hyphen, accent  |
+| `--link`          | `#f08a55`                   | `#b4471a`                    | inline links                   |
+| `--focus`         | `#a8c7fa`                   | `#0b57d0`                    | keyboard focus ring            |
+| `--send-bg`       | `#ffffff`                   | `#0d0d0d`                    | circular send button           |
+| `--send-fg`       | `#0d0d0d`                   | `#ffffff`                    | send glyph                     |
+| `--send-disabled` | `#4d4d4d`                   | `#cccccc`                    | send at rest when empty        |
+| `--danger`        | `#ff6961`                   | `#c0392b`                    | failures, destructive states   |
+| `--warn`          | `#e2b25a`                   | `#8a5a00`                    | running, queued, read-only     |
+| `--ok`            | `#58cd78`                   | `#198038`                    | success and controlling state  |
+| `--code-bg`       | `#0d0d0d`                   | `#f7f7f7`                    | fenced code ground             |
+| `--code-head`     | `#171717`                   | `#efefef`                    | code block header              |
+| `--inline-bg`     | `rgba(255,255,255,.08)`     | `rgba(13,13,13,.06)`         | inline code                    |
+| `--diff-add-bg`   | `rgba(88,205,120,.10)`      | `rgba(25,128,56,.08)`        | added diff line                |
+| `--diff-add-fg`   | `#b7e4c4`                   | `#17603a`                    | added diff text                |
+| `--diff-del-bg`   | `rgba(255,105,97,.10)`      | `rgba(192,57,43,.07)`        | removed diff line              |
+| `--diff-del-fg`   | `#f0b8b4`                   | `#8f2b22`                    | removed diff text              |
+| `--overlay`       | `rgba(0,0,0,.5)`            | `rgba(0,0,0,.4)`             | modal and drawer scrim         |
+| `--shadow`        | `0 8px 32px rgba(0,0,0,.4)` | `0 8px 32px rgba(0,0,0,.14)` | floating elevation only        |
+| `--selection`     | `rgba(168,199,250,.3)`      | `rgba(2,103,255,.18)`        | text selection                 |
+| `--scrollbar`     | `rgba(180,180,180,.35)`     | `rgba(13,13,13,.22)`         | overlay-style scrollbar thumb  |
 
 Contrast commitments (WCAG 2.1, measured during the finish audit):
 
@@ -151,14 +168,17 @@ stylesheet owns colour, so there is no vendored highlight theme.
 
 ### Type
 
-| Token            | Size | Use                                     |
-| ---------------- | ---- | --------------------------------------- |
-| `--text-xs`      | 12px | group labels, metadata, footnotes       |
-| `--text-sm`      | 13px | sidebar meta, tool summary, code header |
-| `--text-ui`      | 14px | sidebar rows, buttons, tool names       |
-| `--text-base`    | 16px | prose, user bubble, composer            |
-| `--text-lg`      | 20px | small empty-state heading               |
-| `--text-display` | 28px | home heading (24px under 768px)         |
+| Token         | Size | Use                                     |
+| ------------- | ---- | --------------------------------------- |
+| `--text-xs`   | 12px | group labels, metadata, footnotes       |
+| `--text-sm`   | 13px | sidebar meta, tool summary, code header |
+| `--text-ui`   | 14px | sidebar rows, buttons, tool names       |
+| `--text-base` | 16px | prose, user bubble, composer            |
+| `--text-lg`   | 20px | large metadata and empty-state text     |
+
+`--font-sans` is the body stack. `--font-mono` is bundled JetBrains Mono for
+code, paths, counts, keycaps, and metadata. `--font-brand` aliases the mono stack
+for the `Atom-lite` wordmark.
 
 Weights are 400 for prose, 500 for navigation and emphasis, 600 for headings
 and state labels. Body line-height is 1.75 (ChatGPT prose rhythm); UI is 1.4.
@@ -169,15 +189,14 @@ composer uses the same 900px cap. User bubbles cap at 70% of the column.
 
 `--space-1..8` = 4, 8, 12, 16, 20, 24, 32, 40 px. Radii: `--radius-sm` 6px,
 `--radius-md` 10px, `--radius-lg` 12px, `--radius-xl` 16px, `--radius-pill`
-999px, `--radius-composer` 28px. Sidebar rows are 40px high with 6px inline
-gutters. Composer grows to 200px. Motion: one authored sidebar slide/crossfade
-at 200ms `cubic-bezier(.2,0,0,1)`; 120ms hover transitions elsewhere. Dialogs
+999px, `--radius-composer` 16px. Sidebar rows are 40px high with 8px inline
+gutters, 44px on coarse pointers. Composer grows to 200px. Motion: 120ms
+hover transitions; no width or flex-basis transitions. Dialogs
 settle in with a 180ms fade/rise over a 140ms scrim fade, popovers in 120ms,
 the toast in 160ms, and tool cards expand/collapse their body over 180ms of
 grid-row motion; icon and send buttons press-scale at 120ms. Streamed
-text never animates in. The workbench dock and file-tab tree use 200ms width
-transitions, and pane switches cross-fade in 140ms; no transition runs during a
-resize drag (`body.wb-resizing`, `.files-pane.is-resizing`). Under
+text never animates in. Pane switches cross-fade in 140ms; no transition runs
+during a resize drag (`body.wb-resizing`, `.files-pane.is-resizing`). Under
 `prefers-reduced-motion: reduce`, all transitions and entrance animations
 collapse.
 
@@ -191,7 +210,7 @@ collapse.
 │ Today                             │        (user bubbles right)          │
 │   session rows (40px)             │                                      │
 │ Yesterday                         │                                      │
-│   …                               │   composer 900px, 28px radius        │
+│   …                               │   composer 900px, 16px radius        │
 │ workspace footer                  │                                      │
 └───────────────────────────────────┴──────────────────────────────────────┘
 ```
@@ -216,8 +235,9 @@ collapse.
 
 ### Sidebar
 
-- Ground `--sidebar-bg`, right hairline. Brand mark is an authored atom-orbit
-  SVG plus the `atom-lite` wordmark; a panel toggle sits opposite.
+- Ground `--sidebar-bg`, right hairline. Brand is the Atom-lite open-orbit
+  mark plus the `Atom-lite` wordmark in JetBrains Mono, with the hyphen in
+  `--brand` and `lite` in `--text-dim`; a panel toggle sits opposite.
 - `New chat` and `Search chats` are menu rows. Search is a real filter over
   the session list, not a decorative field.
 - History is grouped by recency, sorted newest first, one line per row with
@@ -409,9 +429,9 @@ cannot be used behind it. Dismissing stops the turn without a fabricated answer.
 
 ### Composer
 
-Centered 900px shell matching the transcript column, 28px radius,
-`--composer-bg`, 1px `--border` and the light composer shadow (dark: inset
-hairline only). Textarea is 16px with 16px padding; Enter sends, Shift+Enter
+900px shell matching the transcript column, 16px radius,
+`--surface`, 1px `--border`, no shadow. Textarea is 16px with 12px/16px
+padding; Enter sends, Shift+Enter
 breaks; it grows to 200px. The bottom row carries the native file-picker plus
 button, effort and plan/yolo chips on the left, a 36px mic button, and a 36px
 circular send button on the right, filled `--send-bg` with an up-arrow in
@@ -445,8 +465,19 @@ the button stays visible but disabled with a tooltip explaining why.
 ### Home state
 
 On a new conversation: the model header stays, the transcript is empty, and a
-centered stack holds `What can I help with?` at 28px/400 above the composer. The
-stack is vertically centered between the header and the bottom of the viewport.
+left-aligned 900px stack above the composer holds the 56px Atom-lite kernel
+mark next to one mono line that explains the current mode. Plan reads
+`plan mode · writes and edits blocked, shell asks first`; YOLO reads
+`yolo mode · writes, edits, and shell run without asking`. The stack is
+optically centered between the header and the bottom of the viewport.
+
+The mark is a button. A small Ember electron rests in the orbit gap and
+follows the pointer's angle around the mark while the home state is visible,
+unless `prefers-reduced-motion: reduce` is set. Pressing the mark, or typing
+`atom` as the whole composer value, reveals the hidden kernel line:
+`critical mass · small core · strong primitives · 12 tools · 1 loop`. Pressing
+the mark again hides it. In the open state the ring turns `--brand`, the
+nucleus flips to `--text`, and the ring rotates once per 3.2s.
 
 ### Agent overlay
 
@@ -668,11 +699,10 @@ Secondary copy in the tab strip and action cards uses `--text-dim`, not
 
 ### Favicon
 
-`favicon.svg` is an authored 32px mark: a rounded ink tile, a bold white `A`
-monogram, one orbital ellipse crossing behind it, and a ringed nucleus. The `A`
-stays legible at 16px; the orbit and nucleus resolve at 32px and above. It keeps
-the sidebar's atom language while giving the tab a distinct silhouette instead
-of a generic atom glyph.
+`favicon.svg` is a 32px ink tile with the Atom-lite mark: `#171717` ground,
+a `#ECECEC` 270-degree ring with its 90-degree gap centred at 12 o'clock, and a
+`#F08A55` square nucleus. The same geometry is the `#i-atom` sprite symbol on
+the 96-unit brand grid.
 
 ### Browser surfaces
 
@@ -737,6 +767,9 @@ chat opens a replacement before the old log is removed.
   `vendor/katex-KaTeX_*.woff2` — KaTeX 0.19.1, MIT
   (`vendor/LICENSE.katex.txt`); CSS font URLs point at the flat
   `/vendor/katex-*.woff2` files
+- `fonts/JetBrainsMono-Regular.woff2` and `fonts/JetBrainsMono-Medium.woff2` —
+  JetBrains Mono (Latin subset), SIL OFL 1.1 (`fonts/OFL.txt`), loaded from the
+  same origin by `@font-face` in `styles.css`
 
 All of these are served by the local server with the same per-run token as
 every other asset. There is no build step. Model text never executes in the host page:
@@ -757,15 +790,12 @@ real screen-buffer emulator without a separate asset or build step.
 
 ## Decisions
 
-- One visual world: ChatGPT's achromatic conversation shell, with frosted
-  glass shells over a quiet two-field aurora backdrop on the page ground
-  (fields stay at or below 20% opacity so prose contrast holds). Panels use
-  translucent grounds with `backdrop-filter` blur and a `--glass-edge`
-  border; the composer adds `--glass-shadow`. Dialogs, overlays, and menus
-  stay opaque so they read above the glass. The composer drop overlay's
-  repeating stripes are a functional drop-state signal, not decoration.
-  With `prefers-reduced-transparency: reduce`, glass surfaces fall back to
-  their opaque tokens and the blur drops.
+- One visual world: an achromatic, workmanlike conversation shell grounded in
+  the local workspace. Surfaces come from one tinted-neutral ramp with
+  `--border` hairlines; no backdrop blur, aurora washes, or separation
+  shadows. The workspace path in mono is the recurring signature detail, and
+  the composer drop overlay's repeating stripes are a functional drop-state
+  signal, not decoration.
 - Blue is a link/focus colour, never a primary button fill. The primary send
   and dialog actions are inverted ink.
 - Assistant prose is unframed; containers appear only for user prompts, tools,
@@ -825,7 +855,7 @@ and the fake provider, dark and light, 1440×900 and 390×844.
 - **Responsive:** no horizontal overflow at 1440, 390, or 320; the drawer and
   scrim behave; long session titles and workspace paths ellipsize; the desktop
   composer measures 768px and the mobile composer fills the 390px column with
-  its 28px radius intact; inline diffs scroll inside their own body rather than
+  its 16px radius intact; inline diffs scroll inside their own body rather than
   widening the page; safe-area padding keeps the composer and header usable on
   notched devices, and coarse pointers get larger primary controls.
 - **Interaction:** new chat, session resume, search filter, rename, delete of
@@ -1035,3 +1065,109 @@ and the fake provider, dark and light, 1440×900 and 390×844.
 Accepted limitation: `aria-live="polite"` on the transcript means a screen
 reader may announce streamed updates; this is deliberate for a streaming
 surface.
+
+- **Unslop audit (2026-12-29):** ran the `unslop`, `design-taste-frontend`,
+  `impeccable`, `taste-copywriting`, and `technical-writing` skills against the
+  live server at 1440×900 and 390×844 in dark and light.
+
+  Direction:
+
+  - Product. Atom-lite is a local-first, model-agnostic coding agent for the
+    terminal; the browser controls that same workspace runtime.
+  - Character. Exact, workmanlike, a little warm.
+  - World. A developer's workbench: workspace paths, file tabs, tool logs,
+    keycaps, and terminal ink.
+  - Moments. Tool cards, diffs, and the 23 user-selected theme palettes carry
+    the color. The chrome stays quiet.
+  - Signature. The live workspace path set in mono wherever the workspace is
+    named.
+
+  Audit, one line per sign from `unslop/references/signs.md`:
+
+  - Surfaces and color: two radial aurora washes on `body`; frosted-glass
+    panels with `backdrop-filter`, `--glass-shadow`, and directional
+    `--separation-*` shadows in `styles.css` and `workbench.css`. No purple
+    gradients, gradient text, colored glows, neon borders, or five-shade text
+    tints.
+  - Type: uppercase tracked labels in `.goal-title`, `.tool-group`,
+    `files-state-kind`, `.sa-summary`; negative letter spacing on 12–24px text;
+    `font-weight: 700` in `subagents.css`; mixed `--font-sans` stack with no
+    hosted font request. Weights 400/500/600 and tabular figures stay.
+  - Icons: authored one-set SVG sprite at 20px/1.75 stroke kept; `💭` emoji
+    alongside an authored thought icon in `app.js`; `✓` text mark in the
+    provider overlay in `app.js`.
+  - Spacing: off-grid `7px` brand gap, `26px` mark, `19px` glyph, `14px/6px`
+    group labels, `9px/10px/5px` chrome values; sidebar rows lacked a uniform
+    token scale.
+  - Copy: `What can I help with?` and `Ask anything` in `index.html`;
+    `Pick where to go next.` in `workbench.js`; uppercase `PLAN` chip from
+    `currentMode.toUpperCase()` in `app.js`; no exclamation marks, greetings,
+    hype words, or fake claims.
+  - Components: `28px` composer radius; `3px` blockquote side border;
+    uppercase tracked tool-group header; real context meter and keycaps kept.
+  - Layout: centered generic home headline with no workspace identity;
+    900px transcript and composer columns kept.
+  - Visuals: no generated images, blobs, or orbs; workspace content is the
+    visual.
+  - Motion: width/flex-basis transitions on `.sidebar`, `.wb-dock`,
+    `.context-fill`, and `.files-tree-pane`; infinite `goal-review-pulse` on a
+    static warning. Live-state loops (stream caret, thinking rail, mic and
+    send pulses, rewrite chase) kept.
+  - RTL/CJK: English-only UI, no RTL or CJK rules required.
+  - Accessibility: duplicate `id="mode-label"` in `index.html` broke the
+    Settings radiogroup `aria-labelledby`.
+
+  Passes:
+
+  1. Spacing. 4px token scale on brand, sidebar actions, group titles,
+     context panel, composer, and tool-group header; uniform 40px sidebar rows
+     (44px on coarse pointers).
+  2. Color. Opaque tinted-neutral surfaces and `--border` hairlines replace
+     aurora, glass, shadows, and reduced-transparency overrides; all 23 theme
+     families keep their own ramps.
+  3. Icons. Removed `💭` and `✓` text marks in favor of authored sprite icons.
+  4. Copy. Home kernel names the active mode in plain words (replacing the
+     earlier workspace headline at user request), composer says
+     `Describe a coding task`, mode chip uses `modeText()`, workbench new tab
+     names its three real actions.
+  5. Type. Zero negative tracking under 24px, sentence-case labels, 500/600
+     weights, bundled JetBrains Mono for code, paths, metadata, and wordmark.
+  6. Layout. Left-aligned 900px kernel stack above the composer, 16px
+     composer radius, 40px sidebar rows.
+  7. Details. Fixed duplicate `id`, `1px` blockquote hairline, no width
+     transitions on panel collapse or context fill.
+  8. Visuals. No generated images for an Operate surface; no empty slots.
+  9. Motion. `transform` replaces `width` on context fill; static goal-review
+     notice no longer pulses; only state-driven motion remains.
+
+  Verified in Chromium: dark/light at 1440×900, workbench open, Settings
+  modal, Nord and Dracula theme families, and 390×844 with no horizontal
+  overflow and 0 console errors. Text/status pairs measure 4.88:1 or higher in
+  both modes, including `--brand` at 6.5:1 dark and 5.44:1 light on `--bg`.
+  `impeccable detect` on the live URL returns `[]`; `look.mjs` reports no
+  findings. All 198 `tests/web/*` tests pass. `npm run typecheck`,
+  `npm run build`, `npm run docs:check`, `npm run packaging:lua:check`, and
+  Prettier on all changed files pass. The full `npm test` run ran 3,169 tests:
+  3,165 passed, 3 skipped, and 1 failed on a timing-sensitive subagent e2e
+  assertion; that test file passed when rerun in isolation. Earlier full runs
+  also failed only on the same load-sensitive LSP and subagent e2e assertions,
+  which passed 4/4 in isolation.
+
+- **Brand identity (2026-12-29):** built a new Atom-lite identity from scratch
+  after replacing the old pink radial-gradient logo. The mark is an open orbit
+  around a square nucleus on a 96-unit grid (ring radius 32, stroke 16, 270°
+  arc with a 90° gap at 12 o'clock, 24×24 nucleus), drawn flat with no
+  gradients, glows, or shadows. Assets live under `assets/brand/` with
+  `BRAND.md` and `preview.html`: mark and wordmark in light, dark, and
+  one-color variants, a lockup, square ink and paper avatars at 1024px, and
+  1600×800 banners. The wordmark is JetBrains Mono Medium converted to paths,
+  with the hyphen in Ember and `lite` at 72% ink. `web/favicon.svg`, the
+  `#i-atom` sprite symbol, the sidebar wordmark, the model chip, and the
+  default Atom theme accent were updated: `--brand` is `#F08A55` in dark and
+  `#B4471A` in light, with `--link` and `--focus` aligned to it and the other
+  22 theme families mapping `--brand` to their own `--link`. JetBrains Mono
+  Regular and Medium were subset to Latin and bundled at `web/fonts/`
+  (SIL OFL 1.1), served same-origin through the token-guarded static route.
+  `tests/web/brand.test.mjs` covers asset completeness, geometry, absence of
+  gradients, markup, and server MIME; `tests/web/home-surface.test.mjs` covers
+  the home copy, unique ids, opaque surfaces, emoji removal, and motion rules.

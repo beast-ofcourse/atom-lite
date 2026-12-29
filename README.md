@@ -1,7 +1,5 @@
-<h1 align="center">Atom-lite</h1>
-
 <p align="center">
-  <img src="./assets/atom-lite.png" alt="Atom-lite terminal UI" width="820">
+  <img src="./assets/brand/atom-lite-banner.svg" alt="Atom-lite - local-first, model-agnostic coding agent for the terminal" width="820">
 </p>
 
 <p align="center">

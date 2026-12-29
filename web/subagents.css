@@ -17,8 +17,7 @@
 
 .sa-summary {
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-weight: 500;
 }
 
 .sa-body {
@@ -284,7 +283,7 @@
   background: var(--accent, #6ea8fe);
   color: var(--bg, #14161d);
   font-size: 9px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 14px;
   text-align: center;
 }

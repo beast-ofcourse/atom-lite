@@ -150,6 +150,11 @@ const fileInput = document.getElementById("file-input");
 const attachmentsEl = document.getElementById("attachments");
 const workspacePathEl = document.getElementById("workspace-path");
 const workspacePathText = document.getElementById("workspace-path-text");
+const homeKernelEl = document.getElementById("home-kernel");
+const kernelMarkEl = document.getElementById("kernel-mark");
+const kernelElectronEl = document.getElementById("kernel-electron");
+const kernelModeEl = document.getElementById("kernel-mode");
+const kernelSecretEl = document.getElementById("kernel-secret");
 const settingsToggle = document.getElementById("settings-toggle");
 const settingsModal = document.getElementById("settings-modal");
 const suppressedToggle = document.getElementById("suppressed-toggle");
@@ -1746,7 +1751,7 @@ function renderContextUsage() {
     knownUsed && knownWindow ? (contextUsed / contextWindow) * 100 : null;
   const percent = rawPercent === null ? null : Math.min(100, rawPercent);
   contextValueEl.textContent = `${knownUsed ? formatTokenCount(contextUsed) : "0"}/${knownWindow ? formatTokenCount(contextWindow) : "0"}`;
-  contextFillEl.style.width = percent === null ? "0%" : `${percent}%`;
+  contextFillEl.style.transform = `scaleX(${percent === null ? 0 : percent / 100})`;
   contextNoteEl.textContent =
     rawPercent !== null
       ? `${Math.round(rawPercent)}% used`
@@ -2030,11 +2035,10 @@ function createThinkingBlock(
   summary.append(icon("thought", "icon thinking-mark"));
   const label = document.createElement("span");
   label.className = "thinking-label";
-  label.textContent = live
-    ? "💭 thinking"
-    : elapsed > 0
-      ? `💭 thinking - ${formatThinkingTime(elapsed)}`
-      : "💭 thinking";
+  label.textContent =
+    !live && elapsed > 0
+      ? `Thought for ${formatThinkingTime(elapsed)}`
+      : "Thinking";
   summary.append(label);
   const body = document.createElement("div");
   body.className = "thinking-body";
@@ -2075,8 +2079,8 @@ function showThinking(text) {
           const elapsed = Date.now() - startedAt;
           label.textContent =
             elapsed > 0
-              ? `💭 thinking - ${formatThinkingTime(elapsed)}`
-              : "💭 thinking";
+              ? `Thought for ${formatThinkingTime(elapsed)}`
+              : "Thinking";
           wrap.dataset.state = "done";
           scrollToEnd();
         },
@@ -3223,10 +3227,39 @@ function renderModelLabel() {
 }
 
 function renderWorkspaceLabel() {
-  workspacePathText.textContent = workspacePath || "Select a folder…";
+  workspacePathText.textContent = workspacePath || "Select a folder";
   workspacePathEl.title = workspacePath
     ? `Working directory: ${workspacePath} (Ctrl+O to change)`
     : "Choose a working directory (Ctrl+O)";
+}
+
+function setKernelSecret(open) {
+  kernelSecretEl.hidden = !open;
+  homeKernelEl.dataset.hot = String(open);
+  kernelMarkEl.setAttribute("aria-expanded", String(open));
+}
+
+function syncKernelSecretFromInput() {
+  if (inputEl.value.trim().toLowerCase() === "atom") setKernelSecret(true);
+}
+
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const KERNEL_ORBIT_RADIUS = 56 * (32 / 96);
+
+function placeKernelElectron(event) {
+  if (!document.body.classList.contains("is-empty")) return;
+  if (reduceMotion.matches) return;
+  const rect = kernelMarkEl.getBoundingClientRect();
+  const dx = event.clientX - (rect.left + rect.width / 2);
+  const dy = event.clientY - (rect.top + rect.height / 2);
+  const angle = Math.atan2(dy, dx);
+  const x = Math.cos(angle) * KERNEL_ORBIT_RADIUS;
+  const y = Math.sin(angle) * KERNEL_ORBIT_RADIUS;
+  kernelElectronEl.style.transform = `translate(-50%, -50%) translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
+}
+
+function resetKernelElectron() {
+  kernelElectronEl.style.transform = "";
 }
 
 function filteredModels() {
@@ -3481,6 +3514,8 @@ function renderVariantMenu() {
   buildChoiceMenu(effortMenu, values, variantText, setVariant);
 }
 
+const modeText = (mode) => (mode === "plan" ? "Plan" : "YOLO");
+
 function renderRuntimeState() {
   const values = variantValues();
   renderVariantMenu();
@@ -3490,7 +3525,11 @@ function renderRuntimeState() {
   effortLabel.textContent = noReasoning
     ? "No reasoning"
     : variantText(currentVariant);
-  modeLabel.textContent = currentMode.toUpperCase();
+  modeLabel.textContent = modeText(currentMode);
+  kernelModeEl.textContent =
+    currentMode === "plan"
+      ? "plan mode · writes and edits blocked, shell asks first"
+      : "yolo mode · writes, edits, and shell run without asking";
   modeButton.classList.toggle("mode-plan", currentMode === "plan");
   effortButton.setAttribute(
     "aria-label",
@@ -3549,7 +3588,7 @@ function setMode(value) {
   send({ type: "set_mode", mode: value });
 }
 
-buildChoiceMenu(modeMenu, MODES, (value) => value.toUpperCase(), setMode);
+buildChoiceMenu(modeMenu, MODES, modeText, setMode);
 renderRuntimeState();
 
 /* ---------------- session row actions and dialogs ---------------- */
@@ -4129,7 +4168,10 @@ function renderProviders() {
       main.className = "overlay-item-main";
       const title = document.createElement("div");
       title.className = "overlay-item-title";
-      title.textContent = `${provider.configured ? "✓ " : ""}${provider.label}`;
+      if (provider.configured) {
+        title.append(icon("check", "icon provider-check"));
+      }
+      title.append(provider.label);
       const sub = document.createElement("div");
       sub.className = "overlay-item-sub";
       sub.textContent = `${provider.description} · ${providerStatus(provider)}`;
@@ -5660,6 +5702,13 @@ function moveSelection(container, selector, index, delta) {
   return next;
 }
 
+const mainEl = document.querySelector(".main");
+kernelMarkEl.addEventListener("click", () => {
+  setKernelSecret(kernelSecretEl.hidden);
+});
+mainEl.addEventListener("pointermove", placeKernelElectron);
+mainEl.addEventListener("pointerleave", resetKernelElectron);
+
 inputEl.addEventListener("input", () => {
   if (listening) {
     speechDetached = true;
@@ -5667,6 +5716,7 @@ inputEl.addEventListener("input", () => {
   }
   resizeInput();
   syncSendState();
+  syncKernelSecretFromInput();
   const caret = inputEl.selectionStart;
   if (caret !== null && /(^|\s)@[^\s@]*$/.test(inputEl.value.slice(0, caret))) {
     void ensureMentionPicker();

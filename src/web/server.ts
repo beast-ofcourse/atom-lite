@@ -2952,7 +2952,7 @@ export async function startWebServer(
       const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       const safeName =
         /^[A-Za-z0-9._-]+$/.test(name) ||
-        /^vendor\/[A-Za-z0-9._-]+$/.test(name);
+        /^(vendor|fonts)\/[A-Za-z0-9._-]+$/.test(name);
       if (!safeName) {
         res.writeHead(404, { "content-type": "text/plain" });
         res.end("not found\n");

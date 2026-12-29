@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Atom-lite</title>
+  <circle cx="48" cy="48" r="32" fill="none" stroke="#ECECEC" stroke-width="16" stroke-dasharray="150.796 50.265" transform="rotate(-45 48 48)"/>
+  <rect x="36" y="36" width="24" height="24" fill="#F08A55"/>
+</svg>

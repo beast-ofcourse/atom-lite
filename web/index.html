@@ -48,21 +48,24 @@
   </head>
   <body class="is-empty">
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
-      <symbol id="i-atom" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
-        <ellipse
-          cx="12"
-          cy="12"
-          rx="9.2"
-          ry="3.8"
-          transform="rotate(30 12 12)"
+      <symbol id="i-atom" viewBox="0 0 96 96">
+        <circle
+          cx="48"
+          cy="48"
+          r="32"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="16"
+          stroke-dasharray="150.796 50.265"
+          transform="rotate(-45 48 48)"
         />
-        <ellipse
-          cx="12"
-          cy="12"
-          rx="9.2"
-          ry="3.8"
-          transform="rotate(-30 12 12)"
+        <rect
+          x="36"
+          y="36"
+          width="24"
+          height="24"
+          fill="var(--brand-core, var(--brand, currentColor))"
+          stroke="none"
         />
       </symbol>
       <symbol id="i-edit" viewBox="0 0 24 24">
@@ -254,7 +257,10 @@
               <span class="brand-mark" aria-hidden="true">
                 <svg class="icon"><use href="#i-atom"></use></svg>
               </span>
-              <h1 class="brand-name">atom-lite</h1>
+              <h1 class="brand-name">
+                Atom<span class="brand-hyphen">-</span
+                ><span class="brand-lite">lite</span>
+              </h1>
             </div>
             <button
               class="icon-btn sidebar-close"
@@ -336,7 +342,7 @@
                 title="Change working directory (Ctrl+O)"
                 aria-label="Change working directory"
               >
-                <span id="workspace-path-text">Select a folder…</span>
+                <span id="workspace-path-text">Select a folder</span>
               </button>
               <span class="workspace-meta" id="meta">connecting…</span>
             </div>
@@ -467,7 +473,38 @@
           </button>
           <div class="composer-wrap">
             <div class="home" id="home">
-              <h2 class="home-title">What can I help with?</h2>
+              <div class="home-kernel" id="home-kernel" data-hot="false">
+                <button
+                  class="kernel-mark"
+                  id="kernel-mark"
+                  type="button"
+                  aria-label="Toggle kernel details"
+                  aria-controls="kernel-secret"
+                  aria-expanded="false"
+                  title="Kernel"
+                >
+                  <svg class="icon" viewBox="0 0 96 96" aria-hidden="true">
+                    <use href="#i-atom"></use>
+                  </svg>
+                  <span
+                    class="kernel-electron"
+                    id="kernel-electron"
+                    aria-hidden="true"
+                  ></span>
+                </button>
+                <div class="kernel-copy">
+                  <p class="kernel-mode" id="kernel-mode"></p>
+                  <p
+                    class="kernel-secret"
+                    id="kernel-secret"
+                    aria-live="polite"
+                    hidden
+                  >
+                    critical mass · small core · strong primitives · 12 tools ·
+                    1 loop
+                  </p>
+                </div>
+              </div>
             </div>
 
             <div
@@ -498,7 +535,7 @@
                 id="input"
                 class="input"
                 rows="1"
-                placeholder="Ask anything"
+                placeholder="Describe a coding task"
                 autocomplete="off"
                 spellcheck="false"
                 aria-label="Message the agent"
@@ -953,7 +990,7 @@
         </div>
         <div class="settings-row settings-row-top">
           <div class="settings-copy">
-            <span id="mode-label">Mode</span>
+            <span id="settings-mode-label">Mode</span>
             <span class="settings-hint" id="mode-hint">
               Light or dark appearance for the interface.
             </span>
@@ -962,7 +999,7 @@
             class="segmented"
             id="mode-control"
             role="radiogroup"
-            aria-labelledby="mode-label"
+            aria-labelledby="settings-mode-label"
             aria-describedby="mode-hint"
           >
             <button

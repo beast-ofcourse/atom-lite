@@ -791,7 +791,7 @@ export function createWorkbench(deps) {
   newTabHost.innerHTML = `
     <div class="wb-newtab-head">
       <h2>New tab</h2>
-      <p>Pick where to go next.</p>
+      <p>Review changes, run a shell, or open a file in this workspace</p>
     </div>
     <div class="wb-actions">
       <button type="button" class="wb-action" data-action="review">

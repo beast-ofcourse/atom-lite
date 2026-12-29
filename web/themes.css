@@ -4,6 +4,7 @@
    attribute chooses which one is active. */
 
 :root[data-theme-name]:not([data-theme-name="atom"]) {
+  --brand: var(--link);
   --border: color-mix(in srgb, var(--text) 14%, transparent);
   --border-strong: color-mix(in srgb, var(--text) 26%, transparent);
   --inline-bg: color-mix(in srgb, var(--text) 8%, transparent);
@@ -29,12 +30,6 @@
   --office-header: var(--surface);
   --office-header-text: var(--text-dim);
   --office-grid: color-mix(in srgb, var(--text) 24%, transparent);
-  --glass-side: color-mix(in srgb, var(--sidebar-bg) 72%, transparent);
-  --glass-main: color-mix(in srgb, var(--bg) 55%, transparent);
-  --glass-card: color-mix(in srgb, var(--surface) 62%, transparent);
-  --glass-edge: color-mix(in srgb, var(--text) 14%, transparent);
-  --aurora-a: color-mix(in srgb, var(--text) 16%, transparent);
-  --aurora-b: color-mix(in srgb, var(--link) 20%, transparent);
 }
 
 :root[data-theme="dark"][data-theme-name="nord"] {
