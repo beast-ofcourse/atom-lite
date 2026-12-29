@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.1.7 — 2026-12-29
+
+### Added
+
+- `tui`: `@` file completion in the TUI composer now works without `fd` by falling back to a bounded workspace walk that skips `.git`, `node_modules`, `dist`, `build`, and `coverage`. Selected files and `/attach <path>` become prompt attachments (up to 10 files, 20 MB each) sent to the model as an `[Attached local files]` section while the transcript shows the plain prompt.
+- `tui`: clipboard image and file paste into the composer via `keybindings.pasteImage` (default `ctrl+v`). Clipboard file paths or image bytes are read through the native clipboard helper, then `wl-paste` on Wayland or `xclip` on X11; clipboard images are saved under `.atom-lite/attachments/<session-id>/` and inserted as `@<path>`.
+- `cli`: headless `atom-lite export [session-id] [--format md|json|html] [--out path] [--force] [--no-redact]` exports any stored session; with no session id it exports the most recent session in the current workspace.
+- `cli`, `web`: `/export --format html` produces a single self-contained HTML transcript with inline CSS, no external requests, session metadata, table of contents, rendered Markdown, collapsible thinking blocks, tool calls with arguments, tool results with diffs, and embedded images as data URIs. Model-provided HTML is escaped and unsafe link schemes are dropped.
+- `tui`: opt-in turn-completion alerts under user-owned `ui.attention` (`notifications`, `sound`, `volume`, all off by default). Desktop notifications use OSC 777 (OSC 9 on Apple Terminal and iTerm2); the chime uses a native player with a terminal-bell fallback. Both fire only when the terminal is unfocused at turn completion, and notifications carry only the session title and a short completion or failure body.
+- `web`: `/btw <question>` asks side questions from the current web conversation context in a Markdown dialog, without tools and without adding to the transcript or session history. It works while a turn is running, and bare `/btw` opens the same question input as the terminal.
+- `web`: new Atom-lite brand and redesigned web interface with the open-orbit mark, bundled JetBrains Mono wordmark font (SIL OFL 1.1), Ember accent, opaque neutral surfaces with hairlines, and a kernel home easter egg. Brand kit assets live under `assets/brand/`.
+- `web`: light and dark theme switches animate with a View Transitions circular clip-path reveal from the bottom-left corner, skipped for reduced motion and unsupported browsers.
+
+### Changed
+
+- `runtime`: `/undo` and `/redo` are conversation-only outside Git workspaces, and in broad folders such as the home directory. Synthetic Git snapshots are no longer created. Snapshot capture skips the filesystem root, home, temp, and its own synthetic root even inside a Git repository, and restore skips `.git` and nested repositories.
+- `web`: `/export` now renders the transcript server-side through the same export module as `atom-lite export` instead of scraping the DOM, and is always redacted. `/export html` downloads the self-contained HTML version.
+- `docs`: updated CLI, commands, config, sessions, safety, telemetry, and web docs for attachments, clipboard paste, export formats and the headless command, turn-completion alerts, web `/btw`, and brand assets.
+
+### Fixed
+
+- `runtime`: file undo no longer runs `git add -A` over the entire workspace on every turn, which could time out in large folders and risk clobbering nested repositories on restore.
+- `web`: `@` mention references render once in the composer instead of duplicating across the mention overlay.
+
 ## v1.1.6 — 2026-12-28
 
 ### Changed
