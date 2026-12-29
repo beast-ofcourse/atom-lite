@@ -353,6 +353,8 @@ function storageSet(key, value) {
   }
 }
 
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
 function resolveTheme(mode) {
   if (mode === "system") {
     return window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -366,22 +368,56 @@ function resolvedThemeMode() {
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
-function applyTheme(mode, persist = true) {
+function applyTheme(mode, persist = true, animate = false) {
   if (!isWebThemeMode(mode)) return;
-  themeMode = mode;
   const resolved = resolveTheme(mode);
-  document.documentElement.dataset.theme = resolved;
-  document.documentElement.dataset.themeMode = mode;
-  document.documentElement.style.colorScheme = resolved;
-  if (persist) storageSet(WEB_THEME_STORAGE_KEY, mode);
-  for (const button of modeControl.querySelectorAll("[data-theme-mode]")) {
-    const selected = button.dataset.themeMode === mode;
-    button.setAttribute("aria-checked", String(selected));
-    button.tabIndex = selected ? 0 : -1;
+  const commit = () => {
+    themeMode = mode;
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.dataset.themeMode = mode;
+    document.documentElement.style.colorScheme = resolved;
+    if (persist) storageSet(WEB_THEME_STORAGE_KEY, mode);
+    for (const button of modeControl.querySelectorAll("[data-theme-mode]")) {
+      const selected = button.dataset.themeMode === mode;
+      button.setAttribute("aria-checked", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
+    updateThemeSwatches();
+    resetMermaidBlocks();
+    updateInlinePreviewTheme();
+  };
+  const wash =
+    animate &&
+    resolved !== resolvedThemeMode() &&
+    typeof document.startViewTransition === "function" &&
+    !reduceMotion.matches;
+  if (!wash) {
+    commit();
+    return;
   }
-  updateThemeSwatches();
-  resetMermaidBlocks();
-  updateInlinePreviewTheme();
+  const transition = document.startViewTransition(commit);
+  const x = 0;
+  const y = window.innerHeight;
+  const radius = Math.hypot(window.innerWidth, window.innerHeight);
+  transition.ready
+    .then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${radius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 520,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          pseudoElement: "::view-transition-new(root)",
+        },
+      );
+    })
+    .catch(() => {
+      /* the view transition was skipped; the theme still committed */
+    });
 }
 
 function applyThemeName(name, persist = true) {
@@ -3243,7 +3279,6 @@ function syncKernelSecretFromInput() {
   if (inputEl.value.trim().toLowerCase() === "atom") setKernelSecret(true);
 }
 
-const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const KERNEL_ORBIT_RADIUS = 56 * (32 / 96);
 
 function placeKernelElectron(event) {
@@ -5818,10 +5853,12 @@ modeButton.addEventListener("click", (event) => {
 });
 
 for (const button of modeControl.querySelectorAll("[data-theme-mode]")) {
-  button.addEventListener("click", () => applyTheme(button.dataset.themeMode));
+  button.addEventListener("click", () =>
+    applyTheme(button.dataset.themeMode, true, true),
+  );
 }
 bindRadioKeys(modeControl, "[data-theme-mode]", (button) =>
-  applyTheme(button.dataset.themeMode),
+  applyTheme(button.dataset.themeMode, true, true),
 );
 
 sessionMenu

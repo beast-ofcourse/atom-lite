@@ -196,7 +196,10 @@ settle in with a 180ms fade/rise over a 140ms scrim fade, popovers in 120ms,
 the toast in 160ms, and tool cards expand/collapse their body over 180ms of
 grid-row motion; icon and send buttons press-scale at 120ms. Streamed
 text never animates in. Pane switches cross-fade in 140ms; no transition runs
-during a resize drag (`body.wb-resizing`, `.files-pane.is-resizing`). Under
+during a resize drag (`body.wb-resizing`, `.files-pane.is-resizing`). Light
+and dark mode switches use a View Transitions `clip-path` circle reveal from
+the bottom-left corner over 520ms, and skip the reveal when the browser lacks
+`document.startViewTransition` or the user has reduced motion enabled. Under
 `prefers-reduced-motion: reduce`, all transitions and entrance animations
 collapse.
 
@@ -1145,7 +1148,7 @@ surface.
   overflow and 0 console errors. Text/status pairs measure 4.88:1 or higher in
   both modes, including `--brand` at 6.5:1 dark and 5.44:1 light on `--bg`.
   `impeccable detect` on the live URL returns `[]`; `look.mjs` reports no
-  findings. All 198 `tests/web/*` tests pass. `npm run typecheck`,
+  findings. All 199 `tests/web/*` tests pass. `npm run typecheck`,
   `npm run build`, `npm run docs:check`, `npm run packaging:lua:check`, and
   Prettier on all changed files pass. The full `npm test` run ran 3,169 tests:
   3,165 passed, 3 skipped, and 1 failed on a timing-sensitive subagent e2e

@@ -2,6 +2,20 @@
    Monochrome conversation system on the Atom-lite brand.
    Tokens are the source of truth; see web/DESIGN.md and assets/brand/BRAND.md. */
 
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
 @font-face {
   font-family: "JetBrains Mono";
   font-style: normal;

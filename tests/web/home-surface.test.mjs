@@ -82,3 +82,17 @@ test("motion avoids animated layout properties", () => {
     /transition:\s*[^;]*\b(width|flex-basis|min-width)\b/,
   );
 });
+
+test("light and dark switches wash in from the bottom-left corner", () => {
+  assert.match(appJs, /document\.startViewTransition\(commit\)/);
+  assert.match(appJs, /const x = 0;/);
+  assert.match(appJs, /const y = window\.innerHeight;/);
+  assert.match(appJs, /circle\(0px at \$\{x\}px \$\{y\}px\)/);
+  assert.match(appJs, /pseudoElement: "::view-transition-new\(root\)"/);
+  assert.match(appJs, /!reduceMotion\.matches/);
+  assert.match(appJs, /applyTheme\(button\.dataset\.themeMode, true, true\)/);
+  assert.match(
+    stylesCss,
+    /::view-transition-old\(root\),\s*::view-transition-new\(root\)/,
+  );
+});
