@@ -1,7 +1,14 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 export interface SnapshotDiff {
@@ -13,6 +20,7 @@ export interface SnapshotDiff {
 
 export interface SnapshotOptions {
   allowSyntheticRepo?: boolean;
+  home?: string;
 }
 
 interface RepoContext {
@@ -148,6 +156,14 @@ function splitNul(output: string): string[] {
   return output.split("\0").filter(Boolean);
 }
 
+function removeRestoredPath(absolute: string): void {
+  try {
+    rmSync(absolute, { force: true });
+  } catch {
+    // Recursive removal could wipe a nested git repository behind a gitlink.
+  }
+}
+
 const gitIndexPaths = new Map<string, string>();
 
 async function resolveGitIndexPath(
@@ -168,6 +184,36 @@ async function resolveGitIndexPath(
 
 let syntheticRoot: string | undefined;
 const syntheticRepos = new Map<string, Promise<string>>();
+
+function realPathOf(value: string): string {
+  try {
+    return realpathSync(value);
+  } catch {
+    return path.resolve(value);
+  }
+}
+
+export function isBroadWorkspace(
+  workspace: string,
+  home: string = homedir(),
+): boolean {
+  const directory = realPathOf(workspace);
+  const resolvedHome = realPathOf(home);
+  const temp = realPathOf(tmpdir());
+  if (
+    directory === path.parse(directory).root ||
+    directory === resolvedHome ||
+    directory === temp
+  ) {
+    return true;
+  }
+  if (syntheticRoot) {
+    const root = realPathOf(syntheticRoot);
+    if (directory === root || directory.startsWith(root + path.sep))
+      return true;
+  }
+  return false;
+}
 
 function ensureSyntheticRoot(): string {
   if (!syntheticRoot) {
@@ -207,14 +253,21 @@ function syntheticRepoFor(workspace: string): Promise<string> {
 export class Snapshot {
   readonly workspace: string;
   private readonly allowSyntheticRepo: boolean;
+  private readonly home?: string;
 
   constructor(workspace?: string, options: SnapshotOptions = {}) {
     this.workspace = workspace ?? process.cwd();
     this.allowSyntheticRepo = options.allowSyntheticRepo !== false;
+    this.home = options.home;
+  }
+
+  private isBroad(): boolean {
+    return isBroadWorkspace(this.workspace, this.home);
   }
 
   private async repoContext(): Promise<RepoContext> {
     const cwd = this.workspace;
+    if (this.isBroad()) return {};
     const inside = (
       await tryGit(cwd, ["rev-parse", "--is-inside-work-tree"])
     ).trim();
@@ -237,6 +290,7 @@ export class Snapshot {
   }
 
   async capture(): Promise<string | undefined> {
+    if (this.isBroad()) return undefined;
     const cwd = this.workspace;
     const tmpIndex = path.join(
       tmpdir(),
@@ -283,12 +337,14 @@ export class Snapshot {
       const rel = relativePath.replace(/^\.?\//, "");
       const absolute = path.resolve(cwd, rel);
       if (absolute !== root && !absolute.startsWith(root + path.sep)) continue;
+      if (
+        rel.split(/[\\/]/).includes(".git") ||
+        existsSync(path.join(absolute, ".git"))
+      ) {
+        continue;
+      }
       if (!treeId) {
-        try {
-          rmSync(absolute, { recursive: true, force: true });
-        } catch {
-          // best effort
-        }
+        removeRestoredPath(absolute);
         continue;
       }
       try {
@@ -322,11 +378,7 @@ export class Snapshot {
           try {
             await runGit(cwd, ["checkout", treeId, "--", rel], context.env);
           } catch {
-            try {
-              rmSync(absolute, { recursive: true, force: true });
-            } catch {
-              // best effort
-            }
+            removeRestoredPath(absolute);
           }
         }
       }

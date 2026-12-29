@@ -288,6 +288,11 @@ test("--serve exposes subagents and stops the selected worker without aborting t
     const turnStartsBeforeStop = client.messages.filter(
       (m) => m.type === "turn_start",
     ).length;
+    const workerDeadline = Date.now() + 5000;
+    while (workerRequests < 1 && Date.now() < workerDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(workerRequests >= 1, "worker started its model request");
     client.send({ type: "stop_subagent", id: worker.id });
     const stopped = await client.waitForMatching(
       (m) =>

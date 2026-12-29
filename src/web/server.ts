@@ -2294,16 +2294,14 @@ export async function startWebServer(
         await session.flush?.();
       } catch {}
     } finally {
-      if (beforeSnapshot) {
-        try {
-          await undoManager.commitTurn(session, {
-            before: beforeSnapshot,
-            messageCountBefore,
-            messageCountAfter: session.messages.length,
-          });
-        } catch {
-          // Best effort, as in the terminal.
-        }
+      try {
+        await undoManager.commitTurn(session, {
+          before: beforeSnapshot,
+          messageCountBefore,
+          messageCountAfter: session.messages.length,
+        });
+      } catch {
+        // Best effort, as in the terminal.
       }
       // The undo commit above is the last await before turn_end; input
       // queued during it starts a fresh turn below, never a stranded queue.
@@ -2393,7 +2391,16 @@ export async function startWebServer(
       });
       return;
     }
-    const record = await undoManager.undo(session);
+    let record;
+    try {
+      record = await undoManager.undo(session);
+    } catch (err) {
+      sendTo(client, {
+        type: "error",
+        message: `undo failed: ${errorText(err)}`,
+      });
+      return;
+    }
     if (!record) {
       sendTo(client, {
         type: "error",

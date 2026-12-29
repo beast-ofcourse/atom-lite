@@ -2869,18 +2869,16 @@ export async function run(args: string[]): Promise<void> {
         );
       }
     } finally {
-      if (beforeSnapshot) {
-        try {
-          const record = await undoManager.commitTurn(session, {
-            before: beforeSnapshot,
-            messageCountBefore,
-            messageCountAfter: session.messages.length,
-            prompt: origin?.prompt,
-          });
-          if (record) turnViews.set(record, { mark: turnMark, removed: [] });
-        } catch {
-          // best effort
-        }
+      try {
+        const record = await undoManager.commitTurn(session, {
+          before: beforeSnapshot,
+          messageCountBefore,
+          messageCountAfter: session.messages.length,
+          prompt: origin?.prompt,
+        });
+        if (record) turnViews.set(record, { mark: turnMark, removed: [] });
+      } catch {
+        // best effort
       }
       if (activeTurnController === controller) activeTurnController = null;
       doubleEscapeTracker.reset();
@@ -2944,7 +2942,17 @@ export async function run(args: string[]): Promise<void> {
       activeTurnController.abort();
       await waitForTurnCompletion();
     }
-    const record = await undoManager.undo(session);
+    let record: UndoRecord | undefined;
+    try {
+      record = await undoManager.undo(session);
+    } catch (err) {
+      appendLine(
+        `Undo failed: ${err instanceof Error ? err.message : String(err)}`,
+        theme.tokens.error,
+      );
+      tui.requestRender();
+      return;
+    }
     if (!record) {
       appendLine("Nothing to undo");
       tui.requestRender();
@@ -2957,12 +2965,17 @@ export async function run(args: string[]): Promise<void> {
       input.setText(record.prompt);
       refreshInputBorder(record.prompt);
     }
-    appendLine(
-      `Undo: reverted ${record.files.length} file(s)`,
-      theme.tokens.success,
-    );
-    if (record.diff.length > 0) {
+    if (record.files.length > 0) {
+      appendLine(
+        `Undo: reverted ${record.files.length} file(s)`,
+        theme.tokens.success,
+      );
       for (const entry of record.diff) appendLine(entry.diff, theme.tokens.dim);
+    } else {
+      appendLine(
+        "Undo: rewound conversation (file undo requires a git repository)",
+        theme.tokens.success,
+      );
     }
     tui.requestRender();
   }
@@ -2972,7 +2985,17 @@ export async function run(args: string[]): Promise<void> {
       activeTurnController.abort();
       await waitForTurnCompletion();
     }
-    const record = await undoManager.redo(session);
+    let record: UndoRecord | undefined;
+    try {
+      record = await undoManager.redo(session);
+    } catch (err) {
+      appendLine(
+        `Redo failed: ${err instanceof Error ? err.message : String(err)}`,
+        theme.tokens.error,
+      );
+      tui.requestRender();
+      return;
+    }
     if (!record) {
       appendLine("Nothing to redo");
       tui.requestRender();
@@ -2984,10 +3007,17 @@ export async function run(args: string[]): Promise<void> {
       input.setText("");
       refreshInputBorder("");
     }
-    appendLine(
-      `Redo: restored ${record.files.length} file(s)`,
-      theme.tokens.success,
-    );
+    if (record.files.length > 0) {
+      appendLine(
+        `Redo: restored ${record.files.length} file(s)`,
+        theme.tokens.success,
+      );
+    } else {
+      appendLine(
+        "Redo: restored conversation (file redo requires a git repository)",
+        theme.tokens.success,
+      );
+    }
     tui.requestRender();
   }
 

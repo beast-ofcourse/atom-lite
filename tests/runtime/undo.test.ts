@@ -64,41 +64,92 @@ test("undo restores files and message pointer, redo restores both", async () => 
   }
 });
 
-test("undo and redo work outside a git repository", async () => {
+test("undo and redo rewind conversation only outside a git repository", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-undo-nogit-"));
   try {
+    const nested = join(dir, "nested-repo");
+    execFileSync("git", ["init", "-q", nested]);
+    writeFileSync(join(nested, "tracked.txt"), "nested original\n");
     writeFileSync(join(dir, "file.txt"), "original\n");
     const session = {
       workspace: dir,
       messages: [] as Message[],
     };
     const manager = new UndoManager();
-    await manager.captureBefore(session);
+    const started = Date.now();
+    assert.equal(await manager.captureBefore(session), undefined);
     session.messages.push(user("do it"), assistant("done"));
     writeFileSync(join(dir, "file.txt"), "edited\n");
     writeFileSync(join(dir, "new.txt"), "created\n");
+    writeFileSync(join(nested, "tracked.txt"), "nested edited\n");
 
     const record = await manager.commitTurn(session, {
       messageID: "m1",
       prompt: "do it",
     });
     assert.ok(record);
-    assert.deepEqual(record.files, ["file.txt", "new.txt"]);
+    assert.deepEqual(record.files, []);
+    assert.deepEqual(record.diff, []);
+    assert.equal(record.snapshot, undefined);
+    assert.equal(record.afterSnapshot, undefined);
+    assert.ok(Date.now() - started < 2_000, "no whole-workspace scan");
     assert.equal(existsSync(join(dir, ".git")), false);
 
     const undone = await manager.undo(session);
     assert.equal(undone?.prompt, "do it");
-    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "original\n");
-    assert.equal(existsSync(join(dir, "new.txt")), false);
     assert.equal(session.messages.length, 0);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(join(dir, "new.txt"), "utf8"), "created\n");
+    assert.equal(
+      readFileSync(join(nested, "tracked.txt"), "utf8"),
+      "nested edited\n",
+    );
+    assert.equal(existsSync(join(nested, ".git")), true);
+    assert.equal(manager.hasRedo(session), true);
 
     const redone = await manager.redo(session);
     assert.equal(redone?.prompt, "do it");
-    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "edited\n");
-    assert.equal(readFileSync(join(dir, "new.txt"), "utf8"), "created\n");
     assert.equal(session.messages.length, 2);
+    assert.deepEqual(
+      session.messages.map((m) => m.content[0]),
+      [
+        { type: "text", text: "do it" },
+        { type: "text", text: "done" },
+      ],
+    );
     assert.equal(existsSync(join(dir, ".git")), false);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("failed file restore keeps the undo record on the stack", async () => {
+  const dir = gitTempRepo();
+  const { Snapshot } = await import("../../dist/runtime/snapshot.js");
+  const originalRestore = Snapshot.prototype.restore;
+  try {
+    writeFileSync(join(dir, "file.txt"), "original\n");
+    const session = { workspace: dir, messages: [] as Message[] };
+    const manager = new UndoManager();
+    await manager.captureBefore(session);
+    session.messages.push(user("do it"), assistant("done"));
+    writeFileSync(join(dir, "file.txt"), "edited\n");
+    await manager.commitTurn(session);
+
+    Snapshot.prototype.restore = async () => {
+      throw new Error("restore exploded");
+    };
+    await assert.rejects(() => manager.undo(session), /restore exploded/);
+    assert.equal(manager.hasUndo(session), true);
+    assert.equal(session.messages.length, 2);
+
+    Snapshot.prototype.restore = originalRestore;
+    const undone = await manager.undo(session);
+    assert.ok(undone);
+    assert.equal(session.messages.length, 0);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "original\n");
+  } finally {
+    Snapshot.prototype.restore = originalRestore;
     rmSync(dir, { recursive: true, force: true });
   }
 });

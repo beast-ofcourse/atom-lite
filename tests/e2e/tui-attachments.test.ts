@@ -75,7 +75,11 @@ test("TUI @ mention attaches a file to the model and transcript stays plain", as
 
     const afterUndo = tui.length();
     tui.proc.write("/undo\r");
-    await tui.waitFor("Undo: reverted", afterUndo, "undo confirmation");
+    await tui.waitFor(
+      "Undo: rewound conversation (file undo requires a git repository)",
+      afterUndo,
+      "undo confirmation",
+    );
     await sleep(400);
     tui.proc.write("\r");
     await tui.waitFor("REPLY-2", afterUndo, "resubmitted reply");

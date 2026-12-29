@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Snapshot } from "../../dist/runtime/snapshot.js";
+import { isBroadWorkspace, Snapshot } from "../../dist/runtime/snapshot.js";
 
 function gitTempRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), "atom-snap-"));
@@ -310,6 +310,46 @@ test("snapshot captures, diffs, restores and round-trips outside a git repositor
     assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "before\n");
     assert.equal(existsSync(join(dir, "new.txt")), false);
     assert.equal(existsSync(join(dir, ".git")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("isBroadWorkspace excludes root, home and the temp root", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-broad-"));
+  try {
+    assert.equal(isBroadWorkspace("/", dir), true);
+    assert.equal(isBroadWorkspace(dir, dir), true);
+    assert.equal(isBroadWorkspace(tmpdir(), dir), true);
+    assert.equal(isBroadWorkspace(dir, "/some/other/home"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capture is disabled for a git repository at the home folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-broad-git-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    writeFileSync(join(dir, "file.txt"), "v1\n");
+    assert.equal(await new Snapshot(dir, { home: dir }).capture(), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("restore never deletes a nested git repository behind a gitlink", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-nested-restore-"));
+  const nested = join(dir, "nested");
+  try {
+    execFileSync("git", ["init", "-q", nested]);
+    writeFileSync(join(nested, "keep.txt"), "keep\n");
+    const snapshot = new Snapshot(dir);
+    await snapshot.restore({
+      files: new Map([["nested", undefined]]),
+    });
+    assert.equal(readFileSync(join(nested, "keep.txt"), "utf8"), "keep\n");
+    assert.equal(existsSync(join(nested, ".git")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

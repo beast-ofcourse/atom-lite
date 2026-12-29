@@ -84,7 +84,7 @@ In-memory sessions from `--no-session` support the same tree, fork, clone, and l
 
 ### Undo, compaction, and other branches
 
-Undo and edit-and-rerun truncate the active branch at the requested message count. Entries after that point on the active branch, and descendants attached only to them, leave the log. The durable log is rewritten, so dropped turns do not return on reload. Other branches stay intact. Sequence numbers continue after the highest retained entry. Navigating, forking, or cloning clears the undo and redo stacks, so file snapshots from one branch never apply to another.
+Undo and edit-and-rerun truncate the active branch at the requested message count. Entries after that point on the active branch, and descendants attached only to them, leave the log. The durable log is rewritten, so dropped turns do not return on reload. Other branches stay intact. Sequence numbers continue after the highest retained entry. Navigating, forking, or cloning clears the undo and redo stacks, so file snapshots from one branch never apply to another. File snapshots require a git workspace that is not the home folder, filesystem root, or temp root; elsewhere undo and redo rewind the conversation only.
 
 A compaction checkpoint applies only when it sits on the active path. A branch that diverges before a compaction does not inherit that summary. A branch that includes the compaction keeps its coverage. Coverage is recomputed against the active path when you navigate or resume.
 
