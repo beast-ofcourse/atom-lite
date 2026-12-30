@@ -237,6 +237,36 @@ test("bundled worker persona is discoverable as a subagent", () => {
   }
 });
 
+test("bundled general and explore personas are discoverable subagents", () => {
+  const missing = join(fixtureRoot, "missing");
+  const registry = new DefaultAgentRegistry("", {
+    dirs: {
+      bundled: defaultAgentDirs("").bundled,
+      global: missing,
+      project: missing,
+      opencode: missing,
+    },
+  });
+  const general = registry.get("general");
+  assert.ok(general);
+  assert.equal(general.mode, "subagent");
+  assert.ok(!registry.primary().some((persona) => persona.name === "general"));
+  for (const tool of ["bash", "edit", "write"]) {
+    assert.deepEqual(general.permissions[tool], { "*": "allow" });
+  }
+
+  const explore = registry.get("explore");
+  assert.ok(explore);
+  assert.equal(explore.mode, "subagent");
+  assert.ok(!registry.primary().some((persona) => persona.name === "explore"));
+  for (const tool of ["bash", "edit", "write"]) {
+    assert.deepEqual(explore.permissions[tool], { "*": "deny" });
+  }
+  for (const tool of ["read", "grep", "glob"]) {
+    assert.deepEqual(explore.permissions[tool], { "*": "allow" });
+  }
+});
+
 test("default directories follow the documented locations", () => {
   const dirs = defaultAgentDirs("/workspace");
   assert.match(dirs.bundled, /agents$/);

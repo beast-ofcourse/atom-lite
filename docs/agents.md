@@ -131,7 +131,12 @@ Tool arguments are matched against the meaningful value: `bash` uses
 ## Subagent personas
 
 A persona with `mode: subagent` is a delegation target, not a session persona.
-The bundled `worker` persona exists so delegation works without configuration.
+Bundled subagent personas exist so delegation works without configuration:
+
+- `general` — general-purpose executor for research, code changes, and verification; it can use the full workspace tool set.
+- `explore` — read-only investigator for tracing code and reporting concise, evidence-backed findings; `bash`, `edit`, and `write` are denied, so it defaults to `readonly` isolation.
+- `worker` — focused executor for one delegated task.
+
 `task` rejects a primary persona with `AGENT_NOT_SUBAGENT` and a project
 persona from an untrusted project with `AGENT_UNTRUSTED`.
 
