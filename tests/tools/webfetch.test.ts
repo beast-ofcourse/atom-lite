@@ -665,3 +665,53 @@ test("a persistent 503 gives up after the retry budget", async () => {
     await new Promise<void>((r) => srv.close(() => r()));
   }
 });
+
+test("an already-aborted turn signal prevents any webfetch request", async () => {
+  routes.set("/aborted", { body: "SHOULD-NOT-RUN", type: "text/plain" });
+  const before = hits;
+  const controller = new AbortController();
+  controller.abort();
+  const r = await webfetchTool.execute(
+    call({ url: `${base}/aborted`, format: "text", freshness: "strict" }),
+    { ...webCtx(), signal: controller.signal },
+  );
+  assert.equal(r.isError, true);
+  assert.equal(r.content, "USER_CANCELLED");
+  assert.equal(hits, before);
+});
+
+test("aborting the turn signal cancels an in-flight webfetch", async () => {
+  let started!: () => void;
+  const requestStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let clientClosed = false;
+  const srv = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.flushHeaders();
+    res.on("close", () => {
+      clientClosed = true;
+    });
+    started();
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const addr = srv.address();
+  const srvBase = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  const controller = new AbortController();
+  const pending = webfetchTool.execute(
+    call({ url: `${srvBase}/slow`, format: "text", freshness: "strict" }),
+    { ...webCtx(), signal: controller.signal },
+  );
+  try {
+    await requestStarted;
+    controller.abort();
+    const r = await pending;
+    assert.equal(r.isError, true);
+    assert.equal(r.content, "USER_CANCELLED");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(clientClosed, true);
+  } finally {
+    srv.closeAllConnections();
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});

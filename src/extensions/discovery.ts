@@ -379,15 +379,18 @@ function settingsExtensionPaths(settingsPath: string): string[] {
 }
 
 function uniqueIds(entries: DiscoveredExtension[]): DiscoveredExtension[] {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return entries.map((entry) => {
-    const count = seen.get(entry.id) ?? 0;
-    seen.set(entry.id, count + 1);
-    if (count === 0) return entry;
-    return {
-      ...entry,
-      id: `${entry.id}:${basename(stripExtension(entry.entryPath))}`,
-    };
+    if (!used.has(entry.id)) {
+      used.add(entry.id);
+      return entry;
+    }
+    const base = `${entry.id}:${basename(stripExtension(entry.entryPath))}`;
+    let id = base;
+    let suffix = 2;
+    while (used.has(id)) id = `${base}:${suffix++}`;
+    used.add(id);
+    return { ...entry, id };
   });
 }
 

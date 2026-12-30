@@ -253,6 +253,12 @@ export class GeminiAdapter implements ProviderAdapter {
     this.supportsVisionOverride = config.supportsVision;
   }
 
+  private resolveModel(request: ModelRequest): string {
+    return request.model && request.model !== "default"
+      ? request.model
+      : this.model;
+  }
+
   private buildHeaders(
     requestId?: string,
     variantHeaders?: Record<string, string>,
@@ -433,7 +439,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const overlay = variantOverlay(request);
     const body = this.buildBody(request, systemInstruction, contents, overlay);
     const requestId = resolveRequestId(request.requestId);
-    const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(this.resolveModel(request))}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
     const res = await this.post(
       url,
       body,
@@ -491,7 +497,7 @@ export class GeminiAdapter implements ProviderAdapter {
     const overlay = variantOverlay(request);
     const body = this.buildBody(request, systemInstruction, contents, overlay);
     const requestId = resolveRequestId(request.requestId);
-    const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(this.model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
+    const url = `${this.baseUrl}/v1beta/models/${encodeURIComponent(this.resolveModel(request))}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`;
     const res = await this.post(
       url,
       body,

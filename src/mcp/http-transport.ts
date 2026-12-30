@@ -26,6 +26,53 @@ function methodOf(message: unknown): string | undefined {
     : undefined;
 }
 
+class SseEventParser {
+  private buffer = "";
+  private dataLines: string[] = [];
+
+  constructor(private readonly onData: (data: string) => void) {}
+
+  push(chunk: string): void {
+    this.buffer += chunk;
+    let newline: number;
+    while ((newline = this.buffer.indexOf("\n")) >= 0) {
+      const line = this.buffer.slice(0, newline);
+      this.buffer = this.buffer.slice(newline + 1);
+      this.consume(line.endsWith("\r") ? line.slice(0, -1) : line);
+    }
+  }
+
+  end(): void {
+    if (this.buffer) {
+      const line = this.buffer.endsWith("\r")
+        ? this.buffer.slice(0, -1)
+        : this.buffer;
+      this.buffer = "";
+      this.consume(line);
+    }
+    this.flush();
+  }
+
+  private consume(line: string): void {
+    if (line === "") {
+      this.flush();
+      return;
+    }
+    if (line.startsWith(":")) return;
+    if (line.startsWith("data:")) {
+      const value = line.slice(5);
+      this.dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+    }
+  }
+
+  private flush(): void {
+    if (this.dataLines.length === 0) return;
+    const data = this.dataLines.join("\n");
+    this.dataLines = [];
+    this.onData(data);
+  }
+}
+
 export class McpHttpError extends Error {
   readonly status: number;
 
@@ -68,6 +115,7 @@ export class HttpTransport implements McpTransport {
 
   setProtocolVersion(protocolVersion: string): void {
     this.protocolVersion = protocolVersion;
+    this.maybeOpenGetStream();
   }
 
   get sessionIdValue(): string | undefined {
@@ -192,7 +240,7 @@ export class HttpTransport implements McpTransport {
             );
             return;
           }
-          crossOrigin = next.origin !== new URL(url).origin;
+          crossOrigin = crossOrigin || next.origin !== new URL(url).origin;
           if (
             response.status === 301 ||
             response.status === 302 ||
@@ -261,20 +309,23 @@ export class HttpTransport implements McpTransport {
     }
     if (method === "initialize" && !this.initialized && !this.closed) {
       this.initialized = true;
-      this.openGetStream();
+      this.maybeOpenGetStream();
     }
   }
 
   private dispatchSse(text: string): void {
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
-      try {
-        this.handlers?.onMessage(JSON.parse(data));
-      } catch {
-        this.handlers?.onError(new Error("MCP server sent invalid SSE data"));
-      }
+    const parser = new SseEventParser((data) => this.handleSseData(data));
+    parser.push(text);
+    parser.end();
+  }
+
+  private handleSseData(data: string): void {
+    const trimmed = data.trim();
+    if (!trimmed || trimmed === "[DONE]") return;
+    try {
+      this.handlers?.onMessage(JSON.parse(trimmed));
+    } catch {
+      this.handlers?.onError(new Error("MCP server sent invalid SSE data"));
     }
   }
 
@@ -300,6 +351,12 @@ export class HttpTransport implements McpTransport {
     });
   }
 
+  private maybeOpenGetStream(): void {
+    if (this.initialized && this.protocolVersion && !this.closed) {
+      this.openGetStream();
+    }
+  }
+
   private openGetStream(): void {
     if (this.closed || this.getAbort) return;
     const controller = new AbortController();
@@ -322,26 +379,14 @@ export class HttpTransport implements McpTransport {
         if (session) this.sessionId = session;
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = "";
+        const parser = new SseEventParser((data) => this.handleSseData(data));
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let idx: number;
-          while ((idx = buffer.indexOf("\n")) >= 0) {
-            const line = buffer.slice(0, idx).trimEnd();
-            buffer = buffer.slice(idx + 1);
-            if (line.startsWith("data:")) {
-              const data = line.slice(5).trim();
-              if (!data || data === "[DONE]") continue;
-              try {
-                this.handlers?.onMessage(JSON.parse(data));
-              } catch {
-                // Ignore malformed stream events.
-              }
-            }
-          }
+          parser.push(decoder.decode(value, { stream: true }));
         }
+        parser.push(decoder.decode());
+        parser.end();
       } catch {
         // The GET stream is optional; servers that refuse it keep working
         // over POST responses.

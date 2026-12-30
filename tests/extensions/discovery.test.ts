@@ -176,6 +176,25 @@ test("cli paths can point at files or directories", () => {
   }
 });
 
+test("three colliding extension ids stay unique", () => {
+  const dir = tempDir();
+  try {
+    const files: string[] = [];
+    for (const folder of ["a", "b", "c"]) {
+      const nested = join(dir, folder);
+      mkdirSync(nested, { recursive: true });
+      const file = join(nested, "ext.js");
+      writeFileSync(file, "export default () => {};\n");
+      files.push(file);
+    }
+    const found = discoverExtensions({ cliPaths: files });
+    assert.equal(found.length, 3);
+    assert.equal(new Set(found.map((entry) => entry.id)).size, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("formats discovery results", () => {
   const dir = tempDir();
   try {

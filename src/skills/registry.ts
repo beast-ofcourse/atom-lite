@@ -87,12 +87,12 @@ function parseFrontmatter(text: string): {
   name?: string;
   description?: string;
 } {
-  const m = text.match(/^---\n([\s\S]*?)\n---/);
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!m) return {};
   const out: Record<string, string> = {};
   let key: string | undefined;
   let block: "folded" | "literal" | undefined;
-  for (const line of m[1].split("\n")) {
+  for (const line of m[1].split(/\r?\n/)) {
     const kv = line.match(/^(\w+):\s*(.*)$/);
     if (kv) {
       key = kv[1];

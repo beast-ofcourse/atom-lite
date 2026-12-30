@@ -51,6 +51,41 @@ test("OpenAI-compatible stream retries without stream_options and keeps usage", 
   }
 });
 
+test("OpenAI-compatible stream does not send a request for an already aborted signal", async () => {
+  let requests = 0;
+  const server = createServer((_req, res) => {
+    requests++;
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(
+      'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n',
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  try {
+    const adapter = new OpenAICompatibleAdapter({
+      id: "test",
+      baseUrl: `http://127.0.0.1:${port}`,
+      model: "test-model",
+    });
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(async () => {
+      for await (const _event of adapter.stream({
+        model: "test-model",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        signal: controller.signal,
+      })) {
+        // no events expected
+      }
+    }, /USER_CANCELLED/);
+    assert.equal(requests, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 // Regression: a gateway may close the stream right after the final data
 // line without a trailing newline; that chunk must not be dropped.
 test("OpenAI-compatible stream parses a final chunk with no trailing newline", async () => {

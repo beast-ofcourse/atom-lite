@@ -646,6 +646,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const requestId = resolveRequestId(request.requestId);
     const idleMs = resolveStreamIdleMs(request.options?.streamIdleMs);
     const post = async (): Promise<Response> => {
+      if (request.signal?.aborted) throw new Error("USER_CANCELLED");
       const controller = new AbortController();
       // Gateways that queue free-tier requests withhold response headers
       // until the first token is ready; aborting at a short fixed timeout

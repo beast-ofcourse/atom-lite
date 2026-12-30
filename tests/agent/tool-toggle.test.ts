@@ -629,6 +629,48 @@ test("disabled tools stay excluded after a toolset refresh (extension reload / M
   ]);
 });
 
+test("disabled MCP tools are not advertised in the MCP server list or instructions", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-mcp-prompt-"));
+  const mcp = makeTool("mcp__srv__find", {
+    exposure: "deferred",
+    description: "Server tools.",
+    mcpServer: {
+      name: "srv",
+      description: "Server description",
+      instructions: "SERVER_INSTRUCTIONS_MUST_NOT_LEAK",
+    },
+  });
+  const requests: ModelRequest[] = [];
+  const runtime = new AgentRuntime({
+    provider: new FakeProvider([{ text: "done" }], {
+      respond: capture(requests),
+    }),
+    workspace,
+    tools: [mcp],
+    disabledTools: ["mcp__srv__find"],
+    codeMode: { mode: "direct" },
+    backgroundTasks: null,
+  });
+  await runtime.runAgentTurn(
+    "hi",
+    new InMemorySession("mcp-disabled-session", workspace),
+    new AbortController().signal,
+  );
+
+  const all = requests[0]
+    .messages!.map((message) =>
+      typeof message.content === "string"
+        ? message.content
+        : (message.content ?? [])
+            .map((part) => (part.type === "text" ? part.text : ""))
+            .join(""),
+    )
+    .join("\n");
+  assert.ok(!all.includes("MCP servers:"));
+  assert.ok(!all.includes("Server description"));
+  assert.ok(!all.includes("SERVER_INSTRUCTIONS_MUST_NOT_LEAK"));
+});
+
 test("toggling a disabled alias target off and on keeps the tool blocked while off", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "tool-toggle-target-"));
   const shell = makeTool("shell");

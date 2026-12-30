@@ -333,6 +333,32 @@ test("reviewerBashAllowed permits guarded verification commands", () => {
   assert.equal(reviewerBashAllowed(undefined), false);
 });
 
+test("reviewerBashAllowed rejects quoting, grouping, wrapper, and assignment bypasses", () => {
+  for (const bad of [
+    "(rm -rf .)",
+    "(git reset --hard)",
+    '"rm" -rf .',
+    'r"m" -rf .',
+    'npm "install"',
+    "command rm -rf .",
+    "env rm -rf .",
+    "time rm -rf .",
+    "! rm -rf .",
+    "FOO=1 rm -rf .",
+  ]) {
+    assert.equal(reviewerBashAllowed(bad), false, bad);
+  }
+  for (const ok of [
+    'node -e "console.log(1)"',
+    'git status "--short"',
+    'npm run test -- "tests/runtime/goal-reviewer.test.ts"',
+    "FOO=1 npm test",
+    "git --no-pager diff HEAD",
+  ]) {
+    assert.equal(reviewerBashAllowed(ok), true, ok);
+  }
+});
+
 test("forcedReviewerPersona uses the guarded bash policy", () => {
   const fallback = forcedReviewerPersona(undefined);
   assert.equal(fallback.permissions, REVIEWER_FORCED_PERMISSIONS);

@@ -131,6 +131,22 @@ test("shared manager keeps its live lock map bounded across many paths", async (
   );
 });
 
+test("shared manager keeps its canonical key cache bounded across many paths", async () => {
+  const lm = new LockManager();
+  for (let i = 0; i < MAX_LOCK_CACHE_ENTRIES * 3; i++) {
+    const release = await lm.acquireWrite(
+      `/atom-lite-canonical-${i}/file.txt`,
+      signal,
+    );
+    release();
+  }
+  const stats = lm.cacheStats;
+  assert.ok(
+    stats.canonicalKeys <= MAX_LOCK_CACHE_ENTRIES,
+    `canonical key cache grew to ${stats.canonicalKeys}`,
+  );
+});
+
 test("eviction never drops a lock that is currently held", async () => {
   const lm = new LockManager();
   const heldKey = "/atom-lite-held/retained.txt";

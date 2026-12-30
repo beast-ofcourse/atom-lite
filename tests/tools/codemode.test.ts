@@ -4,6 +4,7 @@ import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
 import { readTool, bashTool } from "../../dist/tools/index.js";
+import { createCodeModeTool } from "../../dist/tools/codemode.js";
 import { BackgroundTaskManager } from "../../dist/runtime/background-tasks.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -211,6 +212,78 @@ test("Code Mode cancellation aborts the run", async () => {
   const promise = runtime.runAgentTurn("cancel", session, controller.signal);
   setTimeout(() => controller.abort(), 100);
   await assert.rejects(promise, /USER_CANCELLED/);
+});
+
+test("an already-aborted turn signal cancels Code Mode without running the script", async () => {
+  const dir = dirWithFiles({});
+  const fakeRuntime = {
+    setCodeModeCatalog() {},
+    getCodeModeContext() {
+      return null;
+    },
+    getDisabledTools() {
+      return [];
+    },
+    isToolDisabled() {
+      return false;
+    },
+    async runToolForCodeMode() {
+      throw new Error("unexpected tool call");
+    },
+  };
+  const tool = createCodeModeTool(fakeRuntime as any, []);
+  const controller = new AbortController();
+  controller.abort();
+  const result = await tool.execute(
+    { id: "e1", name: "execute", arguments: { code: "return 'ran';" } },
+    { workspace: dir, signal: controller.signal },
+  );
+  assert.equal(result.isError, true);
+  assert.equal(result.content, "USER_CANCELLED");
+});
+
+test("cancelling a Code Mode run without a task manager returns USER_CANCELLED", async () => {
+  const dir = dirWithFiles({});
+  const fakeRuntime = {
+    setCodeModeCatalog() {},
+    getCodeModeContext() {
+      return { workspace: dir, signal: new AbortController().signal };
+    },
+    getDisabledTools() {
+      return [];
+    },
+    isToolDisabled() {
+      return false;
+    },
+    async runToolForCodeMode() {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return "slow-done";
+    },
+  };
+  const slowTool = {
+    definition: {
+      name: "slow",
+      description: "slow",
+      parameters: { type: "object", properties: {} },
+    },
+    async execute(call: { id: string }) {
+      return { toolCallId: call.id, name: "slow", content: "slow-done" };
+    },
+  };
+  const tool = createCodeModeTool(fakeRuntime as any, [slowTool]);
+  const controller = new AbortController();
+  const pending = tool.execute(
+    {
+      id: "e1",
+      name: "execute",
+      arguments: { code: "return await tools.slow({});" },
+    },
+    { workspace: dir, signal: controller.signal },
+  );
+  setTimeout(() => controller.abort(), 20);
+  const result = await pending;
+  assert.equal(result.isError, true);
+  assert.equal(result.content, "USER_CANCELLED");
 });
 
 test("Code Mode keeps intermediate tool results out of the session", async () => {

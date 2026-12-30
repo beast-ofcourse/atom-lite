@@ -6,6 +6,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { basename, join, relative, resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
 
@@ -147,7 +148,10 @@ export function saveAttachmentBytes(
 ): { path: string; relativePath: string; size: number } {
   const dir = attachmentDirectory(workspace, sessionId);
   mkdirSync(dir, { recursive: true });
-  const target = join(dir, `${Date.now()}-${sanitizeAttachmentName(name)}`);
+  const target = join(
+    dir,
+    `${Date.now()}-${randomBytes(8).toString("hex")}-${sanitizeAttachmentName(name)}`,
+  );
   writeFileSync(target, bytes);
   return {
     path: target,

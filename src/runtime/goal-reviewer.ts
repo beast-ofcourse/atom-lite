@@ -86,6 +86,16 @@ const REVIEWER_BLOCKED_COMMANDS = new Set([
   "ssh",
   "scp",
   "rsync",
+  "command",
+  "builtin",
+  "env",
+  "time",
+  "nice",
+  "nohup",
+  "setsid",
+  "stdbuf",
+  "busybox",
+  "coproc",
 ]);
 
 const REVIEWER_BLOCKED_SUBCOMMANDS = new Set([
@@ -115,33 +125,94 @@ const REVIEWER_BLOCKED_SUBCOMMANDS = new Set([
  * destructive or state-changing tools. Test and build scripts can still have
  * side effects, so this is a guard, not a sandbox.
  */
+/**
+ * Split a single command into dequoted shell words, or return null when it
+ * contains quoting that does not close or shell syntax the reviewer must not
+ * use (operators, substitutions, grouping, escapes).
+ */
+function reviewerShellWords(command: string): string[] | null {
+  const words: string[] = [];
+  let current = "";
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (const char of command) {
+    if (
+      char === "\n" ||
+      char === "\r" ||
+      char === "\0" ||
+      char === "\\" ||
+      char === "$" ||
+      char === "`"
+    ) {
+      return null;
+    }
+    if (quote) {
+      if (char === quote) quote = null;
+      else current += char;
+      inToken = true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      inToken = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inToken) {
+        words.push(current);
+        current = "";
+        inToken = false;
+      }
+      continue;
+    }
+    if ("!;&|<>(){}".includes(char)) return null;
+    current += char;
+    inToken = true;
+  }
+  if (quote) return null;
+  if (inToken) words.push(current);
+  return words;
+}
+
 export function reviewerBashAllowed(command: unknown): boolean {
   if (typeof command !== "string") return false;
   const trimmed = command.trim();
-  if (!trimmed || /[\n\r;&|<>$`\\\0]/.test(trimmed)) return false;
+  if (!trimmed) return false;
+  const tokens = reviewerShellWords(trimmed);
+  if (!tokens || tokens.length === 0) return false;
+  let index = 0;
+  while (
+    index < tokens.length &&
+    /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[index])
+  ) {
+    index++;
+  }
+  if (index >= tokens.length) return false;
+  const argv = tokens.slice(index);
   if (
-    /\s--(output|ext-diff|textconv|pager|open-files-in-pager|write|fix)(\s|=|$)/.test(
-      trimmed,
+    argv.some((token) =>
+      /^--(output|ext-diff|textconv|pager|open-files-in-pager|write|fix)(=|$)/.test(
+        token,
+      ),
     )
   ) {
     return false;
   }
-  const tokens = trimmed.split(/\s+/);
-  const binary = tokens[0].split("/").pop() ?? "";
+  const binary = argv[0].split("/").pop() ?? "";
   if (
     (binary === "sed" || binary === "perl") &&
-    tokens.slice(1).some((token) => /^-(i|--in-place)/.test(token))
+    argv.slice(1).some((token) => /^-(i|--in-place)/.test(token))
   ) {
     return false;
   }
   if (binary === "git") {
-    return /^(?:\S*\/)?git (--no-pager )?(status|diff|log)(\s+.*)?$/.test(
-      trimmed,
-    );
+    const rest = argv.slice(1);
+    const action = rest[0] === "--no-pager" ? rest[1] : rest[0];
+    return action === "status" || action === "diff" || action === "log";
   }
   if (REVIEWER_BLOCKED_COMMANDS.has(binary)) return false;
 
-  const args = tokens.slice(1).filter((token) => !token.startsWith("-"));
+  const args = argv.slice(1).filter((token) => !token.startsWith("-"));
   const sub = args[0] ?? "";
   if (REVIEWER_BLOCKED_SUBCOMMANDS.has(sub)) return false;
   if (

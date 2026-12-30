@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpManager } from "../../dist/mcp/manager.js";
+import { McpClient } from "../../dist/mcp/client.js";
+import { HttpTransport } from "../../dist/mcp/http-transport.js";
 import { McpServerConfigSchema } from "../../dist/config/schema.js";
 import { createMcpTools } from "../../dist/mcp/tools.js";
 import { createMcpHttpFixture } from "../fixtures/mcp-http-fixture.mjs";
@@ -308,5 +310,191 @@ test("redirects to another origin never forward credentials or custom headers", 
     await manager.close();
     await source.close();
     await target.close();
+  }
+});
+
+test("chained redirects never restore credentials when staying on the redirected origin", async () => {
+  const middleOptions: Record<string, unknown> = {};
+  const middle: any = createMcpHttpFixture(middleOptions);
+  const { url: middleUrl } = await middle.listen();
+  const middleOrigin = new URL(middleUrl).origin;
+  middleOptions.redirectTarget = `${middleOrigin}/target`;
+  const source: any = createMcpHttpFixture({
+    redirectTarget: `${middleOrigin}/redirect`,
+  });
+  const { url: sourceUrl } = await source.listen();
+  const manager = new McpManager({
+    servers: {
+      remote: cfg({
+        url: sourceUrl.replace(/\/mcp$/, "/redirect"),
+        headers: {
+          Authorization: "Bearer hop-secret",
+          "X-Custom": "hop-value",
+        },
+        oauth: false,
+      }),
+    },
+  });
+  try {
+    await manager.syncTools();
+    assert.equal(manager.status()[0].state, "ready");
+    const arrived = middle.state.requests.find(
+      (r: any) => r.path === "/target" && r.json?.method === "initialize",
+    );
+    assert.ok(arrived, "initialize reached the second-hop target");
+    assert.equal(arrived.headers.authorization, undefined);
+    assert.equal(arrived.headers["x-custom"], undefined);
+  } finally {
+    await manager.close();
+    await source.close();
+    await middle.close();
+  }
+});
+
+test("the notification GET stream carries the negotiated protocol version", async () => {
+  const fixture: any = createMcpHttpFixture({ sseStream: true });
+  const { url } = await fixture.listen();
+  const manager = new McpManager({ servers: { remote: cfg({ url }) } });
+  try {
+    await manager.syncTools();
+    for (
+      let i = 0;
+      i < 50 && !fixture.state.requests.some((r: any) => r.method === "GET");
+      i++
+    ) {
+      await tick(10);
+    }
+    const getRequest = fixture.state.requests.find(
+      (r: any) => r.method === "GET",
+    );
+    assert.ok(getRequest, "GET stream opened");
+    assert.equal(getRequest.headers["mcp-protocol-version"], "2025-11-25");
+  } finally {
+    await manager.close();
+    await fixture.close();
+  }
+});
+
+test("multi-line SSE notifications on the GET stream parse across chunks", async () => {
+  const encoder = new TextEncoder();
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const fetchFn = async (_input: any, init: any) => {
+    if (init.method === "GET") {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streamController = controller;
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    const message = JSON.parse(String(init.body));
+    if (message.method === "initialize") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            serverInfo: {},
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(null, { status: 202 });
+  };
+  const transport = new HttpTransport({
+    url: "https://mcp.example.test/mcp",
+    fetchFn: fetchFn as any,
+  });
+  const client = new McpClient(transport);
+  await client.connect({ startupTimeoutMs: 1000 });
+  try {
+    const notification = new Promise<unknown>((resolve) => {
+      client.onNotification("notifications/tools/list_changed", resolve);
+    });
+    for (let i = 0; i < 50 && !streamController; i++) {
+      await tick(10);
+    }
+    assert.ok(streamController, "GET stream opened");
+    const lines = JSON.stringify(
+      {
+        jsonrpc: "2.0",
+        method: "notifications/tools/list_changed",
+        params: { ok: true },
+      },
+      null,
+      2,
+    ).split("\n");
+    const event = `event: message\n${lines.map((line) => `data: ${line}`).join("\n")}\n\n`;
+    streamController.enqueue(encoder.encode(event.slice(0, 17)));
+    streamController.enqueue(encoder.encode(event.slice(17, 43)));
+    streamController.enqueue(encoder.encode(event.slice(43)));
+    const params = await Promise.race([
+      notification,
+      tick(1000).then(() => {
+        throw new Error("notification not delivered");
+      }),
+    ]);
+    assert.deepEqual(params, { ok: true });
+  } finally {
+    await client.close();
+  }
+});
+
+test("multi-line SSE data events are joined before JSON parsing", async () => {
+  const fetchFn = async (_input: any, init: any) => {
+    if (init.method === "GET") return new Response(null, { status: 405 });
+    const message = JSON.parse(String(init.body));
+    if (message.method === "initialize") {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: {
+            protocolVersion: "2025-11-25",
+            capabilities: {},
+            serverInfo: {},
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (message.method === "tools/list") {
+      const lines = JSON.stringify(
+        {
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { tools: [{ name: "echo" }] },
+        },
+        null,
+        2,
+      ).split("\n");
+      const data = lines.map((line) => `data: ${line}`).join("\n");
+      return new Response(`event: message\n${data}\n\n`, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    return new Response(null, { status: 202 });
+  };
+  const transport = new HttpTransport({
+    url: "https://mcp.example.test/mcp",
+    fetchFn: fetchFn as any,
+  });
+  const client = new McpClient(transport);
+  await client.connect({ startupTimeoutMs: 1000 });
+  try {
+    const tools = await client.listTools({ timeoutMs: 1000 });
+    assert.deepEqual(
+      tools.map((tool) => tool.name),
+      ["echo"],
+    );
+  } finally {
+    await client.close();
   }
 });

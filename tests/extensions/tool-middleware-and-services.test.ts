@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ExtensionLoader } from "../../dist/extensions/loader.js";
 import { resolveModelTools } from "../../dist/extensions/tool-adapter.js";
+import { satisfiesVersion } from "../../dist/extensions/services.js";
 import type { Tool } from "../../dist/tools/types.js";
 
 const isolatedHome = mkdtempSync(join(tmpdir(), "atom-test-home-"));
@@ -284,6 +285,15 @@ test("cyclic service dependencies are reported with a typed error", async () => 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("caret ranges follow semver for 0.x versions", () => {
+  assert.equal(satisfiesVersion("1.9.0", "^1.2.0"), true);
+  assert.equal(satisfiesVersion("2.0.0", "^1.2.0"), false);
+  assert.equal(satisfiesVersion("0.2.5", "^0.2.0"), true);
+  assert.equal(satisfiesVersion("0.3.0", "^0.2.0"), false);
+  assert.equal(satisfiesVersion("0.0.4", "^0.0.4"), true);
+  assert.equal(satisfiesVersion("0.0.5", "^0.0.4"), false);
 });
 
 test("unload and reload remove middleware and services with their extension set", async () => {

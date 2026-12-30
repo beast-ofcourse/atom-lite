@@ -14,8 +14,14 @@ export const UNREACHABLE_WINDOW_MS = 60 * 60_000;
 export const UNREACHABLE_MAX_DELAY_MS = 30_000;
 export const MAX_TIMEOUT_RETRIES = 3;
 export const MAX_ONE_SHOT_RETRIES = 3;
+export const RATE_LIMIT_FLOOR_MS = 5_000;
+export const RATE_LIMIT_FLOOR_MAX_MS = 60_000;
 export const RETRY_JITTER_MIN = 0.8;
 export const RETRY_JITTER_MAX = 1.2;
+
+function rateLimitFloorMs(attempt: number): number {
+  return Math.min(RATE_LIMIT_FLOOR_MS * 2 ** attempt, RATE_LIMIT_FLOOR_MAX_MS);
+}
 
 export function retryDelayMs(
   response: Response,
@@ -30,7 +36,7 @@ export function retryDelayMs(
   // Queued lanes occupy downstream concurrency for tens of seconds, so a
   // sub-second 429 retry only re-queues and burns the attempt budget.
   return response.status === 429
-    ? Math.min(Math.max(exp, 5_000 * 2 ** attempt), MAX_RETRY_AFTER_MS)
+    ? Math.min(Math.max(exp, rateLimitFloorMs(attempt)), MAX_RETRY_AFTER_MS)
     : Math.min(exp, MAX_RETRY_AFTER_MS);
 }
 
@@ -147,14 +153,14 @@ export class ProviderRetryPolicy {
         exhausted: true,
       };
     }
-    const base = Math.min(
-      this.baseDelayMs * 2 ** this.generalRetries,
-      this.maxDelayMs,
-    );
+    const retryIndex = this.generalRetries;
+    const base = Math.min(this.baseDelayMs * 2 ** retryIndex, this.maxDelayMs);
     this.generalRetries += 1;
     this.attempts += 1;
 
-    const isTimeout = error.transportCode === "Timeout";
+    const isTimeout =
+      error.transportCode === "Timeout" ||
+      error.transportCode?.toUpperCase() === "ETIMEDOUT";
     if (isTimeout) {
       this.timeoutRetries += 1;
       if (this.timeoutRetries > this.maxTimeoutRetries) {
@@ -169,6 +175,9 @@ export class ProviderRetryPolicy {
     }
 
     let delayMs = this.jittered(base);
+    if (error.status === 429) {
+      delayMs = Math.max(delayMs, rateLimitFloorMs(retryIndex));
+    }
     if (
       (error.kind === "rate_limit" || error.kind === "provider_internal") &&
       error.retryAfterMs !== undefined
@@ -241,8 +250,7 @@ function isSafeOneShotRetry(error: ProviderError): boolean {
     if (error.delivery === "not-sent") return true;
     return (
       error.transportCode === "ECONNREFUSED" ||
-      error.transportCode === "ENOTFOUND" ||
-      error.transportCode === "EAI_AGAIN"
+      isUnreachableCode(error.transportCode)
     );
   }
   return false;

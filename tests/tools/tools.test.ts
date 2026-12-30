@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,7 +15,11 @@ import {
   editTool,
   bashTool,
 } from "../../dist/tools/index.js";
-import { packageDocsDir } from "../../dist/config/paths.js";
+import {
+  packageDocsDir,
+  packageExamplesDir,
+  packageRoot,
+} from "../../dist/config/paths.js";
 
 function ctx(workspace: string) {
   return { workspace, signal: new AbortController().signal };
@@ -237,6 +247,27 @@ test("path escape rejected", async () => {
   assert.match(r.content, /PATH_OUTSIDE_WORKSPACE/);
 });
 
+test("workspace files whose names start with two dots are readable and writable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  writeFileSync(join(dir, "..notes.txt"), "hidden by name only\n");
+  const r = await readTool.execute(
+    { id: "1", name: "read", arguments: { path: "..notes.txt" } },
+    ctx(dir),
+  );
+  assert.ok(!r.isError, r.content);
+  assert.match(r.content, /1: hidden by name only/);
+  const w = await writeTool.execute(
+    {
+      id: "2",
+      name: "write",
+      arguments: { path: "..created.txt", content: "ok" },
+    },
+    ctx(dir),
+  );
+  assert.ok(!w.isError, w.content);
+  assert.equal(readFileSync(join(dir, "..created.txt"), "utf8"), "ok");
+});
+
 test("read allows shipped package docs by absolute path, write stays workspace-only", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-"));
   const docPath = join(packageDocsDir(), "extensions.md");
@@ -259,6 +290,32 @@ test("read allows shipped package docs by absolute path, write stays workspace-o
   );
   assert.equal(w.isError, true);
   assert.match(w.content, /PATH_OUTSIDE_WORKSPACE/);
+});
+
+test("read allows only shipped package docs and examples outside the workspace", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const rootPkg = await readTool.execute(
+    {
+      id: "1",
+      name: "read",
+      arguments: { path: join(packageRoot(), "package.json"), limit: 1 },
+    },
+    ctx(dir),
+  );
+  assert.equal(rootPkg.isError, true);
+  assert.match(rootPkg.content, /PATH_OUTSIDE_WORKSPACE/);
+  const examples = await readTool.execute(
+    {
+      id: "2",
+      name: "read",
+      arguments: {
+        path: join(packageExamplesDir(), "extensions", "hello.ts"),
+        limit: 1,
+      },
+    },
+    ctx(dir),
+  );
+  assert.ok(!examples.isError, examples.content);
 });
 
 test("symlink escape rejected", async () => {
@@ -427,6 +484,23 @@ test("bash gives stdin-reading commands EOF instead of hanging", async () => {
   const elapsed = Date.now() - start;
   assert.ok(elapsed < 6000, `took ${elapsed}ms`);
   assert.match(r.content, /exit_code: 0/);
+});
+
+test("bash with an already-aborted turn signal does not start the command", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const controller = new AbortController();
+  controller.abort();
+  const r = await bashTool.execute(
+    {
+      id: "1",
+      name: "bash",
+      arguments: { command: "echo ran > marker.txt" },
+    },
+    { ...ctx(dir), signal: controller.signal },
+  );
+  assert.equal(r.isError, true);
+  assert.equal(r.content, "USER_CANCELLED");
+  assert.equal(existsSync(join(dir, "marker.txt")), false);
 });
 
 test("write and edit attach pre-computed diffs to the result", async () => {

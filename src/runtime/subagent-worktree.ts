@@ -173,6 +173,11 @@ async function repoTopLevel(workspace: string): Promise<string> {
   return (await git(workspace, ["rev-parse", "--show-toplevel"])).trim();
 }
 
+async function repoPrefix(workspace: string): Promise<string> {
+  const prefix = (await git(workspace, ["rev-parse", "--show-prefix"])).trim();
+  return prefix.replace(/\/+$/, "");
+}
+
 export class SubagentWorktreeService {
   readonly baseDir: string;
   readonly registryPath: string;
@@ -457,8 +462,10 @@ export class SubagentWorktreeService {
     }
 
     let top: string;
+    let prefix: string;
     try {
       top = await repoTopLevel(parent);
+      prefix = await repoPrefix(parent);
     } catch (error) {
       throw new SubagentWorktreeError(
         "APPLY_CONFLICT",
@@ -466,11 +473,14 @@ export class SubagentWorktreeService {
         { paths: changedFiles, error: errorDetails(error) },
       );
     }
+    // Patch paths are relative to the parent workspace, which may be a
+    // subdirectory of the repository root.
+    const directoryArgs = prefix ? [`--directory=${prefix}`] : [];
 
     // A retry after a crash between `git apply` and the registry update
     // observes the patch already present; complete the receipt instead of
     // reporting a conflict or applying it twice.
-    if (await patchAlreadyApplied(top, record.patchPath)) {
+    if (await patchAlreadyApplied(top, record.patchPath, directoryArgs)) {
       return this.markApplied(record);
     }
     if (!existsSync(record.worktreePath)) {
@@ -504,11 +514,18 @@ export class SubagentWorktreeService {
     }
 
     try {
-      await git(top, ["apply", "--check", "--binary", record.patchPath]);
+      await git(top, [
+        "apply",
+        "--check",
+        "--binary",
+        ...directoryArgs,
+        record.patchPath,
+      ]);
       await git(top, [
         "apply",
         "--binary",
         "--whitespace=nowarn",
+        ...directoryArgs,
         record.patchPath,
       ]);
     } catch (error) {
@@ -745,6 +762,7 @@ export class SubagentWorktreeService {
 async function patchAlreadyApplied(
   workspace: string,
   patchPath: string,
+  directoryArgs: string[] = [],
 ): Promise<boolean> {
   try {
     await git(workspace, [
@@ -752,6 +770,7 @@ async function patchAlreadyApplied(
       "--reverse",
       "--check",
       "--binary",
+      ...directoryArgs,
       patchPath,
     ]);
     return true;

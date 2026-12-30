@@ -4,7 +4,7 @@
 // and a durable reload cannot resurrect the dropped turn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -116,6 +116,66 @@ test("truncate still cuts events when messages were already shortened (undo orde
     session.events.filter((e) => e.type === "user_message").length,
     1,
   );
+});
+
+test("truncating a foreign-header session preserves its leading header", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-lite-truncate-foreign-"));
+  try {
+    const file = join(dir, "foreign.jsonl");
+    const header = {
+      type: "session",
+      version: 1,
+      id: "foreign",
+      timestamp: "2026-02-02T00:00:00.000Z",
+      createdAt: "2026-02-02T00:00:00.000Z",
+      workspace: "/foreign-proj",
+      provider: "openai",
+      parentSession: "origin-session",
+      cwd: "/foreign-proj",
+    };
+    writeFileSync(
+      file,
+      [
+        header,
+        {
+          type: "user_message",
+          id: "f1",
+          parentId: null,
+          timestamp: "2026-02-02T00:01:00.000Z",
+          sessionId: "foreign",
+          seq: 2,
+          message: user("one"),
+        },
+        {
+          type: "assistant_message",
+          id: "f2",
+          parentId: "f1",
+          timestamp: "2026-02-02T00:02:00.000Z",
+          sessionId: "foreign",
+          seq: 3,
+          message: assistant("two"),
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join("\n") + "\n",
+    );
+    const store = new JsonlSessionStore({ rootDir: dir });
+    const resumed = store.resume("foreign");
+    assert.ok(resumed);
+    await resumed.truncateToMessageCount?.(1);
+    resumed.releaseLock?.();
+
+    const firstLine = JSON.parse(readFileSync(file, "utf8").split("\n")[0]);
+    assert.equal(firstLine.type, "session");
+    const reopened = store.resume("foreign");
+    assert.ok(reopened);
+    assert.equal(reopened.workspace, "/foreign-proj");
+    assert.equal(reopened.provider, "openai");
+    assert.equal(reopened.parentSession, "origin-session");
+    reopened.releaseLock?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("in-memory truncate mirrors durable semantics", async () => {

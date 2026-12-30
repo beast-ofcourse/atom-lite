@@ -7,6 +7,7 @@ import {
 } from "../../dist/providers/provider-error.js";
 import {
   ProviderRetryPolicy,
+  retryDelayMs,
   retryOneShot,
   withProviderRetry,
 } from "../../dist/providers/retry.js";
@@ -81,6 +82,48 @@ test("ProviderRetryPolicy follows OpenCode general backoff and retry count", () 
   );
   assert.equal(last?.retry, false);
   assert.equal(last?.exhausted, true);
+});
+
+test("ProviderRetryPolicy applies the 429 floor and caps it at 60 seconds", () => {
+  const policy = new ProviderRetryPolicy({
+    jitter: false,
+    now: () => 0,
+  });
+  const error = providerHttpError(429, "slow down");
+  const delays = Array.from(
+    { length: 7 },
+    () => policy.decide(error, { allowRetry: true }).delayMs,
+  );
+  assert.deepEqual(delays, [5000, 10000, 20000, 40000, 60000, 60000, 60000]);
+});
+
+test("retryDelayMs caps the 429 floor at 60 seconds", () => {
+  const response = {
+    status: 429,
+    headers: new Headers(),
+  } as Parameters<typeof retryDelayMs>[0];
+  assert.equal(retryDelayMs(response, 4, 500), 60000);
+});
+
+test("parseRetryAfterMs ignores an HTTP date in the past", () => {
+  const past = new Date(Date.now() - 5000).toUTCString();
+  assert.equal(
+    parseRetryAfterMs(new Headers({ "retry-after": past })),
+    undefined,
+  );
+});
+
+test("ProviderRetryPolicy caps ETIMEDOUT transport timeouts at three retries", () => {
+  const policy = new ProviderRetryPolicy({ jitter: false, now: () => 0 });
+  const timeout = new ProviderError("transport", "connect ETIMEDOUT", {
+    transportCode: "ETIMEDOUT",
+    delivery: "ambiguous",
+  });
+  const decisions = Array.from(
+    { length: 4 },
+    () => policy.decide(timeout, { allowRetry: true }).retry,
+  );
+  assert.deepEqual(decisions, [true, true, true, false]);
 });
 
 test("ProviderRetryPolicy honors Retry-After up to 15 minutes", () => {
@@ -182,6 +225,27 @@ test("retryOneShot retries only failures the provider did not run", async () => 
   );
   assert.equal(result, "ok");
   assert.equal(calls, 3);
+});
+
+test("retryOneShot retries no-route transport failures", async () => {
+  for (const transportCode of ["ENETUNREACH", "EHOSTUNREACH", "ENETDOWN"]) {
+    let calls = 0;
+    const result = await retryOneShot(
+      async () => {
+        calls++;
+        if (calls === 1) {
+          throw new ProviderError("transport", "network unreachable", {
+            transportCode,
+            delivery: "ambiguous",
+          });
+        }
+        return "ok";
+      },
+      { jitter: false, sleep: async () => {} },
+    );
+    assert.equal(result, "ok", transportCode);
+    assert.equal(calls, 2, transportCode);
+  }
 });
 
 test("retryOneShot does not retry a generic 500", async () => {

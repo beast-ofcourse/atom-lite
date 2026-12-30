@@ -187,6 +187,29 @@ test("clipboard image import enforces the size and count caps", async () => {
   }
 });
 
+test("clipboard refuses an empty file with the empty message, not the size cap", async () => {
+  const root = tempDir();
+  try {
+    const workspace = join(root, "project");
+    mkdirSync(workspace, { recursive: true });
+    const empty = join(workspace, "empty.txt");
+    writeFileSync(empty, "");
+    const imported = await importClipboardAttachments({
+      workspace,
+      sessionId: "session-1",
+      clipboard: { getFilePaths: async () => [empty] },
+      platform: "linux",
+      env: {},
+    });
+    assert.equal(imported.attachments.length, 0);
+    assert.deepEqual(imported.errors, [
+      `attachment unavailable: ${empty} is empty`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("clipboard file paths inside the workspace are referenced in place and outside files are copied", async () => {
   const root = tempDir();
   try {

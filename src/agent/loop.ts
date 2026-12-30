@@ -258,7 +258,9 @@ function truncateToolOutput(content: string, limit: number): string {
   const buf = Buffer.from(content, "utf8");
   const noticeReserve = 80;
   if (limit <= noticeReserve) {
-    return buf.subarray(0, limit).toString("utf8");
+    let headEnd = Math.max(0, Math.min(limit, buf.length));
+    while (headEnd > 0 && (buf[headEnd] & 0xc0) === 0x80) headEnd--;
+    return buf.subarray(0, headEnd).toString("utf8");
   }
   let headBytes = Math.ceil((limit - noticeReserve) * 0.6);
   let tailBytes = limit - noticeReserve - headBytes;
@@ -614,6 +616,10 @@ export class AgentRuntime {
   private deadline: number | null = null;
   private totalTokensUsed: number;
   private contextManager: ContextManager;
+  private pendingCompactionFailure: {
+    model: string;
+    strategy: string;
+  } | null = null;
   /** System prompt without host environment or persona, used when recomposing. */
   private rawSystemPrompt: string;
   /** System prompt without any persona body, used when recomposing. */
@@ -742,6 +748,11 @@ export class AgentRuntime {
     this.contextManager.setCompactionLifecycleCallback((phase, detail) => {
       if (phase === "started") {
         this.onEvent?.({ type: "context_compaction_started", ...detail });
+      } else {
+        this.pendingCompactionFailure = {
+          model: detail.model,
+          strategy: detail.strategy,
+        };
       }
     });
     this.rawSystemPrompt =
@@ -926,6 +937,17 @@ export class AgentRuntime {
       tokens: usage.tokens,
       contextWindow: usage.contextWindow,
       percent: usage.percent,
+    });
+  }
+
+  private emitCompactionFailure(reason: string): void {
+    const detail = this.pendingCompactionFailure;
+    this.pendingCompactionFailure = null;
+    this.onEvent?.({
+      type: "context_compaction_failed",
+      model: detail?.model ?? this.model,
+      strategy: detail?.strategy ?? "summary",
+      reason,
     });
   }
 
@@ -1643,6 +1665,7 @@ export class AgentRuntime {
         this.providerTools().map((tool) => tool.definition),
       ),
     );
+    this.pendingCompactionFailure = null;
     const summary = await this.contextManager.compactHistory(
       this.workspace,
       sessionContextMessages(session),
@@ -1652,12 +1675,7 @@ export class AgentRuntime {
     this.consumeEnabledToolsHint();
     const compactFailure = this.contextManager.consumeCompactionFailure();
     if (compactFailure) {
-      this.onEvent?.({
-        type: "context_compaction_failed",
-        model: this.model,
-        strategy: "summary",
-        reason: compactFailure,
-      });
+      this.emitCompactionFailure(compactFailure);
     }
     if (summary) {
       // Manual compaction replaces the context; stale occupancy must not
@@ -2200,8 +2218,13 @@ export class AgentRuntime {
 
   /** Rebuild footer totals from persisted usage events after a session switch. */
   private restoreUsageTotals(session: unknown): void {
+    this.contextUsed = undefined;
+    this.contextManager.resetUsage();
     const events = activeSessionEvents(session);
-    if (!events) return;
+    if (!events) {
+      this.emitContextUsage();
+      return;
+    }
     let input = 0;
     let output = 0;
     let cacheRead = 0;
@@ -2348,7 +2371,7 @@ export class AgentRuntime {
     >();
     for (const tool of this.tools) {
       const metadata = tool.mcpServer;
-      if (!metadata) continue;
+      if (!metadata || this.isToolDisabled(tool.definition.name)) continue;
       const exposure = effectiveExposure(tool);
       const server = servers.get(metadata.name) ?? {
         deferred: false,
@@ -2392,6 +2415,7 @@ export class AgentRuntime {
     for (const tool of this.tools) {
       const metadata = tool.mcpServer;
       if (!metadata?.instructions) continue;
+      if (this.isToolDisabled(tool.definition.name)) continue;
       const exposure = effectiveExposure(tool);
       if (exposure === "hidden") continue;
       const entry = servers.get(metadata.name) ?? {
@@ -2843,6 +2867,7 @@ export class AgentRuntime {
         const buildStartedAt = Date.now();
         const postBatchTailMs =
           lastBatchEndedAt === null ? 0 : buildStartedAt - lastBatchEndedAt;
+        this.pendingCompactionFailure = null;
         const messages = await this.contextManager.build(
           this.workspace,
           sessionContextMessages(session),
@@ -2860,12 +2885,7 @@ export class AgentRuntime {
         // A failed compaction must not strand the turn; proceed with the
         // trimmed/current context rather than re-summarizing in this step.
         if (failure) {
-          this.onEvent?.({
-            type: "context_compaction_failed",
-            model: this.model,
-            strategy: "summary",
-            reason: failure,
-          });
+          this.emitCompactionFailure(failure);
         }
         if (this.contextManager.consumeCompaction()) {
           // Prefer an estimate over "unknown" so the TUI keeps showing a

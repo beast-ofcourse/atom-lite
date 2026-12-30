@@ -189,6 +189,10 @@ export class LockManager {
       return cached;
     }
     const k = canonical(key);
+    if (this.canonicalCache.size >= MAX_LOCK_CACHE_ENTRIES) {
+      const oldest = this.canonicalCache.keys().next().value;
+      if (oldest !== undefined) this.canonicalCache.delete(oldest);
+    }
     this.canonicalCache.set(key, k);
     return k;
   }

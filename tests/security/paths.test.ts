@@ -73,3 +73,16 @@ test("isWithinWorkspace: workspace root itself is allowed", () => {
     rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test("isWithinWorkspace: names starting with two dots are not parent escapes", () => {
+  const ws = mkdtempSync(join(tmpdir(), "atom-paths-"));
+  try {
+    assert.equal(isWithinWorkspace(ws, "..notes.txt"), true);
+    assert.equal(isWithinWorkspace(ws, "..notes/file.txt"), true);
+    assert.equal(isWithinWorkspace(ws, "..."), true);
+    assert.equal(isWithinWorkspace(ws, ".."), false);
+    assert.equal(isWithinWorkspace(ws, "../outside.txt"), false);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});

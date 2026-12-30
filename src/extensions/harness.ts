@@ -6,6 +6,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   ExtensionLoader,
   type ExtensionDiagnostic,
@@ -135,7 +136,7 @@ function createAssert(
     },
     deepEqual(actual, expected, message) {
       count.value++;
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      if (!isDeepStrictEqual(actual, expected)) {
         fail(
           message ??
             `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`,
@@ -254,6 +255,9 @@ export async function runExtensionTest(
       cwd: temp,
       userDir: join(temp, "user"),
       agentDir: join(temp, "agent"),
+      trustedProjects: [],
+      deniedProjects: [],
+      installedDeclarations: [],
       hasUI: true,
       uiFactory: (registries, ctx) =>
         createDefaultExtensionUI(registries, ctx, uiCallbacks),

@@ -226,7 +226,7 @@ writeFileSync(
     },
     subagents: {
       maxConcurrent: 2,
-      timeoutMs: 500,
+      timeoutMs: 3000,
       isolation: "shared",
     },
   }),

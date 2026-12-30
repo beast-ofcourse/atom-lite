@@ -2527,6 +2527,7 @@ test("prompt rewrite runs through the hidden model and stays controller-only", a
 test("/btw answers a side question without touching session history", async () => {
   const calls: ModelRequest[] = [];
   const built = buildRuntime([], {
+    tools: [echoTool()],
     provider: new FakeProvider([{ text: "side answer" }], {
       respond: (request) => {
         calls.push(request);
@@ -2557,6 +2558,7 @@ test("/btw answers a side question without touching session history", async () =
       ),
       true,
     );
+    assert.equal(calls[0].tools?.length ?? 0, 0);
     assert.equal(
       viewer.messages.some((message) => message.type === "btw_answer"),
       false,

@@ -499,7 +499,7 @@ export class BackgroundTaskManager {
         record.error = "PROCESS_LOST_ON_RESTART";
         record.finishedAt = Date.now();
         record.durationMs = Math.max(0, record.finishedAt - record.startedAt);
-        if (record.type === "subagent" && !record.envelope) {
+        if (record.type === "subagent") {
           record.envelope = lostSubagentEnvelope(record);
         }
         this.persist(record);
@@ -534,6 +534,10 @@ export class BackgroundTaskManager {
         agent: record.agent,
         description: record.description,
         metadata: record.metadata,
+        ...(record.timeoutMs !== undefined
+          ? { timeoutMs: record.timeoutMs }
+          : {}),
+        ...(record.round !== undefined ? { round: record.round } : {}),
         recovery: descriptor,
         run: () => run,
       });
@@ -1024,12 +1028,30 @@ export class BackgroundTaskManager {
     child.stdout?.on("data", (c: Buffer) => append(c));
     child.stderr?.on("data", (c: Buffer) => append(c));
 
-    child.on("exit", (code, signal) => {
+    let closeGuard: NodeJS.Timeout | undefined;
+    const clearCloseGuard = (): void => {
+      if (closeGuard) clearTimeout(closeGuard);
+      closeGuard = undefined;
+    };
+    // Wait for 'close' so the last stdout/stderr chunks are recorded before
+    // settling. If a descendant keeps the pipes open after the child exits,
+    // destroy them after a short grace instead of hanging the job.
+    child.on("exit", () => {
+      if (closeGuard) return;
+      closeGuard = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, 500);
+      closeGuard.unref();
+    });
+    child.on("close", (code, signal) => {
+      clearCloseGuard();
       if (signal) this.settle(task, "cancelled", code, signal);
       else if (code === 0) this.settle(task, "completed", code, null);
       else this.settle(task, "failed", code, null, "COMMAND_FAILED");
     });
     child.on("error", (err) => {
+      clearCloseGuard();
       const text = `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`;
       this.recordOutput(task, text, outputPath);
       this.settle(task, "failed", null, null, "COMMAND_FAILED");

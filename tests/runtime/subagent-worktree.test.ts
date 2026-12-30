@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -448,6 +449,51 @@ test("isGitWorkspace distinguishes git work trees from plain directories", async
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(plain, { recursive: true, force: true });
+  }
+});
+
+test("apply lands a worktree patch in a subdirectory workspace, not the repository root", async () => {
+  const parent = initRepo();
+  const sub = join(parent, "sub");
+  mkdirSync(sub);
+  writeFileSync(join(parent, "a.txt"), "base\n");
+  writeFileSync(join(sub, "a.txt"), "base\n");
+  git(parent, ["add", "-A"]);
+  git(parent, ["commit", "-qm", "initial"]);
+  const baseDir = mkdtempSync(join(tmpdir(), "atom-wt-subdir-base-"));
+  const service = new SubagentWorktreeService({ baseDir });
+  try {
+    const record = await service.create(sub, "task-1", await baselineOf(sub));
+    writeFileSync(join(record.worktreePath, "a.txt"), "worker edit\n");
+    await service.finalize(record);
+
+    const applied = await service.apply("task-1", sub);
+    assert.equal(applied.state, "applied");
+    assert.equal(readFileSync(join(sub, "a.txt"), "utf8"), "worker edit\n");
+    assert.equal(readFileSync(join(parent, "a.txt"), "utf8"), "base\n");
+  } finally {
+    cleanup(parent, baseDir);
+  }
+});
+
+test("a dirty subdirectory workspace seeds its worktree from the dirty baseline", async () => {
+  const parent = initRepo();
+  const sub = join(parent, "sub");
+  mkdirSync(sub);
+  writeFileSync(join(sub, "a.txt"), "committed\n");
+  git(parent, ["add", "-A"]);
+  git(parent, ["commit", "-qm", "initial"]);
+  writeFileSync(join(sub, "a.txt"), "dirty\n");
+  const baseDir = mkdtempSync(join(tmpdir(), "atom-wt-subdir-dirty-base-"));
+  const service = new SubagentWorktreeService({ baseDir });
+  try {
+    const record = await service.create(sub, "task-1", await baselineOf(sub));
+    assert.equal(
+      readFileSync(join(record.worktreePath, "a.txt"), "utf8"),
+      "dirty\n",
+    );
+  } finally {
+    cleanup(parent, baseDir);
   }
 });
 

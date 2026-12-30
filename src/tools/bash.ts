@@ -155,6 +155,13 @@ export const bashTool: Tool = {
       };
     }
     const { command, cwd, timeout_ms, background } = parsed.data;
+    const cancelled = (): ToolResult => ({
+      toolCallId: call.id,
+      name: "bash",
+      content: "USER_CANCELLED",
+      isError: true,
+    });
+    if (ctx.signal.aborted) return cancelled();
     if (background) {
       if (!ctx.backgroundTasks) {
         return {
@@ -202,6 +209,7 @@ export const bashTool: Tool = {
           isError: true,
         };
       }
+      if (ctx.signal.aborted) return cancelled();
       try {
         const task = ctx.backgroundTasks.start(
           command,
@@ -255,6 +263,7 @@ export const bashTool: Tool = {
         };
       }
     }
+    if (ctx.signal.aborted) return cancelled();
     let invocation: ReturnType<typeof shellInvocation>;
     try {
       invocation = shellInvocation(command, ctx.shell);

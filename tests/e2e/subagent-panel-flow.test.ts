@@ -35,6 +35,7 @@ function sse(response: Record<string, unknown>): string {
 async function startStub() {
   const parentPrompts: string[] = [];
   const abortedWorkers: string[] = [];
+  const startedWorkers: string[] = [];
   const server: Server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -60,6 +61,7 @@ async function startStub() {
         (payload.messages ?? []).filter((m: any) => m.role === "user"),
       );
       if (userText.includes("SLOW-WORKER")) {
+        startedWorkers.push(userText);
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.write(": worker running\n\n");
         const markAbort = (): void => {
@@ -126,6 +128,7 @@ async function startStub() {
     url: `http://127.0.0.1:${port}/v1`,
     parentPrompts,
     abortedWorkers,
+    startedWorkers,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -202,6 +205,14 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
     proc.write("start a slow worker\r");
     await waitFor("subagents:1", 0, "running subagent count badge");
     await waitFor("Slow worker", 0, "subagent panel row");
+    const workerDeadline = Date.now() + 20000;
+    while (stub.startedWorkers.length === 0 && Date.now() < workerDeadline) {
+      await sleep(100);
+    }
+    assert.ok(
+      stub.startedWorkers.length >= 1,
+      "slow worker request reached the provider before stop",
+    );
 
     proc.write("/subagents\r");
     const beforeStop = raw.length;

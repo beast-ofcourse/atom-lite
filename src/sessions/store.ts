@@ -220,6 +220,17 @@ abstract class SessionBase implements Session {
     if (message) this.messages.push(message);
   }
 
+  private projectAppended(
+    entry: SessionEvent,
+    previousLeafId: string | null,
+  ): void {
+    if (entry.parentId === previousLeafId) {
+      this.pushCache(entry);
+    } else {
+      this.rebuildCaches();
+    }
+  }
+
   /** Persistence hook after an entry lands in the tree (durable only). */
   protected abstract persistAppended(entry: SessionEvent): void;
   /** Persistence hook for label/summary entries (always durable). */
@@ -241,8 +252,9 @@ abstract class SessionBase implements Session {
   }
 
   appendEvent(partial: Partial<SessionEvent>): SessionEvent {
+    const previousLeafId = this.tree.leafId;
     const entry = this.tree.append(partial ?? {});
-    this.pushCache(entry);
+    this.projectAppended(entry, previousLeafId);
     this.persistAppended(entry);
     return entry;
   }
@@ -307,8 +319,9 @@ abstract class SessionBase implements Session {
   }
 
   appendBranchSummary(input: AppendBranchSummaryInput): SessionEvent {
+    const previousLeafId = this.tree.leafId;
     const entry = this.tree.appendBranchSummary(input);
-    this.pushCache(entry);
+    this.projectAppended(entry, previousLeafId);
     this.persistDurableAppended(entry);
     return entry;
   }
@@ -441,6 +454,7 @@ function ensureDir(dir: string): void {
 
 export class JsonlSession extends SessionBase {
   readonly filePath: string;
+  private readonly leadingHeader?: SessionHeader;
   private store: any;
   private pendingWrites: string[] = [];
   private drainPromise: Promise<void> | undefined;
@@ -462,6 +476,7 @@ export class JsonlSession extends SessionBase {
     // it into the header view; our own logs carry the header fields on
     // session_started, so normally there is nothing to split.
     const split = splitSessionHeader(rawEvents);
+    this.leadingHeader = split.header;
     const entries = split.entries;
     const resumed = rawEvents.length > 0;
     this.initTree(entries);
@@ -675,9 +690,13 @@ export class JsonlSession extends SessionBase {
     if (!this.persisted) return;
     await this.dropHandle();
     ensureDir(dirname(this.filePath));
+    const lines = [
+      ...(this.leadingHeader ? [this.leadingHeader] : []),
+      ...this.tree.entries,
+    ];
     writeFileSync(
       this.filePath,
-      this.tree.entries.map((e) => JSON.stringify(e) + "\n").join(""),
+      lines.map((e) => JSON.stringify(e) + "\n").join(""),
       { encoding: "utf8", mode: 0o600 },
     );
   }

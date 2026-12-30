@@ -311,6 +311,123 @@ test("roots/list returns the workspace and sampling is rejected", async () => {
   await manager.close();
 });
 
+test("elicitation survives an expired-session reconnect during the same call", async () => {
+  let callCount = 0;
+  let asked = 0;
+  class RecoveringTransport {
+    handlers: any;
+    nextId = 900;
+    pending = new Map<number, (value: unknown) => void>();
+    setHandlers(handlers: any) {
+      this.handlers = handlers;
+    }
+    async start() {}
+    request(method: string, params: unknown): Promise<unknown> {
+      const id = this.nextId++;
+      const promise = new Promise<unknown>((resolve) => {
+        this.pending.set(id, resolve);
+      });
+      queueMicrotask(() =>
+        this.handlers.onMessage({ jsonrpc: "2.0", id, method, params }),
+      );
+      return promise;
+    }
+    send(msg: any) {
+      if (msg.id !== undefined && "result" in msg) {
+        this.pending.get(msg.id)?.(msg.result);
+        this.pending.delete(msg.id);
+        return;
+      }
+      if (msg.id !== undefined && "error" in msg) {
+        this.pending.get(msg.id)?.({ error: msg.error });
+        this.pending.delete(msg.id);
+        return;
+      }
+      const reply = (payload: unknown) =>
+        queueMicrotask(() =>
+          this.handlers.onMessage({
+            jsonrpc: "2.0",
+            id: msg.id,
+            ...(payload as object),
+          }),
+        );
+      if (msg.method === "initialize") {
+        reply({
+          result: {
+            protocolVersion: "2025-06-18",
+            capabilities: { tools: {} },
+            serverInfo: { name: "srv" },
+          },
+        });
+      } else if (msg.method === "tools/list") {
+        reply({ result: { tools: [{ name: "act" }] } });
+      } else if (msg.method === "tools/call") {
+        callCount++;
+        if (callCount === 1) {
+          reply({ error: { code: 404, message: "session expired" } });
+          return;
+        }
+        void (async () => {
+          const value = await this.request("elicitation/create", {
+            mode: "form",
+            message: "Who?",
+            requestedSchema: {
+              type: "object",
+              properties: { name: { type: "string", title: "Name" } },
+            },
+          });
+          reply({
+            result: {
+              content: [{ type: "text", text: JSON.stringify(value) }],
+            },
+          });
+        })();
+      }
+    }
+    async close() {}
+    stderrText() {
+      return "";
+    }
+  }
+  const manager = new McpManager({
+    servers: {
+      srv: McpServerConfigSchema.parse({
+        url: "https://mcp.example.test/mcp",
+        protocol: "legacy",
+        oauth: false,
+        startupTimeoutMs: 2000,
+        callTimeoutMs: 5000,
+      }),
+    },
+    transportFactory: () => new RecoveringTransport() as any,
+    workspace: WORKSPACE,
+  });
+  try {
+    await manager.syncTools();
+    const result: any = await manager.callTool(
+      "srv",
+      "act",
+      {},
+      {
+        questions: {
+          nonInteractive: false,
+          handler: async () => {
+            asked++;
+            return { status: "answered", answers: [["Ada"]] };
+          },
+        } as any,
+      },
+    );
+    assert.equal(callCount, 2);
+    assert.equal(asked, 1);
+    const elicitation = JSON.parse(result.content[0].text);
+    assert.equal(elicitation.action, "accept");
+    assert.equal(elicitation.content.name, "Ada");
+  } finally {
+    await manager.close();
+  }
+});
+
 test("elicitation flows through McpTool.execute with the tool context", async () => {
   const manager = await connected(async ({ request }) => {
     return request("elicitation/create", formRequest("Who?"));

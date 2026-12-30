@@ -44,6 +44,39 @@ test("context usage reports the latest response, not cumulative totals", async (
   assert.equal(usageEvents.at(-1).window, 1_000_000);
 });
 
+test("restoring a session with no usage clears stale context occupancy", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ctx-restore-"));
+  const events: any[] = [];
+  const runtime = new AgentRuntime({
+    provider: new FakeProvider([
+      { text: "done", usage: { input: 1000, output: 10 } },
+    ]),
+    workspace: dir,
+    tools: [],
+    contextWindow: 1_000_000,
+    onEvent: (e) => events.push(e),
+  });
+  await runtime.runAgentTurn(
+    "read",
+    new InMemorySession("source", dir),
+    new AbortController().signal,
+  );
+  assert.equal(runtime.getContextUsage().used, 1010);
+
+  const empty = new InMemorySession("empty", dir);
+  runtime.restoreSessionState(empty);
+
+  assert.deepEqual(runtime.getContextUsage(), {
+    used: undefined,
+    window: 1_000_000,
+    tokens: null,
+    contextWindow: 1_000_000,
+    percent: null,
+  });
+  const usageEvent = events.filter((e) => e.type === "context_usage").at(-1);
+  assert.equal(usageEvent?.used, undefined);
+});
+
 test("switching models clears stale context usage and accepts a new window", () => {
   const events: any[] = [];
   const runtime = new AgentRuntime({

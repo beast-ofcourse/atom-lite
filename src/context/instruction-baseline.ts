@@ -61,7 +61,12 @@ export function recordInstructionChange(
   if (meta?.sources !== undefined) update.sources = { ...meta.sources };
   if (meta?.text !== undefined) update.text = meta.text;
   return {
-    ...state,
+    schemaVersion: state.schemaVersion,
+    baselineSeq: state.baselineSeq,
+    baseline: [...state.baseline],
+    ...(state.baselineSources === undefined
+      ? {}
+      : { baselineSources: { ...state.baselineSources } }),
     updates: [...state.updates, update],
   };
 }

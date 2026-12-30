@@ -812,6 +812,25 @@ function withRollback<T>(
   }
 }
 
+function offlineUpdate(
+  declaration: InstalledExtension,
+  error: unknown,
+  before?: string,
+): UpdateResult | undefined {
+  if (
+    !(error instanceof SourceOperationError) ||
+    !isOfflineError(error.output)
+  ) {
+    return undefined;
+  }
+  return {
+    id: declaration.id,
+    changed: false,
+    ...(before === undefined ? {} : { before }),
+    reason: "offline",
+  };
+}
+
 function runUpdate(
   declaration: InstalledExtension,
   prepare: () => { target: string; before: string; materialize: () => string },
@@ -823,14 +842,19 @@ function runUpdate(
   if (process.env.npm_config_offline === "true") {
     return { id, changed: false, reason: "offline" };
   }
-  const { target, before, materialize } = prepare();
+  let prepared: ReturnType<typeof prepare>;
+  try {
+    prepared = prepare();
+  } catch (error) {
+    const recovered = offlineUpdate(declaration, error);
+    if (recovered) return recovered;
+    throw error;
+  }
+  const { target, before, materialize } = prepared;
   const after = withRollback<string | UpdateResult>(
     target,
     materialize,
-    (error) =>
-      error instanceof SourceOperationError && isOfflineError(error.output)
-        ? { id, changed: false, before, reason: "offline" }
-        : undefined,
+    (error) => offlineUpdate(declaration, error, before),
   );
   if (typeof after !== "string") return after;
   return { id, changed: before !== after, before, after };

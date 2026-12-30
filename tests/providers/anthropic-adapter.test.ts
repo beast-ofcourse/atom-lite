@@ -102,6 +102,88 @@ test("anthropic generate maps messages, tools, usage and tool_use blocks", async
   assert.deepEqual(response.message.content, [{ type: "text", text: "hello" }]);
 });
 
+test("anthropic generate sends the request model instead of the adapter default", async () => {
+  let seenInit: RequestInit | undefined;
+  mockFetch((_url, init) => {
+    seenInit = init;
+    return new Response(
+      JSON.stringify({
+        content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  });
+  const adapter = new AnthropicAdapter({
+    id: "proto",
+    model: "claude-active",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.com/anthropic",
+  });
+  await adapter.generate({ ...request, model: "claude-summary" } as any);
+  const body = JSON.parse(String(seenInit?.body));
+  assert.equal(body.model, "claude-summary");
+});
+
+test("anthropic stream parses a plain JSON response when SSE is absent", async () => {
+  mockFetch(
+    () =>
+      new Response(
+        JSON.stringify({
+          id: "msg_1",
+          type: "message",
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "plan" },
+            { type: "text", text: "hello" },
+            {
+              type: "tool_use",
+              id: "toolu_1",
+              name: "read",
+              input: { path: "a" },
+            },
+          ],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 4, output_tokens: 6 },
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      ),
+  );
+  const adapter = new AnthropicAdapter({
+    id: "proto",
+    model: "claude-test",
+    apiKey: "sk-test",
+    baseUrl: "https://api.example.com/anthropic",
+  });
+  const events = [];
+  for await (const event of adapter.stream(request as any)) {
+    events.push(event);
+  }
+  assert.deepEqual(
+    events.filter((e) => e.type === "thinking"),
+    [{ type: "thinking", text: "plan" }],
+  );
+  assert.deepEqual(
+    events.filter((e) => e.type === "text"),
+    [{ type: "text", text: "hello" }],
+  );
+  const done = events.find((e) => e.type === "done");
+  assert.ok(done && done.type === "done");
+  assert.equal(done.response.finishReason, "tool_calls");
+  assert.deepEqual(done.response.toolCalls, [
+    { id: "toolu_1", name: "read", arguments: { path: "a" } },
+  ]);
+  assert.deepEqual(done.response.usage, {
+    input: 4,
+    output: 6,
+    total: 10,
+  });
+});
+
 test("anthropic stream emits text deltas and assembles tool calls and usage", async () => {
   const sse = [
     'data: {"type":"message_start","message":{"usage":{"input_tokens":42,"cache_creation_input_tokens":5,"cache_read_input_tokens":8,"output_tokens":0}}}',

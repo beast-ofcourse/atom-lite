@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -137,6 +138,34 @@ test("clipboard images are saved under the per-session attachment directory", ()
     );
     assert.equal(saved.size, png.length);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("same-name attachments saved in the same millisecond do not overwrite each other", () => {
+  const root = workspace();
+  const realNow = Date.now;
+  try {
+    const ws = join(root, "project");
+    mkdirSync(ws, { recursive: true });
+    Date.now = () => 1_700_000_000_000;
+    const first = saveAttachmentBytes(
+      ws,
+      "session-1",
+      new Uint8Array([1, 2, 3]),
+      "same.txt",
+    );
+    const second = saveAttachmentBytes(
+      ws,
+      "session-1",
+      new Uint8Array([4, 5, 6]),
+      "same.txt",
+    );
+    assert.notEqual(first.path, second.path);
+    assert.deepEqual([...readFileSync(first.path)], [1, 2, 3]);
+    assert.deepEqual([...readFileSync(second.path)], [4, 5, 6]);
+  } finally {
+    Date.now = realNow;
     rmSync(root, { recursive: true, force: true });
   }
 });

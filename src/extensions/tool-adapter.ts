@@ -41,7 +41,7 @@ export function coerceToolArguments(
     SchemaProperty
   >;
   for (const [key, prop] of Object.entries(properties)) {
-    if (result[key] === undefined) continue;
+    if (!Object.hasOwn(result, key) || result[key] === undefined) continue;
     const type = prop?.type;
     if (result[key] === null) {
       // A null is a value the model deliberately sent. Keep it even for
@@ -200,15 +200,17 @@ function validateValue(
     const record = value as Record<string, unknown>;
     const properties = schema.properties ?? {};
     for (const key of schema.required ?? []) {
-      if (record[key] === undefined) errors.push(`${path}.${key}: required`);
+      if (!Object.hasOwn(record, key) || record[key] === undefined) {
+        errors.push(`${path}.${key}: required`);
+      }
     }
     for (const [key, property] of Object.entries(properties)) {
-      if (record[key] === undefined) continue;
+      if (!Object.hasOwn(record, key) || record[key] === undefined) continue;
       validateValue(property, record[key], `${path}.${key}`, errors);
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(record)) {
-        if (!(key in properties)) {
+        if (!Object.hasOwn(properties, key)) {
           errors.push(`${path}.${key}: unexpected property`);
         }
       }
@@ -218,7 +220,7 @@ function validateValue(
     ) {
       const additional = schema.additionalProperties;
       for (const key of Object.keys(record)) {
-        if (!(key in properties)) {
+        if (!Object.hasOwn(properties, key)) {
           validateValue(additional, record[key], `${path}.${key}`, errors);
         }
       }

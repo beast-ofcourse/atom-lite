@@ -1,5 +1,6 @@
 import { z } from "zod";
 import path from "node:path";
+import { isWithinWorkspace } from "../security/paths.js";
 import type { Tool, ToolCall, ToolContext, ToolResult } from "./types.js";
 import * as lsp from "../lsp/index.js";
 
@@ -34,6 +35,15 @@ function result(call: ToolCall, content: unknown, isError = false): ToolResult {
   };
 }
 
+function resolveWorkspacePath(
+  ctx: ToolContext | undefined,
+  input: string,
+): string | undefined {
+  const workspace = ctx?.workspace ?? process.cwd();
+  const resolved = path.resolve(workspace, input);
+  return isWithinWorkspace(workspace, resolved) ? resolved : undefined;
+}
+
 export const lspDiagnosticsTool: Tool = {
   // LSP tooling only reads workspace state.
   annotations: { readOnlyHint: true },
@@ -64,8 +74,11 @@ export const lspDiagnosticsTool: Tool = {
       );
     }
     const target = parsed.data.path
-      ? path.resolve(ctx?.workspace ?? process.cwd(), parsed.data.path)
+      ? resolveWorkspacePath(ctx, parsed.data.path)
       : undefined;
+    if (parsed.data.path && !target) {
+      return result(call, "PATH_OUTSIDE_WORKSPACE", true);
+    }
     const diagnostics = await lsp.getDiagnostics(target);
     const obj = Object.fromEntries(diagnostics);
     return result(call, obj);
@@ -106,10 +119,8 @@ export const lspDefinitionTool: Tool = {
         true,
       );
     }
-    const resolved = path.resolve(
-      ctx?.workspace ?? process.cwd(),
-      parsed.data.path,
-    );
+    const resolved = resolveWorkspacePath(ctx, parsed.data.path);
+    if (!resolved) return result(call, "PATH_OUTSIDE_WORKSPACE", true);
     const data = await lsp.definition(
       resolved,
       parsed.data.line,
@@ -153,10 +164,8 @@ export const lspReferencesTool: Tool = {
         true,
       );
     }
-    const resolved = path.resolve(
-      ctx?.workspace ?? process.cwd(),
-      parsed.data.path,
-    );
+    const resolved = resolveWorkspacePath(ctx, parsed.data.path);
+    if (!resolved) return result(call, "PATH_OUTSIDE_WORKSPACE", true);
     const data = await lsp.references(
       resolved,
       parsed.data.line,
@@ -209,10 +218,8 @@ export const lspSymbolsTool: Tool = {
         true,
       );
     }
-    const resolved = path.resolve(
-      ctx?.workspace ?? process.cwd(),
-      parsed.data.path,
-    );
+    const resolved = resolveWorkspacePath(ctx, parsed.data.path);
+    if (!resolved) return result(call, "PATH_OUTSIDE_WORKSPACE", true);
     const data = await lsp.documentSymbols(resolved);
     return result(call, data ?? []);
   },

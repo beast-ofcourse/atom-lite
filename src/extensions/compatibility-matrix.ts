@@ -22,32 +22,32 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":455}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":457}],
   },
   {
     method: "unregisterTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":455}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":457}],
   },
   {
     method: "wrapTool",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":441}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":443}],
   },
   {
     method: "setActiveTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":454}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":456}],
   },
   {
     method: "getActiveTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":454}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":456}],
   },
   {
     method: "getAllTools",
     status: "supported",
-    consumers: [{"file":"src/extensions/tool-adapter.ts","line":455}],
+    consumers: [{"file":"src/extensions/tool-adapter.ts","line":457}],
   },
   {
     method: "registerCommand",
@@ -62,12 +62,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "on",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":779}],
+    consumers: [{"file":"src/extensions/loader.ts","line":810}],
   },
   {
     method: "off",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":779}],
+    consumers: [{"file":"src/extensions/loader.ts","line":810}],
   },
   {
     method: "appendEntry",
@@ -207,12 +207,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "getWorkspace",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":398}],
+    consumers: [{"file":"src/extensions/loader.ts","line":407}],
   },
   {
     method: "getSession",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":619}],
+    consumers: [{"file":"src/extensions/loader.ts","line":648}],
   },
   {
     method: "getSessionManager",
@@ -222,7 +222,7 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "isProjectTrusted",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":399}],
+    consumers: [{"file":"src/extensions/loader.ts","line":408}],
   },
   {
     method: "registerProvider",
@@ -257,22 +257,22 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "span",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":1017}],
+    consumers: [{"file":"src/extensions/loader.ts","line":1048}],
   },
   {
     method: "metric",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":1017}],
+    consumers: [{"file":"src/extensions/loader.ts","line":1048}],
   },
   {
     method: "provide",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":542}],
+    consumers: [{"file":"src/extensions/loader.ts","line":571}],
   },
   {
     method: "consume",
     status: "supported",
-    consumers: [{"file":"src/extensions/loader.ts","line":557}],
+    consumers: [{"file":"src/extensions/loader.ts","line":586}],
   },
   {
     method: "supports",

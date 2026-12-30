@@ -643,8 +643,12 @@ export class ContextManager {
   }
 
   private finishBuild(messages: Message[], total: number): number {
-    if (total <= this.budget()) return total;
-    this.truncateLargestMessage(messages, this.budget());
+    const budget = this.budget();
+    if (total <= budget) return total;
+    this.truncateLargestMessage(
+      messages,
+      Math.max(0, budget - this.toolTokenOverhead),
+    );
     return (
       messages.reduce((s, m) => s + estimateMessageTokens(m), 0) +
       this.toolTokenOverhead
@@ -1649,6 +1653,15 @@ export class ContextManager {
         memoryMessages.length +
         workingHistory.length
       : 0;
+    const historyStart = cached
+      ? 1 +
+        instructionMessages.length +
+        skillMessages.length +
+        memoryMessages.length
+      : statics.length +
+        instructionMessages.length +
+        skillMessages.length +
+        memoryMessages.length;
     // The compaction request reuses exactly what a normal request would send,
     // so the provider serves its prompt from cache. Copy: compaction paths
     // splice `messages` in place below.
@@ -1663,6 +1676,8 @@ export class ContextManager {
       this.opts.background &&
       activeStrategy === "summary" &&
       this.backgroundFailures < 2 &&
+      !memoryCoversAllHistory &&
+      total < currentBudget &&
       !this.precomputed &&
       !this.backgroundTask &&
       !this.forceCompact &&
@@ -1777,12 +1792,6 @@ export class ContextManager {
       this.lastCompactionFailureTokens !== null &&
       total < this.lastCompactionFailureTokens * 1.1
     ) {
-      const historyStart = cached
-        ? 1 + memoryMessages.length
-        : statics.length +
-          instructionMessages.length +
-          skillMessages.length +
-          memoryMessages.length;
       messages.splice(
         historyStart,
         workingHistory.length,
@@ -1798,7 +1807,12 @@ export class ContextManager {
         this.toolTokenOverhead;
       this.forceCompact = false;
       this.lastBuildTokens = trimmedTotal;
-      this.rememberLayout(messages, categories, prefixEnd, false);
+      this.rememberLayout(
+        messages,
+        categories,
+        cached ? historyStart + split.recent.length : 0,
+        false,
+      );
       return messages;
     }
 
@@ -1823,12 +1837,6 @@ export class ContextManager {
             Math.floor(this.budget() * 0.4),
           ),
         );
-        const historyStart = cached
-          ? 1 + memoryMessages.length
-          : statics.length +
-            instructionMessages.length +
-            skillMessages.length +
-            memoryMessages.length;
         messages.splice(
           historyStart,
           workingHistory.length,
@@ -1844,7 +1852,12 @@ export class ContextManager {
           this.toolTokenOverhead;
         this.forceCompact = false;
         this.lastBuildTokens = trimmedTotal;
-        this.rememberLayout(messages, categories, prefixEnd, false);
+        this.rememberLayout(
+          messages,
+          categories,
+          cached ? historyStart + split.recent.length : 0,
+          false,
+        );
         return messages;
       }
       summary = checkpoint.summary;
@@ -1879,12 +1892,6 @@ export class ContextManager {
           // Validation failure leaves prior session memory intact, but trim
           // the older tail so the failed compaction cannot strand an
           // oversized request.
-          const historyStart = cached
-            ? 1 + memoryMessages.length
-            : statics.length +
-              instructionMessages.length +
-              skillMessages.length +
-              memoryMessages.length;
           messages.splice(
             historyStart,
             workingHistory.length,
@@ -1900,7 +1907,12 @@ export class ContextManager {
             this.toolTokenOverhead;
           this.forceCompact = false;
           this.lastBuildTokens = trimmedTotal;
-          this.rememberLayout(messages, categories, prefixEnd, false);
+          this.rememberLayout(
+            messages,
+            categories,
+            cached ? historyStart + split.recent.length : 0,
+            false,
+          );
           return messages;
         }
         coveredCount = this.sessionMemoryCount + older.length;
@@ -1950,10 +1962,19 @@ export class ContextManager {
     ];
     const compactedStatics: Message[] = statics;
     const compactedInstructions: Message[] = instructionMessages;
-    const compacted: Message[] = [{ role: "system", content: systemPrompt }];
+    const compactedSkills: Message[] = skillMessages;
+    const compacted: Message[] = [this.cachedSystemMessage(systemPrompt)];
     const compactedCategories: AttributionCategory[] = ["systemPrompt"];
     const visibleRecent = this.elideOlderToolResults(recent);
     if (cached) {
+      for (const m of compactedInstructions) {
+        compacted.push(m);
+        compactedCategories.push("projectInstructions");
+      }
+      for (const m of compactedSkills) {
+        compacted.push(m);
+        compactedCategories.push("staticMessages");
+      }
       for (const m of compactedMemory) {
         compacted.push(m);
         compactedCategories.push("sessionMemory");
@@ -1966,10 +1987,6 @@ export class ContextManager {
         compacted.push(m);
         compactedCategories.push("staticMessages");
       }
-      for (const m of compactedInstructions) {
-        compacted.push(m);
-        compactedCategories.push("projectInstructions");
-      }
     } else {
       for (const m of compactedStatics) {
         compacted.push(m);
@@ -1978,6 +1995,10 @@ export class ContextManager {
       for (const m of compactedInstructions) {
         compacted.push(m);
         compactedCategories.push("projectInstructions");
+      }
+      for (const m of compactedSkills) {
+        compacted.push(m);
+        compactedCategories.push("staticMessages");
       }
       for (const m of compactedMemory) {
         compacted.push(m);
@@ -1995,7 +2016,13 @@ export class ContextManager {
     this.rememberLayout(
       compacted,
       compactedCategories,
-      cached ? 1 + compactedMemory.length + recent.length : 0,
+      cached
+        ? 1 +
+            compactedInstructions.length +
+            compactedSkills.length +
+            compactedMemory.length +
+            recent.length
+        : 0,
       true,
     );
     return compacted;

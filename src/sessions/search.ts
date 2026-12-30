@@ -1,5 +1,6 @@
 import type { SessionEvent, SessionSummary } from "./events.js";
 import { contentPartsText } from "./events.js";
+import { isCustomMessageEntry } from "./tree.js";
 
 const UNTITLED = "(untitled)";
 const TITLE_LIMIT = 80;
@@ -8,7 +9,9 @@ function eventText(event: SessionEvent): string {
   const message = event.message as { content?: unknown } | undefined;
   const text = contentPartsText(message?.content);
   if (text) return text;
-  return typeof event.content === "string" ? event.content : "";
+  if (typeof event.content === "string") return event.content;
+  if (Array.isArray(event.content)) return contentPartsText(event.content);
+  return "";
 }
 
 function compactTitle(text: string): string {
@@ -28,7 +31,8 @@ export function sessionTitleFromEvents(events: SessionEvent[]): string {
       const title = compactTitle(String(event.title ?? ""));
       if (title) renamed = title;
     } else if (!firstUser && event.type === "user_message") {
-      firstUser = compactTitle(eventText(event));
+      const title = compactTitle(eventText(event));
+      if (title) firstUser = title;
     }
   }
   return renamed ?? firstUser ?? UNTITLED;
@@ -56,7 +60,7 @@ export function sessionSearchText(events: SessionEvent[]): string {
         event.type === "system_message" ||
         event.type === "session_renamed" ||
         event.type === "branch_summary" ||
-        event.type === "custom_message",
+        isCustomMessageEntry(event),
     )
     .map((event) => {
       if (event.type === "session_renamed") return String(event.title ?? "");

@@ -92,6 +92,32 @@ test("connect negotiates protocol and sends initialized", async () => {
   );
 });
 
+test("initialize advertises only configured capabilities", async () => {
+  const plainTransport = new FakeTransport();
+  const plainClient = new McpClient(plainTransport);
+  await plainClient.connect({ startupTimeoutMs: 1000 });
+  const plainInitialize = plainTransport.sent.find(
+    (message) => message.method === "initialize",
+  );
+  assert.deepEqual(plainInitialize.params.capabilities, {});
+  await plainClient.close();
+
+  const handledTransport = new FakeTransport();
+  const handledClient = new McpClient(handledTransport, {
+    rootsHandler: () => ({ roots: [] }),
+    elicitationHandler: () => ({ action: "decline" }),
+  });
+  await handledClient.connect({ startupTimeoutMs: 1000 });
+  const handledInitialize = handledTransport.sent.find(
+    (message) => message.method === "initialize",
+  );
+  assert.deepEqual(handledInitialize.params.capabilities, {
+    roots: { listChanged: false },
+    elicitation: {},
+  });
+  await handledClient.close();
+});
+
 test("listTools and callTool round trip", async () => {
   const transport = new FakeTransport();
   const client = new McpClient(transport);

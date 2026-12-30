@@ -1,7 +1,7 @@
 import { open, opendir, readFile, stat as statAsync } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { resolve } from "node:path";
-import { packageRoot } from "../config/paths.js";
+import { packageDocsDir, packageExamplesDir } from "../config/paths.js";
 import { isWithinAnyRoot, isWithinWorkspace } from "../security/paths.js";
 import { recoverReadPath, rerootReadPath } from "./read-recovery.js";
 import {
@@ -239,7 +239,9 @@ export const readTool: Tool = {
     const withinWorkspace = isWithinWorkspace(ctx.workspace, resolved);
     // The installed package ships its docs and examples; the agent may read
     // them by absolute path even outside the workspace. Writes stay workspace-only.
-    let within = withinWorkspace || isWithinAnyRoot([packageRoot()], resolved);
+    let within =
+      withinWorkspace ||
+      isWithinAnyRoot([packageDocsDir(), packageExamplesDir()], resolved);
     if (!within) {
       const rerooted = rerootReadPath(ctx.workspace, path);
       if (rerooted) {

@@ -45,6 +45,38 @@ test("TUI @ completion lists workspace files without fd", async () => {
   }
 });
 
+test("TUI @ completion follows /cd to the new workspace root", async () => {
+  const stub = await startStubProvider(() => sseText("REPLY-CD"));
+  const ws = createWorkspace({
+    port: stub.port,
+    files: { "rootonly.txt": "root file\n" },
+  });
+  mkdirSync(join(ws.project, "sub"), { recursive: true });
+  writeFileSync(join(ws.project, "sub", "subonly.txt"), "sub file\n");
+  const noFdBin = join(ws.root, "no-fd-bin");
+  mkdirSync(noFdBin, { recursive: true });
+  const tui = startTui(ws, { env: { PATH: noFdBin } });
+  try {
+    await tui.waitFor("ready", 0, "TUI footer");
+    tui.proc.write("/cd sub\r");
+    await tui.waitFor("directory:", 0, "directory change");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const since = tui.length();
+    tui.proc.write("@root");
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const visible = tui.output().slice(since);
+    assert.equal(
+      visible.includes("rootonly.txt"),
+      false,
+      "completion must not list files from the old workspace root",
+    );
+  } finally {
+    tui.kill();
+    ws.cleanup();
+    await stub.close();
+  }
+});
+
 test("TUI @ completion still uses fd when it is present", async () => {
   const stub = await startStubProvider(() => sseText("REPLY-FD"));
   const ws = createWorkspace({

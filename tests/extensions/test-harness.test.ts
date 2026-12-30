@@ -12,7 +12,13 @@
 // Each test names the failure it pins.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runExtensionTest } from "../../dist/extensions/harness.js";
@@ -219,6 +225,110 @@ test("a fixture without a test export fails with a clear message", async () => {
     assert.equal(result.passed, false);
     assert.match(result.errors.join("\n"), /must export test\(ctx\)/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deepEqual compares structurally rather than by JSON serialization", async () => {
+  const dir = tempDir();
+  try {
+    const reordered = join(dir, "reordered.js");
+    writeFileSync(
+      reordered,
+      [
+        "export default () => {};",
+        "export function test(ctx) {",
+        "  ctx.assert.deepEqual({ a: 1, b: [2, { c: 3 }] }, { b: [2, { c: 3 }], a: 1 });",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const passed = await runExtensionTest(reordered);
+    assert.equal(
+      passed.passed,
+      true,
+      passed.failures.concat(passed.errors).join("\n"),
+    );
+
+    const different = join(dir, "different.js");
+    writeFileSync(
+      different,
+      [
+        "export default () => {};",
+        "export function test(ctx) {",
+        "  ctx.assert.deepEqual({ a: undefined }, {});",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const failed = await runExtensionTest(different);
+    assert.equal(failed.passed, false, "an extra undefined key is not equal");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("harness ignores real user config declarations and never repairs them", async () => {
+  const dir = tempDir();
+  const saved = new Map<string, string | undefined>();
+  for (const key of ["HOME", "XDG_CONFIG_HOME", "PI_CODING_AGENT_DIR"]) {
+    saved.set(key, process.env[key]);
+    process.env[key] = join(dir, key.toLowerCase());
+  }
+  try {
+    const configDir = join(dir, "xdg_config_home", "atom-lite");
+    mkdirSync(configDir, { recursive: true });
+    const sourceDir = join(dir, "real-source");
+    mkdirSync(sourceDir, { recursive: true });
+    writeFileSync(join(sourceDir, "index.js"), "export default () => {};\n");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        extensions: {
+          installed: {
+            "real-installed": {
+              id: "real-installed",
+              source: sourceDir,
+              scope: "user",
+              enabled: true,
+              installKind: "local",
+            },
+          },
+        },
+      }),
+    );
+
+    const fixture = join(dir, "isolated.js");
+    writeFileSync(
+      fixture,
+      [
+        "export default () => {};",
+        "export function test(ctx) {",
+        "  ctx.assert.equal(ctx.doctor().length, 1);",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const result = await runExtensionTest(fixture);
+    assert.equal(
+      result.passed,
+      true,
+      result.failures.concat(result.errors).join("\n"),
+    );
+    assert.deepEqual(
+      result.diagnostics.map((entry) => entry.id),
+      ["isolated"],
+    );
+    assert.equal(
+      existsSync(join(configDir, "extensions", "real-installed")),
+      false,
+      "harness repaired a declaration from the real user config",
+    );
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 });

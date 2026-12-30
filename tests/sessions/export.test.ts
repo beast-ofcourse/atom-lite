@@ -65,7 +65,80 @@ test("markdown keeps the existing shape and redacts secrets by default", () => {
   assert.equal(md.includes(secret), false);
   assert.match(md, /- `read` \{"path":"src\/note\.txt"\}/);
   assert.match(md, /### Tool result: read/);
-  assert.match(md, /\\n… \(truncated\)/);
+  assert.match(md, /\n… \(truncated\)/);
+});
+
+test("markdown uses real newlines, not literal backslash-n escapes", () => {
+  const md = renderTranscript(
+    {
+      id: "nl",
+      workspace: "/w",
+      provider: "p",
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "first line\nsecond line" }],
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "reply" }],
+        },
+        {
+          role: "tool",
+          toolCallId: "c1",
+          name: "read",
+          content: "y".repeat(4100),
+        },
+      ],
+    },
+    { format: "md" },
+  );
+  assert.equal(md.includes("\\n"), false);
+  assert.equal(md.startsWith("# Session nl\n\n"), true);
+  assert.match(md, /\n1\. first line\n\n## Transcript/);
+  assert.match(md, /\n… \(truncated\)\n```/);
+  const lines = md.split("\n");
+  assert.equal(lines.includes("## Transcript"), true);
+  assert.equal(lines.includes("### Assistant"), true);
+  assert.equal(
+    lines.some((line) => line.startsWith("- Workspace: /w")),
+    true,
+  );
+});
+
+test("markdown redacts secrets in tool call arguments and metadata", () => {
+  const md = renderTranscript(
+    {
+      id: "session-2",
+      workspace: "/w/sk-abcdefgh12345678",
+      provider: "stub",
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "go" }],
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "checking" }],
+          toolCalls: [
+            {
+              id: "c1",
+              name: "read",
+              arguments: {
+                path: ".env",
+                api_key: "sk-abcdefgh12345678",
+                password: "hunter2",
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { format: "md" },
+  );
+  assert.equal(md.includes("sk-abcdefgh12345678"), false);
+  assert.equal(md.includes("hunter2"), false);
+  assert.match(md, /- `read` .*\[REDACTED\]/);
 });
 
 test("markdown with redact disabled keeps secrets", () => {
@@ -83,6 +156,46 @@ test("json keeps the existing payload shape and redacts inside the string", () =
   assert.equal(Array.isArray(parsed.events), true);
   assert.equal(text.includes(secret), false);
   assert.match(text, /\[REDACTED\]/);
+});
+
+test("json redaction keeps the export parseable and redacts nested secrets", () => {
+  const text = renderTranscript(
+    {
+      id: "json-redact",
+      workspace: "/w",
+      provider: "p",
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "check the config" }],
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: "checking" }],
+          toolCalls: [
+            {
+              id: "c1",
+              name: "read",
+              arguments: { path: ".env", api_key: "hunter2" },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          toolCallId: "c1",
+          name: "read",
+          content: "password: hunter2\nother line",
+        },
+      ],
+    },
+    { format: "json" },
+  );
+  assert.equal(text.includes("hunter2"), false);
+  const parsed = JSON.parse(text);
+  assert.equal(parsed.version, 1);
+  assert.equal(parsed.messages.length, 3);
+  assert.match(parsed.messages[2].content, /password: \[REDACTED\]/);
+  assert.equal(parsed.messages[2].content.includes("other line"), true);
 });
 
 test("html is self-contained and includes every transcript element", () => {

@@ -117,6 +117,23 @@ test("ExtensionStore rejects a newer stored version with a typed error", () => {
   }
 });
 
+test("ExtensionStore.get only returns own stored keys", () => {
+  const root = mkdtempSync(join(tmpdir(), "atom-lite-store-own-"));
+  try {
+    const store = new ExtensionStore({
+      id: "own-keys",
+      agentDir: join(root, "agent"),
+    });
+    assert.equal(store.get("toString"), undefined);
+    assert.equal(store.get("constructor"), undefined);
+    assert.equal(store.get("__proto__"), undefined);
+    store.set("toString", "stored");
+    assert.equal(store.get("toString"), "stored");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("ExtensionStore enforces the 1 MiB cap with a typed error", () => {
   const root = mkdtempSync(join(tmpdir(), "atom-lite-store-cap-"));
   try {

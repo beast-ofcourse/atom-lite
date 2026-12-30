@@ -69,7 +69,9 @@ export class ExtensionStore {
 
   get(key: string): unknown {
     this.ensureActivated();
-    return this.data.value[key];
+    return Object.hasOwn(this.data.value, key)
+      ? this.data.value[key]
+      : undefined;
   }
 
   set(key: string, value: unknown): void {

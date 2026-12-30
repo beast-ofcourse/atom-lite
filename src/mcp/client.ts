@@ -211,10 +211,9 @@ export class McpClient {
       await this.startPromise;
     }
 
-    const capabilities: Record<string, unknown> = {
-      roots: { listChanged: false },
-      elicitation: {},
-    };
+    const capabilities: Record<string, unknown> = {};
+    if (this.rootsHandler) capabilities.roots = { listChanged: false };
+    if (this.elicitationHandler) capabilities.elicitation = {};
     const initialize = (protocolVersion: string) =>
       this.request(
         "initialize",

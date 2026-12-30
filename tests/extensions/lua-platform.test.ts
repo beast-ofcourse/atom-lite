@@ -597,3 +597,35 @@ test("published Lua fault-injection fixtures produce attributable errors", async
     assert.ok(result.assertions > 0, `${fixture}: assertions ran`);
   }
 });
+
+test("Lua extension_unload handlers run before the engine is closed", async () => {
+  const dir = tempDir();
+  try {
+    writeFileSync(
+      join(dir, "unload.lua"),
+      [
+        "activate = function(pi)",
+        "  pi.store.set('phase', 'activate')",
+        "  pi.on('extension_unload', function(ev)",
+        "    pi.store.set('phase', 'unload')",
+        "  end)",
+        "end",
+        "",
+      ].join("\n"),
+    );
+    const loader = makeLoader(dir);
+    await loader.loadAll();
+    await loader.unloadAll();
+
+    const archived = JSON.parse(
+      readFileSync(
+        join(dir, "agent", "extension-state", "unload.json.bak"),
+        "utf8",
+      ),
+    );
+    assert.equal(archived.value.phase, "unload");
+    assert.deepEqual(extensionErrors(loader), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

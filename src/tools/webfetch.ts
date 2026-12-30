@@ -427,7 +427,9 @@ async function fetchFollowingRedirects(
         if (signal.aborted) {
           return {
             ok: false,
-            error: "PROVIDER_CONNECTION_FAILED: request timed out",
+            error: ctx.signal.aborted
+              ? "USER_CANCELLED"
+              : "PROVIDER_CONNECTION_FAILED: request timed out",
           };
         }
         lastError = `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`;
@@ -481,7 +483,9 @@ async function fetchFollowingRedirects(
       if (signal.aborted) {
         return {
           ok: false,
-          error: "PROVIDER_CONNECTION_FAILED: request timed out",
+          error: ctx.signal.aborted
+            ? "USER_CANCELLED"
+            : "PROVIDER_CONNECTION_FAILED: request timed out",
         };
       }
     }
@@ -539,6 +543,14 @@ export const webfetchTool: Tool = {
         isError: true,
       };
     }
+    if (ctx.signal.aborted) {
+      return {
+        toolCallId: call.id,
+        name: "webfetch",
+        content: "USER_CANCELLED",
+        isError: true,
+      };
+    }
     const key = cacheKey(target, format, extract);
     const ttlMs = (ctx.web?.fetch.cacheTtlSeconds ?? 300) * 1000;
     const cached = freshness === "strict" ? undefined : fetchCache.get(key);
@@ -564,7 +576,8 @@ export const webfetchTool: Tool = {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       const onAbort = () => controller.abort();
-      ctx.signal.addEventListener("abort", onAbort, { once: true });
+      if (ctx.signal.aborted) controller.abort();
+      else ctx.signal.addEventListener("abort", onAbort, { once: true });
       const headers = requestHeaders(format);
       if (conditional?.etag) headers["If-None-Match"] = conditional.etag;
       if (conditional?.lastModified)
@@ -615,9 +628,11 @@ export const webfetchTool: Tool = {
         } catch (err) {
           return {
             ok: false,
-            error: controller.signal.aborted
-              ? "PROVIDER_CONNECTION_FAILED: request timed out"
-              : `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+            error: ctx.signal.aborted
+              ? "USER_CANCELLED"
+              : controller.signal.aborted
+                ? "PROVIDER_CONNECTION_FAILED: request timed out"
+                : `PROVIDER_CONNECTION_FAILED: ${err instanceof Error ? err.message : String(err)}`,
           };
         }
         if (body.tooLarge) {

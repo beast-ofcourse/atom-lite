@@ -270,6 +270,33 @@ test("failed server is isolated and reported", async () => {
   );
 });
 
+test("failed servers include captured stderr in lastError", async () => {
+  const state = {
+    servers: {
+      srv: { failConnect: "boom", stderr: "fatal: missing config" },
+    },
+  };
+  const manager = new McpManager({
+    servers: {
+      srv: {
+        command: "fake",
+        enabled: true,
+        args: [],
+        env: {},
+        startupTimeoutMs: 1000,
+        callTimeoutMs: 1000,
+      },
+    },
+    transportFactory: makeFactory(state),
+  });
+  await manager.syncTools();
+  const status = manager.status()[0];
+  assert.equal(status.state, "failed");
+  assert.match(status.lastError ?? "", /boom/);
+  assert.match(status.lastError ?? "", /fatal: missing config/);
+  await manager.close();
+});
+
 test("callTool returns raw MCP result", async () => {
   const state = {
     servers: {

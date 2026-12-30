@@ -146,6 +146,32 @@ test("an explicit per-model variant wins over a migrated thinking level", () => 
   });
 });
 
+test("project config cannot set legacy model thinking levels", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({ modelVariants: { "openai/o1": "low" } }),
+  );
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({ modelThinkingLevels: { "openai/gpt-4o": "high" } }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.deepEqual(cfg.modelVariants, { "openai/o1": "low" });
+  assert.equal(cfg.modelThinkingLevels["openai/gpt-4o"], undefined);
+  assert.ok(
+    warnings.some((w) => w.includes("modelThinkingLevels")),
+    warnings.join("\n"),
+  );
+});
+
 test("invalid JSON in user config starts with defaults and warns", () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-"));
   const userPath = join(dir, "user.json");

@@ -106,14 +106,20 @@ export function parseRetryAfterMs(
 ): number | undefined {
   const clamp = (millis: number): number =>
     Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.ceil(millis)));
-  const millis = Number(headerValue(headers, "retry-after-ms"));
-  if (Number.isFinite(millis)) return clamp(millis);
+  const retryAfterMs = headerValue(headers, "retry-after-ms");
+  if (retryAfterMs !== undefined && retryAfterMs.trim() !== "") {
+    const millis = Number(retryAfterMs);
+    if (Number.isFinite(millis)) return clamp(millis);
+  }
   const value = headerValue(headers, "retry-after");
   if (!value) return undefined;
   const seconds = Number(value);
   if (Number.isFinite(seconds)) return clamp(seconds * 1000);
   const date = Date.parse(value);
-  if (!Number.isNaN(date)) return clamp(date - Date.now());
+  if (!Number.isNaN(date)) {
+    const remaining = date - Date.now();
+    return remaining > 0 ? clamp(remaining) : undefined;
+  }
   return undefined;
 }
 

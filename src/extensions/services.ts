@@ -69,7 +69,14 @@ export function satisfiesVersion(version: string, range: string): boolean {
   if (spec === "" || spec === "*" || spec === "x") return true;
   if (spec.startsWith("^")) {
     const base = parseVersion(spec.slice(1), "consume");
-    return actual.major === base.major && compare(actual, base) >= 0;
+    if (compare(actual, base) < 0) return false;
+    if (base.major > 0) return actual.major === base.major;
+    if (base.minor > 0) {
+      return actual.major === 0 && actual.minor === base.minor;
+    }
+    return (
+      actual.major === 0 && actual.minor === 0 && actual.patch === base.patch
+    );
   }
   if (spec.startsWith("~")) {
     const base = parseVersion(spec.slice(1), "consume");

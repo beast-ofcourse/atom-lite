@@ -1,4 +1,4 @@
-import { resolve, relative, isAbsolute, dirname } from "node:path";
+import { resolve, relative, isAbsolute, dirname, sep } from "node:path";
 import { realpathSync, existsSync } from "node:fs";
 
 export function isWithinWorkspace(workspace: string, target: string): boolean {
@@ -24,7 +24,10 @@ export function isWithinWorkspace(workspace: string, target: string): boolean {
   }
 
   const rel = relative(wsReal, realTarget);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
 }
 
 /** True when `target` resolves inside any of `roots`. Used for read-only roots outside the workspace. */

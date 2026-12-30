@@ -164,6 +164,18 @@ function removeRestoredPath(absolute: string): void {
   }
 }
 
+function isProtectedRestorePath(root: string, relativePath: string): boolean {
+  const absolute = path.resolve(root, relativePath);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  if (absolute !== root && !absolute.startsWith(prefix)) {
+    return true;
+  }
+  return (
+    relativePath.split(/[\\/]/).includes(".git") ||
+    existsSync(path.join(absolute, ".git"))
+  );
+}
+
 const gitIndexPaths = new Map<string, string>();
 
 async function resolveGitIndexPath(
@@ -275,6 +287,20 @@ export class Snapshot {
       const top = (await tryGit(cwd, ["rev-parse", "--show-toplevel"])).trim();
       const atTop = !top || path.resolve(top) === path.resolve(cwd);
       if (atTop || !this.allowSyntheticRepo) return {};
+      const commonDir = (
+        await runGit(cwd, ["rev-parse", "--git-common-dir"])
+      ).trim();
+      const objectsDir = path.resolve(cwd, commonDir, "objects");
+      const gitDir = await syntheticRepoFor(cwd);
+      return {
+        gitDir,
+        env: {
+          ...process.env,
+          GIT_DIR: gitDir,
+          GIT_WORK_TREE: path.resolve(cwd),
+          GIT_OBJECT_DIRECTORY: objectsDir,
+        },
+      };
     } else if (!this.allowSyntheticRepo) {
       return {};
     }
@@ -336,13 +362,7 @@ export class Snapshot {
     for (const [relativePath, treeId] of input.files) {
       const rel = relativePath.replace(/^\.?\//, "");
       const absolute = path.resolve(cwd, rel);
-      if (absolute !== root && !absolute.startsWith(root + path.sep)) continue;
-      if (
-        rel.split(/[\\/]/).includes(".git") ||
-        existsSync(path.join(absolute, ".git"))
-      ) {
-        continue;
-      }
+      if (isProtectedRestorePath(root, rel)) continue;
       if (!treeId) {
         removeRestoredPath(absolute);
         continue;
@@ -413,7 +433,9 @@ export class Snapshot {
         targetFiles.has(relativePath) ? targetTreeId : undefined,
       );
     }
+    const root = path.resolve(this.workspace);
     for (const [relativePath, treeId] of files) {
+      if (isProtectedRestorePath(root, relativePath)) continue;
       if (!treeId) {
         rmSync(path.resolve(this.workspace, relativePath), {
           recursive: true,

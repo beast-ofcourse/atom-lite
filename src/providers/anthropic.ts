@@ -117,6 +117,12 @@ export class AnthropicAdapter implements ProviderAdapter {
     return this.baseUrl.endsWith("/v1") ? this.baseUrl : `${this.baseUrl}/v1`;
   }
 
+  private resolveModel(request: ModelRequest): string {
+    return request.model && request.model !== "default"
+      ? request.model
+      : this.model;
+  }
+
   private buildHeaders(
     requestId?: string,
     variantHeaders?: Record<string, string>,
@@ -241,7 +247,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     const overlay = variantOverlay(request);
     const { system, messages } = this.toWireMessages(request.messages);
     const body: Record<string, unknown> = {
-      model: this.model,
+      model: this.resolveModel(request),
       max_tokens: this.maxTokensDefault,
       messages,
     };
@@ -503,7 +509,32 @@ export class AnthropicAdapter implements ProviderAdapter {
       }
     } else {
       const json = parseUsageJson(await res.text());
-      for (const event of handle(json)) yield event;
+      if (json && Array.isArray(json.content)) {
+        for (const block of json.content) {
+          if (block?.type === "text" && typeof block.text === "string") {
+            text += block.text;
+            yield { type: "text", text: block.text };
+          } else if (
+            block?.type === "thinking" &&
+            typeof block.thinking === "string"
+          ) {
+            thinking += block.thinking;
+            yield { type: "thinking", text: block.thinking };
+          } else if (block?.type === "tool_use") {
+            toolCalls.push({
+              id: block.id ?? `toolu_${block.name}`,
+              name: block.name,
+              arguments: isRecord(block.input) ? block.input : {},
+            });
+          }
+        }
+        mergeUsage(json.usage);
+        if (json.stop_reason !== undefined) {
+          stopReason = json.stop_reason;
+        }
+      } else {
+        for (const event of handle(json)) yield event;
+      }
     }
 
     for (const block of toolBlocks.values()) {

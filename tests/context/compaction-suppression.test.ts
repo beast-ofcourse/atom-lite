@@ -1,7 +1,7 @@
 // Failed-compaction suppression + oversized-message truncation.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContextManager } from "../../dist/context/manager.js";
@@ -97,6 +97,64 @@ test("failed compaction retries once totals grow ~10%", async () => {
     summarizerCalls > callsAfterFirst,
     "compaction not retried after 10% growth",
   );
+});
+
+test("failed cached compaction keeps instructions and does not duplicate history", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "ws-suppress-cached-"));
+  const userDir = mkdtempSync(join(tmpdir(), "user-suppress-"));
+  writeFileSync(join(workspace, "AGENTS.md"), "PROJECT INSTRUCTIONS SURVIVE");
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 1000,
+    reserveOutputTokens: 0,
+    compactAtPercent: 50,
+    maxProjectInstructionBytes: 30000,
+    provider: {
+      id: "failing",
+      generate: async () => {
+        throw new Error("compaction boom");
+      },
+    },
+    model: "test-model",
+    userInstructionsPath: join(userDir, "missing-AGENTS.md"),
+    compactionStrategy: "summary",
+    cacheMode: "explicit",
+  });
+  const history = oversizedHistory(6, 800);
+  const built = await cm.build(workspace, history);
+  const serialized = JSON.stringify(built);
+  assert.match(serialized, /PROJECT INSTRUCTIONS SURVIVE/);
+  const indexes = built
+    .filter((m) => m.role !== "system")
+    .map((m) => {
+      const text = Array.isArray(m.content)
+        ? m.content.map((p) => (p.type === "text" ? p.text : "")).join("")
+        : String(m.content ?? "");
+      const match = /^message (\d+)/.exec(text);
+      assert.ok(match, `unexpected non-system message: ${text.slice(0, 40)}`);
+      return Number(match[1]);
+    });
+  assert.ok(indexes.length > 0);
+  assert.equal(new Set(indexes).size, indexes.length, "history duplicated");
+  assert.deepEqual(
+    indexes,
+    [...indexes].sort((a, b) => a - b),
+  );
+});
+
+test("truncation accounts for tool token overhead", async () => {
+  const cm = makeManager({ id: "unused", generate: async () => ({}) });
+  const dir = mkdtempSync(join(tmpdir(), "ws-overhead-"));
+  cm.setToolTokenOverhead(900);
+  const history: Message[] = [
+    { role: "user", content: [{ type: "text", text: "x".repeat(800) }] },
+  ];
+  const built = await cm.build(dir, history);
+  const total =
+    built.reduce((sum, message) => sum + estimateMessageTokens(message), 0) +
+    900;
+  assert.ok(total <= 1000, `built total ${total} exceeds budget 1000`);
+  assert.ok(JSON.stringify(built).includes(TRUNCATION_MARKER));
 });
 
 test("single huge user message is truncated when oversized, not returned unchanged", async () => {

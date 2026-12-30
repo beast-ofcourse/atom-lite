@@ -1160,3 +1160,91 @@ test("reopenProducedJob increments round, re-runs work, and obeys capacity", asy
   assert.equal(second?.output, "firstsecond");
   assert.equal(second?.round, 2);
 });
+
+test("a restarted running subagent discards a stale envelope from an earlier round", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-subagent-lost-round-"));
+  try {
+    const first = new BackgroundTaskManager();
+    first.setStore(createTaskStore("session", dir));
+    const job = first.startJob({
+      kind: "subagent",
+      agent: "worker",
+      model: "m",
+      run: async () => "round one",
+    });
+    await first.wait(job.id, 5000);
+    first.patchTask(job.id, {
+      envelope: {
+        taskId: job.id,
+        status: "completed",
+        agent: "worker",
+        model: "m",
+        isolation: "readonly",
+        summary: "round one",
+        verified: false,
+        checks: [],
+        evidence: { commands: [], changedFiles: [] },
+        usage: { input: 0, output: 0, total: 0 },
+        round: 1,
+      },
+    });
+    const reopened = first.reopenProducedJob(
+      job.id,
+      () => new Promise<string>(() => {}),
+    );
+    assert.equal(reopened.round, 2);
+
+    const restarted = new BackgroundTaskManager();
+    restarted.setStore(createTaskStore("session", dir));
+    const restored = restarted.get(job.id);
+    assert.equal(restored?.status, "lost");
+    assert.equal(restored?.round, 2);
+    assert.equal(restored?.envelope?.status, "lost");
+    assert.equal(restored?.envelope?.error?.code, "PROCESS_LOST_ON_RESTART");
+    first.cancel(job.id);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("recovered jobs keep their per-job timeout across a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "task-recovery-timeout-"));
+  try {
+    const first = new BackgroundTaskManager({ jobTimeoutMs: 10_000 });
+    first.setStore(createTaskStore("session", dir));
+    const job = first.startJob({
+      kind: "image",
+      timeoutMs: 50,
+      recovery: { kind: "image", id: "ignored" },
+      run: () => new Promise<string>(() => {}),
+    });
+
+    const restarted = new BackgroundTaskManager({ jobTimeoutMs: 10_000 });
+    restarted.registerRecovery("image", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return "late";
+    });
+    restarted.setStore(createTaskStore("session", dir));
+    first.cancel(job.id);
+    assert.equal(restarted.get(job.id)?.timeoutMs, 50);
+    const done = await restarted.wait(job.id, 5000);
+    assert.equal(done?.status, "timed_out");
+    assert.equal(done?.error, "TIMEOUT");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("adopt waits for stdio close so trailing descendant output is captured", async () => {
+  const mgr = new BackgroundTaskManager();
+  const child = spawn(
+    process.env.SHELL ?? "/bin/sh",
+    ["-c", "(sleep 0.05; printf LATE) &"],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const task = mgr.adopt("trailing output", child, "", Date.now());
+  const done = await mgr.wait(task.id, 5000);
+  assert.equal(done?.status, "completed");
+  assert.match(done?.output ?? "", /LATE/);
+  assert.match(readFileSync(done!.outputPath!, "utf8"), /LATE/);
+});

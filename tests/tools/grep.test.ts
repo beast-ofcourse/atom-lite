@@ -7,7 +7,11 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { grepTool } from "../../dist/tools/index.js";
-import { packageDocsDir } from "../../dist/config/paths.js";
+import {
+  packageDocsDir,
+  packageExamplesDir,
+  packageRoot,
+} from "../../dist/config/paths.js";
 import type { ToolContext } from "../../dist/tools/types.js";
 
 function ctx(workspace: string): ToolContext {
@@ -170,6 +174,21 @@ test("shipped package docs are searchable by absolute path", async () => {
   );
   assert.ok(!r.isError, r.content);
   assert.match(r.content, /extensions\.md:\d+:/);
+});
+
+test("only shipped package docs and examples are searchable outside the workspace", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "grep-"));
+  const denied = await grepTool.execute(
+    call({ pattern: "atom-lite", path: join(packageRoot(), "package.json") }),
+    ctx(ws),
+  );
+  assert.equal(denied.content, "PATH_OUTSIDE_WORKSPACE");
+  assert.equal(denied.isError, true);
+  const examples = await grepTool.execute(
+    call({ pattern: "export", path: packageExamplesDir() }),
+    ctx(ws),
+  );
+  assert.ok(!examples.isError, examples.content);
 });
 
 test("invalid regex reports INVALID_REGEX", async () => {

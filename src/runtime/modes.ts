@@ -62,7 +62,8 @@ export function isPlanToolAllowedForCall(
     (args?.action === "start" ||
       args?.action === "cancel" ||
       args?.action === "apply" ||
-      args?.action === "discard")
+      args?.action === "discard" ||
+      args?.action === "followup")
   ) {
     return false;
   }

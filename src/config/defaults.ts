@@ -22,8 +22,8 @@ export const DEFAULT_CONFIG = {
     codeMode: {
       enabled: false,
       mode: "direct",
-      timeoutMs: 30000,
-      maxToolCalls: 100,
+      timeoutMs: 120000,
+      maxToolCalls: 500,
       maxOutputBytes: 100000,
     },
     toolSearch: {
@@ -102,7 +102,10 @@ export const DEFAULT_CONFIG = {
     toggleThinking: "ctrl+t",
     toggleGoalPanel: "ctrl+j",
     toggleSubagentPanel: "ctrl+g",
+    pasteImage: "ctrl+v",
     backgroundShell: "alt+b",
+    cycleVariant: null as string | null,
+    cycleThinking: null as string | null,
     inputHistoryUp: "up",
     inputHistoryDown: "down",
   },

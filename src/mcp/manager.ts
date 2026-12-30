@@ -725,7 +725,11 @@ export class McpManager {
         return await this.callToolOnce(record, tool, args, options);
       } catch (error) {
         if (await this.maybeRecoverCall(record, error, tool, args, options)) {
-          return this.callToolOnce(
+          // reset() clears active elicitation contexts; restore this call's.
+          if (!record.elicitationContexts.includes(context)) {
+            record.elicitationContexts.push(context);
+          }
+          return await this.callToolOnce(
             this.requireReady(server),
             tool,
             args,
@@ -1026,7 +1030,7 @@ export class McpManager {
           await client.close().catch(() => {});
           if (record.client === client) {
             record.client = undefined;
-            record.transport = undefined;
+            // Keep the transport so connect() can attach captured stderr.
           }
           if (this.closed || record.generation !== generation) return;
           const status = httpStatusOf(error);

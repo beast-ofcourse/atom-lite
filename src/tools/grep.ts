@@ -5,9 +5,9 @@ import {
   glob as globAsync,
 } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
-import { resolve, relative, join, dirname } from "node:path";
+import { isAbsolute, resolve, relative, join, dirname, sep } from "node:path";
 import { spawn } from "node:child_process";
-import { packageRoot } from "../config/paths.js";
+import { packageDocsDir, packageExamplesDir } from "../config/paths.js";
 import { isWithinAnyRoot } from "../security/paths.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
@@ -237,7 +237,9 @@ function toRelative(p: string, root: string, workspace: string): string {
   const abs = resolve(root, p);
   const rel = relative(workspace, abs);
   if (!rel) return p;
-  return rel.startsWith("..") ? abs : rel;
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+    ? abs
+    : rel;
 }
 
 interface RipgrepResult {
@@ -357,7 +359,13 @@ export const grepTool: Tool = {
     const root = searchPath
       ? resolve(ctx.workspace, searchPath)
       : ctx.workspace;
-    if (searchPath && !isWithinAnyRoot([ctx.workspace, packageRoot()], root)) {
+    if (
+      searchPath &&
+      !isWithinAnyRoot(
+        [ctx.workspace, packageDocsDir(), packageExamplesDir()],
+        root,
+      )
+    ) {
       return {
         toolCallId: call.id,
         name: "grep",

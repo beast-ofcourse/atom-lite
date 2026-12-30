@@ -338,10 +338,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
 
   const userWeb = (userRaw.web ?? {}) as Record<string, unknown>;
   const projectWeb = (projectRaw.web ?? {}) as Record<string, unknown>;
-  const thinkingLevels = {
-    ...((userRaw.modelThinkingLevels as object) ?? {}),
-    ...((projectRaw.modelThinkingLevels as object) ?? {}),
-  };
+  const userThinkingLevels = (userRaw.modelThinkingLevels as object) ?? {};
   const userWebFetch = (userWeb.fetch ?? {}) as Record<string, unknown>;
   const userWebSearch = (userWeb.search ?? {}) as Record<string, unknown>;
   const projectWebFetch = (projectWeb.fetch ?? {}) as Record<string, unknown>;
@@ -408,6 +405,12 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   if (projectRaw.shell !== undefined) {
     warn(
       "ignoring shell from project config; shell settings are user-config only",
+    );
+  }
+
+  if (projectRaw.modelThinkingLevels !== undefined) {
+    warn(
+      "ignoring modelThinkingLevels from project config; model variants are user-config only",
     );
   }
 
@@ -555,9 +558,10 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
       mergeFormatterConfig(DEFAULT_CONFIG.formatter, userRaw.formatter),
       projectFormatter,
     ),
+    modelThinkingLevels: userRaw.modelThinkingLevels ?? {},
     modelVariants: normalizeModelVariants(
       userRaw.modelVariants,
-      thinkingLevels,
+      userThinkingLevels,
     ),
   };
 

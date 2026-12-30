@@ -148,9 +148,14 @@ async function runFetch(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 30000);
   const onAbort = () => controller.abort();
-  if (ctx?.signal)
+  if (ctx?.signal?.aborted) controller.abort();
+  else if (ctx?.signal)
     ctx.signal.addEventListener("abort", onAbort, { once: true });
 
   let current = validated;
@@ -171,8 +176,11 @@ async function runFetch(
           redirect: "manual",
         });
       } catch (err) {
-        if (controller.signal.aborted) {
+        if (timedOut) {
           throw new Error("FETCH_TIMEOUT: request exceeded 30000ms");
+        }
+        if (ctx?.signal?.aborted) {
+          throw new Error("USER_CANCELLED");
         }
         throw new Error(
           `FETCH_FAILED: ${err instanceof Error ? err.message : String(err)}`,
@@ -571,6 +579,14 @@ export function createCodeModeTool(
           ? Math.max(0, args.timeout)
           : waitMs;
 
+      if (ctx.signal.aborted) {
+        return {
+          toolCallId: call.id,
+          name: "execute",
+          content: "USER_CANCELLED",
+          isError: true,
+        };
+      }
       if (args.background === true) {
         if (!ctx.backgroundTasks) {
           return {
@@ -608,15 +624,27 @@ export function createCodeModeTool(
       const backgroundTasks = ctx.backgroundTasks;
       // No task manager: run to completion; only turn cancellation stops it.
       if (!backgroundTasks) {
-        const run = await runScript(code, ctx.signal, call.id, baseContext);
-        return {
-          toolCallId: call.id,
-          name: "execute",
-          content: run.content,
-          isError: run.isError,
-          images: run.images,
-          details: run.details,
-        };
+        try {
+          const run = await runScript(code, ctx.signal, call.id, baseContext);
+          return {
+            toolCallId: call.id,
+            name: "execute",
+            content: run.content,
+            isError: run.isError,
+            images: run.images,
+            details: run.details,
+          };
+        } catch (err) {
+          if (ctx.signal.aborted) {
+            return {
+              toolCallId: call.id,
+              name: "execute",
+              content: "USER_CANCELLED",
+              isError: true,
+            };
+          }
+          throw err;
+        }
       }
 
       // Foreground wait with detach: never interrupts an inner tool call.

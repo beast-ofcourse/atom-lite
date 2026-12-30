@@ -9,6 +9,7 @@ import {
   extensionToolToAgentTool,
   TOOL_HASH_PARAM,
 } from "../../dist/extensions/tool-adapter.js";
+import { validateExtensionTool } from "../../dist/extensions/tool-validation.js";
 
 const PARAMETERS = {
   type: "object",
@@ -324,4 +325,63 @@ test("a tool without a parameter schema still runs without a hash", async () => 
   );
   assert.notEqual(result.isError, true);
   assert.equal(calls.length, 1);
+});
+
+test("Object.prototype names are not treated as supplied arguments", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const requiredTool = makeTool(
+    {
+      type: "object",
+      properties: { toString: { type: "string" } },
+      required: ["toString"],
+    },
+    calls,
+  );
+  const missing = await requiredTool.execute(
+    {
+      id: "proto-required",
+      name: "demo",
+      arguments: { [TOOL_HASH_PARAM]: hashFor(requiredTool) },
+    } as any,
+    context(),
+  );
+  assert.equal(missing.isError, true, "missing required toString was accepted");
+  assert.match(missing.content, /arguments\.toString: required/);
+  assert.equal(calls.length, 0);
+
+  const closedTool = makeTool(
+    {
+      type: "object",
+      properties: { count: { type: "number" } },
+      additionalProperties: false,
+    },
+    calls,
+  );
+  const extra = await closedTool.execute(
+    {
+      id: "proto-extra",
+      name: "demo",
+      arguments: {
+        [TOOL_HASH_PARAM]: hashFor(closedTool),
+        toString: "not-allowed",
+      },
+    } as any,
+    context(),
+  );
+  assert.equal(extra.isError, true, "extra toString was accepted");
+  assert.match(extra.content, /arguments\.toString: unexpected property/);
+  assert.equal(calls.length, 0);
+
+  const errors = validateExtensionTool({
+    name: "proto-schema",
+    label: "p",
+    description: "d",
+    parameters: {
+      type: "object",
+      properties: { count: { type: "number" } },
+      required: ["toString"],
+    },
+    execute: async () => "ok",
+  });
+  assert.match(errors.join("\n"), /unknown properties: toString/);
 });

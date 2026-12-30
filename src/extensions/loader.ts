@@ -182,6 +182,12 @@ interface PendingBroadcast {
   };
 }
 
+class ExtensionTimeoutError extends Error {
+  constructor() {
+    super("handler timed out");
+  }
+}
+
 export interface ExtensionDiagnostic {
   id: string;
   source: string;
@@ -267,17 +273,20 @@ export class ExtensionLoader {
     denied: string[];
     installed: InstalledExtension[];
   } {
-    const config = loadConfig();
+    let config: ReturnType<typeof loadConfig> | undefined;
+    const loadedConfig = () => (config ??= loadConfig());
     return {
       trusted:
         this.options.trustedProjects ??
-        config.extensions?.trustedProjects ??
+        loadedConfig().extensions?.trustedProjects ??
         [],
       denied:
-        this.options.deniedProjects ?? config.extensions?.deniedProjects ?? [],
+        this.options.deniedProjects ??
+        loadedConfig().extensions?.deniedProjects ??
+        [],
       installed:
         this.options.installedDeclarations ??
-        Object.values(config.extensions?.installed ?? {}),
+        Object.values(loadedConfig().extensions?.installed ?? {}),
     };
   }
 
@@ -467,6 +476,26 @@ export class ExtensionLoader {
       )) as ToolMiddlewareHandler;
   }
 
+  private async runFactory(
+    factory: (api: ExtensionAPI) => unknown | Promise<unknown>,
+    api: ExtensionAPI,
+  ): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => factory(api)),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new ExtensionTimeoutError()),
+            this.handlerTimeoutMs,
+          );
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
   async loadAll(): Promise<LoadedExtension[]> {
     const staged = await this.stageExtensions();
     await this.commitStaged(staged);
@@ -638,7 +667,7 @@ export class ExtensionLoader {
         api.ui = staging.context.ui;
         staging.api = api;
         module.bind?.(api);
-        await factory(api);
+        await this.runFactory(factory, api);
         // The extension declares store.version/migrate in its factory. Run a
         // pending migration once here even when the factory never read state.
         staging.store.activate();
@@ -679,7 +708,9 @@ export class ExtensionLoader {
                   : {}),
                 stack: errorStack,
               }
-            : {};
+            : error instanceof ExtensionTimeoutError
+              ? { phase: "timeout" as const, stack: errorStack }
+              : {};
         // Discard the staged registries: the error record gets a fresh,
         // empty staging record so it exposes zero registrations.
         const failure = this.createStaging(entry, services);
@@ -1101,12 +1132,9 @@ export class ExtensionLoader {
   async unloadAll(): Promise<void> {
     // Removing the set archives each extension's durable state as <id>.json.bak.
     // Reloads swap sets instead, so they keep the live store file.
-    for (const loaded of this.extensions) {
-      loaded.module?.dispose?.();
-      this.archiveStore(loaded.id);
-    }
+    const unloading = this.extensions;
     await Promise.all(
-      this.extensions.map((loaded) =>
+      unloading.map((loaded) =>
         this.recordLifecycle(
           "extension_unload",
           loaded.id,
@@ -1116,6 +1144,10 @@ export class ExtensionLoader {
         ),
       ),
     );
+    for (const loaded of unloading) {
+      loaded.module?.dispose?.();
+      this.archiveStore(loaded.id);
+    }
     this.extensions = [];
     this.services = new Map();
     this.jiti = null;

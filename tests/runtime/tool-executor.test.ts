@@ -118,6 +118,35 @@ test("plan mode blocks task start/cancel/apply/discard but allows inspection", a
   assert.match(results[6].content, /task ok/);
 });
 
+test("plan mode blocks task followup at the executor gate", async () => {
+  let ran = 0;
+  const toolMap = new Map<string, Tool>([
+    [
+      "task",
+      fakeTool("task", {
+        run: () => {
+          ran++;
+          return { toolCallId: "x", name: "task", content: "task ok" };
+        },
+      }),
+    ],
+  ]);
+  const results = await new ToolExecutor().run(
+    [
+      call("task", {
+        action: "followup",
+        id: "bg-1",
+        prompt: "continue",
+      }),
+    ],
+    runCtx(toolMap, { mode: "plan" }),
+    new AbortController().signal,
+  );
+  assert.equal(ran, 0);
+  assert.equal(results[0].isError, true);
+  assert.equal(results[0].content, planModeBlockMessage("task"));
+});
+
 test("unattended persona ask is required, explicit deny is denied", async () => {
   const toolMap = new Map<string, Tool>([
     ["bash", fakeTool("bash")],

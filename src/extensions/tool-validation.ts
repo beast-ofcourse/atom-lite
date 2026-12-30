@@ -43,8 +43,8 @@ export function validateExtensionTool(tool: unknown): string[] {
       }
       // Composition keywords let a required name live in a referenced or
       // combined subschema, so the flat properties check does not apply.
-      const composed = ["$ref", "allOf", "anyOf", "oneOf"].some(
-        (keyword) => keyword in schema,
+      const composed = ["$ref", "allOf", "anyOf", "oneOf"].some((keyword) =>
+        Object.hasOwn(schema, keyword),
       );
       if (schema.required !== undefined) {
         if (
@@ -60,7 +60,7 @@ export function validateExtensionTool(tool: unknown): string[] {
         ) {
           const properties = schema.properties as Record<string, unknown>;
           const missing = (schema.required as string[]).filter(
-            (key) => !(key in properties),
+            (key) => !Object.hasOwn(properties, key),
           );
           if (missing.length > 0) {
             errors.push(

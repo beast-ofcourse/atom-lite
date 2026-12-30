@@ -500,6 +500,7 @@ async function searchWithProviders(
   const maxBytes = ctx.web?.fetch.maxBytes ?? MAX_RESPONSE_BYTES;
   let sawRateLimit = false;
   for (const id of candidateProviders(ctx)) {
+    if (signal.aborted) return { results: [], error: "USER_CANCELLED" };
     if (id !== "ddg" && id !== "bing") {
       const until = cooldowns.get(id);
       if (until !== undefined && until > Date.now()) continue;
@@ -515,6 +516,7 @@ async function searchWithProviders(
             signal,
             maxBytes,
           );
+    if (signal.aborted) return { results: [], error: "USER_CANCELLED" };
     if (outcome.ok) return { results: outcome.results ?? [] };
     if (id !== "ddg" && id !== "bing") {
       if (outcome.rateLimited) sawRateLimit = true;
@@ -583,6 +585,9 @@ export const websearchTool: Tool = {
     const performSearch = async (): Promise<ToolResult> => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const onAbort = () => controller.abort();
+      if (ctx.signal.aborted) controller.abort();
+      else ctx.signal.addEventListener("abort", onAbort, { once: true });
       try {
         const search = await searchWithProviders(
           query,
@@ -625,6 +630,7 @@ export const websearchTool: Tool = {
         };
       } finally {
         clearTimeout(timer);
+        ctx.signal.removeEventListener("abort", onAbort);
       }
     };
 

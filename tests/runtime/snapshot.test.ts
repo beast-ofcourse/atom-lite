@@ -354,3 +354,48 @@ test("restore never deletes a nested git repository behind a gitlink", async () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("restoreToTree never deletes a nested git repository behind a gitlink", async () => {
+  const dir = gitTempRepo();
+  const nested = join(dir, "nested");
+  try {
+    writeFileSync(join(dir, "a.txt"), "v1\n");
+    const before = await Snapshot.capture(dir);
+    assert.ok(before);
+    mkdirSync(nested);
+    execFileSync("git", ["init", "-q"], { cwd: nested });
+    execFileSync("git", ["config", "user.email", "test@example.com"], {
+      cwd: nested,
+    });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: nested });
+    writeFileSync(join(nested, "keep.txt"), "keep\n");
+    execFileSync("git", ["add", "-A"], { cwd: nested });
+    execFileSync("git", ["commit", "-qm", "nested"], { cwd: nested });
+
+    await Snapshot.restoreToTree(before!, dir);
+    assert.equal(readFileSync(join(nested, "keep.txt"), "utf8"), "keep\n");
+    assert.equal(existsSync(join(nested, ".git")), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("subdirectory snapshots share the parent repository object store", async () => {
+  const dir = gitTempRepo();
+  const sub = join(dir, "sub");
+  try {
+    mkdirSync(sub);
+    writeFileSync(join(sub, "file.txt"), "v1\n");
+    const tree = await new Snapshot(sub).capture();
+    assert.ok(tree);
+    assert.equal(
+      execFileSync("git", ["cat-file", "-t", tree], {
+        cwd: dir,
+        encoding: "utf8",
+      }).trim(),
+      "tree",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

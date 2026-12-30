@@ -5,7 +5,11 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { globTool } from "../../dist/tools/index.js";
-import { packageDocsDir, packageExamplesDir } from "../../dist/config/paths.js";
+import {
+  packageDocsDir,
+  packageExamplesDir,
+  packageRoot,
+} from "../../dist/config/paths.js";
 import type { ToolContext } from "../../dist/tools/types.js";
 
 function ctx(workspace: string): ToolContext {
@@ -148,4 +152,14 @@ test("package docs and examples are globbable by absolute path", async () => {
   );
   assert.ok(!examples.isError, examples.content);
   assert.match(examples.content, /hello\.ts/);
+});
+
+test("only package docs and examples are globbable outside the workspace", async () => {
+  const ws = mkdtempSync(join(tmpdir(), "glob-"));
+  const denied = await globTool.execute(
+    call({ pattern: "package.json", path: packageRoot() }),
+    ctx(ws),
+  );
+  assert.equal(denied.content, "PATH_OUTSIDE_WORKSPACE");
+  assert.equal(denied.isError, true);
 });

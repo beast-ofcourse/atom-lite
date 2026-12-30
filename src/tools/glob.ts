@@ -1,8 +1,8 @@
 import { existsSync, statSync } from "node:fs";
 import * as fs from "node:fs";
-import { isAbsolute, resolve, relative } from "node:path";
+import { isAbsolute, resolve, relative, sep } from "node:path";
 import { spawn } from "node:child_process";
-import { packageRoot } from "../config/paths.js";
+import { packageDocsDir, packageExamplesDir } from "../config/paths.js";
 import { isWithinAnyRoot } from "../security/paths.js";
 import { searchHasExcludedDir, searchRgExcludeArgs } from "./grep.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
@@ -134,7 +134,13 @@ export const globTool: Tool = {
     const root = searchPath
       ? resolve(ctx.workspace, searchPath)
       : ctx.workspace;
-    if (searchPath && !isWithinAnyRoot([ctx.workspace, packageRoot()], root)) {
+    if (
+      searchPath &&
+      !isWithinAnyRoot(
+        [ctx.workspace, packageDocsDir(), packageExamplesDir()],
+        root,
+      )
+    ) {
       return {
         toolCallId: call.id,
         name: "glob",
@@ -217,7 +223,9 @@ export const globTool: Tool = {
       .map((m) => {
         const abs = resolve(root, m);
         const rel = relative(ctx.workspace, abs);
-        return rel.startsWith("..") && !isAbsolute(rel) ? abs : rel;
+        return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+          ? abs
+          : rel;
       })
       .sort()
       .slice(0, Math.min(max_results, MAX_RESULTS));

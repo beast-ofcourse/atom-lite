@@ -74,6 +74,31 @@ export function renderTranscript(
   return renderMarkdown(source, redact, now);
 }
 
+const SECRET_KEY_PATTERN =
+  /^(?:api[_-]?key|token|secret|password|authorization)$/i;
+
+function redactJsonValue(value: unknown): unknown {
+  if (typeof value === "string") return redactTranscriptText(value, true);
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (
+        SECRET_KEY_PATTERN.test(key) &&
+        item !== null &&
+        item !== undefined &&
+        typeof item !== "object"
+      ) {
+        out[key] = "[REDACTED]";
+      } else {
+        out[key] = redactJsonValue(item);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 function renderJson(source: TranscriptSource, redact: boolean): string {
   const payload = {
     version: 1,
@@ -86,9 +111,8 @@ function renderJson(source: TranscriptSource, redact: boolean): string {
     messages: source.messages,
     events: source.events ?? [],
   };
-  let json = JSON.stringify(payload, null, 2);
-  if (redact) json = redactTranscriptText(json, true);
-  return json + "\n";
+  const rendered = redact ? redactJsonValue(payload) : payload;
+  return JSON.stringify(rendered, null, 2) + "\n";
 }
 
 function renderMarkdown(
@@ -99,10 +123,10 @@ function renderMarkdown(
   const redactText = (value: string): string =>
     redactTranscriptText(value, redact);
   const lines: string[] = [];
-  lines.push(`# Session ${source.id}`);
+  lines.push(`# Session ${redactText(source.id)}`);
   lines.push("");
-  lines.push(`- Workspace: ${source.workspace}`);
-  lines.push(`- Provider: ${source.provider}`);
+  lines.push(`- Workspace: ${redactText(source.workspace)}`);
+  lines.push(`- Provider: ${redactText(source.provider)}`);
   lines.push(`- Messages: ${source.messages.length}`);
   lines.push(`- Exported: ${now.toISOString()}`);
   lines.push("");
@@ -113,7 +137,7 @@ function renderMarkdown(
     if (message.role === "user") {
       turn++;
       const snippet = redactText(transcriptMessageText(message))
-        .split("\\n")[0]
+        .split("\n")[0]
         .slice(0, 80);
       lines.push(`${turn}. ${snippet || "(empty)"}`);
     }
@@ -137,18 +161,18 @@ function renderMarkdown(
         lines.push("Tool calls:");
         for (const call of message.toolCalls) {
           lines.push(
-            `- \`${call.name}\` ${JSON.stringify(call.arguments ?? {})}`,
+            `- \`${redactText(call.name)}\` ${redactText(JSON.stringify(call.arguments ?? {}))}`,
           );
         }
       }
       lines.push("");
     } else if (message.role === "tool") {
-      lines.push(`### Tool result: ${message.name}`);
+      lines.push(`### Tool result: ${redactText(message.name)}`);
       lines.push("");
       const content = redactText(String(message.content ?? ""));
       const truncated =
         content.length > TRANSCRIPT_TOOL_OUTPUT_LIMIT
-          ? content.slice(0, TRANSCRIPT_TOOL_OUTPUT_LIMIT) + "\\n… (truncated)"
+          ? content.slice(0, TRANSCRIPT_TOOL_OUTPUT_LIMIT) + "\n… (truncated)"
           : content;
       lines.push("```");
       lines.push(truncated);
@@ -156,7 +180,7 @@ function renderMarkdown(
       lines.push("");
     }
   }
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 
 function escapeHtml(value: string): string {

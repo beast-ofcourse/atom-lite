@@ -135,6 +135,71 @@ test("a background precomputed summary reuses the last request's cache-relevant 
   assert.deepEqual(summaryRequest.options, options);
 });
 
+test("a hard-limit build compacts inline without starting a background summary", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-bg-hard-"));
+  let calls = 0;
+  let active = 0;
+  let maxActive = 0;
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 1000,
+    reserveOutputTokens: 0,
+    compactAtPercent: 50,
+    maxProjectInstructionBytes: 30000,
+    background: true,
+    compactionStrategy: "summary",
+    provider: {
+      id: "test",
+      generate: async () => {
+        calls++;
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        active--;
+        return {
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: VALID_SUMMARY }],
+          },
+          toolCalls: [],
+          finishReason: "stop",
+          usage: { input: 10, output: 5 },
+        };
+      },
+    } as any,
+    model: "test-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  await cm.build(dir, messages(80));
+  await cm.awaitBackground();
+  assert.equal(calls, 1, "hard-limit build must issue one summary call");
+  assert.equal(maxActive, 1);
+});
+
+test("no background precompute starts when session memory covers all history", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-bg-all-"));
+  const requests: any[] = [];
+  const cm = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: 1000,
+    reserveOutputTokens: 0,
+    compactAtPercent: 50,
+    maxProjectInstructionBytes: 30000,
+    background: true,
+    provider: summaryProvider("test", requests),
+    model: "test-model",
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  cm.setSessionMemory("prior summary", 100);
+  const history = messages(6).map((m: any) => ({
+    ...m,
+    content: [{ type: "text", text: "x".repeat(800) }],
+  }));
+  await cm.build(dir, history);
+  await cm.awaitBackground();
+  assert.equal(requests.length, 0);
+});
+
 test("no precompute starts right after a model switch", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atom-bg-switch-"));
   const requestsA: any[] = [];

@@ -92,7 +92,7 @@ A Code Mode job has a lifetime of its own, derived from neither the foreground w
 
 ### Foreground wait and detach
 
-A foreground `execute` waits for the script up to a budget instead of killing it. The configured wait is `runtime.codeMode.timeoutMs` (default `30000` ms); an optional per-call `timeout` (ms) overrides it. `background: true` still returns a task id immediately. A script that outlives the wait keeps running as a job; the call returns its task id and the result arrives later with the same text a foreground run would have produced. The wait never interrupts an inner tool call. Cancelling a turn cancels a script that is still being waited on; a script that has already detached is not cancelled.
+A foreground `execute` waits for the script up to a budget instead of killing it. The configured wait is `runtime.codeMode.timeoutMs` (default `120000` ms); an optional per-call `timeout` (ms) overrides it. `background: true` still returns a task id immediately. A script that outlives the wait keeps running as a job; the call returns its task id and the result arrives later with the same text a foreground run would have produced. The wait never interrupts an inner tool call. Cancelling a turn cancels a script that is still being waited on; a script that has already detached is not cancelled.
 
 ### Result format
 

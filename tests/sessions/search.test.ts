@@ -56,6 +56,40 @@ test("title falls back to (untitled) and truncates long text", () => {
   assert.ok(long.endsWith("…"));
 });
 
+test("empty or image-only user content does not produce an empty title", () => {
+  assert.equal(sessionTitleFromEvents([user("")]), "(untitled)");
+  assert.equal(
+    sessionTitleFromEvents([
+      event("user_message", {
+        message: {
+          role: "user",
+          content: [{ type: "image", data: "AA", mime: "image/png" }],
+        },
+      }),
+    ]),
+    "(untitled)",
+  );
+  assert.equal(
+    sessionTitleFromEvents([user(""), user("later prompt")]),
+    "later prompt",
+  );
+});
+
+test("search text includes extension custom messages", () => {
+  const text = sessionSearchText([
+    event("extension_entry", {
+      entryType: "custom_message",
+      content: "extension note needle",
+    }),
+    event("extension_entry", {
+      entryType: "custom_message",
+      content: [{ type: "text", text: "array note needle" }],
+    }),
+  ]);
+  assert.match(text, /extension note needle/);
+  assert.match(text, /array note needle/);
+});
+
 test("message count covers retained user, assistant, and tool messages", () => {
   const events = [
     event("session_started"),

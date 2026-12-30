@@ -331,7 +331,11 @@ export async function importClipboardAttachments(
       errors.push(`attachment unavailable: ${source} is not a file`);
       continue;
     }
-    if (stat.size <= 0 || stat.size > MAX_ATTACHMENT_BYTES) {
+    if (stat.size <= 0) {
+      errors.push(`attachment unavailable: ${source} is empty`);
+      continue;
+    }
+    if (stat.size > MAX_ATTACHMENT_BYTES) {
       errors.push(`attachment unavailable: ${source} is larger than 20 MB`);
       continue;
     }

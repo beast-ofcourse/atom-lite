@@ -108,8 +108,10 @@ test("post-batch LSP diagnostics are concurrent under one total budget", async (
 
     assert.equal(result, "done");
     assert.equal(requestCount, 2);
+    // The slow fixture publishes after 5000ms, so staying below it still proves
+    // the shared budget bounded the batch while allowing loaded-runner slack.
     assert.ok(
-      elapsedMs < TOTAL_DIAGNOSTICS_BUDGET_MS + 500,
+      elapsedMs < TOTAL_DIAGNOSTICS_BUDGET_MS + 2000,
       `batch waited ${elapsedMs}ms for diagnostics`,
     );
 

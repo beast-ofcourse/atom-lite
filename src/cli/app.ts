@@ -1773,9 +1773,6 @@ export async function run(args: string[]): Promise<void> {
           buildBtwPrompt(q),
           session,
           controller.signal,
-          {
-            tools: runtime.getTools(),
-          },
         );
         if (jsonMode) emitJsonResult(answer, session.id);
         else process.stdout.write(answer + "\n");
@@ -2130,10 +2127,10 @@ export async function run(args: string[]): Promise<void> {
     if (pendingAttachments.some((item) => item.path === entry.path)) {
       return undefined;
     }
-    pendingAttachments.push(entry);
-    if (pendingAttachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    if (pendingAttachments.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       return "attachment unavailable: at most 10 attachments per message";
     }
+    pendingAttachments.push(entry);
     return undefined;
   };
   const createAutocompleteProvider = () =>
@@ -2175,6 +2172,9 @@ export async function run(args: string[]): Promise<void> {
         tui.requestRender();
       },
     });
+  const refreshAutocompleteProvider = (): void => {
+    input.setAutocompleteProvider(createAutocompleteProvider());
+  };
   const takePromptAttachments = ():
     | {
         ok: true;
@@ -2427,7 +2427,7 @@ export async function run(args: string[]): Promise<void> {
     registerMcpPromptCommands(commandRegistry);
     reportShadowedBuiltinTemplates(refreshedTemplates);
     registrySkillSignature = sig;
-    input.setAutocompleteProvider(createAutocompleteProvider());
+    refreshAutocompleteProvider();
   }
   const fdPath = (() => {
     for (const bin of ["fd", "fdfind"]) {
@@ -2443,7 +2443,7 @@ export async function run(args: string[]): Promise<void> {
     }
     return null;
   })();
-  input.setAutocompleteProvider(createAutocompleteProvider());
+  refreshAutocompleteProvider();
 
   // Skills should autocomplete (fill the input) rather than execute immediately
   // when selected from the autocomplete list; Enter on a typed command still
@@ -3172,7 +3172,6 @@ export async function run(args: string[]): Promise<void> {
         buildBtwPrompt(q),
         session,
         controller.signal,
-        { tools: runtime.getTools() },
       );
       await showBtwAnswer(q, answer);
     } catch (err) {
@@ -3222,6 +3221,8 @@ export async function run(args: string[]): Promise<void> {
     }
     session.workspace = resolved;
     runtime.setWorkspace(resolved);
+    refreshAutocompleteProvider();
+    resetPendingAttachments();
     undoManager.clear(session);
     refreshStartupSummary();
     cwdLabel = headerLabel();
@@ -4771,6 +4772,7 @@ export async function run(args: string[]): Promise<void> {
       }
     }
     runtime.setWorkspace(session.workspace);
+    refreshAutocompleteProvider();
     refreshStartupSummary();
     cwdLabel = headerLabel();
     session.appendEvent?.({ type: "session_resumed", from: previous.id });
@@ -4825,6 +4827,7 @@ export async function run(args: string[]): Promise<void> {
         }
       }
       runtime.setWorkspace(next.workspace);
+      refreshAutocompleteProvider();
       refreshStartupSummary();
       cwdLabel = headerLabel();
       runtime.resetContextUsage();
@@ -4849,6 +4852,7 @@ export async function run(args: string[]): Promise<void> {
       try {
         if (process.cwd() !== previousCwd) process.chdir(previousCwd);
         runtime.setWorkspace(previous.workspace);
+        refreshAutocompleteProvider();
         refreshStartupSummary();
         cwdLabel = headerLabel();
         runtime.restoreSessionState(previous);

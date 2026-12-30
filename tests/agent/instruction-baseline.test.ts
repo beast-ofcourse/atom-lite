@@ -8,6 +8,10 @@ import { join } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { ContextManager } from "../../dist/context/manager.js";
 import { SUMMARY_HEADINGS } from "../../dist/context/checkpoint.js";
+import {
+  initialBaseline,
+  recordInstructionChange,
+} from "../../dist/context/instruction-baseline.js";
 import type { Message, ModelRequest } from "../../dist/types.js";
 
 const VALID_SUMMARY = SUMMARY_HEADINGS.map((h) => `${h}\n- value`).join("\n\n");
@@ -317,4 +321,25 @@ test("an old schemaVersion 1 instruction_baseline log resumes", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("recorded instruction updates do not inherit session entry metadata", () => {
+  const stored = {
+    ...initialBaseline(["rule one"], 2, { "AGENTS.md": "rule one" }),
+    id: "stored-event-id",
+    parentId: "stored-parent",
+    seq: 2,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    sessionId: "session-id",
+    type: "instruction_baseline",
+  };
+  const next = recordInstructionChange(stored, ["rule two"], 5, {
+    sources: { "AGENTS.md": "rule two" },
+  });
+  assert.equal("id" in next, false);
+  assert.equal("parentId" in next, false);
+  assert.equal("seq" in next, false);
+  assert.equal(next.baselineSeq, 2);
+  assert.equal(next.updates.length, 1);
+  assert.equal(next.updates[0].seq, 5);
 });

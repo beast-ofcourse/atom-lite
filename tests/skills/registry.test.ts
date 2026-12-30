@@ -38,6 +38,21 @@ test("discovers project skills with frontmatter metadata", () => {
   assert.ok(text?.includes("body"));
 });
 
+test("discovers skills whose SKILL.md uses CRLF line endings", () => {
+  const ws = mkdtempSync(join(tmpdir(), "skills-crlf-"));
+  const dir = join(ws, ".agents", "skills", "crlf");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    "---\r\nname: crlf\r\ndescription: works on windows\r\n---\r\n\r\n# crlf\r\nbody\r\n",
+  );
+  const reg = new DefaultSkillRegistry(ws);
+  const skill = reg.list().find((s) => s.name === "crlf");
+  assert.ok(skill);
+  assert.equal(skill.description, "works on windows");
+  assert.equal(skill.scope, "project");
+});
+
 test("load of an unknown skill returns undefined", () => {
   const ws = mkdtempSync(join(tmpdir(), "skills-"));
   const reg = new DefaultSkillRegistry(ws);

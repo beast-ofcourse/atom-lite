@@ -262,6 +262,102 @@ test("agent loop proceeds after a failed compaction", async () => {
   );
 });
 
+test("compaction failure event reports the actual compaction model and strategy", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-failed-compaction-shape-"));
+  const nativeProvider = {
+    id: "native-fail",
+    generate: async () => {
+      throw new Error("unused");
+    },
+    compact: async () => ({ payload: "" }),
+  };
+  const nativeManager = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: null,
+    reserveOutputTokens: 10,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider: nativeProvider,
+    model: "main-model",
+    compactionStrategy: "native",
+    keepTokens: 1,
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  const nativeEvents: any[] = [];
+  const nativeRuntime = new AgentRuntime({
+    provider: nativeProvider,
+    model: "main-model",
+    workspace: dir,
+    tools: [],
+    contextManager: nativeManager,
+    onEvent: (e) => nativeEvents.push(e),
+  });
+  const nativeSession = new InMemorySession("native", dir);
+  for (let i = 0; i < 4; i++) {
+    nativeSession.appendMessage({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: [{ type: "text", text: `message ${i} ${"x".repeat(50)}` }],
+    });
+  }
+  await nativeRuntime.compactSession(
+    nativeSession,
+    undefined,
+    new AbortController().signal,
+  );
+  const nativeFailure = nativeEvents.find(
+    (e) => e.type === "context_compaction_failed",
+  );
+  assert.equal(nativeFailure?.model, "main-model");
+  assert.equal(nativeFailure?.strategy, "native");
+  assert.equal(nativeFailure?.reason, "native compaction returned no payload");
+
+  const summaryProvider = {
+    id: "summary-fail",
+    generate: async () => {
+      throw new Error("summary boom");
+    },
+  };
+  const summaryManager = new ContextManager({
+    systemPrompt: "system",
+    maxInputTokens: null,
+    reserveOutputTokens: 10,
+    compactAtPercent: 85,
+    maxProjectInstructionBytes: 30000,
+    provider: summaryProvider,
+    model: "main-model",
+    compactionModel: "cheap-model",
+    compactionStrategy: "summary",
+    keepTokens: 1,
+    userInstructionsPath: join(dir, "missing-AGENTS.md"),
+  });
+  const summaryEvents: any[] = [];
+  const summaryRuntime = new AgentRuntime({
+    provider: summaryProvider,
+    model: "main-model",
+    workspace: dir,
+    tools: [],
+    contextManager: summaryManager,
+    onEvent: (e) => summaryEvents.push(e),
+  });
+  const summarySession = new InMemorySession("summary", dir);
+  for (let i = 0; i < 4; i++) {
+    summarySession.appendMessage({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: [{ type: "text", text: `message ${i} ${"x".repeat(50)}` }],
+    });
+  }
+  await summaryRuntime.compactSession(
+    summarySession,
+    undefined,
+    new AbortController().signal,
+  );
+  const summaryFailure = summaryEvents.find(
+    (e) => e.type === "context_compaction_failed",
+  );
+  assert.equal(summaryFailure?.model, "cheap-model");
+  assert.equal(summaryFailure?.strategy, "summary");
+});
+
 test("long-horizon turns compact and continue across multiple turns", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ws-long-"));
   const contextManager = new ContextManager({
@@ -855,6 +951,42 @@ test("oversized tool output respects the byte cap for multibyte text", async () 
   assert.match(result.content, /OUTPUT_TRUNCATED: \d+ chars omitted/);
 });
 
+test("small output byte caps still respect the UTF-8 byte limit", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-small-cap-"));
+  const bigTool: Tool = {
+    definition: {
+      name: "big",
+      description: "returns multibyte text",
+      parameters: { type: "object", properties: {} },
+    },
+    async execute(call) {
+      return {
+        toolCallId: call.id,
+        name: "big",
+        content: "ééééé",
+      };
+    },
+  };
+  const provider = new FakeProvider([
+    { toolCalls: [{ id: "c1", name: "big", arguments: {} }] },
+    { text: "done" },
+  ]);
+  const runtime = new AgentRuntime({
+    provider,
+    workspace: dir,
+    tools: [bigTool],
+    limits: { maxToolOutputBytes: 5 },
+  });
+  const session = new InMemorySession("s1", dir);
+  await runtime.runAgentTurn("go", session, new AbortController().signal);
+
+  const result = session.messages.find((m) => m.role === "tool") as {
+    content: string;
+  };
+  assert.ok(Buffer.byteLength(result.content, "utf8") <= 5);
+  assert.ok(result.content.startsWith("éé"));
+});
+
 test("subagent completion notice carries round, child session id, and last text", async () => {
   const tasks = new BackgroundTaskManager();
   const steering: string[] = [];
@@ -955,9 +1087,7 @@ test("user background request returns a hint and keeps agent completion notifica
   assert.equal(done?.status, "completed");
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(
-    steering.some(
-      (s) => s.includes("late-main") && s.includes("completed"),
-    ),
+    steering.some((s) => s.includes("late-main") && s.includes("completed")),
     "main agent receives the completion notice",
   );
   assert.ok(

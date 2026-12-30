@@ -423,6 +423,56 @@ test("a rate-limited provider enters cooldown and is skipped", async () => {
   });
 });
 
+// Reason: cancelling a turn must abort an in-flight provider request promptly.
+test("aborting the turn signal aborts an in-flight websearch request", async () => {
+  const controller = new AbortController();
+  const realFetch = globalThis.fetch;
+  let providerSignal: AbortSignal | undefined;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  globalThis.fetch = ((input: unknown, init?: RequestInit) => {
+    const raw =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : (input as Request).url;
+    if (raw.startsWith("https://html.duckduckgo.com/html")) {
+      providerSignal = init?.signal ?? undefined;
+      markStarted();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(new Error("aborted")),
+          { once: true },
+        );
+      });
+    }
+    return realFetch(input as RequestInfo, init);
+  }) as typeof fetch;
+  try {
+    const running = websearchTool.execute(
+      call({ query: "abort-unique", freshness: "strict" }),
+      {
+        ...ctx(8, 120, { provider: "ddg", fallback: false }),
+        signal: controller.signal,
+      },
+    );
+    await started;
+    assert.equal(providerSignal?.aborted, false);
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(providerSignal?.aborted, true);
+    const result = await running;
+    assert.equal(result.isError, true);
+    assert.match(result.content, /USER_CANCELLED/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 // Reason: DuckDuckGo failure falls through to Bing HTML results.
 test("falls back to Bing when DuckDuckGo fails", async () => {
   await withEnv({}, async () => {

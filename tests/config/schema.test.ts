@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { loadConfig } from "../../dist/config/load.js";
 import { ConfigSchema } from "../../dist/config/schema.js";
 import { DEFAULT_CONFIG } from "../../dist/config/defaults.js";
+import { buildShortcutRows } from "../../dist/cli/shortcuts.js";
 
 function configHome(): { dir: string; path: string } {
   const dir = mkdtempSync(join(tmpdir(), "cfg-"));
@@ -59,6 +60,31 @@ test("empty config yields documented defaults", () => {
   assert.equal(DEFAULT_CONFIG.keybindings.toggleGoalPanel, "ctrl+j");
   assert.equal(cfg.usage.ledgerEnabled, false);
   assert.equal(cfg.usage.ledgerPath, null);
+});
+
+test("loaded defaults use the documented Code Mode limits", () => {
+  const home = configHome();
+  const loaded = loadConfig({
+    userConfigPath: home.path,
+    projectRoot: home.dir,
+  });
+  assert.equal(DEFAULT_CONFIG.runtime.codeMode.timeoutMs, 120000);
+  assert.equal(DEFAULT_CONFIG.runtime.codeMode.maxToolCalls, 500);
+  assert.equal(loaded.runtime.codeMode.timeoutMs, 120000);
+  assert.equal(loaded.runtime.codeMode.maxToolCalls, 500);
+});
+
+test("default keybindings include pasteImage so shortcut rows resolve it", () => {
+  assert.equal(
+    (DEFAULT_CONFIG.keybindings as Record<string, unknown>).pasteImage,
+    "ctrl+v",
+  );
+  const rows = buildShortcutRows({}).flatMap((group) => group.rows);
+  const paste = rows.find(
+    (row) => row.action === "Paste clipboard image or file",
+  );
+  assert.equal(paste?.key, "ctrl+v");
+  assert.equal(paste?.disabled, undefined);
 });
 
 test("usage ledger settings parse and older configs without the section still load", () => {

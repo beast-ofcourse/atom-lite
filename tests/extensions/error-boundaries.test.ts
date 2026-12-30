@@ -85,6 +85,30 @@ test("async lifecycle rejection is contained, attributed, and appears once in do
   }
 });
 
+test("a factory that never settles is timed out instead of hanging startup", async () => {
+  const dir = tempDir();
+  try {
+    writeFileSync(
+      join(dir, "hang-activate.js"),
+      "export default () => new Promise(() => {});\n",
+    );
+    const loader = makeLoader(dir, { handlerTimeoutMs: 25 });
+    const started = Date.now();
+    const loaded = await loader.loadAll();
+    assert.ok(Date.now() - started < 1_000, "loadAll did not wait forever");
+    assert.equal(loaded[0].status, "error");
+    assert.match(loaded[0].error ?? "", /timed out/);
+    const errors = loader
+      .lifecycleEvents()
+      .filter((event) => event.type === "extension_error");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].extensionId, "hang-activate");
+    assert.equal(errors[0].phase, "timeout");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a handler that never settles is timed out instead of hanging the turn", async () => {
   const dir = tempDir();
   try {

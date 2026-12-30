@@ -2032,7 +2032,10 @@ export async function startWebServer(
     }
     const directory = attachmentDir();
     mkdirSync(directory, { recursive: true });
-    const path = join(directory, `${Date.now()}-${safe}`);
+    const path = join(
+      directory,
+      `${Date.now()}-${randomBytes(8).toString("hex")}-${safe}`,
+    );
     writeFileSync(path, bytes);
     const paths = sessionAttachments.get(session.id) ?? [];
     if (paths.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
@@ -3461,7 +3464,6 @@ export async function startWebServer(
               buildBtwPrompt(question),
               session,
               abortController.signal,
-              { tools: options.runtime.getTools() },
             );
             if (abortController.signal.aborted) return;
             sendTo(client, {

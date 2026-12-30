@@ -451,6 +451,44 @@ test("branch summary attaches at the target and projects only on the new branch"
   }
 });
 
+test("branch summary at a non-current target projects only on the new branch", () => {
+  const s = new InMemorySession("sum2", "/w", "fake");
+  s.appendMessage(user("shared"));
+  s.appendMessage(assistant("keep"));
+  s.appendMessage(user("abandoned prompt"));
+  s.appendMessage(assistant("abandoned answer"));
+  const keep = entryByText(s, "keep");
+  const abandonedLeaf = s.getLeafId();
+
+  s.appendBranchSummary({
+    summary: "Tried the abandoned route",
+    targetId: keep.id,
+    fromLeafId: abandonedLeaf,
+  });
+
+  assert.deepEqual(texts(s), ["shared", "keep"]);
+  assert.equal(
+    s.events.some((e) => e.message?.content?.[0]?.text === "abandoned answer"),
+    false,
+  );
+  assert.ok(s.events.some((e) => e.type === "branch_summary"));
+});
+
+test("appendEvent with an explicit parent rebases the active projection", () => {
+  const s = new InMemorySession("reparent", "/w", "fake");
+  s.appendMessage(user("root"));
+  s.appendMessage(assistant("main"));
+  const root = entryByText(s, "root");
+
+  s.appendEvent({
+    type: "user_message",
+    parentId: root.id,
+    message: user("other branch"),
+  });
+
+  assert.deepEqual(texts(s), ["root", "other branch"]);
+});
+
 test("navigation target resolution mirrors pi: user/custom -> parent + text, others -> self", async () => {
   const s = new InMemorySession("nav1", "/w");
   s.appendMessage(user("editable prompt"));

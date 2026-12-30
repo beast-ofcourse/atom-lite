@@ -219,6 +219,77 @@ test("TUI plain @ text without a picker selection is not attached", async () => 
   }
 });
 
+test("TUI /cd clears pending attachments from the old workspace", async () => {
+  const stub = await startStubProvider(() => sseText("AFTER-CD-REPLY"));
+  const ws = createWorkspace({
+    port: stub.port,
+    files: { "rootonly.txt": "root body\n" },
+  });
+  mkdirSync(join(ws.project, "sub"), { recursive: true });
+  const tui = startTui(ws);
+  try {
+    await tui.waitFor("ready", 0, "TUI footer");
+    const since = tui.length();
+    tui.proc.write("/attach rootonly.txt\r");
+    await tui.waitFor(
+      "attached file: rootonly.txt",
+      since,
+      "attachment record",
+    );
+    await sleep(100);
+    tui.proc.write("/cd sub\r");
+    await tui.waitFor("directory:", since, "directory change");
+    await sleep(100);
+    tui.proc.write("after cd\r");
+    await tui.waitFor("AFTER-CD-REPLY", since, "turn reply after cd");
+    assert.equal(stub.requests.length, 1);
+    const prompt = lastUserText(stub.requests[0]);
+    assert.match(prompt, /after cd/);
+    assert.equal(prompt.includes("rootonly.txt"), false);
+  } finally {
+    tui.kill();
+    ws.cleanup();
+    await stub.close();
+  }
+});
+
+test("TUI rejects an 11th /attach without poisoning later sends", async () => {
+  const files: Record<string, string> = {};
+  for (let index = 1; index <= 11; index += 1) {
+    files[`f${String(index).padStart(2, "0")}.txt`] = `body ${index}\n`;
+  }
+  const stub = await startStubProvider(() => sseText("TEN-ATTACH-REPLY"));
+  const ws = createWorkspace({ port: stub.port, files });
+  const tui = startTui(ws);
+  try {
+    await tui.waitFor("ready", 0, "TUI footer");
+    const since = tui.length();
+    for (let index = 1; index <= 10; index += 1) {
+      const name = `f${String(index).padStart(2, "0")}.txt`;
+      tui.proc.write(`/attach ${name}\r`);
+      await tui.waitFor(`attached file: ${name}`, since, `${name} attached`);
+      await sleep(50);
+    }
+    tui.proc.write("/attach f11.txt\r");
+    await tui.waitFor(
+      "attachment unavailable: at most 10 attachments per message",
+      since,
+      "11th attachment refused",
+    );
+    await sleep(200);
+    tui.proc.write("send ten\r");
+    await tui.waitFor("TEN-ATTACH-REPLY", since, "turn reply after refusal");
+    assert.equal(stub.requests.length, 1);
+    const prompt = lastUserText(stub.requests[0]);
+    assert.match(prompt, /- f10\.txt\s*$/);
+    assert.equal(prompt.includes("f11.txt"), false);
+  } finally {
+    tui.kill();
+    ws.cleanup();
+    await stub.close();
+  }
+});
+
 function stripAnsiOutput(text: string): string {
   return text
     .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, "")
