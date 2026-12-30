@@ -67,47 +67,51 @@ Try the built-in commands in a session:
 
 ```text
 /goal set Ship the login fix        # durable goal + auto reviewer
+/goal criteria tests pass           # add success criteria
 /btw what does this config do?      # side question, no history
 /bash-only on                        # shell-only, lowest token cost
-/tools                                 # toggle any tool
+/tools                                 # toggle any built-in, extension, or MCP tool
 /codemode hybrid                     # Code Mode surface
-/subagents                            # watch delegated agents
+/subagents                            # pick a running or finished worker; Enter opens its transcript
 /undo                                  # revert the last turn and put its prompt back
 ```
 
-## Features
+## Feature showcase
+
+Every capability below ships in the package. Commands and prompts in code spans are ready to try in a session; follow the links for exact behavior and configuration.
 
 ### Agent loop and tools
 
-- **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch. The model chooses the next step; the runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely.
-- **Twelve built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools.
-- **Code Mode for built-in tools and MCP tools.** The `execute` tool runs JavaScript in a confined runtime to orchestrate built-in and MCP tools in one call, so a multi-step workflow costs one round trip instead of ten. Choose the `direct`, `hybrid`, or `execute` surface with `/codemode` or `runtime.codeMode.mode`.
-- **`/tools` makes every tool toggleable.** Toggle any built-in, extension, or MCP tool on or off from a searchable picker (or with `/tools off <name>`). Changes apply from the next turn and reach Code Mode scripts and `tool_search` too.
-- **`/bash-only` mode.** The most token-efficient way to run the agent: the model gets only `bash` and every other tool call is refused. No tool schemas, no tool catalog, just the shell. Composes with `plan`/`yolo` and approvals.
+- **One agent loop.** One conversation, one tool registry, one control loop. Parallelism lives inside a tool-call batch. The model chooses the next step; the runtime validates tool arguments, enforces workspace boundaries, applies approval rules, and schedules calls safely. Try `atom-lite "explain how this repository is structured"` or start `atom-lite` for an interactive session. See [Tools](./docs/tools.md).
+- **Twelve built-in tools.** `read`, `write`, `edit`, `bash`, `grep`, `glob`, `webfetch`, `websearch`, `task`, `goal`, `question`, `tool_search`, plus Code Mode `execute` and optional LSP tools. Try `atom-lite "find where config is loaded, summarize the precedence rules, and add a test"`.
+- **Code Mode for built-in tools and MCP tools.** The `execute` tool runs JavaScript in a confined runtime to orchestrate built-in and MCP tools in one call, so a multi-step workflow costs one round trip instead of ten. Try `/codemode hybrid` (or `/codemode direct` / `/codemode execute`) and ask for a multi-step search-and-edit workflow. See [Code Mode](./docs/codemode.md).
+- **`/tools` makes every tool toggleable.** Toggle any built-in, extension, or MCP tool on or off from a searchable picker (or with `/tools off <name>`). Changes apply from the next turn and reach Code Mode scripts and `tool_search` too. Try `/tools` and press Space on a row. See [Tools](./docs/tools.md#tools-command).
+- **`/bash-only` mode.** The most token-efficient way to run the agent: the model gets only `bash` and every other tool call is refused. No tool schemas, no tool catalog, just the shell. Composes with `plan`/`yolo` and approvals. Try `/bash-only on`. See [Tools](./docs/tools.md#bash-only-mode).
 
 ### Goals, review, and delegation
 
-- **Goal continuity with an auto reviewer.** `/goal` pins a durable statement, success criteria, and constraints that survive compaction and session resume. When the agent tries to finish, an independent hidden reviewer audits the work in a fresh session, runs your tests, typecheck, or build, and only `PROMISE-DONE` completes the goal. A `NOT-YET` verdict sends concrete findings back to the agent for another round.
-- **Subagents with visible transcripts.** Delegate bounded jobs to `mode: subagent` personas through the `task` tool. Watch each worker's live transcript — prompt, thinking, tool calls, diffs, final result — through the terminal `/subagents` picker or the browser Subagents tab, and stop workers individually or all at once. Run subagents in parallel as background jobs, or in sequence when one depends on another. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
-- **`/btw` side questions.** Ask a quick question from session context without derailing the main task: no tools, no history pollution, just the answer.
-- **`/undo` and `/redo` for whole turns.** `/undo` reverts the last turn: file changes are restored, the turn's rows leave the transcript, and its prompt goes back into the composer so you can edit and resend. `/redo` restores the files and transcript rows and clears the composer if it still holds that prompt. Undo applies to the active branch only.
+- **Goal continuity with an auto reviewer.** `/goal` pins a durable statement, success criteria, and constraints that survive compaction and session resume. When the agent tries to finish, an independent hidden reviewer audits the work in a fresh session, runs your tests, typecheck, or build, and only `PROMISE-DONE` completes the goal. A `NOT-YET` verdict sends concrete findings back to the agent for another round. Try `/goal set Ship the login fix`, then `/goal criteria tests pass` and `/goal constraints no new dependencies`. See [Goals](./docs/goals.md).
+- **Subagents with visible transcripts.** Delegate bounded jobs to `mode: subagent` personas through the `task` tool. Run `/subagents` to open the picker of running and finished workers: Up/Down selects, Enter opens the full-screen live transcript, the mouse wheel scrolls, `ctrl+o` expands tool output, Left/Right switches workers, `s`/`x` stops the selected worker, `a` stops all running workers, and Escape returns to the picker (then the prompt). Workers can run in parallel as background jobs or in sequence when one depends on another. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files. See [Tools](./docs/tools.md#background-tasks) and [Commands](./docs/commands.md#tools).
+- **`/btw` side questions.** Ask a quick question from session context without derailing the main task: no tools, no history pollution, just the answer. Try `/btw what does this config do?`. See [Commands](./docs/commands.md#session).
+- **`/undo` and `/redo` for whole turns.** `/undo` reverts the last turn: file changes are restored, the turn's rows leave the transcript, and its prompt goes back into the composer so you can edit and resend. `/redo` restores the files and transcript rows and clears the composer if it still holds that prompt. Undo applies to the active branch only. Try `/undo`, then `/redo`. See [Sessions](./docs/sessions.md).
 
 ### Prompting and customization
 
-- **Shift+Tab: rough prompt in, engineered prompt out.** Type a vague draft, press Shift+Tab, and a hidden prompt-engineer model rewrites it in place into a precise, well-structured prompt with goal, constraints, and verification steps. Point `promptRewrite.provider` and `promptRewrite.model` at a local model to keep it offline.
-- **Agent personas and skills.** Named personas set role instructions, temperature, tool permissions, and model. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands.
-- **Extensions, Lua, and MCP.** Host Pi coding-agent extensions in-process, in TypeScript or Lua (`.lua` entrypoints through the same extension host, trust, store, and reload semantics). Connect local stdio and remote Streamable HTTP MCP servers declared in `mcpServers` (with OAuth, resources, prompts, and elicitation); their tools appear as `mcp__<server>__<tool>`.
-- **Optional LSP tools.** Off by default; enable with `lsp.enabled` or `/lsp on`. The model then gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`.
+- **Shift+Tab: rough prompt in, engineered prompt out.** Type a vague draft, press Shift+Tab, and a hidden prompt-engineer model rewrites it in place into a precise, well-structured prompt with goal, constraints, and verification steps. Point `promptRewrite.provider` and `promptRewrite.model` at a local model to keep it offline. See [Config](./docs/config.md#promptrewrite).
+- **Agent personas and skills.** Named personas set role instructions, temperature, tool permissions, and model. Skills load from `.agents/skills/<name>/SKILL.md` in the project or `~/.agents/skills` and run as slash commands. Try `/agent` to open the persona picker. See [Agent personas](./docs/agents.md).
+- **Extensions, Lua, and MCP.** Host Pi coding-agent extensions in-process, in TypeScript or Lua (`.lua` entrypoints through the same extension host, trust, store, and reload semantics). Connect local stdio and remote Streamable HTTP MCP servers declared in `mcpServers` (with OAuth, resources, prompts, and elicitation); their tools appear as `mcp__<server>__<tool>`. Try `atom-lite extension list`, `/mcp`, or configure `mcpServers`. See [Extensions](./docs/extensions.md) and [Config](./docs/config.md#mcpservers).
+- **Optional LSP tools.** Off by default; enable with `lsp.enabled` or `/lsp on`. The model then gets `lsp_diagnostics`, `lsp_definition`, `lsp_references`, and `lsp_symbols`. See [Config](./docs/config.md#lsp).
+- **Keyboard-first terminal UI.** `ctrl+p` opens the command palette, `/shortcuts` lists every binding, tool boxes expand with `ctrl+o`, and turn-completion alerts can fire a desktop notification or chime when you are away. See [CLI](./docs/cli.md).
 - **Everything is configurable.** Modes, tools, providers, permissions, prompt rewrite, subagents, LSP, Code Mode, web caching, telemetry, and keybindings are all plain config, with project, user, and CLI layers. See [Config](./docs/config.md).
 
 ### Providers, sessions, and surfaces
 
-- **Provider catalog from models.dev.** Every servable provider in the models.dev catalog is available alongside 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers. The default `kilo` preset needs no API key.
+- **Provider catalog from models.dev.** Every servable provider in the models.dev catalog is available alongside 20 built-in presets across the Ollama, Gemini, and OpenAI-compatible adapters, including local servers. The default `kilo` preset needs no API key. Try `/provider` or `/model` to switch interactively. See [Providers](./docs/providers.md).
 - **Truthful model facts.** Real context windows from the models.dev catalog, an offline snapshot, and live provider metadata, with the exact reasoning variants each model accepts. Terminal and browser show the same facts; an unknown window shows `0`.
-- **Durable sessions.** Append-only JSONL event logs, resumable across restarts, grouped by workspace.
-- **Context management.** Token estimation and compaction before the budget is exceeded; the full transcript stays on disk.
-- **Autonomy modes.** `plan` for read-only work, `yolo` for all tools. Toggle with Tab.
-- **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the goal panel in a resizable side panel, selectable agent profiles, and the live Subagents tab. `--serve --share` binds on the LAN and prints a QR code for phone access.
+- **Durable sessions.** Append-only JSONL event logs, resumable across restarts, grouped by workspace. Try `atom-lite --continue`, `/sessions`, or `/export report.md`. See [Sessions](./docs/sessions.md).
+- **Context management.** Token estimation and compaction before the budget is exceeded; the full transcript stays on disk. Try automatic compaction or `/compact focus on the auth refactor`. See [Sessions](./docs/sessions.md#compaction).
+- **Autonomy modes.** `plan` for read-only work, `yolo` for all tools. Toggle with Tab. See [Safety](./docs/safety.md).
+- **Browser surface.** `atom-lite --serve` drives the same runtime, tools, sessions, and approvals, with the goal panel in a resizable side panel, selectable agent profiles, and the live Subagents tab. `atom-lite --serve --share` binds on the LAN and prints a QR code for phone access. See [Web UI](./docs/web.md).
 
 ## Privacy and safety
 
