@@ -1,5 +1,6 @@
-// E2E: /subagents shows a running subagent, selects and stops it, leaves the
-// parent turn usable, and does not trigger a spurious auto-continue turn.
+// E2E: /subagents opens the subagent picker, Enter shows the live transcript,
+// stopping the selected worker leaves the parent usable without a spurious
+// auto-continue turn, and a new session's picker is empty.
 // Local stub provider only, no external network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -133,7 +134,7 @@ async function startStub() {
   };
 }
 
-test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", async () => {
+test("TUI /subagents picker opens a subagent transcript, stops it, and keeps the parent usable", async () => {
   const stub = await startStub();
   const root = mkdtempSync(join(tmpdir(), "atom-e2e-subagent-panel-"));
   const home = join(root, "home");
@@ -204,7 +205,6 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
     await waitFor("ready", 0, "TUI ready");
     proc.write("start a slow worker\r");
     await waitFor("subagents:1", 0, "running subagent count badge");
-    await waitFor("Slow worker", 0, "subagent panel row");
     const workerDeadline = Date.now() + 20000;
     while (stub.startedWorkers.length === 0 && Date.now() < workerDeadline) {
       await sleep(100);
@@ -215,10 +215,15 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
     );
 
     proc.write("/subagents\r");
-    const beforeStop = raw.length;
-    await waitFor("s stop", beforeStop, "focused subagent panel");
+    const pickerOpen = raw.length;
+    await waitFor("type to search", pickerOpen, "subagent picker");
+    await waitFor("Slow worker", pickerOpen, "picker row");
+    proc.write("\r");
+    const transcriptOpen = raw.length;
+    await waitFor("s stop", transcriptOpen, "subagent transcript hints");
+    await waitFor("Slow worker", transcriptOpen, "subagent transcript header");
     proc.write("s");
-    await waitFor("stopped subagent bg-1", beforeStop, "stop confirmation");
+    await waitFor("stopped subagent bg-1", transcriptOpen, "stop confirmation");
 
     const parentPromptsAfterStop = stub.parentPrompts.length;
     assert.equal(
@@ -238,9 +243,20 @@ test("TUI /subagents shows a subagent, stops it, and keeps the parent usable", a
     );
 
     proc.write("\x1b");
+    const afterClose = raw.length;
+    await waitFor(
+      "type to search",
+      afterClose,
+      "picker reopened after transcript",
+    );
+    proc.write("\x1b");
     await sleep(150);
     proc.write("still alive\r");
-    await waitFor("PARENT-3", raw.length, "parent turn remains usable");
+    await waitFor(
+      "PARENT-3",
+      afterClose,
+      "parent turn remains usable after closing picker",
+    );
     assert.ok(stub.parentPrompts.length > parentPromptsAfterStop);
   } finally {
     proc.kill();
@@ -311,9 +327,20 @@ test("a new session does not show subagents from a previous session in the same 
   try {
     await waitFor("ready", () => firstRaw, "first TUI ready");
     first.write("start a slow worker\r");
-    await waitFor("Slow worker", () => firstRaw, "first session subagent");
+    await waitFor("subagents:1", () => firstRaw, "first session subagent");
     first.write("/subagents\r");
-    await waitFor("s stop", () => firstRaw.slice(-4000), "panel focused");
+    await waitFor(
+      "type to search",
+      () => firstRaw.slice(-4000),
+      "subagent picker",
+    );
+    await waitFor(
+      "Slow worker",
+      () => firstRaw.slice(-4000),
+      "first session picker row",
+    );
+    first.write("\r");
+    await waitFor("s stop", () => firstRaw.slice(-4000), "transcript open");
     first.write("s");
     await waitFor(
       "stopped subagent bg-1",
@@ -336,6 +363,11 @@ test("a new session does not show subagents from a previous session in the same 
   try {
     await waitFor("ready", () => secondRaw, "second TUI ready");
     second.write("/subagents\r");
+    await waitFor(
+      "no active subagents",
+      () => secondRaw.slice(-4000),
+      "empty picker in a new session",
+    );
     await sleep(500);
     const text = stripAnsi(secondRaw);
     assert.ok(!text.includes("Slow worker"), "no prior session subagent row");

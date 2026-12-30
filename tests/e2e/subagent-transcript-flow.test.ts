@@ -236,14 +236,18 @@ test("TUI child view streams subagent transcript, switches workers, and stops th
     await waitFor("ready", 0, "TUI ready");
     proc.write("start two workers\r");
     await waitFor("subagents:2", 0, "two running subagents");
-    await waitFor("Worker A", 0, "worker A roster row");
-    await waitFor("Worker B", 0, "worker B roster row");
 
     proc.write("/subagents\r");
-    const panelOpen = raw.length;
-    await waitFor("s stop", panelOpen, "focused subagent panel");
+    const pickerOpen = raw.length;
+    await waitFor("type to search", pickerOpen, "subagent picker");
+    await waitFor("Worker A", pickerOpen, "worker A picker row");
+    await waitFor("Worker B", pickerOpen, "worker B picker row");
+    proc.write("\x1b[B");
     proc.write("\r");
     const childOpen = raw.length;
+    await waitFor("WORKER-B-TEXT", childOpen, "picker down selects worker B");
+    await waitFor("2/2", childOpen, "worker B transcript position");
+    proc.write("\x1b[D");
     await waitFor("WORKER-A-TEXT", childOpen, "worker A streamed text");
     await waitFor("1/2", childOpen, "child view position");
     await waitFor("esc back", childOpen, "child view hints");
@@ -279,9 +283,32 @@ test("TUI child view streams subagent transcript, switches workers, and stops th
 
     proc.write("\x1b");
     const afterClose = raw.length;
-    await waitFor("subagents:1", afterClose, "worker B still running");
+    await waitFor(
+      "type to search",
+      afterClose,
+      "picker reopened after transcript",
+    );
+    proc.write("\r");
+    await waitFor(
+      "WORKER-A-TEXT",
+      afterClose,
+      "worker A stays selected after returning to the picker",
+    );
+    const beforeSecondClose = raw.length;
+    proc.write("\x1b");
+    await waitFor(
+      "type to search",
+      beforeSecondClose,
+      "picker reopened after second transcript view",
+    );
+    proc.write("\x1b");
+    await sleep(150);
     proc.write("parent check\r");
-    await waitFor("PARENT-3", afterClose, "parent turn works after close");
+    await waitFor(
+      "PARENT-3",
+      afterClose,
+      "parent turn works after closing picker",
+    );
   } finally {
     proc.kill();
     await stub.close();

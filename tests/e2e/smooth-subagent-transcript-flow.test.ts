@@ -214,12 +214,12 @@ test("subagent transcript streams 200 deltas, switches workers, and stops the st
     await waitFor("ready", 0, "TUI ready");
     proc.write("start two smooth workers\r");
     await waitFor("subagents:2", 0, "two running subagents");
-    await waitFor("Worker A", 0, "worker A roster row");
-    await waitFor("Worker B", 0, "worker B roster row");
 
     proc.write("/subagents\r");
-    const panelOpen = raw.length;
-    await waitFor("s stop", panelOpen, "focused subagent panel");
+    const pickerOpen = raw.length;
+    await waitFor("type to search", pickerOpen, "subagent picker");
+    await waitFor("Worker A", pickerOpen, "worker A picker row");
+    await waitFor("Worker B", pickerOpen, "worker B picker row");
     proc.write("\r");
     const childOpen = raw.length;
     await waitFor("w0", childOpen, "first delta in transcript view");

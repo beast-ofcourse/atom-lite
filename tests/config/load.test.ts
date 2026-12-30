@@ -680,3 +680,32 @@ test("invalid subagent concurrency falls back to defaults with a warning", () =>
   assert.equal(cfg.subagents.isolation, "worktree");
   assert.ok(warnings.some((w) => w.includes("subagents")));
 });
+
+test("removed keybindings.toggleSubagentPanel is ignored without dropping other bindings", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      keybindings: {
+        toggleSubagentPanel: "ctrl+g",
+        newSession: "ctrl+k",
+      },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.keybindings.newSession, "ctrl+k");
+  assert.equal(
+    (cfg.keybindings as Record<string, unknown>).toggleSubagentPanel,
+    undefined,
+  );
+  assert.ok(
+    warnings.some((w) => w.includes("toggleSubagentPanel")),
+    warnings.join("\n"),
+  );
+});

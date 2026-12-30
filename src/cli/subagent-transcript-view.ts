@@ -10,7 +10,7 @@ import {
 import { formatElapsed } from "./activity.js";
 import { markdownThemeFor, darkTheme, type Theme } from "./theme.js";
 import { ToolBox } from "./tool-box.js";
-import { STATUS_GLYPH } from "./subagent-panel.js";
+import { STATUS_GLYPH } from "./subagent-status.js";
 import type {
   SubagentTranscript,
   SubagentTranscriptEntry,
@@ -30,7 +30,7 @@ export interface SubagentTranscriptViewOptions {
   stop?: (taskId: string) => void;
   stopAll?: () => void;
   status?: (message: string) => void;
-  onClose?: () => void;
+  onClose?: (taskId?: string) => void;
 }
 
 interface ToolRenderState {
@@ -139,11 +139,12 @@ export class SubagentTranscriptView implements Component {
 
   close(): void {
     if (!this.isOpen) return;
+    const taskId = this.activeId;
     this.activeId = undefined;
     this.transcript = undefined;
     this.notice = undefined;
     this.resetBody();
-    this.options.onClose?.();
+    this.options.onClose?.(taskId);
   }
 
   private resetBody(): void {

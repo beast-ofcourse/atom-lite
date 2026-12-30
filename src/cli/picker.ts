@@ -34,6 +34,8 @@ export interface SearchablePickerOptions {
   onPreview?: (item: PickerItem) => void;
   /** Called for the highlighted item on Space; the overlay stays open. */
   onToggle?: (item: PickerItem) => void;
+  /** Called whenever the picker closes, including select, cancel, and external close. */
+  onClose?: () => void;
   /** Override the no-match line shown when a filter matches nothing. */
   noMatchText?: (query: string) => string;
   restoreFocus?: () => void;
@@ -244,6 +246,7 @@ export function openSearchablePicker(
     removeListener();
     container.removeChild(wrapper);
     wrapper.clear();
+    options.onClose?.();
     restoreFocus?.();
     tui.requestRender();
   }

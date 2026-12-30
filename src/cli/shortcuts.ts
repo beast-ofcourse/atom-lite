@@ -26,7 +26,6 @@ const CONFIGURABLE_ACTIONS = [
   "scrollDown",
   "toggleThinking",
   "toggleGoalPanel",
-  "toggleSubagentPanel",
   "pasteImage",
   "backgroundShell",
   "inputHistoryUp",
@@ -85,7 +84,6 @@ export function buildShortcutRows(keybindings: Keybindings): ShortcutGroup[] {
     boundRow(keybindings, "searchSessions", "Search sessions"),
     boundRow(keybindings, "toggleThinking", "Toggle thinking display"),
     boundRow(keybindings, "toggleGoalPanel", "Toggle goal panel"),
-    boundRow(keybindings, "toggleSubagentPanel", "Focus subagent panel"),
     boundRow(
       keybindings,
       "backgroundShell",

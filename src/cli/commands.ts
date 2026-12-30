@@ -97,8 +97,8 @@ export interface CommandContext {
   resetTools?(): string;
   /** Open the interactive tool picker; false when no picker is available. */
   openToolsPicker?(): boolean;
-  /** Focus the interactive subagent panel; false when not interactive. */
-  openSubagentsPanel?(): boolean;
+  /** Open the interactive subagent picker; false when not interactive. */
+  openSubagentsPicker?(): boolean;
   /** Attach a workspace file to the next prompt. */
   attachFile?(path: string): void;
   switchModel(target: string): void;
@@ -1255,12 +1255,12 @@ export function createCommandRegistry(
   });
   registry.register({
     name: "subagents",
-    description: "show running subagents and stop selected workers",
+    description: "pick a subagent and inspect its transcript",
     category: "Tools",
     run(ctx) {
-      if (!ctx.openSubagentsPanel?.()) {
+      if (!ctx.openSubagentsPicker?.()) {
         ctx.appendLine(
-          "subagents panel is only available in the interactive TUI",
+          "subagents picker is only available in the interactive TUI",
         );
       }
     },

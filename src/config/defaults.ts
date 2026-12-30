@@ -101,7 +101,6 @@ export const DEFAULT_CONFIG = {
     scrollDown: "ctrl+down",
     toggleThinking: "ctrl+t",
     toggleGoalPanel: "ctrl+j",
-    toggleSubagentPanel: "ctrl+g",
     pasteImage: "ctrl+v",
     backgroundShell: "alt+b",
     cycleVariant: null as string | null,

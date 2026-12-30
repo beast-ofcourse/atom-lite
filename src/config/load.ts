@@ -164,6 +164,19 @@ function normalizeModelVariants(
   return variants;
 }
 
+function normalizeKeybindings(
+  raw: unknown,
+  warn: Warning,
+): Record<string, unknown> {
+  if (!isObject(raw)) return {};
+  const out = { ...raw };
+  if ("toggleSubagentPanel" in out) {
+    delete out.toggleSubagentPanel;
+    warn("ignoring removed keybindings.toggleSubagentPanel");
+  }
+  return out;
+}
+
 function normalizeContext(
   raw: unknown,
   warn: Warning,
@@ -338,6 +351,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
 
   const userWeb = (userRaw.web ?? {}) as Record<string, unknown>;
   const projectWeb = (projectRaw.web ?? {}) as Record<string, unknown>;
+  const userKeybindings = normalizeKeybindings(userRaw.keybindings, warn);
   const userThinkingLevels = (userRaw.modelThinkingLevels as object) ?? {};
   const userWebFetch = (userWeb.fetch ?? {}) as Record<string, unknown>;
   const userWebSearch = (userWeb.search ?? {}) as Record<string, unknown>;
@@ -509,7 +523,7 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     // Keybindings are user-owned.
     keybindings: {
       ...DEFAULT_CONFIG.keybindings,
-      ...((userRaw.keybindings as object) ?? {}),
+      ...userKeybindings,
     },
     // Trust decisions stay user-owned; installed declarations are readable
     // from project config so -l declarations survive a reload. Each

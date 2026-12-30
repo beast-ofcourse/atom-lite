@@ -260,25 +260,25 @@ test("switches between subagents and stops only the viewed one", () => {
   assert.match(notices.at(-1) ?? "", /stopped 1 subagent/);
 });
 
-test("escape and ctrl+c close the view and call onClose", () => {
-  let closed = 0;
+test("escape and ctrl+c close the view and pass the active task id to onClose", () => {
+  const closed: Array<string | undefined> = [];
   const view = new SubagentTranscriptView({
     theme: ansiTheme,
     getRows: () => 12,
     getViews: () => views,
-    getTranscript: () => transcript("bg-1"),
-    onClose: () => closed++,
+    getTranscript: (id) => transcript(id),
+    onClose: (taskId) => closed.push(taskId),
   });
   view.open("bg-1");
   view.handleKey("\x1b");
   assert.equal(view.isOpen, false);
-  assert.equal(closed, 1);
+  assert.deepEqual(closed, ["bg-1"]);
   assert.deepEqual(view.render(80), []);
 
-  view.open("bg-1");
+  view.open("bg-2");
   view.handleKey("\x03");
   assert.equal(view.isOpen, false);
-  assert.equal(closed, 2);
+  assert.deepEqual(closed, ["bg-1", "bg-2"]);
 });
 
 test("ctrl+o toggles tool expansion and theme changes rebuild entries", () => {

@@ -542,18 +542,18 @@ test("/update delegates to the app updater and reports when unavailable", async 
   assert.ok(lines.some((line) => line.includes("update unavailable")));
 });
 
-test("/subagents focuses the panel or reports non-interactive", async () => {
+test("/subagents opens the picker or reports non-interactive", async () => {
   const registry = createCommandRegistry();
   const { ctx, lines } = fakeContext();
-  (ctx as any).openSubagentsPanel = () => false;
+  (ctx as any).openSubagentsPicker = () => false;
   await registry.dispatch("/subagents", ctx);
   assert.deepEqual(lines, [
-    "subagents panel is only available in the interactive TUI",
+    "subagents picker is only available in the interactive TUI",
   ]);
 
   const { ctx: interactiveCtx, lines: interactiveLines } = fakeContext();
   let opened = 0;
-  (interactiveCtx as any).openSubagentsPanel = () => {
+  (interactiveCtx as any).openSubagentsPicker = () => {
     opened++;
     return true;
   };

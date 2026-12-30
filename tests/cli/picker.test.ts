@@ -245,3 +245,40 @@ test("picker renders through theme tokens, including no-colour mode", () => {
   assert.ok(rendered.includes("search:"));
   assert.equal(rendered.includes("\x1b"), false);
 });
+
+test("picker calls onClose for select, cancel, and external close once each", () => {
+  const h = harness();
+  let closes = 0;
+  const picker = openSearchablePicker({
+    tui: h.tui,
+    container: h.container,
+    title: "subagents",
+    items: ITEMS,
+    onSelect: () => {},
+    onCancel: () => {},
+    onClose: () => closes++,
+  });
+  h.send("\r");
+  assert.equal(closes, 1);
+  picker.close();
+  assert.equal(closes, 1);
+
+  const h2 = harness();
+  let cancels = 0;
+  let closes2 = 0;
+  openSearchablePicker({
+    tui: h2.tui,
+    container: h2.container,
+    title: "subagents",
+    items: ITEMS,
+    onSelect: () => {},
+    onCancel: () => {
+      cancels++;
+      assert.equal(closes2, 1);
+    },
+    onClose: () => closes2++,
+  });
+  h2.send("\x1b");
+  assert.equal(cancels, 1);
+  assert.equal(closes2, 1);
+});

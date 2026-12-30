@@ -36,17 +36,10 @@ test("background shell keybinding defaults to alt+b and can be disabled", () => 
   );
 });
 
-test("subagent panel keybinding defaults to ctrl+g and can be disabled", () => {
+test("removed subagent panel keybinding is not listed", () => {
   assert.equal(
-    findRow(buildShortcutRows({}), "Focus subagent panel")?.key,
-    "ctrl+g",
-  );
-  assert.equal(
-    findRow(
-      buildShortcutRows({ toggleSubagentPanel: null }),
-      "Focus subagent panel",
-    )?.disabled,
-    true,
+    findRow(buildShortcutRows({}), "Focus subagent panel"),
+    undefined,
   );
 });
 

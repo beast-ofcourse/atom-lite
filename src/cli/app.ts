@@ -1900,6 +1900,7 @@ export async function run(args: string[]): Promise<void> {
       matchesKey,
     },
     { openSearchablePicker },
+    { subagentPickerItems },
     { openTreeSelector },
     { openCommandPalette },
     { SecretInput },
@@ -1910,7 +1911,6 @@ export async function run(args: string[]): Promise<void> {
     { ConfigWarning },
     { Footer },
     { GoalPanel },
-    { SubagentPanel },
     { SubagentTranscriptView },
     { ToolBox, isCompactTool },
     { UserBox },
@@ -1935,6 +1935,7 @@ export async function run(args: string[]): Promise<void> {
     import("./tools-picker.js"),
     import("@earendil-works/pi-tui"),
     import("./picker.js"),
+    import("./subagent-picker.js"),
     import("./tree-selector.js"),
     import("./palette.js"),
     import("./secret-input.js"),
@@ -1945,7 +1946,6 @@ export async function run(args: string[]): Promise<void> {
     import("./config-warning.js"),
     import("./footer.js"),
     import("./goal-panel.js"),
-    import("./subagent-panel.js"),
     import("./subagent-transcript-view.js"),
     import("./tool-box.js"),
     import("./user-box.js"),
@@ -2003,7 +2003,6 @@ export async function run(args: string[]): Promise<void> {
   runtime.restoreSessionState(session);
   const goalPanel = new GoalPanel(theme);
   goalPanel.setState(runtime.getGoal());
-  const subagentPanel = new SubagentPanel(theme);
 
   const transcript = new Transcript(theme);
   const banner = new Banner(theme);
@@ -2478,7 +2477,7 @@ export async function run(args: string[]): Promise<void> {
     shrink: 0,
     visible: () => configWarning.hasMessages,
   });
-  const mainRow = createMainRow(output, goalPanel, subagentPanel);
+  const mainRow = createMainRow(output, goalPanel);
   // Keep fixed chrome (spacer, input, status, header, dropdown)
   // from being collapsed when the transcript grows; only the output region may
   // shrink.
@@ -2546,62 +2545,63 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
-  let subagentPanelFocused = false;
-  let subagentTicker: NodeJS.Timeout | undefined;
-  const syncSubagentPanel = (views: ReturnType<typeof subagentViews>): void => {
-    subagentPanel.setState(views);
-    if (
-      subagentPanel.isVisible &&
-      views.some((view) => view.status === "running")
-    ) {
-      if (!subagentTicker) {
-        subagentTicker = setInterval(() => {
-          subagentPanel.invalidate();
-          tui.requestRender();
-        }, 1000);
-        subagentTicker.unref?.();
-      }
-    } else if (subagentTicker) {
-      clearInterval(subagentTicker);
-      subagentTicker = undefined;
-    }
+  let refreshSubagentPicker: (() => void) | undefined;
+  backgroundTasks.subscribe(() => {
+    refreshSubagentPicker?.();
     updateStatus();
     tui.requestRender();
-  };
-  subagentPanel.setActions({
-    stop: (id) => backgroundTasks.cancel(id),
-    stopAll: () => backgroundTasks.cancelSubagents(),
-    status: (message) => appendLine(message, theme.tokens.dim),
   });
-  backgroundTasks.subscribe(syncSubagentPanel);
-  syncSubagentPanel(subagentViews(backgroundTasks.list()));
-
-  function focusSubagentPanel(): boolean {
-    if (!interactive) return false;
-    subagentPanel.focus();
-    subagentPanelFocused = subagentPanel.isFocused;
-    syncSubagentPanel(subagentViews(backgroundTasks.list()));
-    return true;
-  }
-
-  function toggleSubagentPanel(): void {
-    if (!interactive) return;
-    subagentPanel.toggle();
-    subagentPanelFocused = subagentPanel.isFocused;
-    syncSubagentPanel(subagentViews(backgroundTasks.list()));
-  }
 
   let subagentTranscriptView:
     InstanceType<typeof SubagentTranscriptView> | undefined;
   let subagentTranscriptHandle: ReturnType<typeof tui.showOverlay> | undefined;
+  let returnToSubagentPicker = false;
 
-  function openSubagentTranscript(taskId: string): void {
+  function openSubagentPicker(initialTaskId?: string): boolean {
+    if (!interactive) return false;
+    uiModalOpen = true;
+    const buildItems = () =>
+      subagentPickerItems(subagentViews(backgroundTasks.list()));
+    let picker: ReturnType<typeof openSearchablePicker>;
+    const update = () => {
+      picker.updateItems(buildItems());
+    };
+    picker = openSearchablePicker({
+      tui,
+      container: dropdownContainer,
+      title: "Subagents",
+      theme,
+      items: buildItems(),
+      initialValue: initialTaskId,
+      maxVisible: 15,
+      noMatchText: () => "no active subagents",
+      onSelect: (item) => {
+        uiModalOpen = false;
+        openSubagentTranscript(item.value, { returnToPicker: true });
+      },
+      onCancel: () => {
+        uiModalOpen = false;
+      },
+      onClose: () => {
+        if (refreshSubagentPicker === update) refreshSubagentPicker = undefined;
+      },
+      restoreFocus: () => tui.setFocus(input),
+    });
+    refreshSubagentPicker = update;
+    closeActiveOverlay = picker.close;
+    return true;
+  }
+
+  function openSubagentTranscript(
+    taskId: string,
+    options: { returnToPicker?: boolean } = {},
+  ): void {
     if (!interactive) return;
     if (!subagentTranscriptView) {
       subagentTranscriptView = new SubagentTranscriptView({
         theme,
         getRows: () => terminal.rows,
-        getViews: () => subagentPanel.listViews(),
+        getViews: () => subagentViews(backgroundTasks.list()),
         getTranscript: (id, childSessionId) =>
           subagentTranscripts.get(id, childSessionId),
         stop: (id) => backgroundTasks.cancel(id),
@@ -2613,11 +2613,10 @@ export async function run(args: string[]): Promise<void> {
             appendLine(message, theme.tokens.dim);
           }
         },
-        onClose: () => closeSubagentTranscript(),
+        onClose: (closedTaskId) => closeSubagentTranscript(closedTaskId),
       });
     }
-    subagentPanelFocused = false;
-    subagentPanel.blur();
+    returnToSubagentPicker = options.returnToPicker === true;
     subagentTranscriptView.open(taskId);
     if (!subagentTranscriptHandle) {
       subagentTranscriptHandle = tui.showOverlay(subagentTranscriptView, {
@@ -2630,10 +2629,15 @@ export async function run(args: string[]): Promise<void> {
     tui.requestRender();
   }
 
-  function closeSubagentTranscript(): void {
+  function closeSubagentTranscript(taskId?: string): void {
     subagentTranscriptHandle?.hide();
     subagentTranscriptHandle = undefined;
-    subagentPanelFocused = false;
+    const shouldReturn = returnToSubagentPicker;
+    returnToSubagentPicker = false;
+    if (shouldReturn) {
+      openSubagentPicker(taskId);
+      return;
+    }
     updateStatus();
     tui.requestRender();
   }
@@ -3439,7 +3443,10 @@ export async function run(args: string[]): Promise<void> {
       bashOnly: currentBashOnly,
       agent: runtime.getPersona()?.name ?? "default",
       activity: activity.text(),
-      subagents: subagentPanel.getRunningCount(),
+      subagents: backgroundTasks
+        .list()
+        .filter((task) => task.type === "subagent" && task.status === "running")
+        .length,
     });
     footer.setParts({
       used: usage.used,
@@ -3535,7 +3542,6 @@ export async function run(args: string[]): Promise<void> {
     statusBar.setTheme(theme);
     configWarning.setTheme(theme);
     goalPanel.setTheme(theme);
-    subagentPanel.setTheme(theme);
     subagentTranscriptView?.setTheme(theme);
     activity.setTheme(theme);
     for (const box of toolBoxes) box.setTheme(theme);
@@ -4488,7 +4494,7 @@ export async function run(args: string[]): Promise<void> {
     toggleTool: toggleToolFromUi,
     resetTools: resetToolsFromUi,
     openToolsPicker: () => openToolsPickerFlow(),
-    openSubagentsPanel: () => focusSubagentPanel(),
+    openSubagentsPicker: () => openSubagentPicker(),
     attachFile: attachFileFromCommand,
     listExtensions: () => {
       const report = extensionLoader.report();
@@ -5348,10 +5354,6 @@ export async function run(args: string[]): Promise<void> {
 
   function openPalette(): void {
     if (uiModalOpen) return;
-    if (subagentPanelFocused) {
-      subagentPanelFocused = false;
-      subagentPanel.blur();
-    }
     refreshCommandRegistry();
     uiModalOpen = true;
     const palette = openCommandPalette({
@@ -5730,38 +5732,6 @@ export async function run(args: string[]): Promise<void> {
       return typeof key === "string" && matchesKey(data, key as any);
     };
 
-    if (uiModalOpen && subagentPanelFocused) {
-      subagentPanelFocused = false;
-      subagentPanel.blur();
-    }
-    if (subagentPanelFocused && !uiModalOpen) {
-      const up = matchesKey(data, Key.up) || matchesKey(data, "k");
-      const down = matchesKey(data, Key.down) || matchesKey(data, "j");
-      const stop = matchesKey(data, "s") || matchesKey(data, "x");
-      const stopAll = matchesKey(data, "a");
-      const escape = matchesKey(data, Key.escape);
-      const open = matchesKey(data, Key.enter);
-      if (!up && !down && !stop && !stopAll && !escape && !open) {
-        subagentPanelFocused = false;
-        subagentPanel.blur();
-        tui.requestRender();
-      } else {
-        if (up) subagentPanel.move(-1);
-        else if (down) subagentPanel.move(1);
-        else if (stop) subagentPanel.stopSelected();
-        else if (stopAll) subagentPanel.stopAll();
-        else if (open) {
-          const selected = subagentPanel.selectedView;
-          if (selected) openSubagentTranscript(selected.id);
-        } else if (escape) {
-          subagentPanelFocused = false;
-          subagentPanel.blur();
-          tui.requestRender();
-        }
-        return { consume: true };
-      }
-    }
-
     if (matchesBinding("backgroundShell") && !uiModalOpen) {
       const outcome = backgroundTasks.handoffForegroundShells();
       if (outcome.failed > 0) {
@@ -5817,10 +5787,6 @@ export async function run(args: string[]): Promise<void> {
       if (matchesBinding("toggleGoalPanel")) {
         goalPanel.toggle();
         tui.requestRender();
-        return { consume: true };
-      }
-      if (matchesBinding("toggleSubagentPanel")) {
-        toggleSubagentPanel();
         return { consume: true };
       }
       if (matchesBinding("cycleVariant") || matchesBinding("cycleThinking")) {

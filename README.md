@@ -88,7 +88,7 @@ Try the built-in commands in a session:
 ### Goals, review, and delegation
 
 - **Goal continuity with an auto reviewer.** `/goal` pins a durable statement, success criteria, and constraints that survive compaction and session resume. When the agent tries to finish, an independent hidden reviewer audits the work in a fresh session, runs your tests, typecheck, or build, and only `PROMISE-DONE` completes the goal. A `NOT-YET` verdict sends concrete findings back to the agent for another round.
-- **Subagents with visible transcripts.** Delegate bounded jobs to `mode: subagent` personas through the `task` tool. Watch each worker's live transcript — prompt, thinking, tool calls, diffs, final result — in the terminal subagent panel or the browser Subagents tab, and stop workers individually or all at once. Run subagents in parallel as background jobs, or in sequence when one depends on another. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
+- **Subagents with visible transcripts.** Delegate bounded jobs to `mode: subagent` personas through the `task` tool. Watch each worker's live transcript — prompt, thinking, tool calls, diffs, final result — through the terminal `/subagents` picker or the browser Subagents tab, and stop workers individually or all at once. Run subagents in parallel as background jobs, or in sequence when one depends on another. Mutating subagents run in an isolated git worktree by default, and their result comes back as a validated envelope with checks, evidence, and changed files.
 - **`/btw` side questions.** Ask a quick question from session context without derailing the main task: no tools, no history pollution, just the answer.
 - **`/undo` and `/redo` for whole turns.** `/undo` reverts the last turn: file changes are restored, the turn's rows leave the transcript, and its prompt goes back into the composer so you can edit and resend. `/redo` restores the files and transcript rows and clears the composer if it still holds that prompt. Undo applies to the active branch only.
 
@@ -119,10 +119,10 @@ Atom-lite is local-first. It needs no cloud account and no control plane. Usage 
 
 The Terminal-Bench 2.1 run below used **SubQ Savant 1.5** at low reasoning effort in bash-only mode, one sample per task.
 
-| Benchmark | Result | Notes |
-| --- | --- | --- |
+| Benchmark          | Result                              | Notes                                                                                                                                                   |
+| ------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Terminal-Bench 2.1 | 60 of 85 solved (74.1% mean reward) | 85 of 89 tasks; four skipped for image size. Four tasks failed Node bootstrap, eight hit agent timeouts, and the rest were wrong or incomplete answers. |
-| SWE-bench Lite | 258 of 300 resolved (86.0%) | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%\].&#32; |
+| SWE-bench Lite     | 258 of 300 resolved (86.0%)         | 300 of 300 instances; 95% Wilson interval [81.6%, 89.5%\].&#32;                                                                                         |
 
 Terminal-Bench 2.1 was run with the [harness in this repository](./evals/terminal-bench/README.md); SWE-bench Lite with the official `swebench` harness through the [SWE-bench pipeline](./evals/swe-bench/).
 
