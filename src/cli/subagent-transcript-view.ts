@@ -6,6 +6,8 @@ import {
   matchesKey,
   truncateToWidth,
   type Component,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 import { formatElapsed } from "./activity.js";
 import { markdownThemeFor, darkTheme, type Theme } from "./theme.js";
@@ -299,6 +301,14 @@ export class SubagentTranscriptView implements Component {
     for (const state of this.tools.values()) {
       state.component.setExpanded(this.expandTools);
     }
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (!this.isOpen || event.type !== "wheel" || !event.wheelDelta) {
+      return undefined;
+    }
+    this.scrollBy(event.wheelDelta);
+    return { handled: true, render: true };
   }
 
   private switchTask(delta: number): void {

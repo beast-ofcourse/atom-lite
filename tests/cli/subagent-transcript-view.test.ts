@@ -222,6 +222,58 @@ test("scrolls, toggles follow, and auto-follows new content", () => {
   assert.equal(view.currentScrollTop, 1);
 });
 
+test("mouse wheel scrolls the transcript and breaks follow", () => {
+  const entries = Array.from({ length: 20 }, (_, index) => ({
+    id: `e${index}`,
+    kind: "assistant" as const,
+    text: `assistant line ${index}`,
+  }));
+  const view = new SubagentTranscriptView({
+    theme: ansiTheme,
+    getRows: () => 10,
+    getViews: () => views,
+    getTranscript: () => transcript("bg-1", { entries }),
+  });
+  view.open("bg-1");
+  view.render(80);
+  const bottom = view.currentScrollTop;
+  assert.ok(bottom > 0);
+
+  const result = view.handleMouse({
+    type: "wheel",
+    button: "none",
+    x: 1,
+    y: 1,
+    screenX: 1,
+    screenY: 1,
+    width: 80,
+    height: 10,
+    shift: false,
+    alt: false,
+    ctrl: false,
+    wheelDelta: -3,
+  });
+  assert.equal(result?.handled, true);
+  assert.equal(view.follow, false);
+  assert.equal(view.currentScrollTop, bottom - 3);
+
+  view.handleMouse({
+    type: "wheel",
+    button: "none",
+    x: 1,
+    y: 1,
+    screenX: 1,
+    screenY: 1,
+    width: 80,
+    height: 10,
+    shift: false,
+    alt: false,
+    ctrl: false,
+    wheelDelta: 1,
+  });
+  assert.equal(view.currentScrollTop, bottom - 2);
+});
+
 test("switches between subagents and stops only the viewed one", () => {
   const stopped: string[] = [];
   let allStops = 0;
