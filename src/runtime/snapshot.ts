@@ -7,6 +7,8 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
+  utimesSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -326,13 +328,29 @@ export class Snapshot {
       const context = await this.repoContext();
       const env = { ...(context.env ?? process.env), GIT_INDEX_FILE: tmpIndex };
       const gitIndexPath = await resolveGitIndexPath(cwd, context.env);
+      let sourceIndexTimes: { atime: Date; mtime: Date } | undefined;
       try {
+        const sourceIndex = statSync(gitIndexPath);
         copyFileSync(gitIndexPath, tmpIndex);
+        sourceIndexTimes = {
+          atime: sourceIndex.atime,
+          mtime: sourceIndex.mtime,
+        };
       } catch {
         // A fresh repository has no index yet; git add creates one.
         rmSync(tmpIndex, { force: true });
       }
       await clearIndexFlags(cwd, env);
+      if (sourceIndexTimes) {
+        try {
+          // Git only re-hashes entries at least as new as the index. Copying
+          // resets the temp index mtime to now, which hides same-size edits
+          // made within the filesystem's timestamp tick.
+          utimesSync(tmpIndex, sourceIndexTimes.atime, sourceIndexTimes.mtime);
+        } catch {
+          // Keeping the copy's current mtime is still correct, only less racy-safe.
+        }
+      }
       await runGit(cwd, ["add", "-A"], env);
       const tree = (await runGit(cwd, ["write-tree"], env)).trim();
       if (context.gitDir && tree) {

@@ -8,9 +8,10 @@ import {
   writeFileSync,
   readFileSync,
   existsSync,
+  utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { isBroadWorkspace, Snapshot } from "../../dist/runtime/snapshot.js";
 
 function gitTempRepo(): string {
@@ -56,6 +57,44 @@ test("capture, files, diff and restore round-trip a tracked file", async () => {
       workspace: dir,
     });
     assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "before\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capture detects a same-size edit matching the cached index mtime", async () => {
+  const dir = gitTempRepo();
+  try {
+    execFileSync("git", ["config", "core.trustctime", "false"], { cwd: dir });
+    const file = join(dir, "binary.dat");
+    const fixedMtime = new Date(1700000000000);
+    writeFileSync(file, Buffer.from([0, 1, 2, 3, 4]));
+    utimesSync(file, fixedMtime, fixedMtime);
+    execFileSync("git", ["add", "-A"], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "initial"], { cwd: dir });
+    // A fresh worktree checkout writes files after its index, so entries look
+    // "racy" to Git. Model that so the racy-git path is exercised deterministically.
+    const indexRel = execFileSync("git", ["rev-parse", "--git-path", "index"], {
+      cwd: dir,
+      encoding: "utf8",
+    }).trim();
+    const indexPath = isAbsolute(indexRel) ? indexRel : join(dir, indexRel);
+    const olderIndex = new Date(fixedMtime.getTime() - 5000);
+    utimesSync(indexPath, olderIndex, olderIndex);
+    const before = await Snapshot.capture(dir);
+    assert.ok(before);
+
+    writeFileSync(file, Buffer.from([9, 0, 9, 8, 7]));
+    utimesSync(file, fixedMtime, fixedMtime);
+
+    const after = await Snapshot.capture(dir);
+    assert.ok(after);
+    const files = await Snapshot.files({
+      from: before!,
+      to: after!,
+      workspace: dir,
+    });
+    assert.deepEqual(files, ["binary.dat"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

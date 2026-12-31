@@ -7,14 +7,13 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createExtensionInstallEnv } from "./harness.ts";
 
 interface Declaration {
   id: string;
@@ -67,22 +66,14 @@ interface Env {
 }
 
 function setup(): Env {
-  const root = mkdtempSync(join(tmpdir(), "atom-e2e-git-"));
-  const home = join(root, "home");
-  const configHome = join(root, "config");
+  const base = createExtensionInstallEnv({ prefix: "atom-e2e-git-" });
+  const { root, home, configHome, agentDir, project } = base;
   const cacheHome = join(root, "cache");
-  const agentDir = join(root, "agent");
-  const project = join(root, "project");
   const remotes = join(root, "remotes");
   const work = join(root, "work");
-  for (const dir of [home, configHome, cacheHome, agentDir, project])
-    mkdirSync(dir, { recursive: true });
-  mkdirSync(join(configHome, "atom-lite"), { recursive: true });
-  const userConfig = join(configHome, "atom-lite", "config.json");
-  writeFileSync(
-    userConfig,
-    JSON.stringify({ defaultProvider: "none", providers: {} }),
-  );
+  mkdirSync(remotes, { recursive: true });
+  mkdirSync(work, { recursive: true });
+  const userConfig = base.userConfigPath;
   writeFileSync(
     join(home, ".gitconfig"),
     [
@@ -135,22 +126,7 @@ function setup(): Env {
     oneRunCache: join(cacheHome, "atom-lite", "one-run"),
     env,
     cli(args, extra = {}) {
-      const result = spawnSync(
-        process.execPath,
-        [join(process.cwd(), "dist", "cli", "main.js"), ...args],
-        {
-          cwd: project,
-          env: { ...process.env, ...env, ...extra },
-          encoding: "utf8",
-          input: "",
-          timeout: 30000,
-        },
-      );
-      return {
-        status: result.status,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
+      return base.cli(args, { env: { ...env, ...extra } });
     },
     git,
     makeRepo(name, marker, atom = { extensions: ["index.js"] }) {

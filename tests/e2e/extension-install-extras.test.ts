@@ -2,22 +2,20 @@
 // Offline only; every case isolates config, home and agent directories.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   discoverExtensions,
   formatExtensionDiscovery,
 } from "../../dist/extensions/discovery.js";
+import { createExtensionInstallEnv } from "./harness.ts";
 
 interface Declaration {
   id: string;
@@ -53,55 +51,13 @@ interface Env {
 }
 
 function setup(): Env {
-  const root = mkdtempSync(join(tmpdir(), "atom-e2e-install-extras-"));
-  const home = join(root, "home");
-  const configHome = join(root, "config");
-  const agentDir = join(root, "agent");
-  const project = join(root, "project");
-  const fixtures = join(root, "fixtures");
-  for (const dir of [home, configHome, agentDir, project, fixtures])
-    mkdirSync(dir, { recursive: true });
-  const userConfigDir = join(configHome, "atom-lite");
-  mkdirSync(userConfigDir, { recursive: true });
-  const userConfigPath = join(userConfigDir, "config.json");
-  writeFileSync(
-    userConfigPath,
-    JSON.stringify({ defaultProvider: "none", providers: {} }),
-  );
+  const base = createExtensionInstallEnv({
+    prefix: "atom-e2e-install-extras-",
+    env: { NO_COLOR: "1" },
+  });
   return {
-    root,
-    home,
-    configHome,
-    agentDir,
-    project,
-    fixtures,
-    userConfigPath,
-    cli(args, overrides = {}) {
-      const result = spawnSync(
-        process.execPath,
-        [join(process.cwd(), "dist", "cli", "main.js"), ...args],
-        {
-          cwd: project,
-          env: {
-            ...process.env,
-            ATOM_LITE_TELEMETRY: "0",
-            HOME: home,
-            XDG_CONFIG_HOME: configHome,
-            PI_CODING_AGENT_DIR: agentDir,
-            NO_COLOR: "1",
-            ...overrides,
-          },
-          encoding: "utf8",
-          input: "",
-          timeout: 30000,
-        },
-      );
-      return {
-        status: result.status,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
-    },
+    ...base,
+    cli: (args, overrides = {}) => base.cli(args, { env: overrides }),
   };
 }
 

@@ -20,6 +20,28 @@ function feed(block: ThinkingBlock, chunks: string[]): void {
   for (const chunk of chunks) block.append(chunk);
 }
 
+// Median per-frame cost: intrinsic cost is ~1-2 ms while a full re-wrap of the
+// unbounded tail is >100 ms. The median keeps parallel-suite preemption from
+// failing the bound without hiding an algorithmic regression.
+const PER_FRAME_BUDGET_MS = 10;
+
+function medianPerFrame(
+  block: ThinkingBlock,
+  frames: number,
+  width: number,
+  appendText: string,
+): number {
+  const samples: number[] = [];
+  for (let i = 0; i < frames; i++) {
+    const started = performance.now();
+    block.append(appendText);
+    block.render(width);
+    samples.push(performance.now() - started);
+  }
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)];
+}
+
 const chunks = [
   "First short line\n",
   "A much longer line of thinking text that has to wrap ",
@@ -64,13 +86,11 @@ test("thinking block bounds an unfinished single-line tail", () => {
   const block = new ThinkingBlock(darkTheme);
   block.append("word ".repeat(100_000));
   block.render(120);
-  const started = performance.now();
-  for (let i = 0; i < 20; i++) {
-    block.append("word ");
-    block.render(120);
-  }
-  const perFrame = (performance.now() - started) / 20;
-  assert.ok(perFrame < 4, `per-frame cost grew to ${perFrame.toFixed(2)}ms`);
+  const perFrame = medianPerFrame(block, 20, 120, "word ");
+  assert.ok(
+    perFrame < PER_FRAME_BUDGET_MS,
+    `per-frame cost grew to ${perFrame.toFixed(2)}ms`,
+  );
   assert.ok(block.render(120).join("").includes("word"));
 });
 
@@ -80,11 +100,9 @@ test("thinking block stays cheap as the sealed buffer grows", () => {
   for (let i = 0; i < 4000; i++) block.append(line);
   block.render(120);
 
-  const started = performance.now();
-  for (let i = 0; i < 50; i++) {
-    block.append("more thinking ");
-    block.render(120);
-  }
-  const perFrame = (performance.now() - started) / 50;
-  assert.ok(perFrame < 4, `per-frame cost grew to ${perFrame.toFixed(2)}ms`);
+  const perFrame = medianPerFrame(block, 50, 120, "more thinking ");
+  assert.ok(
+    perFrame < PER_FRAME_BUDGET_MS,
+    `per-frame cost grew to ${perFrame.toFixed(2)}ms`,
+  );
 });

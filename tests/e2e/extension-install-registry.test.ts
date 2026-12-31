@@ -2,18 +2,16 @@
 // A fake npm executable stands in for the registry, so the suite is offline.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createExtensionInstallEnv } from "./harness.ts";
 
 interface Declaration {
   id: string;
@@ -107,57 +105,26 @@ process.exit(0);
 `;
 
 function setup(): Env {
-  const root = mkdtempSync(join(tmpdir(), "atom-e2e-registry-"));
-  const home = join(root, "home");
-  const configHome = join(root, "config");
-  const agentDir = join(root, "agent");
-  const project = join(root, "project");
-  const bin = join(root, "bin");
-  for (const dir of [home, configHome, agentDir, project, bin])
-    mkdirSync(dir, { recursive: true });
-  const userConfig = join(configHome, "atom-lite", "config.json");
-  mkdirSync(join(configHome, "atom-lite"), { recursive: true });
-  writeFileSync(
-    userConfig,
-    JSON.stringify({ defaultProvider: "none", providers: {} }),
-  );
+  const base = createExtensionInstallEnv({ prefix: "atom-e2e-registry-" });
+  const bin = join(base.root, "bin");
+  mkdirSync(bin, { recursive: true });
   const fakeNpm = join(bin, "npm");
   writeFileSync(fakeNpm, FAKE_NPM);
   chmodSync(fakeNpm, 0o755);
+  const env = {
+    XDG_CACHE_HOME: join(base.root, "cache"),
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+  };
   return {
-    root,
-    home,
-    configHome,
-    agentDir,
-    project,
+    root: base.root,
+    home: base.home,
+    configHome: base.configHome,
+    agentDir: base.agentDir,
+    project: base.project,
     bin,
-    userConfig,
+    userConfig: base.userConfigPath,
     cli(args, options = {}) {
-      const result = spawnSync(
-        process.execPath,
-        [join(process.cwd(), "dist", "cli", "main.js"), ...args],
-        {
-          cwd: project,
-          env: {
-            ...process.env,
-            ATOM_LITE_TELEMETRY: "0",
-            HOME: home,
-            XDG_CONFIG_HOME: configHome,
-            XDG_CACHE_HOME: join(root, "cache"),
-            PI_CODING_AGENT_DIR: agentDir,
-            PATH: `${bin}:${process.env.PATH ?? ""}`,
-            ...options.env,
-          },
-          encoding: "utf8",
-          input: "",
-          timeout: 30000,
-        },
-      );
-      return {
-        status: result.status,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
+      return base.cli(args, { env: { ...env, ...options.env } });
     },
   };
 }

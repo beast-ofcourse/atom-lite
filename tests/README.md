@@ -17,6 +17,12 @@ single exception is `tests/mcp/stdio-smoke.test.ts`, which self-skips unless
 `ATOM_LITE_MCP_SMOKE=1` because it shells out to a fixture server with
 platform-specific behavior.
 
+`npm run test:budgets` runs the same suite with
+`scripts/test-budget-reporter.mjs` and lists every file over its speed budget
+(5 s for unit/integration, 30 s for e2e); it exits non-zero when any file is
+over budget. File durations include parallel-suite load, so treat the report as
+a conservative warning rather than an exact isolated measurement.
+
 ## Conventions
 
 - Import compiled modules from `../../dist/...`. `npm test` rebuilds first, so
@@ -24,7 +30,8 @@ platform-specific behavior.
 - Tests are TypeScript run directly by Node's type-stripping test runner
   (Node >= 22.19). No test framework beyond `node:test` + `node:assert/strict`.
 - Every test creates its own `mkdtempSync(tmpdir())` workspace; never touch the
-  repo or the user's real `~/.config`.
+  repo or the user's real `~/.config`. `tests/setup-temp-cleanup.mjs` (loaded
+  via `npm test`) removes temp workspaces when each test process exits.
 - E2E tests isolate all environment paths (see `tests/e2e/cli-basics.test.ts`)
   so a developer's real config is never read.
 - Local HTTP stubs (`node:http`) stand in for providers and web content. The

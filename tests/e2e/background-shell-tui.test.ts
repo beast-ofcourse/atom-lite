@@ -317,12 +317,12 @@ test("alt+b backgrounds a foreground subagent shell and notifies that subagent",
       childCalls++;
       if (childCalls === 1) {
         return sseToolCall("child_bash_1", "bash", {
-          command: `node -e "setTimeout(()=>console.log('SUB-AGENT-BG-DONE'), 800)"`,
+          command: `node -e "setTimeout(()=>console.log('SUB-AGENT-BG-DONE'), 300)"`,
         });
       }
       if (childCalls === 2) {
         return sseToolCall("child_bash_2", "bash", {
-          command: `node -e "setTimeout(()=>{}, 900)"`,
+          command: `node -e "setTimeout(()=>{}, 1200)"`,
         });
       }
       return sseToolCall("child_submit", "submit_result", {

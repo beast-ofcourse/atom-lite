@@ -3,17 +3,15 @@
 // trust, removal, self-heal and the local-only link surface.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createExtensionInstallEnv } from "./harness.ts";
 
 interface Declaration {
   id: string;
@@ -52,59 +50,14 @@ interface Env {
 }
 
 function setup(): Env {
-  const root = mkdtempSync(join(tmpdir(), "atom-e2e-install-"));
-  const home = join(root, "home");
-  const configHome = join(root, "config");
-  const agentDir = join(root, "agent");
-  const project = join(root, "project");
-  const fixtures = join(root, "fixtures");
-  for (const dir of [home, configHome, agentDir, project, fixtures])
-    mkdirSync(dir, { recursive: true });
-  const userConfigDir = join(configHome, "atom-lite");
-  const projectConfigDir = join(project, ".atom-lite");
-  mkdirSync(userConfigDir, { recursive: true });
-  mkdirSync(projectConfigDir, { recursive: true });
-  const userConfigPath = join(userConfigDir, "config.json");
-  writeFileSync(
-    userConfigPath,
-    JSON.stringify({ defaultProvider: "none", providers: {} }),
-  );
+  const base = createExtensionInstallEnv({
+    prefix: "atom-e2e-install-",
+    projectConfigDir: true,
+  });
   return {
-    root,
-    home,
-    configHome,
-    agentDir,
-    project,
-    fixtures,
-    userConfigDir,
-    projectConfigDir,
-    userConfigPath,
-    projectConfigPath: join(projectConfigDir, "config.json"),
-    cli(args, options = {}) {
-      const result = spawnSync(
-        process.execPath,
-        [join(process.cwd(), "dist", "cli", "main.js"), ...args],
-        {
-          cwd: options.cwd ?? project,
-          env: {
-            ...process.env,
-            ATOM_LITE_TELEMETRY: "0",
-            HOME: home,
-            XDG_CONFIG_HOME: configHome,
-            PI_CODING_AGENT_DIR: agentDir,
-            ...options.env,
-          },
-          encoding: "utf8",
-          input: "",
-          timeout: 30000,
-        },
-      );
-      return {
-        status: result.status,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
-    },
+    ...base,
+    projectConfigDir: join(base.project, ".atom-lite"),
+    projectConfigPath: join(base.project, ".atom-lite", "config.json"),
   };
 }
 

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { AgentRuntime } from "../../dist/agent/loop.js";
 import { FakeProvider } from "../../dist/providers/fake.js";
 import { InMemorySession } from "../../dist/sessions/store.js";
-import { initLsp, shutdownLsp } from "../../dist/lsp/index.js";
+import { getDiagnostics, initLsp, shutdownLsp } from "../../dist/lsp/index.js";
 import type { Tool, ToolResult } from "../../dist/tools/types.js";
 import type { Message, ModelRequest } from "../../dist/types.js";
 
@@ -73,6 +73,12 @@ test("post-batch LSP diagnostics are concurrent under one total budget", async (
   );
 
   try {
+    // Warm the fake server so process startup does not consume the timed turn's
+    // diagnostics budget under parallel-suite load.
+    const warmFile = join(dir, "warm.lspdiag");
+    writeFileSync(warmFile, "seed\n");
+    await getDiagnostics(warmFile);
+
     const requestMessages: Message[][] = [];
     let requestCount = 0;
     const provider = new FakeProvider([], {

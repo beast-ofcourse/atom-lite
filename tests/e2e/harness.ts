@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -242,6 +242,99 @@ export function runCli(
     });
     child.stdin?.end(options.input ?? "");
   });
+}
+
+export interface ExtensionCliResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export interface ExtensionCliOptions {
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface ExtensionCliEnv {
+  root: string;
+  home: string;
+  configHome: string;
+  agentDir: string;
+  project: string;
+  fixtures: string;
+  userConfigDir: string;
+  userConfigPath: string;
+  cli(args: string[], options?: ExtensionCliOptions): ExtensionCliResult;
+}
+
+/** Isolated offline CLI environment shared by the extension install e2e tests. */
+export function createExtensionInstallEnv(options: {
+  prefix: string;
+  env?: Record<string, string>;
+  dirs?: string[];
+  projectConfigDir?: boolean;
+  timeout?: number;
+}): ExtensionCliEnv {
+  const root = mkdtempSync(join(tmpdir(), options.prefix));
+  const home = join(root, "home");
+  const configHome = join(root, "config");
+  const agentDir = join(root, "agent");
+  const project = join(root, "project");
+  const fixtures = join(root, "fixtures");
+  const userConfigDir = join(configHome, "atom-lite");
+  const dirs = [
+    home,
+    configHome,
+    agentDir,
+    project,
+    fixtures,
+    userConfigDir,
+    ...(options.dirs ?? []),
+  ];
+  for (const dir of dirs) mkdirSync(dir, { recursive: true });
+  if (options.projectConfigDir) {
+    mkdirSync(join(project, ".atom-lite"), { recursive: true });
+  }
+  const userConfigPath = join(userConfigDir, "config.json");
+  writeFileSync(
+    userConfigPath,
+    JSON.stringify({ defaultProvider: "none", providers: {} }),
+  );
+  const baseEnv: Record<string, string> = {
+    ATOM_LITE_TELEMETRY: "0",
+    HOME: home,
+    XDG_CONFIG_HOME: configHome,
+    PI_CODING_AGENT_DIR: agentDir,
+    ...(options.env ?? {}),
+  };
+  return {
+    root,
+    home,
+    configHome,
+    agentDir,
+    project,
+    fixtures,
+    userConfigDir,
+    userConfigPath,
+    cli(args, cliOptions = {}) {
+      const result = spawnSync(
+        process.execPath,
+        [join(process.cwd(), "dist", "cli", "main.js"), ...args],
+        {
+          cwd: cliOptions.cwd ?? project,
+          env: { ...process.env, ...baseEnv, ...(cliOptions.env ?? {}) },
+          encoding: "utf8",
+          input: "",
+          timeout: options.timeout ?? 30000,
+        },
+      );
+      return {
+        status: result.status,
+        stdout: result.stdout ?? "",
+        stderr: result.stderr ?? "",
+      };
+    },
+  };
 }
 
 export interface TuiHandle {

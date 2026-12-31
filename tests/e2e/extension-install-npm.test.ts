@@ -7,15 +7,14 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createExtensionInstallEnv } from "./harness.ts";
 
 interface Declaration {
   id: string;
@@ -65,60 +64,28 @@ interface Env {
 }
 
 function setup(): Env {
-  const root = mkdtempSync(join(tmpdir(), "atom-e2e-npm-"));
-  const home = join(root, "home");
-  const configHome = join(root, "config");
-  const agentDir = join(root, "agent");
-  const project = join(root, "project");
-  const fixtures = join(root, "fixtures");
-  const cacheDir = join(root, "npm-cache");
-  for (const dir of [home, configHome, agentDir, project, fixtures, cacheDir])
-    mkdirSync(dir, { recursive: true });
-  const userConfig = join(configHome, "atom-lite", "config.json");
-  mkdirSync(join(configHome, "atom-lite"), { recursive: true });
-  writeFileSync(
-    userConfig,
-    JSON.stringify({ defaultProvider: "none", providers: {} }),
-  );
+  const base = createExtensionInstallEnv({ prefix: "atom-e2e-npm-" });
+  const cacheDir = join(base.root, "npm-cache");
+  mkdirSync(cacheDir, { recursive: true });
+  const env = {
+    XDG_CACHE_HOME: join(base.root, "cache"),
+    npm_config_cache: cacheDir,
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+    npm_config_update_notifier: "false",
+  };
   return {
-    root,
-    home,
-    configHome,
-    agentDir,
-    project,
-    fixtures,
+    root: base.root,
+    home: base.home,
+    configHome: base.configHome,
+    agentDir: base.agentDir,
+    project: base.project,
+    fixtures: base.fixtures,
     cacheDir,
-    userConfig,
-    oneRunCache: join(root, "cache", "atom-lite", "one-run"),
+    userConfig: base.userConfigPath,
+    oneRunCache: join(base.root, "cache", "atom-lite", "one-run"),
     cli(args, options = {}) {
-      const result = spawnSync(
-        process.execPath,
-        [join(process.cwd(), "dist", "cli", "main.js"), ...args],
-        {
-          cwd: project,
-          env: {
-            ...process.env,
-            ATOM_LITE_TELEMETRY: "0",
-            HOME: home,
-            XDG_CONFIG_HOME: configHome,
-            XDG_CACHE_HOME: join(root, "cache"),
-            PI_CODING_AGENT_DIR: agentDir,
-            npm_config_cache: cacheDir,
-            npm_config_audit: "false",
-            npm_config_fund: "false",
-            npm_config_update_notifier: "false",
-            ...options.env,
-          },
-          encoding: "utf8",
-          input: "",
-          timeout: 30000,
-        },
-      );
-      return {
-        status: result.status,
-        stdout: result.stdout ?? "",
-        stderr: result.stderr ?? "",
-      };
+      return base.cli(args, { env: { ...env, ...options.env } });
     },
   };
 }

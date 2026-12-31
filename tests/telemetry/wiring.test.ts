@@ -62,6 +62,7 @@ function runtime(provider: FakeProvider, emitter: TelemetryEmitter) {
     workspace: process.cwd(),
     tools: [okTool("read")],
     telemetry: emitter,
+    retry: { maxRetries: 0 },
   });
 }
 
