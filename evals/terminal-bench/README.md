@@ -27,6 +27,7 @@ Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<j
 | Input                | Meaning                                                                                | Default  |
 | -------------------- | -------------------------------------------------------------------------------------- | -------- |
 | `mode`               | `subset` (tasks in subset.txt) or `all` (every task except the four with 2 GB+ images) | `subset` |
+| `tasks`              | Explicit task names (comma or space separated); overrides `mode`                         | `""`     |
 | `repeats`            | Runs per task                                                                          | `1`      |
 | `shards`             | Parallel jobs, each a balanced group of tasks                                          | `8`      |
 | `thinking`           | Reasoning effort                                                                       | `low`    |
@@ -40,7 +41,7 @@ The run needs the repository secret `ATOM_LITE_API_KEY` (the `subq` key). Each s
 
 ## Adapter
 
-`atom_lite_agent.py` is a Harbor `BaseInstalledAgent`. It installs Node and Atom-lite inside the task container, writes an Atom-lite config for the `subq` provider, runs the CLI headless in JSON mode, and records token usage from the JSONL event stream.
+`atom_lite_agent.py` is a Harbor `BaseInstalledAgent`. It installs Node and Atom-lite inside the task container, writes an Atom-lite config for the `subq` provider, runs the CLI headless in JSON mode, and records token usage from the JSONL event stream. Each trial keeps two agent records in `agent/`: the streamed JSON events (`atom-lite.jsonl`) and Atom-lite's durable primary session log (`atom-lite-session.jsonl`).
 
 The fast install path uploads `atom-lite-runtime.tgz` (the packed CLI with production dependencies) and skips npm resolution. Build it with:
 

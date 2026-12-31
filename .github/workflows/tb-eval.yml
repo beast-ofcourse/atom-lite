@@ -4,10 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Task set to run
+        description: Task set to run (ignored when tasks is set)
         type: choice
         options: [subset, all]
         default: subset
+      tasks:
+        description: Explicit task names (comma or space separated), overrides mode
+        type: string
+        default: ""
       repeats:
         description: Runs per task
         type: number
@@ -80,11 +84,14 @@ jobs:
         id: plan
         env:
           MODE: ${{ inputs.mode }}
+          TASKS: ${{ inputs.tasks }}
           SHARDS: ${{ inputs.shards }}
         run: |
           set -euo pipefail
           root=tb-tasks/terminal-bench-2-1
-          if [ "$MODE" = subset ]; then
+          if [ -n "$TASKS" ]; then
+            printf '%s\n' "$TASKS" | tr ', ' '\n\n' | sed '/^[[:space:]]*$/d' > tasks.txt
+          elif [ "$MODE" = subset ]; then
             cp evals/terminal-bench/subset.txt tasks.txt
           else
             # Skip tasks whose images do not fit a 14 GB runner disk (over 2 GB compressed).
@@ -92,6 +99,12 @@ jobs:
               | grep -v -x -e mteb-leaderboard -e mteb-retrieve -e hf-model-inference \
                   -e pytorch-model-recovery > tasks.txt || true
           fi
+          while read -r task; do
+            if [ ! -d "$root/$task" ]; then
+              echo "::error::unknown task: $task" >&2
+              exit 1
+            fi
+          done < tasks.txt
           python3 evals/terminal-bench/plan_shards.py "$root" tasks.txt "$SHARDS" > shards.txt
           echo "matrix=$(jq -R -s -c 'split("\n") | map(select(length > 0)) | {shard: .}' shards.txt)" >> "$GITHUB_OUTPUT"
 
@@ -100,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-      max-parallel: 8
+      max-parallel: 25
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:

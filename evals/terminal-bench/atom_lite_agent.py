@@ -13,6 +13,35 @@ from harbor.models.trial.paths import EnvironmentPaths
 
 NODE_VERSION = "v22.19.0"
 
+_PRIMARY_SESSION_SCRIPT = """
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const dir = path.join(os.homedir(), ".config/atom-lite/sessions");
+let files = [];
+try {
+  files = fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith(".jsonl"))
+    .map((name) => path.join(dir, name));
+} catch {}
+files.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+for (const file of files) {
+  try {
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(4096);
+    const n = fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const first = JSON.parse(buf.subarray(0, n).toString("utf8").split("\\n")[0]);
+    if (first.type === "session_started" && !first.parentSession && first.role !== "subagent") {
+      console.log(file);
+      process.exit(0);
+    }
+  } catch {}
+}
+if (files.length) console.log(files[0]);
+"""
+
 
 def _env_flag(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)
@@ -138,6 +167,7 @@ class AtomLiteAgent(BaseInstalledAgent):
                     "apiKeyEnv": "ATOM_LITE_API_KEY",
                 }
             },
+            "sessions": {"enabled": True},
             "runtime": {"mode": "yolo", "bashOnly": bash_only},
         }
         await self._upload_config_text(
@@ -178,8 +208,13 @@ class AtomLiteAgent(BaseInstalledAgent):
             f"atom-lite {shlex.quote(instruction)} "
             f"--provider {shlex.quote(provider)} --model {shlex.quote(model)} "
             f"{budget_arg}{thinking_arg}"
-            "--mode json --no-session "
-            f"2>&1 | tee {shlex.quote(str(logs / 'atom-lite.jsonl'))}"
+            "--mode json "
+            f"2>&1 | tee {shlex.quote(str(logs / 'atom-lite.jsonl'))}; "
+            "status=$?; "
+            f"session=$(node -e {shlex.quote(_PRIMARY_SESSION_SCRIPT)}); "
+            'if [ -n "$session" ]; then '
+            f"cp \"$session\" {shlex.quote(str(logs / 'atom-lite-session.jsonl'))}; "
+            "fi; exit $status"
         )
         await self.exec_as_agent(
             environment,
