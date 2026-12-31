@@ -60,7 +60,7 @@ Your own `/goal complete` is always available and skips the reviewer. It stays s
 
 ## Stop gate
 
-Independent of goals, a final answer that comes right after a failed `bash`, `write`, or `edit` call is usually premature. Instead of delivering it, the runtime sends the failure back to the model with the tool output as evidence and asks it to diagnose, fix or change approach, and verify before answering. The gate runs at most twice per turn, never for the same evidence twice, and a clean tool batch restores its budget. Failed exploratory `read`s and rejected goal completions do not trigger it. A `stop_gate_nudge` event marks each round in the transcript.
+Independent of goals, a final answer that comes right after a failed `bash`, `write`, or `edit` call is usually premature. Instead of delivering it, the runtime sends the failure back to the model with the tool output as evidence and asks it to diagnose, fix or change approach, and verify before answering. Three or more failed tool calls in a turn also trip the gate even if the last batch succeeded. The gate runs at most twice per turn, never for the same evidence twice, and a clean tool batch restores its budget. Failed exploratory `read`s and rejected goal completions do not trigger it. A `stop_gate_nudge` event marks each round in the transcript.
 
 ## Interface
 

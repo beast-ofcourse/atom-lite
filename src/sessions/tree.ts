@@ -386,6 +386,8 @@ const BOOKKEEPING_ENTRY_TYPES = new Set([
   "instruction_baseline",
   "goal_review",
   "turn_timing",
+  "model_error",
+  "user_message_retry",
   "approval_requested",
   "approval_granted",
   "approval_denied",

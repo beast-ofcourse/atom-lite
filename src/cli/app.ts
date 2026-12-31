@@ -6080,6 +6080,13 @@ export async function run(args: string[]): Promise<void> {
         theme.tokens.warning,
       );
       tui.requestRender();
+    } else if (e.type === "model_error") {
+      const target = `${e.provider}/${e.model}`;
+      appendLine(
+        `model call failed (${target}): ${e.message}${e.retry ? " (retrying)" : ""}`,
+        theme.tokens.error,
+      );
+      tui.requestRender();
     } else if (e.type === "error") {
       appendLine(e.message, theme.tokens.error);
       tui.requestRender();

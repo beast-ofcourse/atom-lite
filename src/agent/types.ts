@@ -167,6 +167,20 @@ export type AgentEvent =
     }
   | { type: "request_id"; requestId: string }
   | { type: "response_truncated"; model: string }
+  | {
+      type: "model_error";
+      provider: string;
+      model: string;
+      requestId: string;
+      turnId: number;
+      attempt: number;
+      reason: string;
+      message: string;
+      retry: boolean;
+      kind?: string;
+      status?: number;
+    }
+  | { type: "user_message_retry"; retry_of: unknown; reason: string }
   | { type: "error"; message: string };
 
 /**

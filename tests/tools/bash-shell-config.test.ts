@@ -25,6 +25,20 @@ test("bash tool applies shellCommandPrefix from context", async () => {
   assert.match(r.content, /stdout:\nbar/);
 });
 
+test("bash result metadata identifies the shell that ran the command", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "ws-"));
+  const script = join(dir, "myshell");
+  writeFileSync(script, '#!/bin/sh\nexec /bin/sh "$@"\n');
+  chmodSync(script, 0o755);
+  const r = await bashTool.execute(
+    { id: "1", name: "bash", arguments: { command: "echo hi" } },
+    ctx(dir, { shell: { shellPath: script } }),
+  );
+  assert.ok(!r.isError, r.content);
+  assert.match(r.content, /^shell: myshell$/m);
+});
+
 test("bash tool reports a missing configured shell as an error result", async () => {
   if (process.platform === "win32") return;
   const dir = mkdtempSync(join(tmpdir(), "ws-"));

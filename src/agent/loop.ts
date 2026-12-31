@@ -2775,17 +2775,80 @@ export class AgentRuntime {
         // A sink error must not change the turn result.
       }
     };
+    let failureRecordedForCall = false;
+    const emitModelError = (
+      error: unknown,
+      retry: boolean,
+      reason?: string,
+      kind?: string,
+      status?: number,
+    ): void => {
+      if (failureRecordedForCall) return;
+      failureRecordedForCall = true;
+      const payload = {
+        type: "model_error" as const,
+        provider: this.provider.id,
+        model: this.model,
+        requestId,
+        turnId: this.turnIndex,
+        attempt: steps.length,
+        reason: reason ?? toProviderError(error).reason,
+        message: error instanceof Error ? error.message : String(error),
+        retry,
+        ...(kind !== undefined ? { kind } : {}),
+        ...(status !== undefined ? { status } : {}),
+      };
+      try {
+        session.appendEvent?.(payload);
+      } catch {}
+      this.onEvent?.(payload);
+    };
     this.backgroundTasks?.drainCompleted();
 
+    const lastMessage = session.messages.at(-1);
+    const repeatedPrompt =
+      lastMessage?.role === "user" &&
+      lastMessage.content
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("") === input;
+    let priorModelError: SessionEventLike | undefined;
+    if (repeatedPrompt) {
+      const events = activeSessionEvents(session);
+      for (let i = (events?.length ?? 0) - 1; i >= 0; i--) {
+        const ev = events![i];
+        if (ev?.type === "model_error") {
+          priorModelError = ev;
+          break;
+        }
+        if (ev?.type === "user_message") break;
+      }
+    }
     session.appendMessage({
       role: "user",
       content: [{ type: "text", text: input }],
     });
+    if (priorModelError) {
+      try {
+        session.appendEvent?.({
+          type: "user_message_retry",
+          retry_of: priorModelError.id ?? priorModelError.requestId,
+          reason: String(
+            priorModelError.reason ?? priorModelError.message ?? "",
+          ),
+        });
+      } catch {}
+    }
 
     await this.dispatchExtension("turn_start", { type: "turn_start" });
     let stopGateNudges = 0;
     let lastStopGateSignature: string | null = null;
     let pendingToolFailure: {
+      tool: string;
+      evidence: string;
+      signature: string;
+    } | null = null;
+    let turnToolFailures = 0;
+    let lastTurnToolFailure: {
       tool: string;
       evidence: string;
       signature: string;
@@ -2953,6 +3016,7 @@ export class AgentRuntime {
           firstTokenMs: null,
         };
         steps.push(step);
+        failureRecordedForCall = false;
         await this.beginWarming(messages, providerToolDefinitions, session);
         try {
           const toolChangeDetail = this.pendingToolChangeDetail;
@@ -3032,6 +3096,7 @@ export class AgentRuntime {
             overflowRetries < maxOverflowRetries
           ) {
             overflowRetries++;
+            emitModelError(modelError, true);
             this.contextManager.setForceCompact(true);
             modelRetryPolicy = undefined;
             continue;
@@ -3102,6 +3167,13 @@ export class AgentRuntime {
                 at: Date.now() + delayMs,
               };
             }
+            emitModelError(
+              modelError,
+              decision.retry,
+              classified.reason,
+              classified.kind,
+              classified.status,
+            );
             if (decision.retry) {
               this.onEvent?.({
                 type: "provider_retry",
@@ -3168,6 +3240,9 @@ export class AgentRuntime {
           type: "after_provider_response",
           response,
         });
+        const toolCalls: ToolCall[] = response.toolCalls?.length
+          ? response.toolCalls
+          : (response.message?.toolCalls ?? []);
         // An empty completion (no text, no tool calls) is a provider fault,
         // not a final answer. Retry bounded times before recording anything
         // so empty assistant messages never enter the session history.
@@ -3181,7 +3256,15 @@ export class AgentRuntime {
             (response.toolCalls?.length ?? 0) > 0 ||
             (response.message?.toolCalls?.length ?? 0) > 0;
           if (!streamedText && !messageText && !hasToolCalls) {
-            if (emptyResponses < maxEmptyResponses) {
+            const willRetry = emptyResponses < maxEmptyResponses;
+            emitModelError(
+              new Error(
+                "PROVIDER_EMPTY_RESPONSE: model returned no text or tool calls",
+              ),
+              willRetry,
+              "PROVIDER_EMPTY_RESPONSE",
+            );
+            if (willRetry) {
               emptyResponses++;
               // Retry with a changed input: an identical request would
               // usually return the same empty completion.
@@ -3225,6 +3308,13 @@ export class AgentRuntime {
             type: "error",
             message: "response blocked by the model provider",
           });
+          emitModelError(
+            new Error(
+              "PROVIDER_RESPONSE_ERROR: response blocked by the model provider",
+            ),
+            toolCalls.length === 0 && errorRetries < 1,
+            "PROVIDER_RESPONSE_ERROR",
+          );
         }
 
         if (response.usage) {
@@ -3291,9 +3381,6 @@ export class AgentRuntime {
           }
         }
 
-        const toolCalls: ToolCall[] = response.toolCalls?.length
-          ? response.toolCalls
-          : (response.message?.toolCalls ?? []);
         if (response.finishReason === "error" && toolCalls.length === 0) {
           if (errorRetries < 1) {
             errorRetries++;
@@ -3358,14 +3445,21 @@ export class AgentRuntime {
           // Stop gate: a final answer right after a failed tool result is
           // usually premature. Feed the failure back, bounded, and never for
           // the same evidence twice.
+          let failure = pendingToolFailure;
+          if (!failure && turnToolFailures >= 3 && lastTurnToolFailure) {
+            failure = {
+              ...lastTurnToolFailure,
+              evidence: `${turnToolFailures} tool calls failed in this turn; last: ${lastTurnToolFailure.evidence}`,
+              signature: `cumulative\n${lastTurnToolFailure.signature}`,
+            };
+          }
           if (
-            pendingToolFailure &&
+            failure &&
             stopGateNudges < MAX_STOP_GATE_NUDGES &&
-            pendingToolFailure.signature !== lastStopGateSignature
+            failure.signature !== lastStopGateSignature
           ) {
             stopGateNudges += 1;
-            lastStopGateSignature = pendingToolFailure.signature;
-            const failure = pendingToolFailure;
+            lastStopGateSignature = failure.signature;
             this.onEvent?.({
               type: "stop_gate_nudge",
               round: stopGateNudges,
@@ -3696,15 +3790,19 @@ export class AgentRuntime {
         // Remember the last tool result that leaves the work unverified so a
         // stop that follows it can be nudged with the actual evidence instead
         // of being accepted. A clean batch clears it and restores the budget.
-        const unverified = orderedResults
+        const failures = orderedResults
           .map((r) => {
             const evidence = stopGateEvidence(r);
             return evidence === null
               ? null
               : { tool: r.name, evidence, signature: `${r.name}\n${evidence}` };
           })
-          .filter((entry) => entry !== null)
-          .at(-1);
+          .filter((entry) => entry !== null);
+        if (failures.length > 0) {
+          turnToolFailures += failures.length;
+          lastTurnToolFailure = failures.at(-1) ?? null;
+        }
+        const unverified = failures.at(-1);
         if (unverified) {
           pendingToolFailure = unverified;
         } else {

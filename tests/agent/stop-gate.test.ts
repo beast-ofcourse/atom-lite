@@ -196,3 +196,27 @@ test("a clean batch restores the nudge budget", async () => {
   assert.match(nudges[0].evidence, /exit_code: 3/);
   assert.match(nudges[1].evidence, /exit_code: 4/);
 });
+
+test("repeated tool failures earlier in a turn still trigger the stop gate", async () => {
+  const { session, provider, runtime, events } = setup([
+    failingBash,
+    { toolCalls: [{ id: "b2", name: "bash", arguments: { command: "true" } }] },
+    {
+      toolCalls: [{ id: "b3", name: "bash", arguments: { command: "exit 4" } }],
+    },
+    { toolCalls: [{ id: "b4", name: "bash", arguments: { command: "true" } }] },
+    {
+      toolCalls: [{ id: "b5", name: "bash", arguments: { command: "exit 5" } }],
+    },
+    { toolCalls: [{ id: "b6", name: "bash", arguments: { command: "true" } }] },
+    { text: "all done" },
+    { text: "fixed and verified" },
+  ]);
+  const result = await run(runtime, session);
+  assert.equal(result, "fixed and verified");
+  const nudges = events.filter((e) => e.type === "stop_gate_nudge");
+  assert.equal(nudges.length, 1);
+  assert.match(nudges[0].evidence, /3/);
+  assert.match(nudges[0].evidence, /exit_code: 5/);
+  assert.ok(provider.requests.length >= 8);
+});

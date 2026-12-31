@@ -12,7 +12,7 @@ export {
 } from "./tool-search.js";
 export { taskTool } from "./task.js";
 export { webfetchTool } from "./webfetch.js";
-export { websearchTool } from "./websearch.js";
+export { createWebsearchTool, websearchTool } from "./websearch.js";
 export { grepTool } from "./grep.js";
 export { globTool } from "./glob.js";
 export {

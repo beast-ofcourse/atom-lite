@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { websearchTool } from "../../dist/tools/index.js";
+import { createWebsearchTool, websearchTool } from "../../dist/tools/index.js";
 import type { ToolContext } from "../../dist/tools/types.js";
 
 let server: Server;
@@ -496,4 +496,60 @@ test("falls back to Bing when DuckDuckGo fails", async () => {
       providerResponses.delete("/bing");
     }
   });
+});
+
+test("repeated empty search results trip a circuit breaker with an error", async () => {
+  fixture = "<html><body></body></html>";
+  const tool = createWebsearchTool();
+  const before = searchHits;
+  const first = await tool.execute(
+    call({ query: "empty-streak-1", freshness: "strict" }),
+    ctx(8, 120, { provider: "ddg", fallback: false }),
+  );
+  assert.equal(first.content, "No results found.");
+  assert.notEqual(first.isError, true);
+
+  const second = await tool.execute(
+    call({ query: "empty-streak-2", freshness: "strict" }),
+    ctx(8, 120, { provider: "ddg", fallback: false }),
+  );
+  assert.equal(second.content, "No results found.");
+
+  const tripped = await tool.execute(
+    call({ query: "empty-streak-3", freshness: "strict" }),
+    ctx(8, 120, { provider: "ddg", fallback: false }),
+  );
+  assert.equal(tripped.isError, true);
+  assert.match(tripped.content, /WEBSEARCH_CONSECUTIVE_EMPTY_RESULTS/);
+
+  const hitsAfterTrip = searchHits;
+  const duringCooldown = await tool.execute(
+    call({ query: "empty-streak-4", freshness: "strict" }),
+    ctx(8, 120, { provider: "ddg", fallback: false }),
+  );
+  assert.equal(duringCooldown.isError, true);
+  assert.equal(
+    searchHits,
+    hitsAfterTrip,
+    "circuit breaker avoids provider calls",
+  );
+  assert.ok(hitsAfterTrip > before);
+});
+
+test("a bot-challenge page is treated as a provider outage", async () => {
+  fixture = `<html><body><h1>Attention Required! | Cloudflare</h1><p>Checking your browser before accessing</p></body></html>`;
+  setProviderResponse(
+    "/bing",
+    200,
+    `<html><body><li class="b_algo"><h2><a href="https://example.com/bing">Bing result</a></h2><p>bing snippet</p></li></body></html>`,
+  );
+  try {
+    const r = await websearchTool.execute(
+      call({ query: "challenge-page-unique", freshness: "strict" }),
+      ctx(),
+    );
+    assert.match(r.content, /Bing result/);
+  } finally {
+    providerResponses.delete("/bing");
+  }
 });

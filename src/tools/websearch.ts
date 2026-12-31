@@ -37,6 +37,10 @@ const DEFAULT_LIMIT = 8;
 const MAX_LIMIT = 20;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_CONSECUTIVE_EMPTY_RESULTS = 3;
+const EMPTY_CIRCUIT_COOLDOWN_MS = 60_000;
+const EMPTY_CIRCUIT_MESSAGE =
+  "WEBSEARCH_CONSECUTIVE_EMPTY_RESULTS: search returned no results repeatedly; provider may be unavailable. Try webfetch or another source.";
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
 
@@ -465,10 +469,16 @@ async function executeHtmlProvider(
     return { ok: false };
   }
   const body = await readBoundedText(res, maxBytes);
-  return body.tooLarge
-    ? { ok: false }
-    : { ok: true, results: provider.parse(body.text) };
+  if (body.tooLarge) return { ok: false };
+  const results = provider.parse(body.text);
+  if (results.length === 0 && HTML_OUTAGE_PATTERN.test(body.text)) {
+    return { ok: false };
+  }
+  return { ok: true, results };
 }
+
+const HTML_OUTAGE_PATTERN =
+  /attention required|checking your browser|verify you are human|enable javascript and cookies|access denied|unusual traffic|captcha|cloudflare|security check/i;
 
 /** Configured provider first, then fallbacks ending with the keyless HTML scrapers. */
 function candidateProviders(ctx: ToolContext): ProviderId[] {
@@ -537,137 +547,175 @@ async function searchWithProviders(
   };
 }
 
-export const websearchTool: Tool = {
-  definition: {
-    name: "websearch",
-    description:
-      "Search the web using the configured provider. Use this for current information beyond knowledge cutoff.",
-    parameters: {
-      type: "object",
-      properties: {
-        query: { type: "string" },
-        num_results: { type: "integer", minimum: 1 },
-        freshness: { type: "string", enum: ["fast", "fresh", "strict"] },
-      },
-      required: ["query"],
-      additionalProperties: false,
+const websearchDefinition = {
+  name: "websearch",
+  description:
+    "Search the web using the configured provider. Use this for current information beyond knowledge cutoff.",
+  parameters: {
+    type: "object",
+    properties: {
+      query: { type: "string" },
+      num_results: { type: "integer", minimum: 1 },
+      freshness: { type: "string", enum: ["fast", "fresh", "strict"] },
     },
+    required: ["query"],
+    additionalProperties: false,
   },
-  async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
-    const parsed = ArgsSchema.safeParse(call.arguments);
-    if (!parsed.success) {
-      return {
-        toolCallId: call.id,
-        name: "websearch",
-        content: "TOOL_ARGUMENT_INVALID: " + parsed.error.message,
-        isError: true,
-      };
-    }
-    const { query } = parsed.data;
-    const freshness: Freshness = parsed.data.freshness ?? "fast";
-    const configured = Math.min(
-      ctx.web?.search.maxResults ?? DEFAULT_LIMIT,
-      MAX_LIMIT,
-    );
-    const limit = Math.min(parsed.data.num_results ?? configured, configured);
-    const selection = (ctx.web?.search.provider ?? "auto") as ProviderSelection;
-    const key = cacheKey(query, selection, limit);
-    const ttlMs = (ctx.web?.search.cacheTtlSeconds ?? 120) * 1000;
-    const cached = freshness === "strict" ? undefined : searchCache.get(key);
+};
 
-    const cachedResult = (entry: SearchCacheEntry): ToolResult => ({
-      toolCallId: call.id,
-      name: "websearch",
-      content: entry.content,
-      structuredContent: entry.structured,
-    });
-
-    const performSearch = async (): Promise<ToolResult> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-      const onAbort = () => controller.abort();
-      if (ctx.signal.aborted) controller.abort();
-      else ctx.signal.addEventListener("abort", onAbort, { once: true });
-      try {
-        const search = await searchWithProviders(
-          query,
-          limit,
-          ctx,
-          controller.signal,
-        );
-        if (search.error) {
-          return {
-            toolCallId: call.id,
-            name: "websearch",
-            content: search.error,
-            isError: true,
-          };
-        }
-        const ranked = rankResults(dedupeResults(search.results), query).slice(
-          0,
-          limit,
-        );
-        if (ranked.length === 0) {
-          return {
-            toolCallId: call.id,
-            name: "websearch",
-            content: "No results found.",
-            structuredContent: [],
-          };
-        }
-        const lines = ranked.map(
-          (r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.content}`,
-        );
-        const cap = Math.min(30_000, ctx.maxToolOutputBytes ?? 30_000);
-        let output = `Search: ${query}\n\n${lines.join("\n\n")}`;
-        if (output.length > cap)
-          output = output.slice(0, cap) + "\nOUTPUT_TRUNCATED";
+export function createWebsearchTool(): Tool {
+  let emptyStreak = 0;
+  let circuitUntil = 0;
+  return {
+    definition: websearchDefinition,
+    async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
+      const parsed = ArgsSchema.safeParse(call.arguments);
+      if (!parsed.success) {
         return {
           toolCallId: call.id,
           name: "websearch",
-          content: output,
-          structuredContent: ranked.map(toStructuredContent),
+          content: "TOOL_ARGUMENT_INVALID: " + parsed.error.message,
+          isError: true,
         };
-      } finally {
-        clearTimeout(timer);
-        ctx.signal.removeEventListener("abort", onAbort);
       }
-    };
+      if (circuitUntil > 0 && Date.now() >= circuitUntil) {
+        circuitUntil = 0;
+        emptyStreak = 0;
+      } else if (circuitUntil > 0) {
+        return {
+          toolCallId: call.id,
+          name: "websearch",
+          content: EMPTY_CIRCUIT_MESSAGE,
+          isError: true,
+        };
+      }
+      const { query } = parsed.data;
+      const freshness: Freshness = parsed.data.freshness ?? "fast";
+      const configured = Math.min(
+        ctx.web?.search.maxResults ?? DEFAULT_LIMIT,
+        MAX_LIMIT,
+      );
+      const limit = Math.min(parsed.data.num_results ?? configured, configured);
+      const selection = (ctx.web?.search.provider ??
+        "auto") as ProviderSelection;
+      const key = cacheKey(query, selection, limit);
+      const ttlMs = (ctx.web?.search.cacheTtlSeconds ?? 120) * 1000;
+      const cached = freshness === "strict" ? undefined : searchCache.get(key);
 
-    const storeResult = (target: string, result: ToolResult): void => {
-      if (result.isError) return;
-      searchCache.put(target, {
-        content: result.content,
-        structured: (result.structuredContent ?? []) as Record<
-          string,
-          string
-        >[],
-        createdAt: Date.now(),
+      const cachedResult = (entry: SearchCacheEntry): ToolResult => ({
+        toolCallId: call.id,
+        name: "websearch",
+        content: entry.content,
+        structuredContent: entry.structured,
       });
-    };
 
-    if (freshness === "fast" && cached) {
-      const age = Date.now() - cached.createdAt;
-      if (age <= ttlMs) return cachedResult(cached);
-      if (age <= 10 * ttlMs) {
-        if (!refreshing.has(key)) {
-          refreshing.add(key);
-          void (async () => {
-            try {
-              storeResult(key, await performSearch());
-            } catch {
-              // Background refresh failures never disturb stale results.
-            } finally {
-              refreshing.delete(key);
+      const performSearch = async (): Promise<ToolResult> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+        const onAbort = () => controller.abort();
+        if (ctx.signal.aborted) controller.abort();
+        else ctx.signal.addEventListener("abort", onAbort, { once: true });
+        try {
+          const search = await searchWithProviders(
+            query,
+            limit,
+            ctx,
+            controller.signal,
+          );
+          if (search.error) {
+            return {
+              toolCallId: call.id,
+              name: "websearch",
+              content: search.error,
+              isError: true,
+            };
+          }
+          const ranked = rankResults(
+            dedupeResults(search.results),
+            query,
+          ).slice(0, limit);
+          if (ranked.length === 0) {
+            emptyStreak += 1;
+            if (emptyStreak >= MAX_CONSECUTIVE_EMPTY_RESULTS) {
+              circuitUntil = Date.now() + EMPTY_CIRCUIT_COOLDOWN_MS;
+              return {
+                toolCallId: call.id,
+                name: "websearch",
+                content: EMPTY_CIRCUIT_MESSAGE,
+                isError: true,
+              };
             }
-          })();
+            return {
+              toolCallId: call.id,
+              name: "websearch",
+              content: "No results found.",
+              structuredContent: [],
+            };
+          }
+          emptyStreak = 0;
+          circuitUntil = 0;
+          const lines = ranked.map(
+            (r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.content}`,
+          );
+          const cap = Math.min(30_000, ctx.maxToolOutputBytes ?? 30_000);
+          let output = `Search: ${query}\n\n${lines.join("\n\n")}`;
+          if (output.length > cap)
+            output = output.slice(0, cap) + "\nOUTPUT_TRUNCATED";
+          return {
+            toolCallId: call.id,
+            name: "websearch",
+            content: output,
+            structuredContent: ranked.map(toStructuredContent),
+          };
+        } finally {
+          clearTimeout(timer);
+          ctx.signal.removeEventListener("abort", onAbort);
         }
-        return cachedResult(cached);
-      }
-    }
+      };
 
-    const result = await performSearch();
-    if (freshness !== "strict") storeResult(key, result);
-    return result;
-  },
-};
+      const storeResult = (target: string, result: ToolResult): void => {
+        if (result.isError) return;
+        if (
+          !Array.isArray(result.structuredContent) ||
+          result.structuredContent.length === 0
+        ) {
+          return;
+        }
+        searchCache.put(target, {
+          content: result.content,
+          structured: (result.structuredContent ?? []) as Record<
+            string,
+            string
+          >[],
+          createdAt: Date.now(),
+        });
+      };
+
+      if (freshness === "fast" && cached) {
+        const age = Date.now() - cached.createdAt;
+        if (age <= ttlMs) return cachedResult(cached);
+        if (age <= 10 * ttlMs) {
+          if (!refreshing.has(key)) {
+            refreshing.add(key);
+            void (async () => {
+              try {
+                storeResult(key, await performSearch());
+              } catch {
+                // Background refresh failures never disturb stale results.
+              } finally {
+                refreshing.delete(key);
+              }
+            })();
+          }
+          return cachedResult(cached);
+        }
+      }
+
+      const result = await performSearch();
+      if (freshness !== "strict") storeResult(key, result);
+      return result;
+    },
+  };
+}
+
+export const websearchTool = createWebsearchTool();

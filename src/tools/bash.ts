@@ -595,6 +595,7 @@ export const bashTool: Tool = {
           }
           parts.push(`duration_ms: ${duration}`);
           parts.push(`cwd: ${workdir}`);
+          parts.push(`shell: ${shellDisplayName(ctx.shell)}`);
           if (
             /(^|\s)(sed\s+-i|perl\s+-[a-z]*i|cat\s*>\s*\S+\.(ts|js|tsx|jsx|py|go|rs|md)|set-content|add-content|out-file|clear-content)/i.test(
               command,

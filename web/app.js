@@ -4782,6 +4782,12 @@ function handleEvent(event) {
         "warn",
       );
       break;
+    case "model_error":
+      showToast(
+        `Model call failed (${event.provider}/${event.model}): ${event.message}${event.retry ? " (retrying)" : ""}`,
+        "error",
+      );
+      break;
     case "error":
       showToast(event.message, "error");
       break;
