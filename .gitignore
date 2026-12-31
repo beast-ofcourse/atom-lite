@@ -41,3 +41,6 @@ entities.json
 .perch/
 AGENTS.md.save
 cinetic/
+
+# Local bug-hunting evidence is not published.
+bug-hunting-reports/
