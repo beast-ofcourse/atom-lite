@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { UndoManager } from "../../dist/runtime/undo.js";
+import { UndoManager, type UndoRecord } from "../../dist/runtime/undo.js";
 import { JsonlSessionStore } from "../../dist/sessions/store.js";
 import type { Message } from "../../dist/types.js";
 
@@ -342,4 +342,211 @@ test("nothing to undo or redo is reported by the predicates", () => {
   const manager = new UndoManager();
   assert.equal(manager.hasUndo(session), false);
   assert.equal(manager.hasRedo(session), false);
+});
+
+async function threeTurnSession(dir: string) {
+  writeFileSync(join(dir, "file.txt"), "v0\n");
+  const session = { workspace: dir, messages: [] as Message[] };
+  const manager = new UndoManager();
+  const records: UndoRecord[] = [];
+  const turns = [
+    { prompt: "one", file: "v1\n" },
+    { prompt: "two", file: "v2\n" },
+    { prompt: "three", file: "v3\n" },
+  ];
+  for (const [index, turn] of turns.entries()) {
+    await manager.captureBefore(session);
+    session.messages.push(
+      user(`${turn.prompt} user`),
+      assistant(`${turn.prompt} answer`),
+    );
+    writeFileSync(join(dir, "file.txt"), turn.file);
+    const record = await manager.commitTurn(session, {
+      messageID: `m${index + 1}`,
+      prompt: turn.prompt,
+    });
+    assert.ok(record);
+    records.push(record);
+  }
+  return { session, manager, records };
+}
+
+test("undoTo the most recent record behaves like undo", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+
+    const popped = await manager.undoTo(session, records[2]);
+    assert.deepEqual(popped, [records[2]]);
+    assert.deepEqual(messageTexts(session), [
+      "one user",
+      "one answer",
+      "two user",
+      "two answer",
+    ]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v2\n");
+    assert.equal(manager.hasRedo(session), true);
+
+    const redone = await manager.redo(session);
+    assert.equal(redone, records[2]);
+    assert.equal(session.messages.length, 6);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("undoTo an older record pops it and every later record, redo replays in order", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+
+    const popped = await manager.undoTo(session, records[0]);
+    assert.deepEqual(popped, [records[2], records[1], records[0]]);
+    assert.equal(session.messages.length, records[0].messageCountBefore);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v0\n");
+    assert.equal(manager.hasUndo(session), false);
+
+    assert.equal(await manager.redo(session), records[0]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v1\n");
+    assert.deepEqual(messageTexts(session), ["one user", "one answer"]);
+
+    assert.equal(await manager.redo(session), records[1]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v2\n");
+    assert.equal(session.messages.length, 4);
+
+    assert.equal(await manager.redo(session), records[2]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+    assert.deepEqual(messageTexts(session), [
+      "one user",
+      "one answer",
+      "two user",
+      "two answer",
+      "three user",
+      "three answer",
+    ]);
+    assert.equal(await manager.redo(session), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("undoTo with restoreFiles false truncates messages but keeps modified files", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+
+    const popped = await manager.undoTo(session, records[1], {
+      restoreFiles: false,
+    });
+    assert.deepEqual(popped, [records[2], records[1]]);
+    assert.deepEqual(messageTexts(session), ["one user", "one answer"]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("undoTo restores files by default", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+
+    await manager.undoTo(session, records[1]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v1\n");
+    assert.equal(session.messages.length, records[1].messageCountBefore);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("undoTo a record not in the stack changes nothing", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+    await manager.undoTo(session, records[2]);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v2\n");
+
+    const popped = await manager.undoTo(session, records[2]);
+    assert.deepEqual(popped, []);
+    assert.equal(session.messages.length, 4);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v2\n");
+    assert.equal(manager.hasRedo(session), true);
+
+    assert.equal(await manager.redo(session), records[2]);
+    assert.equal(session.messages.length, 6);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("hasRecord reports undo stack membership", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+    const other = { messages: [] as Message[] };
+
+    assert.equal(manager.hasRecord(session, records[0]), true);
+    assert.equal(manager.hasRecord(session, records[2]), true);
+    assert.equal(manager.hasRecord(other, records[0]), false);
+
+    await manager.undo(session);
+    assert.equal(manager.hasRecord(session, records[2]), false);
+    assert.equal(manager.hasRecord(session, records[1]), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("redo after a keep-files undo does not revert the kept files", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+
+    await manager.undoTo(session, records[0], { restoreFiles: false });
+    assert.equal(session.messages.length, 0);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+
+    await manager.redo(session);
+    assert.equal(session.messages.length, 2);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+    await manager.redo(session);
+    await manager.redo(session);
+    assert.equal(session.messages.length, 6);
+    assert.equal(readFileSync(join(dir, "file.txt"), "utf8"), "v3\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("failed restore during undoTo leaves the stack and messages untouched", async () => {
+  const dir = gitTempRepo();
+  const { Snapshot } = await import("../../dist/runtime/snapshot.js");
+  const originalRestore = Snapshot.prototype.restore;
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+    let calls = 0;
+    Snapshot.prototype.restore = async function (
+      this: InstanceType<typeof Snapshot>,
+      ...args: Parameters<typeof originalRestore>
+    ) {
+      calls++;
+      if (calls === 2) throw new Error("restore exploded");
+      return originalRestore.apply(this, args);
+    };
+    await assert.rejects(
+      () => manager.undoTo(session, records[0]),
+      /restore exploded/,
+    );
+    assert.deepEqual(
+      records.map((record) => manager.hasRecord(session, record)),
+      [true, true, true],
+    );
+    assert.equal(session.messages.length, 6);
+    assert.equal(manager.hasRedo(session), false);
+  } finally {
+    Snapshot.prototype.restore = originalRestore;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

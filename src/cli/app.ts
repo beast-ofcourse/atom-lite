@@ -57,7 +57,7 @@ import {
 } from "../runtime/subagent-transcript.js";
 import { FrameCoalescer } from "../runtime/frame-coalescer.js";
 import { StreamCoalescer } from "./stream-coalescer.js";
-import type { Component } from "@earendil-works/pi-tui";
+import type { Component, TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { GoalReviewPacket } from "../runtime/goal-review.js";
 import { registerLazySubagents } from "../runtime/lazy-subagents.js";
 import { isTranscriptFormat, renderTranscript } from "../sessions/export.js";
@@ -184,13 +184,7 @@ import {
   providerSwitchNotice,
   sessionSelectionFromEvents,
 } from "../sessions/history.js";
-import {
-  blockAtScreenRow,
-  createMouseCapture,
-  handleMouseEvent,
-  parseSgrMouse,
-  shouldEnableMouse,
-} from "./mouse.js";
+import { createMouseCapture, shouldEnableMouse } from "./mouse.js";
 import { createAttention } from "./attention.js";
 import {
   readTool,
@@ -1914,6 +1908,7 @@ export async function run(args: string[]): Promise<void> {
     { SubagentTranscriptView },
     { ToolBox, isCompactTool },
     { UserBox },
+    { openMessagePopover, MESSAGE_POPOVER_WIDTH },
     { ApprovalPrompt },
     { QuestionPromptView },
     { Banner },
@@ -1949,6 +1944,7 @@ export async function run(args: string[]): Promise<void> {
     import("./subagent-transcript-view.js"),
     import("./tool-box.js"),
     import("./user-box.js"),
+    import("./message-popover.js"),
     import("./approval-prompt.js"),
     import("./question-prompt.js"),
     import("./banner.js"),
@@ -2801,23 +2797,58 @@ export async function run(args: string[]): Promise<void> {
     UndoRecord,
     { mark: Component | undefined; removed: Component[] }
   >();
+  const userMessageTargets = new WeakMap<
+    InstanceType<typeof UserBox>,
+    { ordinal: number; prompt?: string; record?: UndoRecord }
+  >();
+  let activeMessagePopover: ReturnType<typeof openMessagePopover> | undefined;
+
+  function wireUserBox(
+    box: InstanceType<typeof UserBox>,
+    ordinal: number,
+    prompt?: string,
+  ): void {
+    userMessageTargets.set(box, { ordinal, prompt });
+    box.onMouse = (event) => handleUserBoxMouse(box, event);
+  }
+
+  transcript.onUnhandledMousePress = (event) => {
+    if (event.type !== "press" || event.button !== "left") return false;
+    if (!activeMessagePopover) return false;
+    activeMessagePopover.close();
+    return true;
+  };
+
+  function countUserMessages(): number {
+    let count = 0;
+    for (const message of session.messages) {
+      if (message.role === "user") count++;
+    }
+    return count;
+  }
 
   function markTurnStart(
     prompt: string,
     spacerCount = 1,
-  ): Component | undefined {
+  ): { mark: Component | undefined; box: InstanceType<typeof UserBox> } {
     const mark = transcript.mark();
     for (let i = 0; i < spacerCount; i++) transcript.add(new Spacer(1));
-    transcript.add(new UserBox(`> ${stripAttachmentSuffix(prompt)}`));
+    const box = new UserBox(`> ${stripAttachmentSuffix(prompt)}`);
+    transcript.add(box);
+    wireUserBox(box, countUserMessages(), stripAttachmentSuffix(prompt).trim());
     tui.requestRender();
-    return mark;
+    return { mark, box };
   }
 
   /** Run one interactive turn while keeping the status bar's activity fresh. */
   async function runTurn(
     prompt: string,
     submittedAt = Date.now(),
-    origin?: { mark: Component | undefined; prompt: string },
+    origin?: {
+      mark: Component | undefined;
+      prompt: string;
+      box?: InstanceType<typeof UserBox>;
+    },
   ): Promise<void> {
     // origin.mark is undefined on a first turn; only internal turns capture here.
     const turnMark = origin ? origin.mark : transcript.mark();
@@ -2880,7 +2911,13 @@ export async function run(args: string[]): Promise<void> {
           messageCountAfter: session.messages.length,
           prompt: origin?.prompt,
         });
-        if (record) turnViews.set(record, { mark: turnMark, removed: [] });
+        if (record) {
+          turnViews.set(record, { mark: turnMark, removed: [] });
+          if (origin?.box) {
+            const target = userMessageTargets.get(origin.box);
+            if (target) target.record = record;
+          }
+        }
       } catch {
         // best effort
       }
@@ -2921,10 +2958,11 @@ export async function run(args: string[]): Promise<void> {
       });
       if (!cancelled && messageQueue.length > 0) {
         const next = messageQueue.shift()!;
-        const mark = markTurnStart(next.text);
+        const { mark, box } = markTurnStart(next.text);
         void runTurn(next.modelText ?? next.text, next.submittedAt, {
           mark,
           prompt: next.text,
+          box,
         }).catch((err) => {
           appendLine(
             `atom-lite: ${err instanceof Error ? err.message : String(err)}`,
@@ -2939,6 +2977,50 @@ export async function run(args: string[]): Promise<void> {
     while (activeTurnController !== null) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
+  }
+
+  function finishUndo(popped: UndoRecord[], restoreFiles: boolean): void {
+    for (const record of popped) {
+      const view = turnViews.get(record);
+      // A pruned mark would make rewindTo clear all visible rows; keep them.
+      if (
+        view &&
+        (!view.mark || transcript.container.children.includes(view.mark))
+      ) {
+        view.removed = transcript.rewindTo(view.mark);
+      }
+    }
+    resetPendingAttachments();
+    const targetRecord = popped[popped.length - 1];
+    if (targetRecord.prompt) {
+      input.setText(targetRecord.prompt);
+      refreshInputBorder(targetRecord.prompt);
+    }
+    if (!restoreFiles) {
+      appendLine(
+        "Undo: rewound conversation (files left unchanged)",
+        theme.tokens.success,
+      );
+    } else {
+      const files = new Set(popped.flatMap((record) => record.files));
+      if (files.size > 0) {
+        appendLine(
+          `Undo: reverted ${files.size} file(s)`,
+          theme.tokens.success,
+        );
+        for (const record of [...popped].reverse()) {
+          for (const entry of record.diff) {
+            appendLine(entry.diff, theme.tokens.dim);
+          }
+        }
+      } else {
+        appendLine(
+          "Undo: rewound conversation (file undo requires a git repository)",
+          theme.tokens.success,
+        );
+      }
+    }
+    tui.requestRender();
   }
 
   async function runUndo(): Promise<void> {
@@ -2962,26 +3044,7 @@ export async function run(args: string[]): Promise<void> {
       tui.requestRender();
       return;
     }
-    const view = turnViews.get(record);
-    if (view) view.removed = transcript.rewindTo(view.mark);
-    resetPendingAttachments();
-    if (record.prompt) {
-      input.setText(record.prompt);
-      refreshInputBorder(record.prompt);
-    }
-    if (record.files.length > 0) {
-      appendLine(
-        `Undo: reverted ${record.files.length} file(s)`,
-        theme.tokens.success,
-      );
-      for (const entry of record.diff) appendLine(entry.diff, theme.tokens.dim);
-    } else {
-      appendLine(
-        "Undo: rewound conversation (file undo requires a git repository)",
-        theme.tokens.success,
-      );
-    }
-    tui.requestRender();
+    finishUndo([record], true);
   }
 
   async function runRedo(): Promise<void> {
@@ -3023,6 +3086,33 @@ export async function run(args: string[]): Promise<void> {
       );
     }
     tui.requestRender();
+  }
+
+  async function runUndoToHere(
+    target: UndoRecord,
+    restoreFiles: boolean,
+  ): Promise<void> {
+    if (activeTurnController !== null) {
+      activeTurnController.abort();
+      await waitForTurnCompletion();
+    }
+    let popped: UndoRecord[];
+    try {
+      popped = await undoManager.undoTo(session, target, { restoreFiles });
+    } catch (err) {
+      appendLine(
+        `Undo failed: ${err instanceof Error ? err.message : String(err)}`,
+        theme.tokens.error,
+      );
+      tui.requestRender();
+      return;
+    }
+    if (popped.length === 0) {
+      appendLine("Nothing to undo");
+      tui.requestRender();
+      return;
+    }
+    finishUndo(popped, restoreFiles);
   }
 
   async function promptBtwQuestion(): Promise<string | undefined> {
@@ -4381,7 +4471,8 @@ export async function run(args: string[]): Promise<void> {
       return false;
     }
     let mark: Component | undefined;
-    if (extra) mark = markTurnStart(extra);
+    let box: InstanceType<typeof UserBox> | undefined;
+    if (extra) ({ mark, box } = markTurnStart(extra));
     session.appendMessage({ role: "system", content });
     if (typeof session.appendEvent === "function") {
       session.appendEvent({ type: "skill_loaded", name });
@@ -4393,7 +4484,7 @@ export async function run(args: string[]): Promise<void> {
     }
     appendLine(`Loaded skill: ${name}`, theme.tokens.dim);
     if (extra) {
-      await runTurn(extra, Date.now(), { mark, prompt: extra });
+      await runTurn(extra, Date.now(), { mark, prompt: extra, box });
     }
     return true;
   }
@@ -4600,8 +4691,8 @@ export async function run(args: string[]): Promise<void> {
         trackQueued(recallStack, messageQueue, steeringQueue, "steer", message);
         appendLine(`steering: ${message}`, theme.tokens.dim);
       } else {
-        const mark = markTurnStart(message, 2);
-        await runTurn(message, Date.now(), { mark, prompt: message });
+        const { mark, box } = markTurnStart(message, 2);
+        await runTurn(message, Date.now(), { mark, prompt: message, box });
       }
       tui.requestRender();
     },
@@ -4662,6 +4753,7 @@ export async function run(args: string[]): Promise<void> {
       return "";
     };
 
+    let userOrdinal = 0;
     for (const message of messages) {
       if (!message || typeof message !== "object") continue;
       if (message.role === "system") {
@@ -4676,10 +4768,13 @@ export async function run(args: string[]): Promise<void> {
       }
 
       if (message.role === "user") {
+        const ordinal = userOrdinal++;
         const text = stripAttachmentSuffix(textOf(message.content)).trim();
         if (text) {
           transcript.add(new Spacer(1));
-          transcript.add(new UserBox(`> ${text}`));
+          const box = new UserBox(`> ${text}`);
+          transcript.add(box);
+          wireUserBox(box, ordinal, text);
         }
         continue;
       }
@@ -5657,55 +5752,87 @@ export async function run(args: string[]): Promise<void> {
       tui.requestRender();
     });
 
-  function toggleToolBoxAtScreenRow(screenY: number): boolean {
-    const width = terminal.columns;
-    const outputHeight = Math.max(
-      1,
-      output.viewportHeight || output.render(width).length,
-    );
-    if (screenY < 0 || screenY >= outputHeight) return false;
-
-    const children = content.children as any[];
-    const heights: number[] = children.map(
-      (component) => component.render(width).length,
-    );
-    const contentBlocks: { id: string; height: number }[] = heights.map(
-      (height, index) => ({ id: `content:${index}`, height }),
-    );
-    const inner = blockAtScreenRow(
-      contentBlocks,
-      screenY,
-      outputHeight,
-      output.scrollTop,
-    );
-    if (!inner) return false;
-    const child = children[Number(inner.id.slice("content:".length))];
-    if (!(child instanceof ToolBox)) return false;
-    const subagentTaskId = child.getSubagentTaskId();
-    if (subagentTaskId) {
-      openSubagentTranscript(subagentTaskId);
-      return true;
-    }
-    child.toggleExpanded();
-    return true;
+  function forkTargetForOrdinal(
+    ordinal: number,
+    prompt?: string,
+  ): { entryId: string; text: string } | undefined {
+    const entries =
+      typeof session.getActivePath === "function"
+        ? session.getActivePath()
+        : session.getEntries();
+    const forks = listForkMessages(entries);
+    const byOrdinal = forks[ordinal];
+    if (forks.length === countUserMessages()) return byOrdinal;
+    const matches =
+      prompt !== undefined &&
+      byOrdinal !== undefined &&
+      stripAttachmentSuffix(byOrdinal.text).trim() === prompt;
+    return matches ? byOrdinal : undefined;
   }
 
-  tui.addInputListener((data: string) => {
-    const event = parseSgrMouse(data);
-    if (!event) return undefined;
-    // Let the alt-screen TUI own wheel scrolling; only intercept clicks.
-    if (event.type === "wheel") return undefined;
-    if (!mouseEnabled) return { consume: true };
-    handleMouseEvent(event, {
-      isModalOpen: () =>
-        uiModalOpen || (subagentTranscriptView?.isOpen ?? false),
-      scrollBy: (lines) => output.scrollBy(lines),
-      focusInput: () => tui.setFocus(input),
-      toggleToolBox: (screenY) => toggleToolBoxAtScreenRow(screenY),
-      requestRender: () => tui.requestRender(),
+  function handleUserBoxMouse(
+    box: InstanceType<typeof UserBox>,
+    event: TuiMouseEvent,
+  ): boolean {
+    if (activeMessagePopover) {
+      if (event.type === "click") activeMessagePopover.close();
+      return true;
+    }
+    if (uiModalOpen || activeTurnController !== null) return false;
+    if (event.type !== "click") return true;
+    return openUserMessagePopover(box);
+  }
+
+  function openUserMessagePopover(box: InstanceType<typeof UserBox>): boolean {
+    if (activeTurnController !== null || activeMessagePopover) return false;
+    const target = userMessageTargets.get(box);
+    if (!target) return false;
+    const record = target.record;
+    const canUndo =
+      record !== undefined && undoManager.hasRecord(session, record);
+    const fork = forkTargetForOrdinal(target.ordinal, target.prompt);
+    const items = [
+      { action: "undo" as const, label: "Undo", disabled: !canUndo },
+      {
+        action: "undo-keep-files" as const,
+        label: "Undo without reverting files",
+        disabled: !canUndo,
+      },
+      { action: "fork" as const, label: "Fork from here", disabled: !fork },
+    ];
+    const anchor = {
+      x: Math.max(
+        0,
+        Math.floor((terminal.columns - MESSAGE_POPOVER_WIDTH) / 2),
+      ),
+      y: Math.max(0, Math.floor((terminal.rows - (items.length + 4)) / 2)),
+    };
+    uiModalOpen = true;
+    const closeSelf = () => handle.close();
+    const handle = openMessagePopover({
+      tui,
+      theme,
+      anchor,
+      items,
+      onSelect: (action) => {
+        if (action === "fork") {
+          if (fork)
+            void forkSessionAt(treeSwitchDeps(), fork.entryId, fork.text);
+        } else if (record) {
+          void runUndoToHere(record, action === "undo");
+        }
+      },
+      onClose: () => {
+        uiModalOpen = false;
+        if (activeMessagePopover === handle) activeMessagePopover = undefined;
+        if (closeActiveOverlay === closeSelf) closeActiveOverlay = undefined;
+      },
+      restoreFocus: () => tui.setFocus(input),
     });
-    return { consume: true };
-  });
+    activeMessagePopover = handle;
+    closeActiveOverlay = closeSelf;
+    return true;
+  }
 
   tui.addInputListener((data: string) => {
     // Releases and repeats must not toggle modal shortcuts twice.
@@ -6605,8 +6732,8 @@ export async function run(args: string[]): Promise<void> {
       tui.requestRender();
       return;
     }
-    const mark = markTurnStart(trimmed);
-    await runTurn(modelText, Date.now(), { mark, prompt: trimmed });
+    const { mark, box } = markTurnStart(trimmed);
+    await runTurn(modelText, Date.now(), { mark, prompt: trimmed, box });
   };
 
   approvals.handler = interactive

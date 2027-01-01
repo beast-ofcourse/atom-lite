@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { UserBox } from "../../dist/cli/user-box.js";
 
 const USER_BG = "\x1b[48;5;24m";
@@ -31,4 +31,56 @@ test("user box height grows with wrapped lines, keeping the padding", () => {
   for (const row of rows.slice(0, -1)) {
     assert.equal(visibleWidth(row), 20);
   }
+});
+
+test("user box claims a left press and reports the click to onMouse", () => {
+  const box = new UserBox("> hi");
+  const seen: string[] = [];
+  box.onMouse = (event) => {
+    seen.push(event.type);
+    return true;
+  };
+  const event = (
+    type: TuiMouseEvent["type"],
+    button: TuiMouseEvent["button"] = "left",
+  ): TuiMouseEvent => ({
+    type,
+    button,
+    x: 1,
+    y: 1,
+    screenX: 1,
+    screenY: 1,
+    width: 10,
+    height: 4,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  });
+  assert.deepEqual(box.handleMouse(event("press")), {
+    handled: true,
+    capture: true,
+  });
+  assert.deepEqual(box.handleMouse(event("click")), { handled: true });
+  assert.deepEqual(seen, ["press", "click"]);
+  assert.equal(box.handleMouse(event("press", "right")), undefined);
+  assert.deepEqual(seen, ["press", "click"]);
+});
+
+test("user box without onMouse declines mouse events", () => {
+  const box = new UserBox("> hi");
+  const event = (type: TuiMouseEvent["type"]): TuiMouseEvent => ({
+    type,
+    button: "left",
+    x: 0,
+    y: 0,
+    screenX: 0,
+    screenY: 0,
+    width: 10,
+    height: 4,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  });
+  assert.equal(box.handleMouse(event("press")), undefined);
+  assert.equal(box.handleMouse(event("click")), undefined);
 });

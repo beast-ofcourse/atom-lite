@@ -1,4 +1,9 @@
-import { Container, Text, type Component } from "@earendil-works/pi-tui";
+import {
+  Container,
+  Text,
+  type Component,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 import { darkTheme, type Theme } from "./theme.js";
 
 /** Soft cap on rendered transcript children before the oldest are collapsed. */
@@ -26,6 +31,24 @@ class TranscriptBody extends Container {
     super();
   }
 
+  override handleMouse(
+    event: TuiMouseEvent,
+  ): ReturnType<Container["handleMouse"]> {
+    const result = super.handleMouse(event);
+    if (result) return result;
+    if (!this.owner.onUnhandledMousePress?.(event)) return undefined;
+    return {
+      handled: true,
+      target: {
+        component: this,
+        originX: event.screenX - event.x,
+        originY: event.screenY - event.y,
+        width: event.width,
+        height: event.height,
+      },
+    };
+  }
+
   override render(width: number): string[] {
     this.owner.beforeRender(width);
     let lines = super.render(width) as string[];
@@ -38,6 +61,8 @@ class TranscriptBody extends Container {
 }
 
 export class Transcript {
+  /** Called for mouse presses no transcript child handled; true = consumed. */
+  onUnhandledMousePress?: (event: TuiMouseEvent) => boolean;
   readonly container: Container;
   private readonly body: TranscriptBody;
   private hidden = 0;
