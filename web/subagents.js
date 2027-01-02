@@ -84,6 +84,27 @@ export function selectSubagent(taskId) {
   for (const listener of selectionListeners) listener(selectedSubagentId);
 }
 
+export function formatSubagentElapsed(view) {
+  return elapsedFor(view);
+}
+
+export function getSubagentViews() {
+  return currentViews;
+}
+
+export function getRunningSubagentViews() {
+  return currentViews.filter((view) => view.status === "running");
+}
+
+export function getSubagentTranscript(taskId) {
+  return transcripts.get(taskId) ?? null;
+}
+
+export function subscribeSubagentTranscripts(listener) {
+  transcriptListeners.add(listener);
+  return () => transcriptListeners.delete(listener);
+}
+
 export function getSelectedSubagent() {
   return selectedSubagentId;
 }
@@ -117,6 +138,98 @@ function statusClass(status) {
   if (status === "running") return "running";
   if (status === "completed") return "done";
   return "error";
+}
+
+export function renderSubagentEntries(container, handle, deps, expandedTools) {
+  const entries = handle?.state.entries ?? [];
+  container.replaceChildren();
+  if (entries.length === 0) {
+    container.append(
+      element("div", "sa-empty", "Waiting for subagent output…"),
+    );
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  for (const entry of entries) {
+    if (entry.kind === "truncated") {
+      fragment.append(
+        element(
+          "div",
+          "sa-entry sa-truncated",
+          `… ${entry.dropped} earlier entries truncated`,
+        ),
+      );
+    } else if (entry.kind === "user") {
+      const promptEl = element("div", "sa-entry sa-prompt");
+      promptEl.textContent = entry.text ?? "";
+      fragment.append(promptEl);
+    } else if (entry.kind === "thinking") {
+      const details = element("details", "sa-thinking-block");
+      const summary = element("summary", "sa-thinking-summary", "Thinking");
+      const body = element("div", "sa-thinking-body", entry.text ?? "");
+      details.append(summary, body);
+      fragment.append(details);
+    } else if (entry.kind === "error") {
+      fragment.append(
+        element("div", "sa-entry sa-error", `Error: ${entry.text ?? ""}`),
+      );
+    } else if (entry.kind === "tool") {
+      const details = element("details", `sa-tool sa-tool-${entry.status}`);
+      details.dataset.toolCallId = entry.toolCallId;
+      details.open =
+        expandedTools.has(entry.toolCallId) || entry.status === "running";
+      const summary = element("summary", "sa-tool-summary");
+      const dot = element(
+        "span",
+        `tool-status ${statusClass(entry.status === "done" ? "completed" : entry.status === "error" ? "failed" : "running")}`,
+      );
+      dot.setAttribute("aria-hidden", "true");
+      summary.append(
+        dot,
+        element("span", "sa-tool-name", entry.name),
+        element("span", "sa-tool-args", summarizeArgs(entry.args)),
+        element("span", "sa-tool-status", entry.status),
+      );
+      details.append(summary);
+      const output = element("pre", "sa-tool-output");
+      output.textContent =
+        entry.status === "running"
+          ? entry.output || "waiting for output…"
+          : entry.content || entry.output || "(no output)";
+      details.append(output);
+      if (Array.isArray(entry.diff) && entry.diff.length > 0) {
+        const diff = element("pre", "sa-tool-diff");
+        for (const line of entry.diff) {
+          diff.append(
+            element(
+              "span",
+              line.startsWith("+")
+                ? "sa-diff-add"
+                : line.startsWith("-")
+                  ? "sa-diff-del"
+                  : "",
+              `${line}\n`,
+            ),
+          );
+        }
+        details.append(diff);
+      }
+      details.addEventListener("toggle", () => {
+        if (details.open) expandedTools.add(entry.toolCallId);
+        else expandedTools.delete(entry.toolCallId);
+      });
+      fragment.append(details);
+    } else {
+      const node = element("div", "sa-entry sa-assistant");
+      if (typeof deps?.renderMarkdown === "function") {
+        node.innerHTML = deps.renderMarkdown(entry.text ?? "");
+      } else {
+        node.textContent = entry.text ?? "";
+      }
+      fragment.append(node);
+    }
+  }
+  container.append(fragment);
 }
 
 export function createSubagentsPane(deps) {
@@ -340,16 +453,18 @@ export function createSubagentsPane(deps) {
 
   function render() {
     const readOnly = deps.getReadOnly();
-    const views = currentViews;
+    const views = currentViews.filter((view) => view.status === "running");
     if (!selectedId || !views.some((view) => view.id === selectedId)) {
       selectedId = views[0]?.id ?? null;
     }
-    const running = runningCount(views);
-    summary.textContent = `Subagents (${running} running)`;
+    const running = views.length;
+    summary.textContent =
+      running > 0 ? `Subagents (${running} active)` : "Subagents";
     stopAll.disabled = readOnly || running === 0;
     stopAll.hidden = running === 0;
 
     list.replaceChildren(...views.map((view) => row(view)));
+    empty.textContent = "No active subagents";
     empty.hidden = views.length > 0;
 
     const view = views.find((item) => item.id === selectedId);

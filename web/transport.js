@@ -410,6 +410,9 @@ export function createDaemonTransport(options = {}) {
         history,
         goal: session.goal ?? null,
         context: session.context ?? {},
+        ...(session.contextDetails
+          ? { contextDetails: session.contextDetails }
+          : {}),
       });
       emitReplay(replay);
       dispatchPending(session);
@@ -744,6 +747,9 @@ export function createDaemonTransport(options = {}) {
       nativePicker,
       history,
       context: session.context ?? {},
+      ...(session.contextDetails
+        ? { contextDetails: session.contextDetails }
+        : {}),
       goal: session.goal ?? null,
     });
 
@@ -922,6 +928,9 @@ export function createDaemonTransport(options = {}) {
           history,
           goal: session.goal ?? null,
           context: session.context ?? {},
+          ...(session.contextDetails
+            ? { contextDetails: session.contextDetails }
+            : {}),
         });
         emitReplay(replay);
         dispatchPending(session);
@@ -1123,6 +1132,44 @@ export function createDaemonTransport(options = {}) {
           currentSession?.variant ??
           "default";
         emit({ type: "runtime_state", mode, variant, effort: variant });
+        return;
+      }
+
+      case "compact": {
+        if (!sid) return;
+        try {
+          const res = await apiFetch(`/api/sessions/${encSid}/compact`, {
+            method: "POST",
+            body: message.focus ? { focus: message.focus } : {},
+          });
+          const session = res?.session ?? null;
+          if (session) {
+            currentSession = session;
+            emit({
+              type: "event",
+              event: {
+                type: "context_usage",
+                used: session.context?.used,
+                window: session.context?.window,
+                tokens: session.context?.tokens ?? null,
+                contextWindow: session.context?.contextWindow ?? null,
+                percent: session.context?.percent ?? null,
+                details: session.contextDetails,
+              },
+            });
+          }
+          emit({
+            type: "notice",
+            message: res?.summary
+              ? "Context compacted."
+              : "Nothing to compact yet.",
+          });
+        } catch (err) {
+          emit({
+            type: "error",
+            message: errorMessage(err, "Compaction failed"),
+          });
+        }
         return;
       }
 

@@ -1051,6 +1051,7 @@ export class SessionHost implements SessionHostLike {
       phase: this.runtime.getTurnState().phase,
       goal: this.runtime.getGoal(),
       context: this.runtime.getContextUsage(),
+      contextDetails: this.runtime.getContextDetails(),
       usage: this.runtime.getCumulativeUsage(),
       ...(createdAt !== undefined ? { createdAt } : {}),
       ...(updatedAt !== undefined ? { updatedAt } : {}),

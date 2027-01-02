@@ -353,6 +353,37 @@ export function attributeMessages(
   };
 }
 
+/**
+ * Compute only token-count totals per attribution category without prefix
+ * hashing (`measurePrefix`). Reuses cached layout totals and WeakMap token
+ * estimates so it stays sub-millisecond on long histories.
+ */
+export function measureAttributionTotals(
+  messages: Message[],
+): MessageAttribution {
+  const remembered = layouts.get(messages);
+  if (
+    !remembered ||
+    remembered.layout.categories.length !== messages.length ||
+    !matchesShapes(messages, remembered)
+  ) {
+    return classifyByContent(
+      messages,
+      remembered?.layout.toolTokenOverhead ?? 0,
+    ).attribution;
+  }
+  if (!remembered.totals) {
+    const totals = emptyAttribution(remembered.layout.toolTokenOverhead);
+    for (let i = 0; i < messages.length; i++) {
+      totals[remembered.layout.categories[i]] += estimateMessageTokens(
+        messages[i],
+      );
+    }
+    remembered.totals = totals;
+  }
+  return { ...remembered.totals };
+}
+
 export function attributeSummaryMessages(
   messages: Message[],
 ): MessageAttribution {

@@ -1,4 +1,4 @@
-import type { AgentEvent } from "../agent/types.js";
+import type { AgentEvent, ContextDetails } from "../agent/types.js";
 import { clampVariantId } from "../providers/model-catalog.js";
 import type { QuestionPrompt } from "../runtime/questions.js";
 import type { SessionEvent, SessionSummary } from "../sessions/events.js";
@@ -205,6 +205,7 @@ export type ClientMessage =
   | { type: "set_variant"; variant: string }
   | { type: "set_effort"; effort: string }
   | { type: "set_mode"; mode: "plan" | "yolo" }
+  | { type: "compact"; focus?: string }
   | { type: "rewrite_prompt"; draft: string }
   | { type: "btw"; id: string; question: string }
   | { type: "cancel_btw"; id: string }
@@ -266,6 +267,7 @@ export interface SessionState {
   sessionId: string;
   history: SessionEvent[];
   goal: import("../runtime/goal.js").GoalState | null;
+  contextDetails?: ContextDetails;
 }
 
 export type ServerMessage =
@@ -290,6 +292,8 @@ export type ServerMessage =
       history: SessionEvent[];
       /** Last known context occupancy for the active session. */
       context: { used?: number; window?: number };
+      /** Detailed context breakdown, compaction threshold, and cumulative usage. */
+      contextDetails?: ContextDetails;
       /** Last known goal state for the active session. */
       goal: import("../runtime/goal.js").GoalState | null;
     }
@@ -639,6 +643,16 @@ export function parseClientMessage(raw: string): ClientParseResult {
         return { error: "set_mode must be plan or yolo" };
       }
       return { message: { type: "set_mode", mode: value.mode } };
+    case "compact": {
+      if (value.focus !== undefined && typeof value.focus !== "string") {
+        return { error: "compact focus must be a string" };
+      }
+      const focus =
+        typeof value.focus === "string" && value.focus.trim()
+          ? value.focus.trim()
+          : undefined;
+      return { message: { type: "compact", ...(focus ? { focus } : {}) } };
+    }
     case "rewrite_prompt":
       if (typeof value.draft !== "string" || !value.draft.trim()) {
         return { error: "rewrite_prompt needs a non-empty draft" };

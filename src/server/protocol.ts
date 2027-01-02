@@ -1,4 +1,8 @@
-import type { AgentEvent, ContextUsage } from "../agent/types.js";
+import type {
+  AgentEvent,
+  ContextDetails,
+  ContextUsage,
+} from "../agent/types.js";
 import type { AgentTurnPhase } from "../agent/state-machine.js";
 import { clampVariantId } from "../providers/model-catalog.js";
 import type {
@@ -241,6 +245,7 @@ export interface SessionState {
   phase?: AgentTurnPhase;
   goal: GoalState | null;
   context?: ContextUsage;
+  contextDetails?: ContextDetails;
   usage?: SessionUsageSnapshot;
   createdAt?: string;
   updatedAt?: string;

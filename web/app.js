@@ -64,11 +64,18 @@ import {
 import {
   applySubagentEvent,
   createSubagentsPane,
+  formatSubagentElapsed,
+  getRunningSubagentViews,
+  getSubagentTranscript,
+  getSubagentViews,
   refreshSubagents,
   registerSubagents,
+  renderSubagentEntries,
   selectSubagent,
   setSubagentTranscript,
   setSubagentViews,
+  subscribeSubagentTranscripts,
+  subscribeSubagents,
 } from "./subagents.js";
 // The workbench bundle (workbench, files, office/pdf/review/terminal panes)
 // and the @ mention picker load on demand via ensureWorkbench() /
@@ -89,10 +96,22 @@ const inputEl = document.getElementById("input");
 const sendEl = document.getElementById("send");
 const sendIcon = sendEl.querySelector("use");
 const queuedEl = document.getElementById("queued");
-const contextValueEl = document.getElementById("context-value");
-const contextFillEl = document.getElementById("context-fill");
-const contextNoteEl = document.getElementById("context-note");
-const contextPanelEl = document.getElementById("context-panel");
+const contextButton = document.getElementById("context-button");
+const contextRingArc = document.getElementById("context-ring-arc");
+const contextPctEl = document.getElementById("context-pct");
+const contextPopover = document.getElementById("context-popover");
+const subagentStrip = document.getElementById("subagent-strip");
+const subagentBackMain = document.getElementById("subagent-back-main");
+const subagentStripPills = document.getElementById("subagent-strip-pills");
+const subagentStripMeta = document.getElementById("subagent-strip-meta");
+const subagentStripStop = document.getElementById("subagent-strip-stop");
+const subagentStage = document.getElementById("subagent-stage");
+const subagentStageInner = document.getElementById("subagent-stage-inner");
+const subagentComposerHint = document.getElementById("subagent-composer-hint");
+const subagentHintText = document.getElementById("subagent-hint-text");
+const subagentComposerReturn = document.getElementById(
+  "subagent-composer-return",
+);
 const compactionNoticeEl = document.getElementById("compaction-notice");
 const sidebarToggle = document.getElementById("sidebar-toggle");
 const sidebarClose = document.getElementById("sidebar-close");
@@ -312,6 +331,12 @@ let historyEvents = [];
 let historyLimit = HISTORY_PAGE_EVENTS;
 let contextUsed;
 let contextWindow;
+let contextDetails = null;
+let activeSubagentThreadId = null;
+let activeSubagentFollowing = true;
+const activeSubagentExpandedTools = new Set();
+let subagentElapsedTimer = null;
+let lastRunningSubagentIds = new Set();
 
 const SpeechRecognitionCtor =
   window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -551,7 +576,9 @@ window
 applySuppressedChat(storageGet(SUPPRESSED_KEY) === "1", false);
 
 function allPopovers() {
-  return [sessionMenu, slashMenu, effortMenu, modeMenu];
+  return [sessionMenu, slashMenu, effortMenu, modeMenu, contextPopover].filter(
+    Boolean,
+  );
 }
 
 function closePopovers(except = null) {
@@ -566,6 +593,10 @@ function closePopovers(except = null) {
   }
   effortButton.setAttribute("aria-expanded", String(!effortMenu.hidden));
   modeButton.setAttribute("aria-expanded", String(!modeMenu.hidden));
+  contextButton?.setAttribute(
+    "aria-expanded",
+    String(Boolean(contextPopover && !contextPopover.hidden)),
+  );
 }
 
 /** Position a popover next to an anchor, flipping above when needed. */
@@ -1590,6 +1621,7 @@ function setTurnActive(active) {
   syncSendState();
   updateSessionControls();
   refreshLastPromptEdit();
+  if (contextPopover && !contextPopover.hidden) renderContextPopover();
 }
 
 /** Ask the server to cancel the running turn. Returns false when idle. */
@@ -1782,29 +1814,275 @@ function finishTurnStats(message) {
   lastAssistantActions.classList.add("has-stats");
 }
 
-function renderContextUsage() {
-  if (!contextValueEl || !contextFillEl || !contextNoteEl || !contextPanelEl) {
-    return;
+const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * 8.5;
+
+function resolvedContextWindow() {
+  if (Number.isFinite(contextWindow) && contextWindow > 0) return contextWindow;
+  if (Number.isFinite(contextDetails?.window) && contextDetails.window > 0) {
+    return contextDetails.window;
   }
-  const knownUsed = Number.isFinite(contextUsed) && contextUsed >= 0;
-  const knownWindow = Number.isFinite(contextWindow) && contextWindow > 0;
-  const rawPercent =
-    knownUsed && knownWindow ? (contextUsed / contextWindow) * 100 : null;
-  const percent = rawPercent === null ? null : Math.min(100, rawPercent);
-  contextValueEl.textContent = `${knownUsed ? formatTokenCount(contextUsed) : "0"}/${knownWindow ? formatTokenCount(contextWindow) : "0"}`;
-  contextFillEl.style.transform = `scaleX(${percent === null ? 0 : percent / 100})`;
-  contextNoteEl.textContent =
+  const modelWindow = currentModelInfo()?.contextWindow;
+  if (Number.isFinite(modelWindow) && modelWindow > 0) return modelWindow;
+  return undefined;
+}
+
+function formatUsdCost(cost) {
+  if (!Number.isFinite(cost) || cost <= 0) return "—";
+  if (cost < 0.01) return `$${cost.toFixed(4)}`;
+  return `$${cost.toFixed(2)}`;
+}
+
+function renderContextUsage() {
+  if (!contextButton || !contextRingArc || !contextPctEl) return;
+  const used =
+    Number.isFinite(contextUsed) && contextUsed >= 0
+      ? contextUsed
+      : Number.isFinite(contextDetails?.used) && contextDetails.used >= 0
+        ? contextDetails.used
+        : undefined;
+  const win = resolvedContextWindow();
+  const knownUsed = Number.isFinite(used) && used >= 0;
+  const knownWindow = Number.isFinite(win) && win > 0;
+  const rawPercent = knownUsed && knownWindow ? (used / win) * 100 : null;
+  const clamped =
+    rawPercent === null ? 0 : Math.min(100, Math.max(0, rawPercent));
+  const offset = CONTEXT_RING_CIRCUMFERENCE * (1 - clamped / 100);
+
+  contextRingArc.style.strokeDasharray = CONTEXT_RING_CIRCUMFERENCE.toFixed(3);
+  contextRingArc.style.strokeDashoffset = offset.toFixed(3);
+
+  contextPctEl.textContent =
     rawPercent !== null
-      ? `${Math.round(rawPercent)}% used`
+      ? `${Math.round(rawPercent)}%`
       : knownUsed
-        ? "window unknown"
-        : "no usage yet";
-  contextPanelEl.classList.toggle("is-empty", !knownUsed);
+        ? formatTokenCount(used)
+        : "—";
+
+  contextButton.classList.toggle("is-empty", !knownUsed);
+  contextButton.classList.toggle(
+    "is-warn",
+    rawPercent !== null && rawPercent >= 65 && rawPercent < 85,
+  );
+  contextButton.classList.toggle(
+    "is-hot",
+    rawPercent !== null && rawPercent >= 85 && rawPercent < 95,
+  );
+  contextButton.classList.toggle(
+    "is-danger",
+    rawPercent !== null && rawPercent >= 95,
+  );
+
+  const summary =
+    rawPercent !== null
+      ? `Context: ${Math.round(rawPercent)}% (${formatTokenCount(used)} / ${formatTokenCount(win)})`
+      : knownUsed
+        ? `Context: ${formatTokenCount(used)} tokens (window unknown)`
+        : knownWindow
+          ? `Context: 0 / ${formatTokenCount(win)} tokens`
+          : "Context: no usage yet";
+  contextButton.title = `${summary} — click for details`;
+  contextButton.setAttribute("aria-label", summary);
+
+  if (contextPopover && !contextPopover.hidden) {
+    renderContextPopover();
+  }
+}
+
+function renderContextPopover() {
+  if (!contextPopover) return;
+  const used =
+    Number.isFinite(contextUsed) && contextUsed >= 0
+      ? contextUsed
+      : Number.isFinite(contextDetails?.used) && contextDetails.used >= 0
+        ? contextDetails.used
+        : undefined;
+  const win = resolvedContextWindow();
+  const knownUsed = Number.isFinite(used) && used >= 0;
+  const knownWindow = Number.isFinite(win) && win > 0;
+  const rawPercent = knownUsed && knownWindow ? (used / win) * 100 : null;
+  const remaining =
+    knownUsed && knownWindow ? Math.max(0, win - used) : undefined;
+  const compactAt = Number.isFinite(contextDetails?.compactAtPercent)
+    ? contextDetails.compactAtPercent
+    : 85;
+  const breakdown = contextDetails?.breakdown ?? null;
+  const cumulative = contextDetails?.cumulative ?? null;
+
+  contextPopover.replaceChildren();
+
+  const head = document.createElement("div");
+  head.className = "ctx-pop-head";
+  const title = document.createElement("span");
+  title.className = "ctx-pop-title";
+  title.textContent = "Context window";
+  const total = document.createElement("span");
+  total.className = "ctx-pop-total";
+  total.textContent =
+    rawPercent !== null
+      ? `${Math.round(rawPercent)}% · ${formatTokenCount(used)} / ${formatTokenCount(win)}`
+      : knownUsed
+        ? `${formatTokenCount(used)} · window unknown`
+        : knownWindow
+          ? `0 / ${formatTokenCount(win)}`
+          : "No usage yet";
+  head.append(title, total);
+  contextPopover.append(head);
+
+  const bar = document.createElement("div");
+  bar.className = "ctx-stack-bar";
+  bar.setAttribute("aria-hidden", "true");
+
+  const systemTotal = breakdown
+    ? (breakdown.systemPrompt ?? 0) + (breakdown.projectInstructions ?? 0)
+    : 0;
+  const toolDefs = breakdown?.toolDefinitions ?? 0;
+  const memoryTokens = breakdown?.sessionMemory ?? 0;
+  const historyTokens = breakdown?.history ?? 0;
+  const reserveTokens = breakdown?.reserveOutput ?? 0;
+  const breakdownSum =
+    systemTotal + toolDefs + memoryTokens + historyTokens + reserveTokens;
+
+  if (breakdown && knownWindow && breakdownSum > 0) {
+    const barPercent =
+      rawPercent !== null
+        ? Math.min(100, Math.max(0, rawPercent))
+        : Math.min(100, (breakdownSum / win) * 100);
+    const segs = [
+      ["ctx-seg-sys", systemTotal],
+      ["ctx-seg-tools", toolDefs],
+      ["ctx-seg-mem", memoryTokens],
+      ["ctx-seg-chat", historyTokens],
+      ["ctx-seg-reserve", reserveTokens],
+    ];
+    for (const [cls, val] of segs) {
+      if (val <= 0) continue;
+      const seg = document.createElement("span");
+      seg.className = cls;
+      seg.style.width = `${Math.max(0.8, (val / breakdownSum) * barPercent).toFixed(2)}%`;
+      bar.append(seg);
+    }
+  } else {
+    const fill = document.createElement("span");
+    fill.className = "ctx-seg-chat";
+    fill.style.width = `${rawPercent === null ? 0 : Math.min(100, rawPercent).toFixed(1)}%`;
+    bar.append(fill);
+  }
+  contextPopover.append(bar);
+
+  if (breakdown && breakdownSum > 0) {
+    const rows = document.createElement("div");
+    rows.className = "ctx-pop-rows";
+    const items = [
+      ["ctx-seg-sys", "System and instructions", systemTotal],
+      ["ctx-seg-tools", "Tool definitions", toolDefs],
+      ...(memoryTokens > 0
+        ? [["ctx-seg-mem", "Compacted memory", memoryTokens]]
+        : []),
+      ["ctx-seg-chat", "Messages and tool outputs", historyTokens],
+      ["ctx-seg-reserve", "Output reserve", reserveTokens],
+    ];
+    for (const [cls, label, val] of items) {
+      const row = document.createElement("div");
+      row.className = "ctx-pop-row";
+      const left = document.createElement("span");
+      left.className = "ctx-pop-row-label";
+      const swatch = document.createElement("span");
+      swatch.className = `ctx-swatch ${cls}`;
+      swatch.setAttribute("aria-hidden", "true");
+      left.append(swatch, document.createTextNode(label));
+      const right = document.createElement("span");
+      right.className = "ctx-pop-row-val";
+      right.textContent = formatTokenCount(val);
+      row.append(left, right);
+      rows.append(row);
+    }
+    contextPopover.append(rows);
+  }
+
+  const stats = document.createElement("div");
+  stats.className = "ctx-pop-grid";
+  const cacheRate = Number.isFinite(cumulative?.cacheHitRate)
+    ? `${Math.round(cumulative.cacheHitRate)}%`
+    : Number.isFinite(cumulative?.cumulativeCacheHitRate)
+      ? `${Math.round(cumulative.cumulativeCacheHitRate)}%`
+      : "—";
+  const statPairs = [
+    ["Remaining", remaining !== undefined ? formatTokenCount(remaining) : "—"],
+    ["Cache hit", cacheRate],
+    ["Session cost", formatUsdCost(cumulative?.cost)],
+  ];
+  for (const [label, value] of statPairs) {
+    const cell = document.createElement("div");
+    cell.className = "ctx-pop-stat";
+    const l = document.createElement("div");
+    l.className = "ctx-pop-stat-label";
+    l.textContent = label;
+    const v = document.createElement("div");
+    v.className = "ctx-pop-stat-val";
+    v.textContent = value;
+    cell.append(l, v);
+    stats.append(cell);
+  }
+  contextPopover.append(stats);
+
+  if (
+    cumulative &&
+    ((cumulative.input ?? 0) > 0 ||
+      (cumulative.output ?? 0) > 0 ||
+      (cumulative.cacheRead ?? 0) > 0)
+  ) {
+    const totals = document.createElement("div");
+    totals.className = "ctx-pop-totals";
+    const parts = [];
+    if (cumulative.input > 0)
+      parts.push(`${formatTokenCount(cumulative.input)} in`);
+    if (cumulative.output > 0)
+      parts.push(`${formatTokenCount(cumulative.output)} out`);
+    if (cumulative.cacheRead > 0)
+      parts.push(`${formatTokenCount(cumulative.cacheRead)} cached`);
+    totals.textContent = `Session totals: ${parts.join(" · ")}`;
+    contextPopover.append(totals);
+  }
+
+  if (typeof compactionNotice === "string" && compactionNotice) {
+    const note = document.createElement("div");
+    note.className = `ctx-pop-notice${compactionNotice.startsWith("compaction failed") ? " is-warning" : ""}`;
+    note.textContent = compactionNotice;
+    contextPopover.append(note);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "ctx-pop-actions";
+  const compactBtn = document.createElement("button");
+  compactBtn.type = "button";
+  compactBtn.className = "ctx-compact-btn";
+  compactBtn.id = "context-compact-btn";
+  compactBtn.textContent = "Compact context";
+  compactBtn.disabled = readOnly || turnActive || !knownUsed;
+  compactBtn.addEventListener("click", () => {
+    closePopovers();
+    send({ type: "compact" });
+  });
+  const threshold = document.createElement("span");
+  threshold.className = "ctx-pop-threshold";
+  threshold.textContent = `Auto-compacts at ${compactAt}%`;
+  actions.append(compactBtn, threshold);
+  contextPopover.append(actions);
+}
+
+function openContextPopover() {
+  if (!contextPopover || !contextButton) return;
+  closePopovers(contextPopover);
+  renderContextPopover();
+  contextPopover.hidden = false;
+  placePopover(contextPopover, contextButton, true);
+  contextButton.setAttribute("aria-expanded", "true");
 }
 
 function resetContextUsage() {
   contextUsed = undefined;
   contextWindow = undefined;
+  contextDetails = null;
   renderContextUsage();
 }
 
@@ -2659,10 +2937,23 @@ function sessionRows() {
     });
   }
   const query = sessionSearchEl?.value.trim().toLowerCase() ?? "";
+  const runningSubs = getRunningSubagentViews();
   const filtered = query
-    ? rows.filter((session) =>
-        (session.title || "Untitled session").toLowerCase().includes(query),
-      )
+    ? rows.filter((session) => {
+        if (
+          (session.title || "Untitled session").toLowerCase().includes(query)
+        ) {
+          return true;
+        }
+        return (
+          session.id === currentSessionId &&
+          runningSubs.some((sub) =>
+            (sub.title || sub.description || sub.id)
+              .toLowerCase()
+              .includes(query),
+          )
+        );
+      })
     : rows;
   return filtered.sort((a, b) => {
     const at = new Date(a.updatedAt ?? 0).getTime() || 0;
@@ -2715,7 +3006,7 @@ function renderSessions(sessions) {
           ? ` · ${formatUpdatedAt(session.updatedAt)}`
           : ""
       }`;
-      if (session.id === currentSessionId) {
+      if (session.id === currentSessionId && !activeSubagentThreadId) {
         row.classList.add("active");
         row.setAttribute("aria-current", "page");
       }
@@ -2723,8 +3014,27 @@ function renderSessions(sessions) {
       text.className = "session-title";
       text.textContent = session.title || "Untitled session";
       row.append(text);
+
+      const liveSubs =
+        session.id === currentSessionId ? getRunningSubagentViews() : [];
+      if (liveSubs.length > 0) {
+        const badge = document.createElement("span");
+        badge.className = "session-sub-count";
+        badge.textContent = `${liveSubs.length} live`;
+        badge.title = `${liveSubs.length} running subagent${liveSubs.length === 1 ? "" : "s"}`;
+        row.append(badge);
+      }
+
       row.addEventListener("click", () => {
-        if (readOnly || session.id === currentSessionId) return;
+        if (readOnly) return;
+        if (session.id === currentSessionId) {
+          if (activeSubagentThreadId) {
+            exitSubagentThread();
+            closeMobileSidebar();
+          }
+          return;
+        }
+        exitSubagentThread(false);
         send({ type: "resume_session", id: session.id });
         closeMobileSidebar();
       });
@@ -2759,6 +3069,46 @@ function renderSessions(sessions) {
 
       wrapper.append(row, menuButton);
       group.append(wrapper);
+
+      if (liveSubs.length > 0) {
+        const subList = document.createElement("div");
+        subList.className = "session-subagents";
+        subList.setAttribute("aria-label", "Active subagent threads");
+        for (const sub of liveSubs) {
+          const subBtn = document.createElement("button");
+          subBtn.type = "button";
+          subBtn.className = "session-subagent-item";
+          subBtn.dataset.subagentId = sub.id;
+          if (activeSubagentThreadId === sub.id) {
+            subBtn.classList.add("active");
+            subBtn.setAttribute("aria-current", "page");
+          }
+          const dot = document.createElement("span");
+          dot.className = "session-subagent-dot";
+          dot.setAttribute("aria-hidden", "true");
+          const copy = document.createElement("span");
+          copy.className = "session-subagent-copy";
+          const name = document.createElement("span");
+          name.className = "session-subagent-name";
+          name.textContent = sub.title || sub.description || sub.id;
+          const meta = document.createElement("span");
+          meta.className = "session-subagent-meta";
+          meta.textContent = [
+            sub.agent || "subagent",
+            formatSubagentElapsed(sub),
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          copy.append(name, meta);
+          subBtn.append(dot, copy);
+          subBtn.addEventListener("click", () => {
+            openSubagentThread(sub.id);
+            closeMobileSidebar();
+          });
+          subList.append(subBtn);
+        }
+        group.append(subList);
+      }
     }
     sessionsEl.append(group);
   }
@@ -3071,6 +3421,7 @@ function renderCompactionNotice() {
     "is-warning",
     text.startsWith("compaction failed"),
   );
+  if (contextPopover && !contextPopover.hidden) renderContextPopover();
 }
 
 function clearCompactionNotice() {
@@ -3212,9 +3563,181 @@ function openSubagentsTab() {
 }
 
 function openSubagentsTabFor(taskId) {
+  if (
+    typeof taskId === "string" &&
+    taskId &&
+    getRunningSubagentViews().some((view) => view.id === taskId)
+  ) {
+    openSubagentThread(taskId);
+    return;
+  }
   if (typeof taskId === "string" && taskId) selectSubagent(taskId);
   openSubagentsTab();
 }
+
+function renderActiveSubagentStage() {
+  if (!subagentStrip || !subagentStage || !subagentStageInner) return;
+  const running = getRunningSubagentViews();
+  const active = activeSubagentThreadId
+    ? running.find((view) => view.id === activeSubagentThreadId)
+    : null;
+
+  if (!active) {
+    activeSubagentThreadId = null;
+    document.body.classList.remove("viewing-subagent");
+    subagentStrip.hidden = true;
+    subagentStage.hidden = true;
+    transcriptEl.hidden = false;
+    if (subagentComposerHint) subagentComposerHint.hidden = true;
+    syncJumpLatest();
+    return;
+  }
+
+  document.body.classList.add("viewing-subagent");
+  subagentStrip.hidden = false;
+  subagentStage.hidden = false;
+  transcriptEl.hidden = true;
+  if (jumpLatestEl) jumpLatestEl.hidden = true;
+  if (subagentComposerHint) {
+    subagentComposerHint.hidden = false;
+    if (subagentHintText) {
+      subagentHintText.textContent = `Viewing ${active.title || active.id} — messages send to main thread`;
+    }
+  }
+
+  subagentStripPills.replaceChildren();
+  const mainPill = document.createElement("button");
+  mainPill.type = "button";
+  mainPill.className = "subagent-strip-pill";
+  mainPill.textContent = "Main";
+  mainPill.addEventListener("click", () => exitSubagentThread());
+  subagentStripPills.append(mainPill);
+
+  for (const view of running) {
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = `subagent-strip-pill${view.id === active.id ? " is-active" : ""}`;
+    pill.setAttribute("role", "tab");
+    pill.setAttribute("aria-selected", String(view.id === active.id));
+    const dot = document.createElement("span");
+    dot.className = "session-subagent-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = view.title || view.description || view.id;
+    pill.append(dot, label);
+    pill.addEventListener("click", () => openSubagentThread(view.id));
+    subagentStripPills.append(pill);
+  }
+
+  subagentStripMeta.textContent = [
+    active.agent,
+    active.model,
+    formatSubagentElapsed(active),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  subagentStripStop.disabled = readOnly;
+  subagentStripStop.hidden = false;
+
+  const prevScroll = subagentStage.scrollTop;
+  renderSubagentEntries(
+    subagentStageInner,
+    getSubagentTranscript(active.id),
+    { renderMarkdown },
+    activeSubagentExpandedTools,
+  );
+  if (activeSubagentFollowing) {
+    subagentStage.scrollTop = subagentStage.scrollHeight;
+  } else {
+    subagentStage.scrollTop = prevScroll;
+  }
+}
+
+function openSubagentThread(taskId) {
+  if (!taskId) return;
+  const running = getRunningSubagentViews();
+  if (!running.some((view) => view.id === taskId)) return;
+  activeSubagentThreadId = taskId;
+  activeSubagentFollowing = true;
+  selectSubagent(taskId);
+  if (!getSubagentTranscript(taskId)) {
+    send({ type: "list_subagent_transcript", taskId });
+  }
+  renderActiveSubagentStage();
+  renderSessions(sessionsCache);
+}
+
+function exitSubagentThread(reRenderSessions = true) {
+  if (!activeSubagentThreadId) return;
+  activeSubagentThreadId = null;
+  renderActiveSubagentStage();
+  if (reRenderSessions) renderSessions(sessionsCache);
+}
+
+function syncSubagentElapsedTicker(runningCount) {
+  if (runningCount > 0 && !subagentElapsedTimer) {
+    subagentElapsedTimer = setInterval(() => {
+      const running = getRunningSubagentViews();
+      if (running.length === 0) {
+        clearInterval(subagentElapsedTimer);
+        subagentElapsedTimer = null;
+        return;
+      }
+      renderSessions(sessionsCache);
+      if (activeSubagentThreadId) renderActiveSubagentStage();
+    }, 1000);
+  } else if (runningCount === 0 && subagentElapsedTimer) {
+    clearInterval(subagentElapsedTimer);
+    subagentElapsedTimer = null;
+  }
+}
+
+subagentBackMain?.addEventListener("click", () => exitSubagentThread());
+subagentComposerReturn?.addEventListener("click", () => exitSubagentThread());
+subagentStripStop?.addEventListener("click", () => {
+  if (readOnly || !activeSubagentThreadId) return;
+  send({ type: "stop_subagent", id: activeSubagentThreadId });
+});
+subagentStage?.addEventListener(
+  "scroll",
+  () => {
+    const atBottom =
+      subagentStage.scrollHeight -
+        subagentStage.scrollTop -
+        subagentStage.clientHeight <
+      24;
+    activeSubagentFollowing = atBottom;
+  },
+  { passive: true },
+);
+
+subscribeSubagents((views) => {
+  const running = views.filter((view) => view.status === "running");
+  const nextIds = new Set(running.map((view) => view.id));
+  if (activeSubagentThreadId && !nextIds.has(activeSubagentThreadId)) {
+    const finished = views.find((view) => view.id === activeSubagentThreadId);
+    const name = finished?.title || finished?.description || "Subagent";
+    activeSubagentThreadId = null;
+    renderActiveSubagentStage();
+    showToast(`${name} finished — returned to main thread`, "info");
+  } else if (activeSubagentThreadId) {
+    renderActiveSubagentStage();
+  }
+  const changed =
+    nextIds.size !== lastRunningSubagentIds.size ||
+    [...nextIds].some((id) => !lastRunningSubagentIds.has(id));
+  lastRunningSubagentIds = nextIds;
+  syncSubagentElapsedTicker(running.length);
+  if (changed) renderSessions(sessionsCache);
+});
+
+subscribeSubagentTranscripts((record) => {
+  const id = record?.state?.taskId ?? record?.taskId;
+  if (activeSubagentThreadId && id === activeSubagentThreadId) {
+    renderActiveSubagentStage();
+  }
+});
 
 function closeSubagentsTab() {
   const tab = workbench?.activeTab;
@@ -3526,18 +4049,51 @@ function variantText(value) {
   return value ? value[0].toUpperCase() + value.slice(1) : "Default";
 }
 
+const VARIANT_DESCRIPTIONS = {
+  default: "Model default",
+  none: "No extended reasoning",
+  minimal: "Fastest replies",
+  low: "Light reasoning for quick edits",
+  medium: "Balanced everyday coding",
+  high: "Deeper multi-file reasoning",
+  xhigh: "Extended reasoning for complex bugs",
+  max: "Maximum reasoning budget",
+  thinking: "Model thinking enabled",
+};
+
+const MODE_DESCRIPTIONS = {
+  plan: "Read-only, blocks file writes",
+  yolo: "Runs writes, edits, and shell without asking",
+};
+
+function choiceDescription(menu, value) {
+  if (menu === effortMenu) return VARIANT_DESCRIPTIONS[value] || "";
+  if (menu === modeMenu) return MODE_DESCRIPTIONS[value] || "";
+  return "";
+}
+
 function buildChoiceMenu(menu, values, label, onSelect) {
   menu.replaceChildren();
   for (const value of values) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "popover-item";
+    button.className = "popover-item choice-item";
     button.dataset.value = value;
     button.setAttribute("role", "menuitemradio");
+    const copy = document.createElement("span");
+    copy.className = "choice-copy";
     const text = document.createElement("span");
     text.className = "popover-item-label";
     text.textContent = label(value);
-    button.append(text, icon("check", "icon popover-check"));
+    copy.append(text);
+    const descText = choiceDescription(menu, value);
+    if (descText) {
+      const desc = document.createElement("span");
+      desc.className = "choice-desc";
+      desc.textContent = descText;
+      copy.append(desc);
+    }
+    button.append(copy, icon("check", "icon popover-check"));
     button.addEventListener("click", () => {
       closePopovers();
       onSelect(value);
@@ -4546,6 +5102,14 @@ const COMMANDS = [
     },
   },
   {
+    name: "compact",
+    description: "Compact older history to free context",
+    run(args) {
+      const focus = String(args ?? "").trim();
+      send({ type: "compact", ...(focus ? { focus } : {}) });
+    },
+  },
+  {
     name: "provider",
     description: "Connect an API provider",
     run() {
@@ -4777,6 +5341,7 @@ function handleEvent(event) {
     case "context_usage":
       contextUsed = event.used;
       contextWindow = event.window;
+      if (event.details) contextDetails = event.details;
       renderContextUsage();
       break;
     case "response_truncated":
@@ -4867,6 +5432,7 @@ function handleMessage(message) {
       clearCompactionNotice();
       contextUsed = message.context?.used;
       contextWindow = message.context?.window;
+      contextDetails = message.contextDetails ?? null;
       renderContextUsage();
       send({ type: "list_sessions" });
       break;
@@ -4987,6 +5553,7 @@ function handleMessage(message) {
       break;
     case "session_changed":
       closePopovers();
+      exitSubagentThread(false);
       if (typeof message.workspace === "string" && message.workspace) {
         workspacePath = message.workspace;
         storageSet(WORKSPACE_KEY, workspacePath);
@@ -4996,6 +5563,12 @@ function handleMessage(message) {
       setTurnActive(false);
       applySession(message);
       resetContextUsage();
+      if (message.contextDetails) {
+        contextDetails = message.contextDetails;
+        contextUsed = message.contextDetails.used;
+        contextWindow = message.contextDetails.window;
+        renderContextUsage();
+      }
       break;
     case "workspace_pick_cancelled":
       showToast("No folder selected.", "warn");
@@ -5009,9 +5582,16 @@ function handleMessage(message) {
       storageSet(WORKSPACE_KEY, workspacePath);
       renderWorkspaceLabel();
       if (!sameSessionAndWorkspace) {
+        exitSubagentThread(false);
         setTurnActive(false);
         applySession(message);
         resetContextUsage();
+        if (message.contextDetails) {
+          contextDetails = message.contextDetails;
+          contextUsed = message.contextDetails.used;
+          contextWindow = message.contextDetails.window;
+          renderContextUsage();
+        }
         closeModal(workspaceModal);
         showToast(`Workspace: ${workspacePath}`);
         send({ type: "list_sessions" });
@@ -5025,6 +5605,7 @@ function handleMessage(message) {
       metaEl.textContent = `${currentProvider} · ${currentModel}`;
       renderModelLabel();
       renderRuntimeState();
+      renderContextUsage();
       if (!modelModal.hidden) renderModelList();
       modelButton.disabled = readOnly;
       providerBusy = false;
@@ -5622,6 +6203,7 @@ composerEl.addEventListener("submit", (event) => {
     runCommand(command, slash.args);
     return;
   }
+  if (activeSubagentThreadId) exitSubagentThread();
   clearAttachments();
   send({ type: "input", text });
 });
@@ -5889,6 +6471,12 @@ modeButton.addEventListener("click", (event) => {
   else closePopovers();
 });
 
+contextButton?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (contextPopover?.hidden) openContextPopover();
+  else closePopovers();
+});
+
 for (const button of modeControl.querySelectorAll("[data-theme-mode]")) {
   button.addEventListener("click", () =>
     applyTheme(button.dataset.themeMode, true, true),
@@ -6010,7 +6598,7 @@ document.addEventListener("click", (event) => {
   if (event.target.closest(".popover")) return;
   if (
     event.target.closest(
-      "#model-button, #settings-toggle, #workspace-path, #input, .session-menu-btn, #effort-button, #mode-button",
+      "#model-button, #settings-toggle, #workspace-path, #input, .session-menu-btn, #effort-button, #mode-button, #context-button",
     )
   ) {
     return;
@@ -6240,6 +6828,27 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
+  if (
+    event.altKey &&
+    !modifier &&
+    !event.shiftKey &&
+    (event.key === "ArrowDown" || event.key === "ArrowUp")
+  ) {
+    const running = getRunningSubagentViews();
+    if (running.length > 0) {
+      event.preventDefault();
+      const order = [null, ...running.map((view) => view.id)];
+      const curIdx = order.indexOf(activeSubagentThreadId);
+      const nextIdx =
+        (curIdx + (event.key === "ArrowDown" ? 1 : -1) + order.length) %
+        order.length;
+      const target = order[nextIdx];
+      if (target === null) exitSubagentThread();
+      else openSubagentThread(target);
+      return;
+    }
+  }
+
   if (event.key !== "Escape") return;
   if (openLayer) {
     event.preventDefault();
@@ -6254,6 +6863,11 @@ document.addEventListener("keydown", (event) => {
   if (document.body.classList.contains("sidebar-open")) {
     event.preventDefault();
     closeMobileSidebar();
+    return;
+  }
+  if (activeSubagentThreadId) {
+    event.preventDefault();
+    exitSubagentThread();
     return;
   }
   // This listener runs before the workbench's, so Escape here must consume the

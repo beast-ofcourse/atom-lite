@@ -38,8 +38,10 @@ import {
 } from "../usage/ledger.js";
 import {
   attributeSummaryMessages,
+  measureAttributionTotals,
   rememberMessageLayout,
   type AttributionCategory,
+  type MessageAttribution,
 } from "./attribution.js";
 import { summarizeCacheProfile } from "./cache-diagnostics.js";
 import { DEFAULT_CACHE_TTL_MS, resolveCacheTtlMs } from "../providers/cache.js";
@@ -287,6 +289,8 @@ export class ContextManager {
   private toolTokenOverhead = 0;
   private lastReportedUsage: number | undefined;
   private lastBuildTokens = 0;
+  private lastMessages: Message[] | null = null;
+  private lastAttribution: MessageAttribution | null = null;
   private forceCompact = false;
   private buildCount = 0;
   private sessionMemory: string | null = null;
@@ -685,6 +689,8 @@ export class ContextManager {
       toolTokenOverhead: this.toolTokenOverhead,
       compacted,
     });
+    this.lastMessages = messages;
+    this.lastAttribution = null;
   }
 
   noteUsage(used: number): void {
@@ -693,6 +699,23 @@ export class ContextManager {
 
   resetUsage(): void {
     this.lastReportedUsage = undefined;
+    this.lastMessages = null;
+    this.lastAttribution = null;
+  }
+
+  getLastAttribution(): MessageAttribution | null {
+    if (!this.lastAttribution && this.lastMessages) {
+      this.lastAttribution = measureAttributionTotals(this.lastMessages);
+    }
+    return this.lastAttribution ? { ...this.lastAttribution } : null;
+  }
+
+  getCompactAtPercent(): number {
+    return this.opts.compactAtPercent;
+  }
+
+  getReserveOutputTokens(): number {
+    return this.opts.reserveOutputTokens;
   }
 
   getLastBuildTokens(): number {

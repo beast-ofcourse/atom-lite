@@ -102,6 +102,10 @@
         <path d="M12 5v14" />
         <path d="m5 12 7 7 7-7" />
       </symbol>
+      <symbol id="i-arrow-left" viewBox="0 0 24 24">
+        <path d="M19 12H5" />
+        <path d="m12 19-7-7 7-7" />
+      </symbol>
       <symbol id="i-revert" viewBox="0 0 24 24">
         <path d="M9 14 4 9l5-5" />
         <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v.5" />
@@ -303,35 +307,6 @@
             aria-label="Workspace sessions"
           ></nav>
 
-          <section
-            class="context-panel"
-            id="context-panel"
-            aria-label="Context window"
-          >
-            <div class="context-row">
-              <span class="context-label">Context</span>
-              <span class="context-value" id="context-value">—</span>
-            </div>
-            <div class="context-track" aria-hidden="true">
-              <span class="context-fill" id="context-fill"></span>
-            </div>
-            <div class="context-note" id="context-note">no usage yet</div>
-            <p
-              class="compaction-notice"
-              id="compaction-notice"
-              role="status"
-              aria-live="polite"
-              hidden
-            ></p>
-            <p
-              class="goal-review-notice"
-              id="goal-review-notice"
-              role="status"
-              aria-live="polite"
-              hidden
-            ></p>
-          </section>
-
           <div class="sidebar-foot">
             <div class="workspace-avatar" aria-hidden="true">A</div>
             <div class="workspace-copy">
@@ -462,7 +437,49 @@
           </div>
         </header>
 
+        <div
+          class="subagent-strip"
+          id="subagent-strip"
+          aria-label="Active subagent thread"
+          hidden
+        >
+          <button
+            class="subagent-back-btn"
+            id="subagent-back-main"
+            type="button"
+          >
+            <svg class="icon" aria-hidden="true">
+              <use href="#i-arrow-left"></use>
+            </svg>
+            <span>Main thread</span>
+          </button>
+          <div
+            class="subagent-strip-pills"
+            id="subagent-strip-pills"
+            role="tablist"
+            aria-label="Active session threads"
+          ></div>
+          <span class="subagent-strip-meta" id="subagent-strip-meta"></span>
+          <button
+            class="subagent-strip-stop"
+            id="subagent-strip-stop"
+            type="button"
+          >
+            Stop
+          </button>
+        </div>
+
         <main class="transcript" id="transcript" aria-live="polite"></main>
+
+        <section
+          class="subagent-stage"
+          id="subagent-stage"
+          aria-label="Subagent transcript"
+          aria-live="polite"
+          hidden
+        >
+          <div class="subagent-stage-inner" id="subagent-stage-inner"></div>
+        </section>
 
         <footer class="composer-area">
           <button class="jump-latest" id="jump-latest" type="button" hidden>
@@ -531,6 +548,39 @@
             />
 
             <form class="composer" id="composer">
+              <div class="composer-notices" id="composer-notices">
+                <p
+                  class="compaction-notice"
+                  id="compaction-notice"
+                  role="status"
+                  aria-live="polite"
+                  hidden
+                ></p>
+                <p
+                  class="goal-review-notice"
+                  id="goal-review-notice"
+                  role="status"
+                  aria-live="polite"
+                  hidden
+                ></p>
+                <div
+                  class="subagent-composer-hint"
+                  id="subagent-composer-hint"
+                  hidden
+                >
+                  <span class="subagent-hint-dot" aria-hidden="true"></span>
+                  <span id="subagent-hint-text"
+                    >Viewing subagent — messages send to main thread</span
+                  >
+                  <button
+                    class="subagent-hint-return"
+                    id="subagent-composer-return"
+                    type="button"
+                  >
+                    Return to main
+                  </button>
+                </div>
+              </div>
               <textarea
                 id="input"
                 class="input"
@@ -594,10 +644,46 @@
                         <use href="#i-shield"></use>
                       </svg>
                       <span id="mode-label">YOLO</span>
+                      <svg class="icon chip-chevron" aria-hidden="true">
+                        <use href="#i-chevron-down"></use>
+                      </svg>
                     </button>
                   </div>
                 </div>
                 <div class="composer-right">
+                  <button
+                    class="context-ring-btn is-empty"
+                    id="context-button"
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="context-popover"
+                    aria-label="Context window usage"
+                    title="Context window usage"
+                  >
+                    <svg
+                      class="context-ring-svg"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        class="context-ring-track"
+                        cx="12"
+                        cy="12"
+                        r="8.5"
+                      />
+                      <circle
+                        class="context-ring-arc"
+                        id="context-ring-arc"
+                        cx="12"
+                        cy="12"
+                        r="8.5"
+                        stroke-dasharray="53.407"
+                        stroke-dashoffset="53.407"
+                      />
+                    </svg>
+                    <span class="context-ring-pct" id="context-pct">—</span>
+                  </button>
                   <button
                     class="mic"
                     id="mic-button"
@@ -719,6 +805,14 @@
       id="mode-menu"
       role="menu"
       aria-label="Mode"
+      hidden
+    ></div>
+
+    <div
+      class="popover context-popover"
+      id="context-popover"
+      role="dialog"
+      aria-label="Context window usage"
       hidden
     ></div>
 

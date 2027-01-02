@@ -1898,6 +1898,7 @@ export async function startWebServer(
         sessionId: session.id,
         history: historyOf(session),
         goal: goalOf(session),
+        contextDetails: options.runtime.getContextDetails?.(),
       });
       applyDefaultVariant();
       await retireSession(previous);
@@ -1939,6 +1940,7 @@ export async function startWebServer(
       sessionId: session.id,
       history: historyOf(session),
       goal: goalOf(session),
+      contextDetails: options.runtime.getContextDetails?.(),
     });
     applyDefaultVariant();
     broadcast({ type: "sessions", sessions: listSessions() });
@@ -2436,6 +2438,7 @@ export async function startWebServer(
       sessionId: session.id,
       history: historyOf(session),
       goal: goalOf(session),
+      contextDetails: options.runtime.getContextDetails?.(),
     });
     const stash = sessionAttachments.get(session.id);
     if (stash) sessionAttachments.delete(session.id);
@@ -2497,6 +2500,7 @@ export async function startWebServer(
       sessionId: session.id,
       history: historyOf(session),
       goal: goalOf(session),
+      contextDetails: options.runtime.getContextDetails?.(),
     });
     broadcast({ type: "sessions", sessions: listSessions() });
     if (fresh) {
@@ -3298,6 +3302,33 @@ export async function startWebServer(
         options.subagents?.cancelSubagents();
         broadcastSubagents();
         return;
+      case "compact":
+        if (!requireController(client)) return;
+        if (turnRunning) {
+          sendTo(client, {
+            type: "notice",
+            message: "Wait for the current turn to finish before compacting.",
+          });
+          return;
+        }
+        void (async () => {
+          try {
+            const summary = await options.runtime.compactSession(
+              session,
+              message.focus,
+            );
+            await session.flush?.();
+            broadcast({
+              type: "notice",
+              message: summary
+                ? "Context compacted."
+                : "Nothing to compact yet.",
+            });
+          } catch (err) {
+            fail(client, err);
+          }
+        })();
+        return;
       case "list_sessions":
         sendTo(client, { type: "sessions", sessions: listSessions() });
         return;
@@ -3801,6 +3832,7 @@ export async function startWebServer(
       nativePicker: !isAndroid(),
       history: visibleHistory(),
       context: options.runtime.getContextUsage(),
+      contextDetails: options.runtime.getContextDetails?.(),
       goal: goalOf(session),
     });
     if (turnRunning) {

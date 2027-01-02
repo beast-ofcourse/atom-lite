@@ -551,6 +551,28 @@ export class AgentRuntime {
     };
   }
 
+  getContextDetails(): import("./types.js").ContextDetails {
+    const attr = this.contextManager.getLastAttribution();
+    const reserveOutputTokens = this.contextManager.getReserveOutputTokens();
+    return {
+      used: this.contextUsed,
+      window: this.contextWindow,
+      compactAtPercent: this.contextManager.getCompactAtPercent(),
+      reserveOutputTokens,
+      breakdown: attr
+        ? {
+            systemPrompt: attr.systemPrompt + attr.staticMessages,
+            projectInstructions: attr.projectInstructions,
+            toolDefinitions: attr.toolDefinitions,
+            sessionMemory: attr.sessionMemory,
+            history: attr.history,
+            reserveOutput: reserveOutputTokens,
+          }
+        : null,
+      cumulative: this.getCumulativeUsage(),
+    };
+  }
+
   /** Reset per-session context usage (e.g. when starting a new session). */
   resetContextUsage(): void {
     this.warmer?.reset();
@@ -572,6 +594,7 @@ export class AgentRuntime {
   }
 
   private emitContextUsage(): void {
+    if (!this.events.isObserved()) return;
     const usage = this.getContextUsage();
     this.emitEvent({
       type: "context_usage",
@@ -580,6 +603,7 @@ export class AgentRuntime {
       tokens: usage.tokens,
       contextWindow: usage.contextWindow,
       percent: usage.percent,
+      details: this.getContextDetails(),
     });
   }
 
@@ -1118,7 +1142,6 @@ export class AgentRuntime {
     let budgetExceeded = false;
     if (used > 0) {
       this.contextUsed = used;
-      this.emitContextUsage();
       this.contextManager.noteUsage?.(used);
       this.cumulativeInput += u.input ?? 0;
       this.cumulativeOutput += outputTokens;
@@ -1140,6 +1163,7 @@ export class AgentRuntime {
         cumulativePrompt > 0
           ? (this.cumulativeCacheRead / cumulativePrompt) * 100
           : this.cumulativeCacheHitRate;
+      this.emitContextUsage();
     }
     const turnTokens = used > 0 ? used : 0;
     if (this.maxTokensPerTurn !== null && turnTokens > this.maxTokensPerTurn) {
