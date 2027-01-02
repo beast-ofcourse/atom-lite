@@ -1005,6 +1005,12 @@ export async function createSessionRuntime(
     const names = availableProviderNames(config);
     if (!names.includes(provider.id) && profileConfig(provider.id)) {
       names.unshift(provider.id);
+    } else {
+      const idx = names.indexOf(provider.id);
+      if (idx > 0) {
+        names.splice(idx, 1);
+        names.unshift(provider.id);
+      }
     }
     const batches = await Promise.all(
       names.map(async (name) => {

@@ -2393,20 +2393,23 @@ export async function run(args: string[]): Promise<void> {
       Date.now() - modelsLastRefreshedAt >= MODEL_CACHE_TTL_MS;
     if (stale) {
       picker.setStatus("loading live models…");
-      const beforeCount = cachedModels.length;
+      const activeProvider = bridge.session.provider;
+      const beforeActive = new Set(
+        cachedModels
+          .filter((c) => c.provider === activeProvider)
+          .map((c) => c.model),
+      );
       void bridge
         .listModels({ refresh: true })
         .then((fresh) => {
-          const hadNew =
-            fresh.length > beforeCount ||
-            fresh.some(
-              (m) =>
-                !cachedModels.some(
-                  (c) => c.provider === m.provider && c.model === m.model,
-                ),
-            );
+          const freshActive = fresh.filter(
+            (m) => m.provider === activeProvider,
+          );
+          const hadNewForActive =
+            freshActive.length > beforeActive.size ||
+            freshActive.some((m) => !beforeActive.has(m.model));
           cachedModels = fresh;
-          if (hadNew) {
+          if (hadNewForActive) {
             modelsRefreshSucceeded = true;
             modelsLastRefreshedAt = Date.now();
           }
