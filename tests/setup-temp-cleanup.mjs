@@ -5,6 +5,14 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+// Isolate parallel non-daemon test suites onto private `serve --stdio --port 0`
+// servers by default so they never collide on port 7317 or leak detached
+// daemons. Dedicated managed-daemon E2E suites delete ATOM_LITE_STANDALONE in
+// their child env and configure unique ephemeral ports.
+if (process.env.ATOM_LITE_STANDALONE === undefined) {
+  process.env.ATOM_LITE_STANDALONE = "1";
+}
+
 const tempRoot = path.resolve(tmpdir());
 const created = new Set();
 
