@@ -1,7 +1,7 @@
 <h1 align="center">Atom-lite</h1>
 
 <p align="center">
-  <video src="./assets/demo.webm" width="820" autoplay loop muted playsinline controls></video>
+  <img src="./assets/demo.gif" alt="Atom-lite demo" width="820">
 </p>
 
 <p align="center">
