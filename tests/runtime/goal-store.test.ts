@@ -2,7 +2,13 @@
 // status explicitly, and its completion gate names unmet criteria.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GoalStore, checkGoalCompletion } from "../../dist/runtime/goal.js";
+import {
+  GoalStore,
+  checkGoalCompletion,
+  formatGoalHistory,
+  formatGoalStatus,
+  parseGoalCommand,
+} from "../../dist/runtime/goal.js";
 
 test("goal store keeps statement, criteria, status, and constraints", () => {
   const store = new GoalStore();
@@ -178,15 +184,27 @@ test("recordReview merges patches and stamps updatedAt", () => {
   assert.notEqual(updated.review?.updatedAt, "");
 });
 
-test("setCriteria and setConstraints preserve review", () => {
+test("setCriteria and setConstraints rearm stale review state and bump revision", () => {
   const store = new GoalStore();
-  store.set("Ship it");
-  store.recordReview({ attempts: 2, fingerprint: "abc123" });
-  store.setCriteria(["tests pass"]);
-  assert.equal(store.get()?.review?.attempts, 2);
-  assert.equal(store.get()?.review?.fingerprint, "abc123");
-  store.setConstraints("no new dependencies");
-  assert.equal(store.get()?.review?.attempts, 2);
+  const initial = store.set("Ship it");
+  store.recordReview({
+    state: "exhausted",
+    attempts: 2,
+    fingerprint: "abc123",
+  });
+  const afterCriteria = store.setCriteria(["tests pass"]);
+  assert.ok(afterCriteria.revision > initial.revision);
+  assert.equal(afterCriteria.phase, "active");
+  assert.equal(afterCriteria.review?.state, "armed");
+  assert.equal(afterCriteria.review?.attempts, 0);
+  assert.equal(afterCriteria.review?.fingerprint, undefined);
+
+  store.recordReview({ attempts: 1, fingerprint: "def456" });
+  const afterConstraints = store.setConstraints("no new dependencies");
+  assert.ok(afterConstraints.revision > afterCriteria.revision);
+  assert.equal(afterConstraints.review?.state, "armed");
+  assert.equal(afterConstraints.review?.attempts, 0);
+  assert.equal(afterConstraints.review?.fingerprint, undefined);
 });
 
 test("complete stamps review provenance and clears pending evidence", () => {
@@ -298,15 +316,193 @@ test("get deep-copies review", () => {
   assert.equal(store.get()?.review?.fingerprint, "abc123");
 });
 
-test("prompt rendering announces pending and exhausted review", () => {
+test("prompt rendering separates static contract from dynamic verification status", () => {
   const store = new GoalStore();
   store.set("Ship it");
+  store.setCriteria(["tests pass [cmd: npm test]"]);
   store.requestCompletion("evidence");
-  let prompt = store.renderForPrompt()!;
-  assert.match(prompt, /pending independent review/);
-  assert.match(prompt, /request completion with evidence/);
+  const staticPrompt = store.renderForPrompt()!;
+  assert.match(staticPrompt, /Ship it/);
+  assert.match(staticPrompt, /\[c1\] tests pass \(check: `npm test`\)/);
+  assert.match(staticPrompt, /request completion with per-criterion evidence/);
+
+  const dynamicPrompt = store.renderDynamicStatusForPrompt()!;
+  assert.match(dynamicPrompt, /pending verification/);
 
   store.recordReview({ state: "exhausted", attempts: 2 });
-  prompt = store.renderForPrompt()!;
-  assert.match(prompt, /Independent goal review is exhausted/);
+  const needsAttentionPrompt = store.renderForPrompt()!;
+  assert.match(needsAttentionPrompt, /needs user attention/);
+});
+
+test("criteria or constraints before statement create a draft goal that is not armed", () => {
+  const store = new GoalStore();
+  const draft = store.setCriteria(["tests pass [cmd: npm test]", "docs ok"]);
+  assert.equal(draft.phase, "draft");
+  assert.equal(store.isArmed(), false);
+  assert.equal(draft.items.length, 2);
+  assert.deepEqual(draft.items[0]?.check, {
+    kind: "command",
+    command: "npm test",
+  });
+  assert.equal(store.start().ok, false);
+
+  const activated = store.set("Ship login fix");
+  assert.equal(activated.phase, "active");
+  assert.equal(store.isArmed(), true);
+  assert.equal(activated.items.length, 2);
+  assert.equal(activated.items[0]?.check?.command, "npm test");
+});
+
+test("completing a goal archives it on next set without leaking old criteria", () => {
+  const store = new GoalStore();
+  store.set("First task", {
+    criteria: ["c1 done"],
+    constraints: "no deps",
+  });
+  store.complete({ provenance: "deterministic", summary: "all checks green" });
+  const second = store.set("Second task");
+  assert.equal(second.statement, "Second task");
+  assert.deepEqual(second.criteria, []);
+  assert.equal(second.constraints, undefined);
+  assert.equal(store.getHistory().length, 1);
+  assert.equal(store.getHistory()[0]?.statement, "First task");
+  assert.equal(store.getHistory()[0]?.provenance, "deterministic");
+  assert.match(formatGoalHistory(store.getHistory()), /First task/);
+});
+
+test("recoverInterruptedReview heals orphaned verifying phase and running criteria", () => {
+  const store = new GoalStore();
+  store.set("Ship it", { criteria: ["typecheck [cmd: npm run typecheck]"] });
+  store.updateCriterionStatus("c1", { status: "running" });
+  store.recordReview({ state: "verifying", attempts: 1 });
+  assert.equal(store.phase, "verifying");
+
+  const reloaded = GoalStore.fromJSON(
+    JSON.parse(JSON.stringify(store.toJSON())),
+  );
+  assert.equal(reloaded.recoverInterruptedReview(), true);
+  assert.equal(reloaded.phase, "active");
+  assert.equal(reloaded.get()?.review?.state, "armed");
+  assert.equal(reloaded.get()?.items[0]?.status, "pending");
+  assert.ok(reloaded.get()?.review?.interruptedAt);
+});
+
+test("pause during verifying cancels verifying state and bumps revision", () => {
+  const store = new GoalStore();
+  store.set("Ship it");
+  store.recordReview({ state: "verifying", attempts: 0 });
+  const revBefore = store.revision;
+  const paused = store.pause()!;
+  assert.equal(paused.phase, "paused");
+  assert.equal(paused.status, "paused");
+  assert.equal(paused.review?.state, "armed");
+  assert.ok(paused.revision > revBefore);
+});
+
+test("checkGoalCompletion supports structured criteriaEvidence, passed criteria, and skipCommandChecks", () => {
+  const store = new GoalStore();
+  store.set("Ship it", {
+    criteria: ["tests pass [cmd: npm test]", "API documented"],
+  });
+  // Command check skipped when running review gate; semantic criterion supplied by ID.
+  const res = checkGoalCompletion(store.get()!, undefined, {
+    criteriaEvidence: { c2: "Updated docs/api.md with examples" },
+    skipCommandChecks: true,
+  });
+  assert.equal(res.complete, true);
+  assert.deepEqual(res.unmet, []);
+
+  // Without skipCommandChecks, pending command criterion is unmet until passed or evidenced.
+  const strictRes = checkGoalCompletion(store.get()!, undefined, {
+    criteriaEvidence: { c2: "Updated docs/api.md" },
+  });
+  assert.equal(strictRes.complete, false);
+  assert.deepEqual(strictRes.unmet, ["tests pass"]);
+
+  store.updateCriterionStatus("c1", { status: "passed", source: "deterministic" });
+  const afterPass = checkGoalCompletion(store.get()!, undefined, {
+    criteriaEvidence: { c2: "Updated docs/api.md" },
+  });
+  assert.equal(afterPass.complete, true);
+});
+
+test("parseGoalCommand supports direct /goal <statement>, flags, and collision-free verbs", () => {
+  assert.deepEqual(parseGoalCommand(""), { kind: "status" });
+  assert.deepEqual(parseGoalCommand("status"), { kind: "status" });
+  assert.deepEqual(parseGoalCommand("pause"), { kind: "pause" });
+  assert.deepEqual(parseGoalCommand("resume"), { kind: "resume" });
+  assert.deepEqual(parseGoalCommand("verify"), { kind: "verify" });
+  assert.deepEqual(parseGoalCommand("start"), { kind: "start" });
+  assert.deepEqual(parseGoalCommand("clear"), { kind: "clear" });
+  assert.deepEqual(parseGoalCommand("history"), { kind: "history" });
+  assert.deepEqual(parseGoalCommand("new"), { kind: "compose" });
+  assert.deepEqual(parseGoalCommand("edit"), { kind: "compose" });
+
+  // Collision-free: trailing words turn a control verb into a goal statement.
+  assert.deepEqual(parseGoalCommand("pause the background poller"), {
+    kind: "set",
+    statement: "pause the background poller",
+  });
+
+  // Direct statement with inline flags, no `set` needed.
+  assert.deepEqual(
+    parseGoalCommand(
+      'Ship login fix --criteria "docs updated; no regressions" --check "npm test" --constraints "no new deps" --draft',
+    ),
+    {
+      kind: "set",
+      statement: "Ship login fix",
+      criteria: [
+        { text: "docs updated" },
+        { text: "no regressions" },
+        { text: "npm test", check: { kind: "command", command: "npm test" } },
+      ],
+      constraints: "no new deps",
+      draft: true,
+    },
+  );
+
+  // Backward-compatible `set` alias still works.
+  assert.deepEqual(parseGoalCommand("set Ship login fix"), {
+    kind: "set",
+    statement: "Ship login fix",
+  });
+
+  // Criteria parsing keeps commas intact and parses inline [cmd: ...].
+  assert.deepEqual(
+    parseGoalCommand("criteria handles a, b, c; tests pass [cmd: npm test]"),
+    {
+      kind: "criteria",
+      criteria: [
+        { text: "handles a, b, c" },
+        { text: "tests pass", check: { kind: "command", command: "npm test" } },
+      ],
+    },
+  );
+
+  // Empty constraints clears them.
+  assert.deepEqual(parseGoalCommand("constraints"), {
+    kind: "constraints",
+    constraints: "",
+  });
+
+  // add-criterion / rm-criterion
+  assert.deepEqual(
+    parseGoalCommand('add-criterion typecheck clean --check "npm run typecheck"'),
+    {
+      kind: "add_criterion",
+      criterion: {
+        text: "typecheck clean",
+        check: { kind: "command", command: "npm run typecheck" },
+      },
+    },
+  );
+  assert.deepEqual(parseGoalCommand("rm-criterion c2"), {
+    kind: "remove_criterion",
+    id: "c2",
+  });
+
+  const store = new GoalStore();
+  store.set("Ship it", { criteria: ["tests pass [cmd: npm test]"] });
+  assert.match(formatGoalStatus(store.get()), /\[ \] \(c1\) tests pass \[cmd: npm test\]/);
 });

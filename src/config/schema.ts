@@ -509,6 +509,21 @@ export const FormatterConfigSchema = z
 export type FormatterEntry = z.infer<typeof FormatterEntrySchema>;
 export type FormatterConfig = z.infer<typeof FormatterConfigSchema>;
 
+export const GoalConfigSchema = z
+  .object({
+    /** Maximum independent LLM review rounds per verification episode. */
+    maxReviewRounds: z.number().int().min(1).max(5).default(2),
+    /** Maximum deterministic Tier-1 check fix rounds per turn before escalating. */
+    maxCheckFixRounds: z.number().int().min(0).max(10).default(3),
+    /** Timeout in seconds for one independent reviewer run. */
+    reviewerTimeoutSec: z.number().int().min(15).max(1800).default(300),
+    /** Allow the independent goal reviewer to use websearch/webfetch. */
+    reviewerAllowWeb: z.boolean().default(false),
+  })
+  .strict();
+
+export type GoalConfig = z.infer<typeof GoalConfigSchema>;
+
 export const InstructionsSchema = z.array(z.string().min(1));
 
 export const ConfigSchema = z
@@ -555,6 +570,7 @@ export const ConfigSchema = z
     formatter: FormatterConfigSchema,
     extensions: ExtensionsConfigSchema.prefault({}),
     subagents: SubagentsConfigSchema.prefault({}),
+    goal: GoalConfigSchema.prefault({}),
   })
   .strict();
 
