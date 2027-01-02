@@ -2812,9 +2812,9 @@ export async function run(args: string[]): Promise<void> {
     box.onMouse = (event) => handleUserBoxMouse(box, event);
   }
 
-  transcript.onUnhandledMousePress = (event) => {
-    if (event.type !== "press" || event.button !== "left") return false;
+  transcript.onBeforeMouseEvent = (event) => {
     if (!activeMessagePopover) return false;
+    if (event.type !== "press" || event.button !== "left") return false;
     activeMessagePopover.close();
     return true;
   };
@@ -2982,12 +2982,14 @@ export async function run(args: string[]): Promise<void> {
   function finishUndo(popped: UndoRecord[], restoreFiles: boolean): void {
     for (const record of popped) {
       const view = turnViews.get(record);
-      // A pruned mark would make rewindTo clear all visible rows; keep them.
-      if (
-        view &&
-        (!view.mark || transcript.container.children.includes(view.mark))
-      ) {
+      if (!view) continue;
+      if (!view.mark) {
+        view.removed = transcript.rewindTo(undefined);
+      } else if (transcript.container.children.includes(view.mark)) {
         view.removed = transcript.rewindTo(view.mark);
+      } else if (transcript.wasPruned(view.mark)) {
+        // Every remaining row is newer than a pruned boundary.
+        view.removed = transcript.rewindTo(undefined);
       }
     }
     resetPendingAttachments();
@@ -3074,7 +3076,12 @@ export async function run(args: string[]): Promise<void> {
       input.setText("");
       refreshInputBorder("");
     }
-    if (record.files.length > 0) {
+    if (record.restoreFilesOnRedo === false) {
+      appendLine(
+        "Redo: restored conversation (files left unchanged)",
+        theme.tokens.success,
+      );
+    } else if (record.files.length > 0) {
       appendLine(
         `Redo: restored ${record.files.length} file(s)`,
         theme.tokens.success,
@@ -4901,6 +4908,9 @@ export async function run(args: string[]): Promise<void> {
     next: Session,
     editorText: string,
   ): Promise<void> {
+    if (activeTurnController !== null) {
+      throw new Error("cannot switch sessions while a turn is running");
+    }
     const previous = session;
     const previousTrusted = sessionTrusted;
     const previousCwd = process.cwd();
@@ -5816,8 +5826,12 @@ export async function run(args: string[]): Promise<void> {
       items,
       onSelect: (action) => {
         if (action === "fork") {
-          if (fork)
-            void forkSessionAt(treeSwitchDeps(), fork.entryId, fork.text);
+          if (!fork) return;
+          if (activeTurnController !== null) {
+            appendLine("cannot fork while a turn is running");
+            return;
+          }
+          void forkSessionAt(treeSwitchDeps(), fork.entryId, fork.text);
         } else if (record) {
           void runUndoToHere(record, action === "undo");
         }

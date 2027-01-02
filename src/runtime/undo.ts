@@ -138,15 +138,27 @@ export class UndoManager {
         }
       }
     }
+    const redo = redoStack(session);
     for (const record of popped) {
+      const droppedMessages = session.messages.slice(record.messageCountBefore);
+      let failure: { error: unknown } | undefined;
+      try {
+        await truncateSessionMessages(session, record.messageCountBefore);
+      } catch (error) {
+        failure = { error };
+      }
+      if (
+        failure !== undefined &&
+        session.messages.length > record.messageCountBefore
+      ) {
+        throw failure.error;
+      }
       record.restoreFilesOnRedo = restoreFiles;
-      record.droppedMessages = session.messages.slice(
-        record.messageCountBefore,
-      );
-      await truncateSessionMessages(session, record.messageCountBefore);
-      redoStack(session).push(record);
+      record.droppedMessages = droppedMessages;
+      stack.pop();
+      redo.push(record);
+      if (failure !== undefined) throw failure.error;
     }
-    stack.length -= popped.length;
     return popped;
   }
 

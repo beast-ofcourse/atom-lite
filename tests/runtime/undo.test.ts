@@ -550,3 +550,61 @@ test("failed restore during undoTo leaves the stack and messages untouched", asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("undoTo moves each record to redo as it truncates and keeps a mutated failure consistent", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+    let calls = 0;
+    session.truncateToMessageCount = async (count: number) => {
+      calls++;
+      session.messages.length = count;
+      if (calls === 2) throw new Error("disk full");
+    };
+
+    await assert.rejects(
+      () => manager.undoTo(session, records[0]),
+      /disk full/,
+    );
+    assert.deepEqual(
+      records.map((record) => manager.hasRecord(session, record)),
+      [true, false, false],
+    );
+    assert.equal(session.messages.length, records[1].messageCountBefore);
+    assert.equal(manager.hasRedo(session), true);
+
+    delete session.truncateToMessageCount;
+    assert.equal(await manager.redo(session), records[1]);
+    assert.equal(session.messages.length, records[1].messageCountAfter);
+    assert.equal(await manager.redo(session), records[2]);
+    assert.equal(session.messages.length, records[2].messageCountAfter);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("failed truncate before mutating keeps the failing record on the undo stack", async () => {
+  const dir = gitTempRepo();
+  try {
+    const { session, manager, records } = await threeTurnSession(dir);
+    let calls = 0;
+    session.truncateToMessageCount = async (count: number) => {
+      calls++;
+      if (calls === 2) throw new Error("disk full");
+      session.messages.length = count;
+    };
+
+    await assert.rejects(
+      () => manager.undoTo(session, records[0]),
+      /disk full/,
+    );
+    assert.deepEqual(
+      records.map((record) => manager.hasRecord(session, record)),
+      [true, true, false],
+    );
+    assert.equal(session.messages.length, records[1].messageCountAfter);
+    assert.equal(manager.hasRedo(session), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
