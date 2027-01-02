@@ -24,7 +24,7 @@ if (args[0] === "service" || args[0] === "daemon") {
   process.stdout.write(VERSION + "\n");
 } else if (args.includes("--help")) {
   process.stdout.write(
-    "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--standalone] [--server URL] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--version] [--help]\n" +
+    "atom-lite [task] [--provider NAME] [--model MODEL] [--goal STATEMENT] [--criteria LIST] [--check CMD] [--constraints TEXT] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--standalone] [--server URL] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--version] [--help]\n" +
       "atom-lite serve [port] [--hostname H] [--port N] [--cors O]... [--service] [--stdio] [--share] [--no-qr] [--no-browser]\n" +
       "atom-lite service <start|stop|restart|status|health|sessions|pair|get|set|unset|logs> [args]\n" +
       "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +

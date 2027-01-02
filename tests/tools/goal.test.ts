@@ -111,3 +111,25 @@ test("with a reviewer configured, unmet criteria still fail at the tool", async 
   assert.match(result.content, /GOAL_CRITERIA_UNMET/);
   assert.equal(goal.get()?.review?.pendingEvidence, undefined);
 });
+
+test("complete accepts structured criteriaEvidence keyed by criterion id", async () => {
+  const goal = goalWithCriteria();
+  const result = await run(
+    goal,
+    {
+      action: "complete",
+      criteriaEvidence: {
+        c1: "npm test passed 42/42",
+        c2: "updated docs/goals.md",
+      },
+    },
+    true,
+  );
+  assert.equal(result.isError, undefined);
+  const body = JSON.parse(result.content);
+  assert.equal(body.pendingReview, true);
+  assert.deepEqual(goal.get()?.review?.pendingCriteriaEvidence, {
+    c1: "npm test passed 42/42",
+    c2: "updated docs/goals.md",
+  });
+});

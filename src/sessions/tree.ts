@@ -48,8 +48,14 @@ export const BRANCH_SUMMARY_CONTEXT_PREFIX =
   "The user explored a different conversation branch before returning here.\n" +
   "Summary of that exploration:\n\n";
 
+export const GOAL_FEEDBACK_ENTRY_TYPE = "goal_feedback";
+
 export function isLabelEntry(entry: SessionEvent): boolean {
   return entry.type === LABEL_ENTRY_TYPE;
+}
+
+export function isGoalFeedbackEntry(entry: SessionEvent): boolean {
+  return entry.type === GOAL_FEEDBACK_ENTRY_TYPE;
 }
 
 export function isBranchSummaryEntry(entry: SessionEvent): boolean {
@@ -341,6 +347,15 @@ export function contextMessagesFromEntries(
         messages.push({
           role: "user",
           content: entry.content as { type: "text"; text: string }[],
+        });
+      }
+      continue;
+    }
+    if (isGoalFeedbackEntry(entry)) {
+      if (typeof entry.content === "string" && entry.content.trim()) {
+        messages.push({
+          role: "user",
+          content: [{ type: "text", text: entry.content }],
         });
       }
       continue;

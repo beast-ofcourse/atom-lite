@@ -122,8 +122,10 @@ export interface ModelRequestObserver {
 
 /** State the runtime injects every turn and feeds into the summarizer. */
 export interface ContextStaticState {
-  /** Rendered goal (statement, criteria, status, constraints). */
+  /** Rendered goal contract (statement, criteria, phase, constraints). */
   goal?: string | null;
+  /** Volatile per-criterion verification status and open review findings. */
+  goalStatus?: string | null;
   /** Active file paths from recent tool calls, kept across compaction. */
   files?: string | null;
   /** Rendered time-budget reminder for the current turn. */
@@ -761,6 +763,9 @@ export class ContextManager {
     const messages: Message[] = [];
     if (this.staticContext?.goal) {
       messages.push({ role: "system", content: this.staticContext.goal });
+    }
+    if (this.staticContext?.goalStatus) {
+      messages.push({ role: "system", content: this.staticContext.goalStatus });
     }
     if (this.staticContext?.files) {
       messages.push({

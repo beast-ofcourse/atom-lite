@@ -150,7 +150,7 @@ export type AgentEvent =
       type: "goal_state";
       goal: import("../runtime/goal.js").GoalState | null;
     }
-  | { type: "goal_review_started"; round: number }
+  | { type: "goal_review_started"; round: number; tier?: "checks" | "reviewer" }
   | {
       type: "goal_review_verdict";
       verdict: import("../runtime/goal.js").GoalReviewVerdict;
@@ -159,6 +159,7 @@ export type AgentEvent =
       reason?: string;
       findings?: import("../runtime/goal-review.js").GoalFinding[];
       exhausted?: boolean;
+      deterministic?: boolean;
     }
   | { type: "compaction_continuation"; text: string }
   | {
@@ -374,6 +375,8 @@ export interface AgentRuntimeOptions {
   goalStore?: import("../runtime/goal.js").GoalStore;
   /** Independent goal reviewer; absent keeps legacy goal completion. */
   goalReviewer?: import("../runtime/goal-review.js").GoalReviewerSpawner;
+  /** Optional goal verification configuration overrides. */
+  goalConfig?: Partial<import("../config/schema.js").GoalConfig>;
   /** Optional steering queue drained into the turn between iterations. */
   steeringQueue?: string[];
   /** Retry policy overrides for provider calls (tests/tuning). */

@@ -1,7 +1,11 @@
 import type { SlashCommand } from "@earendil-works/pi-tui";
 import type { Skill } from "../skills/registry.js";
 import type { AgentPersona } from "../agents/registry.js";
-import { formatGoalReviewLine } from "../runtime/goal.js";
+import {
+  formatGoalHistory,
+  formatGoalStatus,
+  parseGoalCommand,
+} from "../runtime/goal.js";
 import { INIT_PROMPT, REVIEW_PROMPT } from "./builtin-prompts.js";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -621,124 +625,159 @@ export function createCommandRegistry(
     description: "set or control the session goal",
     category: "Agent",
     argumentHint:
-      "[set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [--force] [evidence]|status]",
+      '[<statement> [--criteria "a;b"] [--check "cmd"] [--constraints "..."] [--draft] | criteria | constraints | pause | resume | start | verify | complete | clear | history | new | status]',
     run(ctx, args) {
       const runtime = ctx.runtime;
       if (!runtime || typeof runtime.getGoal !== "function") {
         ctx.appendLine("goal unavailable");
         return;
       }
-      const usage =
-        "usage: /goal set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [--force] [evidence]|status";
-      const trimmed = (args ?? "").trim();
-      const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(trimmed);
-      const sub = (match?.[1] ?? "status").toLowerCase();
-      const rest = (match?.[2] ?? "").trim();
-
-      if (sub === "set") {
-        if (!rest) {
-          ctx.appendLine(usage);
+      const parsed = parseGoalCommand(args);
+      switch (parsed.kind) {
+        case "error":
+          ctx.appendLine(parsed.message);
           return;
-        }
-        runtime.setGoal(rest, ctx.session);
-        ctx.appendLine(`goal set: ${rest}`);
-        if (!ctx.isTurnActive?.()) void ctx.runTurn(rest);
-      } else if (sub === "criteria") {
-        if (!rest) {
-          ctx.appendLine(usage);
+        case "status":
+          ctx.appendLine(
+            formatGoalStatus(
+              runtime.getGoal(),
+              runtime.getGoalHistory?.() ?? [],
+            ),
+          );
+          break;
+        case "history":
+          ctx.appendLine(formatGoalHistory(runtime.getGoalHistory?.() ?? []));
+          break;
+        case "compose":
+          ctx.appendLine(
+            'Use /goal <statement> --criteria "..." --check "..." --constraints "..." or run in interactive TUI/Web for the goal composer.',
+          );
           return;
-        }
-        const criteria = rest
-          .split(/\r?\n|;/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        runtime.setGoalCriteria(criteria, ctx.session);
-        ctx.appendLine(
-          `success criteria: ${criteria.length ? criteria.join("; ") : "(none)"}`,
-        );
-      } else if (sub === "constraints") {
-        runtime.setGoalConstraints(rest, ctx.session);
-        ctx.appendLine(rest ? `constraints: ${rest}` : "constraints cleared");
-      } else if (sub === "pause") {
-        const paused = runtime.pauseGoal(ctx.session);
-        if (!paused) {
-          ctx.appendLine("no goal set");
-        } else if (paused.status === "paused") {
-          ctx.appendLine("goal paused");
-        } else {
-          ctx.appendLine(`goal not paused (status: ${paused.status})`);
-        }
-      } else if (sub === "resume") {
-        const before = runtime.getGoal?.();
-        runtime.resumeGoal(ctx.session);
-        if (before?.status === "paused") {
-          ctx.appendLine("goal resumed");
-          if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
-        } else if (before?.review?.state === "exhausted") {
-          ctx.appendLine("goal review rearmed");
-          if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
-        } else {
-          ctx.appendLine("goal not paused");
-        }
-      } else if (sub === "clear") {
-        runtime.clearGoal(ctx.session);
-        ctx.appendLine("goal cleared");
-      } else if (sub === "complete") {
-        const force = rest === "--force" || rest.startsWith("--force ");
-        const evidence = force ? rest.slice("--force".length).trim() : rest;
-        const result = runtime.completeGoal(
-          evidence || undefined,
-          ctx.session,
-          {
-            force,
-          },
-        );
-        if (result?.ok) {
+        case "set":
+          runtime.setGoal(parsed.statement, ctx.session, {
+            ...(parsed.criteria ? { criteria: parsed.criteria } : {}),
+            ...(parsed.constraints !== undefined
+              ? { constraints: parsed.constraints }
+              : {}),
+            ...(parsed.draft ? { draft: true } : {}),
+          });
           ctx.appendLine(
-            force
-              ? "goal complete (forced, not reviewed)"
-              : "goal complete (user-completed, not reviewed)",
+            parsed.draft
+              ? `goal draft saved: ${parsed.statement}`
+              : `goal set: ${parsed.statement}`,
           );
-        } else {
-          ctx.appendLine(
-            `goal not complete: unmet criteria: ${(result?.unmet ?? []).join("; ") || "no goal is set"}`,
-          );
-        }
-      } else if (sub === "status") {
-        const goal = runtime.getGoal();
-        if (!goal) {
-          ctx.appendLine("no goal set");
-        } else {
-          const lines = [
-            `Goal: ${goal.statement}`,
-            `Status: ${goal.status}`,
-            "Success criteria:",
-            ...(goal.criteria.length
-              ? goal.criteria.map((criterion: string) => `  - ${criterion}`)
-              : ["  - (none declared)"]),
-          ];
-          if (goal.constraints) lines.push(`Constraints: ${goal.constraints}`);
-          if (goal.review) {
-            lines.push(`Review: ${formatGoalReviewLine(goal.review)}`);
-            if (goal.review.lastSummary)
-              lines.push(`Review summary: ${goal.review.lastSummary}`);
+          if (!parsed.draft && !ctx.isTurnActive?.()) {
+            void ctx.runTurn(parsed.statement);
           }
-          if (!goal.criteria.length) {
-            lines.push(
-              "Review: no criteria declared — review judges the statement only",
+          break;
+        case "start": {
+          const started = runtime.startGoal?.(ctx.session);
+          if (!started?.ok || !started.goal) {
+            ctx.appendLine(started?.error ?? "no draft goal to start");
+            return;
+          }
+          ctx.appendLine(`goal started: ${started.goal.statement}`);
+          if (!ctx.isTurnActive?.() && started.goal.statement) {
+            void ctx.runTurn(started.goal.statement);
+          }
+          break;
+        }
+        case "criteria": {
+          runtime.setGoalCriteria(parsed.criteria, ctx.session);
+          const labels = parsed.criteria.map((c) =>
+            c.check ? `${c.text} [cmd: ${c.check.command}]` : c.text,
+          );
+          ctx.appendLine(
+            `success criteria: ${labels.length ? labels.join("; ") : "(none)"}`,
+          );
+          break;
+        }
+        case "add_criterion":
+          runtime.addGoalCriterion?.(parsed.criterion, ctx.session);
+          ctx.appendLine(
+            `criterion added: ${parsed.criterion.text}${parsed.criterion.check ? ` [cmd: ${parsed.criterion.check.command}]` : ""}`,
+          );
+          break;
+        case "remove_criterion": {
+          const res = runtime.removeGoalCriterion?.(parsed.id, ctx.session);
+          ctx.appendLine(
+            res?.removed
+              ? `criterion removed: ${parsed.id}`
+              : `criterion not found: ${parsed.id}`,
+          );
+          break;
+        }
+        case "constraints":
+          runtime.setGoalConstraints(parsed.constraints, ctx.session);
+          ctx.appendLine(
+            parsed.constraints
+              ? `constraints: ${parsed.constraints}`
+              : "constraints cleared",
+          );
+          break;
+        case "pause": {
+          const paused = runtime.pauseGoal(ctx.session);
+          if (!paused) {
+            ctx.appendLine("no goal set");
+          } else if (paused.status === "paused") {
+            ctx.appendLine("goal paused");
+          } else {
+            ctx.appendLine(`goal not paused (status: ${paused.status})`);
+          }
+          break;
+        }
+        case "resume": {
+          const before = runtime.getGoal?.();
+          runtime.resumeGoal(ctx.session);
+          if (before?.status === "paused") {
+            ctx.appendLine("goal resumed");
+            if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
+          } else if (
+            before?.phase === "needs_attention" ||
+            before?.review?.state === "exhausted"
+          ) {
+            ctx.appendLine("goal review rearmed");
+            if (!ctx.isTurnActive?.()) void ctx.runTurn("continue");
+          } else {
+            ctx.appendLine("goal not paused");
+          }
+          break;
+        }
+        case "verify":
+          if (typeof runtime.verifyGoal === "function") {
+            void runtime
+              .verifyGoal(ctx.session, new AbortController().signal)
+              .then((res: any) => {
+                ctx.appendLine(
+                  `goal verify: ${res.verdict}${res.summary ? ` — ${res.summary}` : ""}`,
+                );
+                ctx.updateStatus();
+              });
+          } else {
+            ctx.appendLine("goal verify unavailable");
+          }
+          break;
+        case "clear":
+          runtime.clearGoal(ctx.session);
+          ctx.appendLine("goal cleared");
+          break;
+        case "complete": {
+          const result = runtime.completeGoal(parsed.evidence, ctx.session, {
+            force: parsed.force,
+          });
+          if (result?.ok) {
+            ctx.appendLine(
+              parsed.force
+                ? "goal complete (forced, not reviewed)"
+                : "goal complete (user-completed, not reviewed)",
+            );
+          } else {
+            ctx.appendLine(
+              `goal not complete: unmet criteria: ${(result?.unmet ?? []).join("; ") || "no goal is set"}`,
             );
           }
-          if (goal.review?.state === "exhausted") {
-            lines.push(
-              "Review exhausted: /goal resume re-verifies, /goal complete accepts, /goal clear drops",
-            );
-          }
-          ctx.appendLine(lines.join("\n"));
+          break;
         }
-      } else {
-        ctx.appendLine(`unknown goal subcommand: ${sub}`);
-        ctx.appendLine(usage);
-        return;
       }
       ctx.updateStatus();
     },

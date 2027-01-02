@@ -402,7 +402,7 @@ async function runTurnBody(
     maxSteps: host.maxSteps ?? host.loopGuardOptions?.maxSteps ?? null,
   });
   const recovery = createModelRecoveryState();
-  const goalReviewBudget = { localNudges: 0 };
+  const goalReviewBudget = { localNudges: 0, checkFixRounds: 0 };
   let extensionContinuations = 0;
   let budgetExceeded = false;
   const pendingUpdates: Promise<unknown>[] = [];
@@ -689,10 +689,7 @@ async function runTurnBody(
         }
 
         if (!budgetExceeded) {
-          if (
-            host.goalGate.hasReviewer() &&
-            host.goalGate.getStatus() === "active"
-          ) {
+          if (host.goalGate.shouldRunGate()) {
             host.fsm.transition("reviewing_goal");
           }
           const gate = await host.goalGate.runReviewGate({
@@ -703,6 +700,13 @@ async function runTurnBody(
             bashCommands: turnBashCommands,
             budget: goalReviewBudget,
           });
+          if (gate.action === "paused") {
+            host.goalGate.emitState();
+            host.fsm.transition("settling", "goal_paused");
+            await dispatchAgentSettled();
+            setOutcome("goal_paused", "GOAL_PAUSED");
+            return "GOAL_PAUSED";
+          }
           if (gate.action === "continue") {
             if (host.eventBus.isObserved()) {
               host.emitEvent({

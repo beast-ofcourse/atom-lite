@@ -39,6 +39,7 @@ import type {
   DaemonEvent,
   DirectoryListing,
   GoalMutationBody,
+  GoalMutationResponse,
   ProviderConnectResult,
   SessionExportResponse,
   SessionGetResponse,
@@ -342,9 +343,7 @@ export interface SessionHostLike {
   setVariant(variant: string): SessionState;
   setCodeMode(mode: "direct" | "hybrid" | "execute"): SessionState;
   setBashOnly(enabled: boolean): SessionState;
-  goal(
-    body: GoalMutationBody,
-  ): Promise<{ session: SessionState; turnId?: string }>;
+  goal(body: GoalMutationBody): Promise<GoalMutationResponse>;
   compact(
     focus?: string,
   ): Promise<{ session: SessionState; summary?: string | null }>;
