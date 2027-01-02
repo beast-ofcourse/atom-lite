@@ -25,7 +25,8 @@ Start with a capability, then follow the link for exact behavior, flags, and con
 | Optional LSP tools              | `/lsp on`                                                                      | `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_symbols` for matching files                                                                                                                                     | [Config](./config.md#lsp)                                                                                      |
 | Providers and local models      | `/provider`, `/model`, `/variants`                                             | models.dev catalog plus built-in presets and local Ollama/OpenAI-compatible servers                                                                                                                                         | [Providers](./providers.md)                                                                                    |
 | Plan / yolo and safety          | `Tab`, approvals, workspace boundaries                                         | Read-only `plan` mode or full `yolo`, with approvals, trust, and secret handling                                                                                                                                            | [Safety](./safety.md), [CLI](./cli.md)                                                                         |
-| Web UI                          | `atom-lite --serve`, or `atom-lite --serve --share`                            | Same runtime, tools, sessions, approvals, and Subagents tab in the browser                                                                                                                                                  | [Web UI](./web.md)                                                                                             |
+| Daemon service                  | `atom-lite service start`, then `atom-lite service pair`                       | Per-user background HTTP + SSE service hosting multi-workspace sessions, turn auto-resume, persistent terminals, pairing links, and optional remote tunnel                                                                  | [Daemon service](./daemon.md)                                                                                  |
+| Web UI                          | `atom-lite service pair`, or `atom-lite serve --share`                         | Equal multi-tab browser UI over HTTP + SSE with workbench previews, persistent terminals, approvals, tools, and Subagents tab                                                                                               | [Web UI](./web.md)                                                                                             |
 | Turn-completion alerts          | `ui.attention` config                                                          | Desktop notification and/or chime when a turn finishes while the terminal is unfocused                                                                                                                                      | [CLI](./cli.md#turn-completion-alerts), [Config](./config.md#turn-completion-alerts)                           |
 
 ## Get started
@@ -51,7 +52,8 @@ Start with a capability, then follow the link for exact behavior, flags, and con
 - [Agent personas](./agents.md) — persona files, frontmatter, permissions.
 - [Extensions](./extensions.md) — discovery, trust, tool and UI tiers.
 - [Extensions](./cli.md#extensions) — install, inspect, and remove extensions from the CLI.
-- [Web UI](./web.md) — localhost server, share mode, tabs, reconnects.
+- [Daemon service](./daemon.md) — per-user background service, CLI commands, persistent terminals, auth, and remote access.
+- [Web UI](./web.md) — daemon-hosted browser UI, pairing, share mode, workbench tabs, and reconnects.
 
 ## Reference
 
@@ -64,8 +66,6 @@ Start with a capability, then follow the link for exact behavior, flags, and con
 
 - [CONTRIBUTING](../CONTRIBUTING.md) — setup, checks, commit style, review.
 - [Evals](./eval.md) — task format, suites, graders, commands, metrics, artifacts, transcript review.
-- [Agent workflow](./agents/issue-tracker.md) — local issue tracker conventions.
-- [Domain notes](./agents/domain.md) — vocabulary and documentation rules for agents.
 - [Security policy](../SECURITY.md) — supported versions and private reporting.
 
 Architecture decision records are private to maintainers and ignored by git. Do not link to them from published docs.
