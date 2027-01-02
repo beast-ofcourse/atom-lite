@@ -2099,3 +2099,180 @@ describe("9. web/transport.js peer-tab session.updated sync & recall deduplicati
     }
   });
 });
+
+describe("10. TuiDaemonBridge serializes simultaneous UI prompts in FIFO order", () => {
+  test("two concurrent approvals present sequentially without stomping the first modal", async () => {
+    const { connectTuiToDaemon } =
+      await import("../../dist/client/tui-bridge.js");
+    const answeredOrder: string[] = [];
+    const mountedOrder: string[] = [];
+    const releaseApproval = new Map<string, (d: "approve" | "deny") => void>();
+
+    // Fake daemon with two simultaneous pending approvals returned via GET /api/sessions/:id.
+    const sseClients = new Set<import("node:http").ServerResponse>();
+    const sessionState = {
+      id: "sess-fifo",
+      workspace: defaultWorkspace,
+      title: "FIFO test",
+      provider: "fake",
+      model: "fake-model",
+      variant: "default",
+      mode: "yolo",
+      agent: null,
+      codeMode: "hybrid",
+      bashOnly: false,
+      approvals: { mode: "ask", trusted: false },
+      trusted: true,
+      running: true,
+      turnId: "turn-1",
+      goal: null,
+      pending: {
+        approvals: [
+          {
+            id: "appr-1",
+            turnId: "turn-1",
+            request: {
+              command: "echo first",
+              cwd: defaultWorkspace,
+              timeoutMs: 0,
+              sandboxed: false,
+              tool: "bash",
+            },
+          },
+          {
+            id: "appr-2",
+            turnId: "turn-1",
+            request: {
+              command: "echo second",
+              cwd: defaultWorkspace,
+              timeoutMs: 0,
+              sandboxed: false,
+              tool: "bash",
+            },
+          },
+        ],
+        questions: [],
+        extensionUi: [],
+      },
+    };
+
+    const server = createHttpServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method === "GET" && url.pathname === "/api/event") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(
+          `data: ${JSON.stringify({
+            id: "1",
+            type: "server.connected",
+            data: { subscriberId: "sub-fifo" },
+            timestamp: new Date().toISOString(),
+          })}\n\n`,
+        );
+        for (const [
+          idx,
+          approval,
+        ] of sessionState.pending.approvals.entries()) {
+          res.write(
+            `data: ${JSON.stringify({
+              id: String(idx + 2),
+              type: "approval.requested",
+              sessionId: "sess-fifo",
+              data: {
+                sessionId: "sess-fifo",
+                id: approval.id,
+                turnId: approval.turnId,
+                request: approval.request,
+              },
+              timestamp: new Date().toISOString(),
+            })}\n\n`,
+          );
+        }
+        sseClients.add(res);
+        req.on("close", () => sseClients.delete(res));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/api/sessions") {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ session: sessionState }));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/sessions/sess-fifo") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ session: sessionState }));
+        return;
+      }
+      if (
+        req.method === "GET" &&
+        url.pathname === "/api/sessions/sess-fifo/events"
+      ) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ events: [] }));
+        return;
+      }
+      const apprMatch = /^\/api\/sessions\/sess-fifo\/approvals\/([^/]+)$/.exec(
+        url.pathname,
+      );
+      if (req.method === "POST" && apprMatch) {
+        answeredOrder.push(apprMatch[1]!);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({}));
+    });
+
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const port = (server.address() as { port: number }).port;
+    const client = new AtomLiteClient({
+      baseUrl: `http://127.0.0.1:${port}`,
+    });
+
+    const bridge = await connectTuiToDaemon({
+      client,
+      workspace: defaultWorkspace,
+      onApprovalRequest: (req) => {
+        mountedOrder.push(req.id);
+        return new Promise<"approve" | "deny">((resolve) => {
+          releaseApproval.set(req.id, resolve);
+        });
+      },
+    });
+
+    try {
+      await waitUntil(
+        () => mountedOrder.length >= 1,
+        "first approval mounted",
+        2000,
+      );
+      // Only the FIRST approval may be mounted while unanswered.
+      await new Promise((r) => setTimeout(r, 40));
+      assert.deepEqual(mountedOrder, ["appr-1"]);
+      assert.deepEqual(answeredOrder, []);
+
+      // Answer first approval; second approval should now mount.
+      releaseApproval.get("appr-1")!("approve");
+      await waitUntil(
+        () => mountedOrder.length === 2,
+        "second approval mounted after first settles",
+        2000,
+      );
+      assert.deepEqual(mountedOrder, ["appr-1", "appr-2"]);
+      assert.deepEqual(answeredOrder, ["appr-1"]);
+
+      releaseApproval.get("appr-2")!("deny");
+      await waitUntil(
+        () => answeredOrder.length === 2,
+        "second approval submitted",
+        2000,
+      );
+      assert.deepEqual(answeredOrder, ["appr-1", "appr-2"]);
+    } finally {
+      await bridge.dispose();
+      for (const c of sseClients) c.end();
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});

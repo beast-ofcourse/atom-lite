@@ -420,6 +420,14 @@ export class TuiDaemonBridge {
   private _disposed = false;
   private disposePromise: Promise<void> | undefined;
 
+  private readonly uiPromptQueue: Array<{
+    key: string;
+    sessionId: string;
+    run: () => Promise<void>;
+  }> = [];
+  private readonly uiPromptActiveKeys = new Set<string>();
+  private uiPromptDraining = false;
+
   constructor(config: TuiDaemonBridgeInternalConfig) {
     this.client = config.client;
     this.resolved = config.resolved;
@@ -743,6 +751,7 @@ export class TuiDaemonBridge {
 
         case "approval.resolved": {
           const data = event.data as DaemonEventPayloads["approval.resolved"];
+          this.cancelQueuedUiPrompt("approval", data.id);
           this._runtime.handleDaemonEvent(event);
           this.safeInvoke(() => this.hooks.onApprovalResolved?.(data));
           break;
@@ -764,6 +773,7 @@ export class TuiDaemonBridge {
 
         case "question.resolved": {
           const data = event.data as DaemonEventPayloads["question.resolved"];
+          this.cancelQueuedUiPrompt("question", data.id);
           this._runtime.handleDaemonEvent(event);
           this.safeInvoke(() => this.hooks.onQuestionResolved?.(data));
           break;
@@ -801,6 +811,7 @@ export class TuiDaemonBridge {
         case "extension.ui.resolved": {
           const data =
             event.data as DaemonEventPayloads["extension.ui.resolved"];
+          this.cancelQueuedUiPrompt("extension-ui", data.id);
           this._runtime.handleDaemonEvent(event);
           this.safeInvoke(() => this.hooks.onExtensionUiResolved?.(data));
           break;
@@ -914,6 +925,56 @@ export class TuiDaemonBridge {
     }
   }
 
+  private cancelQueuedUiPrompt(
+    kind: "approval" | "question" | "extension-ui",
+    id: string,
+  ): void {
+    const key = `${kind}:${id}`;
+    const idx = this.uiPromptQueue.findIndex((entry) => entry.key === key);
+    if (idx !== -1) {
+      this.uiPromptQueue.splice(idx, 1);
+      this.uiPromptActiveKeys.delete(key);
+    }
+  }
+
+  private enqueueUiPrompt(
+    kind: "approval" | "question" | "extension-ui",
+    id: string,
+    sessionId: string,
+    run: () => Promise<void>,
+  ): void {
+    const key = `${kind}:${id}`;
+    if (this.uiPromptActiveKeys.has(key)) return;
+    this.uiPromptActiveKeys.add(key);
+    this.uiPromptQueue.push({ key, sessionId, run });
+    if (!this.uiPromptDraining) {
+      void this.drainUiPromptQueue();
+    }
+  }
+
+  private async drainUiPromptQueue(): Promise<void> {
+    if (this.uiPromptDraining) return;
+    this.uiPromptDraining = true;
+    try {
+      while (!this._disposed && this.uiPromptQueue.length > 0) {
+        const next = this.uiPromptQueue.shift()!;
+        try {
+          if (this._session.id !== next.sessionId) {
+            continue;
+          }
+          await next.run();
+        } finally {
+          this.uiPromptActiveKeys.delete(next.key);
+        }
+      }
+    } finally {
+      this.uiPromptDraining = false;
+      if (!this._disposed && this.uiPromptQueue.length > 0) {
+        void this.drainUiPromptQueue();
+      }
+    }
+  }
+
   private dispatchPendingPrompts(pending: SessionState["pending"]): void {
     for (const approval of pending.approvals) {
       this.dispatchApprovalRequest(approval);
@@ -930,13 +991,18 @@ export class TuiDaemonBridge {
     const hook = this.hooks.onApprovalRequest;
     if (!hook) return;
     const sessionId = this._session.id;
-    void Promise.resolve()
-      .then(() => hook(item))
-      .then(async (decision) => {
-        if (this._disposed || !isApprovalDecision(decision)) return;
+    this.enqueueUiPrompt("approval", item.id, sessionId, async () => {
+      try {
+        const decision = await hook(item);
+        if (
+          this._disposed ||
+          this._session.id !== sessionId ||
+          !isApprovalDecision(decision)
+        ) {
+          return;
+        }
         await this.client.approval(sessionId, item.id, decision, item.turnId);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (this._disposed) return;
         if (
           err instanceof AtomLiteApiError &&
@@ -946,20 +1012,26 @@ export class TuiDaemonBridge {
           return;
         }
         this.reportError(err);
-      });
+      }
+    });
   }
 
   private dispatchQuestionRequest(item: PendingQuestionView): void {
     const hook = this.hooks.onQuestionRequest;
     if (!hook) return;
     const sessionId = this._session.id;
-    void Promise.resolve()
-      .then(() => hook(item))
-      .then(async (answer) => {
-        if (this._disposed || !isQuestionAnswerBody(answer)) return;
+    this.enqueueUiPrompt("question", item.id, sessionId, async () => {
+      try {
+        const answer = await hook(item);
+        if (
+          this._disposed ||
+          this._session.id !== sessionId ||
+          !isQuestionAnswerBody(answer)
+        ) {
+          return;
+        }
         await this.client.question(sessionId, item.id, answer);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (this._disposed) return;
         if (
           err instanceof AtomLiteApiError &&
@@ -969,20 +1041,26 @@ export class TuiDaemonBridge {
           return;
         }
         this.reportError(err);
-      });
+      }
+    });
   }
 
   private dispatchExtensionUiRequest(item: PendingExtensionUiView): void {
     const hook = this.hooks.onExtensionUiRequest;
     if (!hook) return;
     const sessionId = this._session.id;
-    void Promise.resolve()
-      .then(() => hook(item))
-      .then(async (answer) => {
-        if (this._disposed || !isExtensionUiAnswerBody(answer)) return;
+    this.enqueueUiPrompt("extension-ui", item.id, sessionId, async () => {
+      try {
+        const answer = await hook(item);
+        if (
+          this._disposed ||
+          this._session.id !== sessionId ||
+          !isExtensionUiAnswerBody(answer)
+        ) {
+          return;
+        }
         await this.client.extensionUi(sessionId, item.id, answer);
-      })
-      .catch((err) => {
+      } catch (err) {
         if (this._disposed) return;
         if (
           err instanceof AtomLiteApiError &&
@@ -992,7 +1070,8 @@ export class TuiDaemonBridge {
           return;
         }
         this.reportError(err);
-      });
+      }
+    });
   }
 
   private applyState(next: SessionState): void {

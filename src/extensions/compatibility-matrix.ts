@@ -52,12 +52,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerCommand",
     status: "supported",
-    consumers: [{"file":"src/server/session-host.ts","line":2635}],
+    consumers: [{"file":"src/server/session-host.ts","line":2632}],
   },
   {
     method: "unregisterCommand",
     status: "supported",
-    consumers: [{"file":"src/server/session-host.ts","line":2635}],
+    consumers: [{"file":"src/server/session-host.ts","line":2632}],
   },
   {
     method: "on",
@@ -227,12 +227,12 @@ export const compatibilityMatrix: CompatibilityMatrixEntry[] = [
   {
     method: "registerProvider",
     status: "reduced",
-    consumers: [{"file":"src/server/session-runtime.ts","line":475}],
+    consumers: [{"file":"src/server/session-runtime.ts","line":479}],
   },
   {
     method: "unregisterProvider",
     status: "supported",
-    consumers: [{"file":"src/server/session-runtime.ts","line":475}],
+    consumers: [{"file":"src/server/session-runtime.ts","line":479}],
   },
   {
     method: "registerModel",
