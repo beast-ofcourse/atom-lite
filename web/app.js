@@ -222,6 +222,20 @@ const goalStatus = document.getElementById("goal-status");
 const goalCriteria = document.getElementById("goal-criteria");
 const goalConstraints = document.getElementById("goal-constraints");
 const goalReview = document.getElementById("goal-review");
+const goalFindings = document.getElementById("goal-findings");
+const goalActions = document.getElementById("goal-actions");
+const goalHistoryEl = document.getElementById("goal-history");
+const goalComposeOpenBtn = document.getElementById("goal-compose-open");
+const goalComposerForm = document.getElementById("goal-composer-form");
+const goalComposerStatement = document.getElementById(
+  "goal-composer-statement",
+);
+const goalComposerCriteria = document.getElementById("goal-composer-criteria");
+const goalComposerConstraints = document.getElementById(
+  "goal-composer-constraints",
+);
+const goalComposerDraftBtn = document.getElementById("goal-composer-draft");
+const goalComposerCancelBtn = document.getElementById("goal-composer-cancel");
 const goalReviewNoticeEl = document.getElementById("goal-review-notice");
 
 // Tool cards cap the visible tail, like the terminal caps live output. The
@@ -3364,30 +3378,128 @@ function syncGoalToggle() {
   goalToggle.title = `${open ? "Close" : "Open"} goal (Ctrl+J)`;
 }
 
+function openGoalComposerWeb() {
+  if (!goalComposerForm) return;
+  if (typeof openGoalTab === "function") openGoalTab();
+  if (goalComposerStatement) {
+    goalComposerStatement.value = currentGoal?.statement ?? "";
+  }
+  if (goalComposerCriteria) {
+    const items = Array.isArray(currentGoal?.items)
+      ? currentGoal.items
+      : (currentGoal?.criteria ?? []).map((t) => ({ text: t }));
+    goalComposerCriteria.value = items
+      .map((item) =>
+        item.check?.command
+          ? `${item.text} [cmd: ${item.check.command}]`
+          : item.text,
+      )
+      .join("\n");
+  }
+  if (goalComposerConstraints) {
+    goalComposerConstraints.value = currentGoal?.constraints ?? "";
+  }
+  goalComposerForm.hidden = false;
+  goalComposerStatement?.focus();
+}
+
+function submitGoalComposerWeb(draft) {
+  const statement = (goalComposerStatement?.value ?? "").trim();
+  if (!statement) {
+    showToast("Goal statement is required", "warn");
+    return;
+  }
+  const criteriaRaw = (goalComposerCriteria?.value ?? "")
+    .split(/\r?\n|;/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const constraints = (goalComposerConstraints?.value ?? "").trim();
+  send({
+    type: "goal",
+    body: {
+      action: "set",
+      statement,
+      ...(criteriaRaw.length ? { criteria: criteriaRaw } : {}),
+      ...(constraints ? { constraints } : {}),
+      ...(draft ? { draft: true } : {}),
+    },
+  });
+  if (goalComposerForm) goalComposerForm.hidden = true;
+}
+
+goalComposeOpenBtn?.addEventListener("click", () => {
+  if (goalComposerForm && !goalComposerForm.hidden) {
+    goalComposerForm.hidden = true;
+  } else {
+    openGoalComposerWeb();
+  }
+});
+goalComposerForm?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  submitGoalComposerWeb(false);
+});
+goalComposerDraftBtn?.addEventListener("click", () => {
+  submitGoalComposerWeb(true);
+});
+goalComposerCancelBtn?.addEventListener("click", () => {
+  if (goalComposerForm) goalComposerForm.hidden = true;
+});
+goalActions?.addEventListener("click", (e) => {
+  const btn = e.target?.closest?.("[data-goal-btn]");
+  if (!btn) return;
+  const action = btn.dataset.goalBtn;
+  if (!action) return;
+  if (action === "complete") {
+    send({ type: "goal", body: { action: "complete", force: true } });
+  } else {
+    send({ type: "goal", body: { action } });
+  }
+});
+
 function renderGoal() {
   if (!goalSection) return;
   goalSection.hidden = !currentGoal;
   if (!currentGoal) return;
-  goalStatement.textContent = currentGoal.statement ?? "";
-  goalStatus.textContent = `Status: ${currentGoal.status ?? "active"}`;
-  goalStatus.dataset.status = currentGoal.status ?? "active";
-  const criteria = Array.isArray(currentGoal.criteria)
-    ? currentGoal.criteria
-    : [];
+  const phase = currentGoal.phase ?? currentGoal.status ?? "active";
+  goalStatement.textContent =
+    currentGoal.statement || "(draft — no statement yet)";
+  goalStatus.textContent = `Status: ${phase}`;
+  goalStatus.dataset.status = phase;
+  const items =
+    Array.isArray(currentGoal.items) && currentGoal.items.length > 0
+      ? currentGoal.items
+      : (Array.isArray(currentGoal.criteria) ? currentGoal.criteria : []).map(
+          (text, idx) => ({
+            id: `c${idx + 1}`,
+            text: String(text),
+            status: currentGoal.status === "complete" ? "passed" : "pending",
+          }),
+        );
   goalCriteria.replaceChildren();
-  for (const criterion of criteria) {
-    const met = currentGoal.status === "complete";
+  const goalDone = phase === "complete" || currentGoal.status === "complete";
+  for (const item of items) {
+    const st = goalDone ? "completed" : (item.status ?? "pending");
+    const met = st === "completed" || st === "passed";
     const row = document.createElement("li");
     row.className = "goal-criterion";
-    row.dataset.status = met ? "completed" : "pending";
-    row.setAttribute("aria-label", `${met ? "Met" : "Not met"}: ${criterion}`);
+    row.dataset.status = st;
+    row.setAttribute(
+      "aria-label",
+      `${met ? "Met" : st === "failed" ? "Failed" : "Not met"}: ${item.text}`,
+    );
     const mark = document.createElement("span");
     mark.className = "goal-mark";
     mark.setAttribute("aria-hidden", "true");
     if (met) mark.append(icon("check", "icon"));
     const text = document.createElement("span");
     text.className = "goal-criterion-text";
-    text.textContent = String(criterion);
+    text.textContent = String(item.text);
+    if (item.check?.command) {
+      const chip = document.createElement("span");
+      chip.className = "goal-criterion-check";
+      chip.textContent = `cmd: ${item.check.command}`;
+      text.append(chip);
+    }
     row.append(mark, text);
     goalCriteria.append(row);
   }
@@ -3399,11 +3511,17 @@ function renderGoal() {
   if (goalReview) {
     if (review) {
       const label =
-        review.state === "armed" && review.lastVerdict
-          ? `failed (${review.lastVerdict})`
-          : review.state;
+        review.state === "passed" && review.provenance === "deterministic"
+          ? "deterministic checks passed"
+          : review.state === "armed" && review.lastVerdict
+            ? `failed (${review.lastVerdict})`
+            : review.state;
       const parts = [label];
-      if (review.state !== "armed" && review.lastVerdict)
+      if (
+        review.state !== "armed" &&
+        review.lastVerdict &&
+        review.provenance !== "deterministic"
+      )
         parts.push(review.lastVerdict);
       if (review.attempts > 0) parts.push(`attempts ${review.attempts}`);
       goalReview.textContent =
@@ -3415,6 +3533,44 @@ function renderGoal() {
       goalReview.textContent = "";
       goalReview.hidden = true;
     }
+  }
+  if (goalFindings) {
+    const lastRound = review?.rounds?.[review.rounds.length - 1];
+    const open =
+      lastRound && lastRound.verdict !== "PROMISE-DONE"
+        ? (lastRound.findings ?? [])
+        : [];
+    goalFindings.replaceChildren();
+    goalFindings.hidden = open.length === 0;
+    for (const f of open.slice(0, 6)) {
+      const li = document.createElement("li");
+      li.className = "goal-finding";
+      li.dataset.severity = f.severity ?? "P2";
+      const where = f.file
+        ? `${f.file}${f.line ? `:${f.line}` : ""}`
+        : "workspace";
+      li.textContent = `[${f.severity}] ${where}: ${f.issue}${f.fix ? ` — Fix: ${f.fix}` : ""}`;
+      goalFindings.append(li);
+    }
+  }
+  if (goalActions) {
+    const startBtn = goalActions.querySelector('[data-goal-btn="start"]');
+    const pauseBtn = goalActions.querySelector('[data-goal-btn="pause"]');
+    const resumeBtn = goalActions.querySelector('[data-goal-btn="resume"]');
+    const verifyBtn = goalActions.querySelector('[data-goal-btn="verify"]');
+    if (startBtn) startBtn.hidden = phase !== "draft";
+    if (pauseBtn)
+      pauseBtn.hidden =
+        phase === "paused" || phase === "complete" || phase === "draft";
+    if (resumeBtn)
+      resumeBtn.hidden = phase !== "paused" && phase !== "needs_attention";
+    if (verifyBtn) verifyBtn.hidden = phase === "complete" || phase === "draft";
+  }
+  if (goalHistoryEl) {
+    const hist = currentGoal.history ?? [];
+    goalHistoryEl.textContent =
+      hist.length > 0 ? `History: ${hist.length} completed in session` : "";
+    goalHistoryEl.hidden = hist.length === 0;
   }
 }
 
@@ -5078,57 +5234,164 @@ const COMMANDS = [
   {
     name: "goal",
     description:
-      "Goal: set, criteria, constraints, pause, resume, clear, complete, status",
+      'Goal: /goal <statement> [--criteria "a;b"] [--check "cmd"] [--draft] | pause | resume | start | verify | complete | clear | new',
     run(args) {
       const rest = String(args ?? "").trim();
       const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest);
-      const action = (match?.[1] ?? "status").toLowerCase();
+      const first = (match?.[1] ?? "status").toLowerCase();
       const value = (match?.[2] ?? "").trim();
-      if (action === "set") {
-        if (!value) {
-          showToast("Usage: /goal set <statement>", "warn");
-          return;
+      const singleWord = !value;
+
+      const parseSetArgs = (raw, forcedDraft) => {
+        const tokens = [];
+        let i = 0;
+        while (i < raw.length) {
+          while (i < raw.length && /\s/.test(raw[i])) i++;
+          if (i >= raw.length) break;
+          if (raw[i] === '"' || raw[i] === "'") {
+            const q = raw[i++];
+            let buf = "";
+            while (i < raw.length && raw[i] !== q) {
+              if (raw[i] === "\\" && raw[i + 1] === q) {
+                buf += q;
+                i += 2;
+              } else buf += raw[i++];
+            }
+            if (raw[i] === q) i++;
+            tokens.push({ v: buf, q: true });
+          } else {
+            let buf = "";
+            while (i < raw.length && !/\s/.test(raw[i])) buf += raw[i++];
+            tokens.push({ v: buf, q: false });
+          }
         }
-        send({ type: "set_goal", statement: value });
-      } else if (action === "criteria") {
+        const stmt = [];
+        const criteria = [];
+        let constraints;
+        let draft = forcedDraft;
+        for (let t = 0; t < tokens.length; t++) {
+          const tok = tokens[t];
+          if (!tok.q && tok.v === "--draft") {
+            draft = true;
+            continue;
+          }
+          if (!tok.q && tok.v === "--criteria" && t + 1 < tokens.length) {
+            for (const c of tokens[++t].v.split(/\r?\n|;/)) {
+              const s = c.trim();
+              if (s) criteria.push(s);
+            }
+            continue;
+          }
+          if (!tok.q && tok.v === "--check" && t + 1 < tokens.length) {
+            const cmd = tokens[++t].v.trim();
+            if (cmd) {
+              criteria.push({
+                text: cmd,
+                check: { kind: "command", command: cmd },
+              });
+            }
+            continue;
+          }
+          if (!tok.q && tok.v === "--constraints" && t + 1 < tokens.length) {
+            constraints = tokens[++t].v.trim();
+            continue;
+          }
+          stmt.push(tok.v);
+        }
+        return {
+          statement: stmt.join(" ").trim(),
+          criteria,
+          constraints,
+          draft,
+        };
+      };
+
+      if (singleWord && (first === "new" || first === "edit")) {
+        openGoalComposerWeb();
+        return;
+      }
+      if (singleWord && first === "status") {
+        showToast(
+          currentGoal
+            ? `Goal: ${currentGoal.statement} (${currentGoal.phase ?? currentGoal.status})`
+            : "No goal set.",
+        );
+        return;
+      }
+      if (singleWord && first === "history") {
+        const hist = currentGoal?.history ?? [];
+        showToast(
+          hist.length
+            ? `Completed goals: ${hist.map((h) => h.statement).join("; ")}`
+            : "No completed goals in this session.",
+        );
+        return;
+      }
+      if (
+        singleWord &&
+        (first === "pause" ||
+          first === "resume" ||
+          first === "start" ||
+          first === "verify" ||
+          first === "clear")
+      ) {
+        send({ type: "goal", body: { action: first } });
+        return;
+      }
+      if (first === "criteria") {
         const criteria = value
-          .split(/[;,]/)
+          .split(/\r?\n|;/)
           .map((item) => item.trim())
           .filter(Boolean);
         if (!criteria.length) {
-          showToast("Usage: /goal criteria <a;b>", "warn");
+          showToast("Usage: /goal criteria <a; b>", "warn");
           return;
         }
-        send({ type: "set_goal_criteria", criteria });
-      } else if (action === "constraints") {
-        if (!value) {
-          showToast("Usage: /goal constraints <text>", "warn");
-          return;
-        }
-        send({ type: "set_goal_constraints", constraints: value });
-      } else if (
-        action === "pause" ||
-        action === "resume" ||
-        action === "clear" ||
-        action === "complete"
-      ) {
-        const force =
-          action === "complete" &&
-          (value === "--force" || value.startsWith("--force "));
-        send({
-          type: "goal_action",
-          action,
-          ...(force ? { force: true } : {}),
-        });
-      } else if (action === "status") {
-        showToast(
-          currentGoal
-            ? `Goal: ${currentGoal.statement} (${currentGoal.status})`
-            : "No goal set.",
-        );
-      } else {
-        showToast(`Unknown /goal form: ${action}`, "warn");
+        send({ type: "goal", body: { action: "criteria", criteria } });
+        return;
       }
+      if (first === "constraints") {
+        send({
+          type: "goal",
+          body: { action: "constraints", constraints: value },
+        });
+        return;
+      }
+      if (first === "complete") {
+        const force = value === "--force" || value.startsWith("--force ");
+        const evidence = force ? value.slice("--force".length).trim() : value;
+        send({
+          type: "goal",
+          body: {
+            action: "complete",
+            ...(force ? { force: true } : {}),
+            ...(evidence ? { evidence } : {}),
+          },
+        });
+        return;
+      }
+      const rawBody =
+        first === "set" || first === "draft" || first === "--" ? value : rest;
+      const parsed = parseSetArgs(rawBody, first === "draft");
+      if (!parsed.statement) {
+        showToast(
+          'Usage: /goal <statement> [--criteria "a;b"] [--check "cmd"]',
+          "warn",
+        );
+        return;
+      }
+      send({
+        type: "goal",
+        body: {
+          action: "set",
+          statement: parsed.statement,
+          ...(parsed.criteria.length ? { criteria: parsed.criteria } : {}),
+          ...(parsed.constraints !== undefined
+            ? { constraints: parsed.constraints }
+            : {}),
+          ...(parsed.draft ? { draft: true } : {}),
+        },
+      });
     },
   },
   {
@@ -5365,16 +5628,23 @@ function handleEvent(event) {
       renderGoal();
       break;
     case "goal_review_started":
-      goalReviewNotice = "Background reviewer agent running — do not interrupt";
+      goalReviewNotice =
+        event.tier === "checks"
+          ? "Running deterministic goal checks…"
+          : "Background CodeMode reviewer agent running — do not interrupt";
       renderGoalReviewNotice();
       break;
     case "goal_review_verdict":
       goalReviewNotice = event.exhausted
-        ? `goal review exhausted: goal remains active and unverified — /goal resume to re-verify, /goal complete to accept, /goal clear to drop`
+        ? `goal review exhausted: goal needs attention — /goal resume to re-verify, /goal verify to re-check, /goal complete to accept, /goal clear to drop`
         : event.verdict === "PROMISE-DONE"
-          ? `goal review: PROMISE-DONE (round ${event.round})${event.summary ? ` — ${event.summary}` : ""}`
+          ? event.deterministic
+            ? `goal verified (deterministic): ${event.summary || "all checks passed"}`
+            : `goal review: PROMISE-DONE (round ${event.round})${event.summary ? ` — ${event.summary}` : ""}`
           : event.verdict === "NOT-YET"
-            ? `goal review: NOT-YET (round ${event.round}) — findings returned to agent`
+            ? event.deterministic
+              ? `goal checks failed (round ${event.round}) — output returned to agent`
+              : `goal review: NOT-YET (round ${event.round}) — findings returned to agent`
             : `goal review: inconclusive (round ${event.round})${event.reason ? ` — ${event.reason}` : ""}`;
       renderGoalReviewNotice();
       break;

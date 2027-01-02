@@ -10,6 +10,7 @@ import {
 import { formatMcpStatus } from "../mcp/format.js";
 import type { McpServerStatus } from "../mcp/types.js";
 import { QUESTION_UNAVAILABLE } from "../runtime/questions.js";
+import type { GoalCriterionInput, GoalState } from "../runtime/goal.js";
 import type {
   CreateSessionBody,
   DaemonEvent,
@@ -70,6 +71,12 @@ export interface HeadlessRunOptions {
   timeBudgetSec?: number;
   /** One-run extension sources (`-e` / `--extension`). */
   extensions?: { paths?: string[]; npm?: string[]; git?: string[] };
+  /** Optional goal contract to attach and verify (`--goal`, `--criteria`, `--check`, `--constraints`). */
+  goal?: {
+    statement: string;
+    criteria?: (string | GoalCriterionInput)[];
+    constraints?: string;
+  };
   /** Emit a single `{ result, sessionId }` JSON line (`--json`). */
   jsonMode?: boolean;
   /** Emit NDJSON event stream ending with `{ type: "result", result, sessionId }` (`--mode json`). */
@@ -473,11 +480,24 @@ export async function runHeadlessOverDaemon(
     writeStdout(`${JSON.stringify(record)}\n`);
   };
 
-  const emitResult = (result: string, sessionId: string): void => {
+  const emitResult = (
+    result: string,
+    sessionId: string,
+    goalState?: GoalState | null,
+  ): void => {
     if (jsonEventStream) {
-      writeJsonLine({ type: "result", result, sessionId });
+      writeJsonLine({
+        type: "result",
+        result,
+        sessionId,
+        ...(goalState !== undefined ? { goal: goalState } : {}),
+      });
     } else if (jsonMode) {
-      writeJsonLine({ result, sessionId });
+      writeJsonLine({
+        result,
+        sessionId,
+        ...(goalState !== undefined ? { goal: goalState } : {}),
+      });
     } else {
       writeStdout(`${result}\n`);
     }
@@ -928,12 +948,33 @@ export async function runHeadlessOverDaemon(
       throw new Error("USER_CANCELLED");
     }
 
+    let targetTurnFromGoal: string | undefined;
+    const goalPromptOnly =
+      Boolean(options.goal?.statement?.trim()) &&
+      effectivePrompt.trim().length === 0;
+    if (options.goal?.statement?.trim()) {
+      const goalRes = await activeClient.goal(sessionId, {
+        action: "set",
+        statement: options.goal.statement.trim(),
+        ...(options.goal.criteria && options.goal.criteria.length > 0
+          ? { criteria: options.goal.criteria }
+          : {}),
+        ...(options.goal.constraints
+          ? { constraints: options.goal.constraints }
+          : {}),
+        autoStart: goalPromptOnly,
+      });
+      targetTurnFromGoal = goalRes.turnId;
+    }
+
     const allowEmpty = effectivePrompt.trim().length === 0;
-    const inputRes = await activeClient.input(
-      sessionId,
-      allowEmpty ? " " : effectivePrompt,
-      allowEmpty ? { allowEmpty: true } : undefined,
-    );
+    const inputRes = targetTurnFromGoal
+      ? { queued: false, turnId: targetTurnFromGoal }
+      : await activeClient.input(
+          sessionId,
+          allowEmpty ? " " : effectivePrompt,
+          allowEmpty ? { allowEmpty: true } : undefined,
+        );
 
     if (!inputRes.queued && inputRes.turnId) {
       targetTurnId = inputRes.turnId;
@@ -963,6 +1004,12 @@ export async function runHeadlessOverDaemon(
     turnInFlight = false;
 
     if (completed.outcome === "completed") {
+      if (options.goal?.statement?.trim()) {
+        const snap = await activeClient.getSession(sessionId).catch(() => null);
+        const finalGoal = snap?.session.goal ?? null;
+        emitResult(completed.result ?? "", sessionId, finalGoal);
+        return finalGoal?.phase === "complete" ? 0 : 2;
+      }
       emitResult(completed.result ?? "", sessionId);
       return 0;
     }

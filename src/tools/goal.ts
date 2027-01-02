@@ -7,6 +7,7 @@ const ArgsSchema = z
   .object({
     action: z.enum(["read", "complete"]),
     evidence: z.string().optional(),
+    criteriaEvidence: z.record(z.string(), z.string()).optional(),
   })
   .strict();
 
@@ -23,7 +24,7 @@ export const goalTool: Tool = {
   definition: {
     name: "goal",
     description:
-      "Read the session goal or request completion with evidence. The statement, criteria, status, and constraints are user-owned; this tool cannot change them. Completion is approved only when every success criterion is backed by the evidence you supply, and — when an independent reviewer is configured — only after that review returns PROMISE-DONE at the end of the turn.",
+      "Read the session goal (including criterion IDs, live check statuses, and review findings) or request completion with evidence. The statement, criteria, status, and constraints are user-owned; this tool cannot change them. Supply per-criterion evidence via `criteriaEvidence` (keyed by criterion id like `c1`) or `evidence`. Completion is approved only after deterministic checks and — when configured — independent review return PROMISE-DONE.",
     parameters: {
       type: "object",
       properties: {
@@ -34,7 +35,13 @@ export const goalTool: Tool = {
         evidence: {
           type: "string",
           description:
-            "Text showing how each remaining success criterion was met.",
+            "Summary text showing how each remaining success criterion was met.",
+        },
+        criteriaEvidence: {
+          type: "object",
+          description:
+            "Map of criterion id (e.g. 'c1') or text to concrete evidence showing how it was satisfied.",
+          additionalProperties: { type: "string" },
         },
       },
       required: ["action"],
@@ -60,11 +67,20 @@ export const goalTool: Tool = {
       return {
         toolCallId: call.id,
         name: "goal",
-        content: JSON.stringify({ available: true, goal }),
+        content: JSON.stringify({
+          available: true,
+          goal,
+          history: store.getHistory(),
+        }),
       };
     }
 
-    const check = checkGoalCompletion(goal, parsed.data.evidence);
+    const hasChecks = goal.items.some((i) => i.check?.kind === "command");
+    const requiresGate = Boolean(ctx.goalReviewConfigured) || hasChecks;
+    const check = checkGoalCompletion(goal, parsed.data.evidence, {
+      criteriaEvidence: parsed.data.criteriaEvidence,
+      skipCommandChecks: hasChecks,
+    });
     if (!check.complete) {
       return {
         toolCallId: call.id,
@@ -77,7 +93,7 @@ export const goalTool: Tool = {
         isError: true,
       };
     }
-    if (ctx.goalReviewConfigured) {
+    if (requiresGate) {
       return {
         toolCallId: call.id,
         name: "goal",
@@ -85,7 +101,10 @@ export const goalTool: Tool = {
           available: true,
           completed: false,
           pendingReview: true,
-          goal: store.requestCompletion(parsed.data.evidence),
+          goal: store.requestCompletion(
+            parsed.data.evidence,
+            parsed.data.criteriaEvidence,
+          ),
         }),
       };
     }

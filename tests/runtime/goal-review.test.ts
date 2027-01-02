@@ -8,8 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildGoalReviewPacket,
+  captureGitHeadAsync,
+  collectChangeEvidenceAsync,
   computeWorkFingerprint,
+  computeWorkFingerprintAsync,
   parseGoalVerdict,
+  runGoalChecks,
   validateGoalVerdict,
 } from "../../dist/runtime/goal-review.js";
 import { GoalStore } from "../../dist/runtime/goal.js";
@@ -364,4 +368,170 @@ test("work fingerprint tracks untracked files in a git workspace", () => {
   assert.equal(computeWorkFingerprint(dir), first);
   writeFileSync(file, "two");
   assert.notEqual(computeWorkFingerprint(dir), first);
+});
+
+test("work fingerprint and change evidence track commits between review rounds", async () => {
+  const version = spawnSync("git", ["--version"], { encoding: "utf8" });
+  if (version.status !== 0) return;
+  const dir = mkdtempSync(join(tmpdir(), "goal-fingerprint-commit-"));
+  const run = (...args: string[]) =>
+    spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  assert.equal(run("init", "-q").status, 0);
+  run("config", "user.email", "test@example.com");
+  run("config", "user.name", "Test User");
+  writeFileSync(join(dir, "app.txt"), "v1\n");
+  run("add", "app.txt");
+  assert.equal(run("commit", "-q", "-m", "initial").status, 0);
+
+  const baseHead = await captureGitHeadAsync(dir);
+  assert.ok(baseHead);
+  const fp1 = await computeWorkFingerprintAsync(dir, [], { baseHead });
+
+  // Commit a fix so working tree is completely clean again.
+  writeFileSync(join(dir, "app.txt"), "v2-fixed\n");
+  run("add", "app.txt");
+  assert.equal(run("commit", "-q", "-m", "fix bug").status, 0);
+
+  const fp2 = await computeWorkFingerprintAsync(dir, [], { baseHead });
+  assert.notEqual(
+    fp2,
+    fp1,
+    "committing between rounds must change fingerprint",
+  );
+  assert.notEqual(computeWorkFingerprint(dir, [], baseHead), fp1);
+
+  const ev = await collectChangeEvidenceAsync(dir, [], { baseHead });
+  assert.ok(ev.currentHead && ev.currentHead !== baseHead);
+  assert.match(ev.changeEvidence, /fix bug/);
+  assert.match(ev.changeEvidence, /\+v2-fixed/);
+});
+
+test("validator matches criteria by stable id as well as text", () => {
+  const expected = [
+    { id: "c1", text: "All unit tests pass without regressions" },
+    { id: "c2", text: "Documentation is updated" },
+  ];
+  const result = validateGoalVerdict(
+    {
+      verdict: "PROMISE-DONE",
+      criteria: [
+        { id: "c1", met: true, evidence: "Tier-1 npm test exit 0" },
+        {
+          id: "c2",
+          criterion: "docs updated",
+          met: true,
+          evidence: "docs/goals.md:10",
+        },
+      ],
+      findings: [],
+      summary: "verified by id",
+    },
+    expected,
+  );
+  assert.equal(result.verdict, "PROMISE-DONE");
+});
+
+test("runGoalChecks executes Tier-1 command criteria and streams results", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "goal-checks-"));
+  const store = new GoalStore();
+  store.set("Ship it", {
+    criteria: [
+      {
+        text: "echo ok",
+        check: { kind: "command", command: "echo check-pass" },
+      },
+      {
+        text: "must fail",
+        check: { kind: "command", command: "echo check-boom >&2; exit 2" },
+      },
+      { text: "semantic only" },
+    ],
+  });
+  const started: string[] = [];
+  const finished: string[] = [];
+  const res = await runGoalChecks({
+    workspace: dir,
+    items: store.get()!.items,
+    signal: new AbortController().signal,
+    onCriterionStart: (item) => started.push(item.id),
+    onCriterionResult: (item, r) => finished.push(`${item.id}:${r.passed}`),
+  });
+  assert.equal(res.ranCount, 2);
+  assert.equal(res.allPassed, false);
+  assert.deepEqual(started, ["c1", "c2"]);
+  assert.deepEqual(finished, ["c1:true", "c2:false"]);
+  assert.equal(res.results[0]?.exitCode, 0);
+  assert.match(res.results[0]?.outputTail ?? "", /check-pass/);
+  assert.equal(res.results[1]?.exitCode, 2);
+  assert.match(res.results[1]?.outputTail ?? "", /check-boom/);
+});
+
+test("validator rejects cross-aliased criterion entry attempting to satisfy two criteria at once", () => {
+  const result = validateGoalVerdict(
+    {
+      verdict: "PROMISE-DONE",
+      criteria: [
+        {
+          id: "c2",
+          criterion: "tests pass",
+          met: true,
+          evidence: "only one crafted entry",
+        },
+      ],
+      findings: [],
+      summary: "crafted",
+    },
+    [
+      { id: "c1", text: "tests pass" },
+      { id: "c2", text: "docs updated" },
+    ],
+  );
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.match(result.reason ?? "", /ambiguous criterion entry/);
+});
+
+test("computeWorkFingerprintAsync hashes full file contents beyond 512 KiB", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "goal-large-fp-"));
+  const bigFile = join(dir, "big.bin");
+  const prefix = "a".repeat(600 * 1024);
+  writeFileSync(bigFile, prefix + "tail-v1");
+  const fp1 = await computeWorkFingerprintAsync(dir, [bigFile]);
+  writeFileSync(bigFile, prefix + "tail-v2");
+  const fp2 = await computeWorkFingerprintAsync(dir, [bigFile]);
+  assert.notEqual(
+    fp2,
+    fp1,
+    "edits beyond 512 KiB must still change the work fingerprint",
+  );
+});
+
+test("runGoalChecks escalates to SIGKILL when a timed-out check ignores SIGTERM", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "goal-check-sigkill-"));
+  const store = new GoalStore();
+  store.set("Timeout test", {
+    criteria: [
+      {
+        text: "ignores sigterm",
+        check: {
+          kind: "command",
+          command: "trap '' TERM; sleep 30",
+          timeoutMs: 120,
+        },
+      },
+    ],
+  });
+  const started = Date.now();
+  const res = await runGoalChecks({
+    workspace: dir,
+    items: store.get()!.items,
+    signal: new AbortController().signal,
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(res.allPassed, false);
+  assert.equal(res.results[0]?.timedOut, true);
+  assert.ok(
+    elapsed < 5_000,
+    `expected bounded escalation kill, took ${elapsed}ms`,
+  );
 });

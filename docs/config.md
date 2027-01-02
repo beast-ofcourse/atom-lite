@@ -876,6 +876,17 @@ declaration with the same id wins. Manage these entries with
 `atom-lite extension install`, `remove`, `enable`, and `disable`; see
 [Extensions](./extensions.md#install).
 
+## `goal`
+
+Verification budgets and isolation defaults for `/goal` and headless `--goal` runs. See [Goals](./goals.md).
+
+| Key                  | Type                 | Default | Description                                                                               |
+| -------------------- | -------------------- | ------- | ----------------------------------------------------------------------------------------- |
+| `maxReviewRounds`    | integer (`1..5`)     | `2`     | Maximum independent Tier-2 LLM review rounds per verification episode.                    |
+| `maxCheckFixRounds`  | integer (`0..10`)    | `3`     | Maximum deterministic Tier-1 check fix rounds per turn before escalating.                 |
+| `reviewerTimeoutSec` | integer (`15..1800`) | `300`   | Timeout in seconds for one independent reviewer run.                                      |
+| `reviewerAllowWeb`   | boolean              | `false` | Expose `websearch` and `webfetch` to the independent goal reviewer (disabled by default). |
+
 ## Environment variables
 
 | Variable                | Effect                                                                                                                                                                                                                        |

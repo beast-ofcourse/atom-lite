@@ -15,8 +15,13 @@ function harness() {
   const session = { id: "s1", workspace: "/w", provider: "fake", messages: [] };
   const runtime = {
     getGoal: () => goalStore.get(),
-    setGoal: (statement: string) => goalStore.set(statement),
-    setGoalCriteria: (criteria: string[]) => goalStore.setCriteria(criteria),
+    getGoalHistory: () => goalStore.getHistory(),
+    setGoal: (statement: string, _session?: unknown, opts?: any) =>
+      goalStore.set(statement, opts),
+    startGoal: () => goalStore.start(),
+    setGoalCriteria: (criteria: any[]) => goalStore.setCriteria(criteria),
+    addGoalCriterion: (criterion: any) => goalStore.addCriterion(criterion),
+    removeGoalCriterion: (id: string) => goalStore.removeCriterion(id),
     setGoalConstraints: (value: string) => goalStore.setConstraints(value),
     pauseGoal: () => goalStore.pause(),
     resumeGoal: () => goalStore.resume(),
@@ -114,13 +119,13 @@ test("goal set, criteria, and constraints update user-owned fields", async () =>
 });
 
 test("bare invocation and status report statement, criteria, and status", async () => {
-  const h = await goal("set Ship the feature");
+  const h = await goal("Ship the feature");
   await goal("criteria tests pass", h);
   const bare = await goal("", h);
   const output = bare.lines[bare.lines.length - 1];
   assert.match(output, /Goal: Ship the feature/);
   assert.match(output, /Status: active/);
-  assert.match(output, /- tests pass/);
+  assert.match(output, /\[ \] \(c1\) tests pass/);
 });
 
 test("pause, resume, and clear change runtime state", async () => {
@@ -242,8 +247,30 @@ test("status shows review state and the no-criteria warning", async () => {
   assert.match(statusText, /Review exhausted/);
 });
 
-test("unknown subcommands return usage", async () => {
-  const h = await goal("bogus");
-  assert.match(h.lines[0], /unknown goal subcommand: bogus/);
-  assert.match(h.lines[1], /usage: \/goal/);
+test("direct /goal <statement> works without set, supports inline flags, and avoids verb collisions", async () => {
+  const direct = await goal(
+    'Ship login fix --criteria "docs updated" --check "npm test" --constraints "no deps" --draft',
+  );
+  assert.equal(direct.goalStore.get()?.statement, "Ship login fix");
+  assert.equal(direct.goalStore.get()?.phase, "draft");
+  assert.equal(direct.goalStore.get()?.items.length, 2);
+  assert.equal(direct.goalStore.get()?.items[1]?.check?.command, "npm test");
+  assert.equal(direct.goalStore.get()?.constraints, "no deps");
+  assert.equal(
+    direct.calls.some((c) => c.startsWith("turn:")),
+    false,
+    "draft goal should not auto-start turn",
+  );
+
+  // Single-word control verb with trailing words sets a goal instead of erroring.
+  const verbPhrase = await goal("pause the background poller");
+  assert.equal(
+    verbPhrase.goalStore.get()?.statement,
+    "pause the background poller",
+  );
+  assert.ok(verbPhrase.calls.includes("turn:pause the background poller"));
+
+  // Missing arguments for flag-bearing subcommands still print usage.
+  const emptySet = await goal("set");
+  assert.match(emptySet.lines[0], /usage: \/goal/);
 });

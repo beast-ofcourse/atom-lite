@@ -10,7 +10,11 @@ import type {
   ApprovalMode,
   ApprovalRequest,
 } from "../runtime/approvals.js";
-import type { GoalState } from "../runtime/goal.js";
+import type {
+  GoalCriterionInput,
+  GoalHistoryEntry,
+  GoalState,
+} from "../runtime/goal.js";
 import type { QuestionOutcome, QuestionPrompt } from "../runtime/questions.js";
 import type { SubagentTranscript } from "../runtime/subagent-transcript.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
@@ -247,6 +251,7 @@ export interface SessionState {
   turnId: string | null;
   phase?: AgentTurnPhase;
   goal: GoalState | null;
+  goalHistory?: GoalHistoryEntry[];
   context?: ContextUsage;
   contextDetails?: ContextDetails;
   usage?: SessionUsageSnapshot;
@@ -286,17 +291,36 @@ export interface CreateSessionBody {
 export interface GoalMutationBody {
   action:
     | "set"
+    | "start"
     | "criteria"
+    | "add_criterion"
+    | "remove_criterion"
     | "constraints"
     | "pause"
     | "resume"
+    | "verify"
     | "clear"
     | "complete";
   statement?: string;
-  criteria?: string[];
+  criteria?: (string | GoalCriterionInput)[];
+  criterion?: string | GoalCriterionInput;
+  criterionId?: string;
   constraints?: string;
+  draft?: boolean;
+  autoStart?: boolean;
   force?: boolean;
   evidence?: string;
+  criteriaEvidence?: Record<string, string>;
+}
+
+export interface GoalMutationResponse {
+  session: SessionState;
+  turnId?: string;
+  verification?: {
+    ok: boolean;
+    verdict: string;
+    summary: string;
+  };
 }
 
 export interface AttachmentUploadBody {

@@ -11,6 +11,7 @@ import type {
   DaemonEventPayloads,
   DirectoryListing,
   GoalMutationBody,
+  GoalMutationResponse,
   ProviderConnectResult,
   SessionExportResponse,
   SessionGetResponse,
@@ -718,8 +719,8 @@ export class AtomLiteClient {
   async goal(
     id: string,
     body: GoalMutationBody,
-  ): Promise<{ session: SessionState; turnId?: string }> {
-    return this.request<{ session: SessionState; turnId?: string }>(
+  ): Promise<GoalMutationResponse> {
+    return this.request<GoalMutationResponse>(
       "POST",
       `/api/sessions/${encodeSegment(id)}/goal`,
       { body },

@@ -727,7 +727,64 @@
         <div class="goal-inner">
           <header class="goal-head">
             <h2 class="goal-panel-title">Goal</h2>
+            <button
+              class="goal-btn goal-btn-ghost"
+              id="goal-compose-open"
+              type="button"
+              title="Create or edit goal (/goal new)"
+            >
+              New / Edit
+            </button>
           </header>
+          <form class="goal-composer" id="goal-composer-form" hidden>
+            <label class="goal-field-label" for="goal-composer-statement">
+              Statement
+            </label>
+            <input
+              class="goal-field-input"
+              id="goal-composer-statement"
+              type="text"
+              placeholder="Ship the login fix"
+              required
+            />
+            <label class="goal-field-label" for="goal-composer-criteria">
+              Criteria (one per line or ; — optional [cmd: npm test])
+            </label>
+            <textarea
+              class="goal-field-textarea"
+              id="goal-composer-criteria"
+              rows="3"
+              placeholder="tests pass [cmd: npm test]&#10;docs updated"
+            ></textarea>
+            <label class="goal-field-label" for="goal-composer-constraints">
+              Constraints (optional)
+            </label>
+            <input
+              class="goal-field-input"
+              id="goal-composer-constraints"
+              type="text"
+              placeholder="no new dependencies"
+            />
+            <div class="goal-actions">
+              <button
+                class="goal-btn goal-btn-primary"
+                type="submit"
+                data-mode="start"
+              >
+                Save &amp; Start
+              </button>
+              <button class="goal-btn" id="goal-composer-draft" type="button">
+                Save Draft
+              </button>
+              <button
+                class="goal-btn goal-btn-ghost"
+                id="goal-composer-cancel"
+                type="button"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
           <section
             class="goal-section"
             id="goal-section"
@@ -744,6 +801,47 @@
             ></ul>
             <p class="goal-constraints" id="goal-constraints" hidden></p>
             <p class="goal-review" id="goal-review" hidden></p>
+            <ul
+              class="goal-findings"
+              id="goal-findings"
+              aria-label="Open review findings"
+              hidden
+            ></ul>
+            <div class="goal-actions" id="goal-actions">
+              <button
+                class="goal-btn goal-btn-primary"
+                type="button"
+                data-goal-btn="start"
+                hidden
+              >
+                Start
+              </button>
+              <button class="goal-btn" type="button" data-goal-btn="verify">
+                Verify
+              </button>
+              <button class="goal-btn" type="button" data-goal-btn="pause">
+                Pause
+              </button>
+              <button
+                class="goal-btn"
+                type="button"
+                data-goal-btn="resume"
+                hidden
+              >
+                Resume
+              </button>
+              <button class="goal-btn" type="button" data-goal-btn="complete">
+                Complete
+              </button>
+              <button
+                class="goal-btn goal-btn-ghost"
+                type="button"
+                data-goal-btn="clear"
+              >
+                Clear
+              </button>
+            </div>
+            <p class="goal-history" id="goal-history" hidden></p>
           </section>
         </div>
       </aside>

@@ -9,7 +9,11 @@ import {
   withBackground,
   type Color,
 } from "./panel.js";
-import { formatGoalReviewLine, type GoalState } from "../runtime/goal.js";
+import {
+  formatGoalReviewLine,
+  type GoalCriterion,
+  type GoalState,
+} from "../runtime/goal.js";
 
 function wrap(text: string, width: number): string[] {
   if (width <= 0) return [];
@@ -30,7 +34,17 @@ function wrap(text: string, width: number): string[] {
   return lines;
 }
 
-/** Side panel showing the durable goal. */
+function panelCriterionMark(
+  item: GoalCriterion,
+  goalComplete: boolean,
+): string {
+  if (item.status === "passed" || goalComplete) return "x";
+  if (item.status === "failed") return "!";
+  if (item.status === "running") return "~";
+  return " ";
+}
+
+/** Side panel showing the durable goal, per-criterion status, and review findings. */
 export class GoalPanel implements Component {
   private goal: GoalState | null = null;
   private theme: Theme = darkTheme;
@@ -77,38 +91,96 @@ export class GoalPanel implements Component {
     const border: Color = tokens.border;
     const inner = Math.max(1, w - 2);
     const rows: string[] = [panelTop("Goal", w, border)];
-    const push = (text: string): void => {
+    const push = (text: string, style?: Color): void => {
       for (const line of wrap(text, inner)) {
-        rows.push(panelRow(line, w, border));
+        rows.push(panelRow(style ? style(line) : line, w, border));
       }
     };
 
     if (this.goal) {
+      const phase = this.goal.phase ?? this.goal.status;
+      const statusLabel =
+        phase === "needs_attention"
+          ? "needs_attention"
+          : phase === "draft"
+            ? "draft"
+            : phase === "verifying"
+              ? "verifying"
+              : this.goal.status;
       const statusStyle =
-        this.goal.status === "paused"
+        phase === "paused" || phase === "needs_attention" || phase === "draft"
           ? tokens.warning
-          : this.goal.status === "complete"
+          : phase === "complete"
             ? tokens.success
             : tokens.accent;
-      push(`Statement: ${this.goal.statement}`);
-      rows.push(
-        panelRow(statusStyle(`Status: ${this.goal.status}`), w, border),
-      );
+
+      push(`Statement: ${this.goal.statement || "(draft)"}`);
+      rows.push(panelRow(statusStyle(`Status: ${statusLabel}`), w, border));
+
       if (this.goal.review) {
         push(`Review: ${formatGoalReviewLine(this.goal.review)}`);
         if (this.goal.review.lastSummary) {
-          push(this.goal.review.lastSummary);
+          push(this.goal.review.lastSummary, tokens.dim);
         }
       }
-      if (this.goal.criteria.length) {
+
+      const items: GoalCriterion[] =
+        Array.isArray(this.goal.items) && this.goal.items.length > 0
+          ? this.goal.items
+          : (this.goal.criteria ?? []).map((text, idx) => ({
+              id: `c${idx + 1}`,
+              text,
+              status: "pending" as const,
+            }));
+
+      if (items.length > 0) {
+        const goalComplete =
+          this.goal.phase === "complete" || this.goal.status === "complete";
         push("Success criteria:");
-        for (const criterion of this.goal.criteria) {
-          const mark = this.goal.status === "complete" ? "x" : " ";
-          push(`  [${mark}] ${criterion}`);
+        for (const item of items) {
+          const mark = panelCriterionMark(item, goalComplete);
+          const checkTag = item.check ? " [cmd]" : "";
+          const rowStyle =
+            mark === "x"
+              ? tokens.success
+              : mark === "!"
+                ? tokens.error
+                : mark === "~"
+                  ? tokens.accent
+                  : undefined;
+          push(`  [${mark}] ${item.text}${checkTag}`, rowStyle);
         }
       }
+
+      const lastRound = this.goal.review?.rounds?.at(-1);
+      if (
+        lastRound &&
+        lastRound.verdict !== "PROMISE-DONE" &&
+        lastRound.findings &&
+        lastRound.findings.length > 0
+      ) {
+        push("Open findings:", tokens.warning);
+        for (const f of lastRound.findings.slice(0, 4)) {
+          const where = f.file
+            ? `${f.file}${f.line ? `:${f.line}` : ""}`
+            : "workspace";
+          const style =
+            f.severity === "P0" || f.severity === "P1"
+              ? tokens.error
+              : tokens.warning;
+          push(`  [${f.severity}] ${where}: ${f.issue}`, style);
+        }
+      }
+
       if (this.goal.constraints) {
         push(`Constraints: ${this.goal.constraints}`);
+      }
+
+      if (this.goal.history && this.goal.history.length > 0) {
+        push(
+          `History: ${this.goal.history.length} completed (/goal history)`,
+          tokens.dim,
+        );
       }
     }
 

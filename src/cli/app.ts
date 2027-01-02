@@ -144,7 +144,7 @@ import type {
 import { toolPickerItems, toolPickerStatus } from "./tools-picker.js";
 
 const HELP_TEXT =
-  "atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--time-budget SECONDS] [--standalone] [--server URL] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]\n" +
+  "atom-lite [task] [--provider NAME] [--model MODEL] [--goal STATEMENT] [--criteria LIST] [--check CMD] [--constraints TEXT] [--continue] [--session ID] [--list-sessions] [--search-sessions QUERY] [--no-tools] [--no-session] [--json] [--mode json] [-p] [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE] [--time-budget SECONDS] [--standalone] [--server URL] [--theme NAME] [--no-color] [-e PATH|SOURCE] [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]\n" +
   "atom-lite serve [port] [--hostname H] [--port N] [--cors O]... [--service] [--stdio] [--share] [--no-qr] [--no-browser]\n" +
   "atom-lite service <start|stop|restart|status|health|sessions|pair|get|set|unset|logs> [args]\n" +
   "atom-lite install <source> [flags]   install an extension (npm:, git:, owner/repo, path)\n" +
@@ -314,6 +314,11 @@ export async function run(args: string[]): Promise<void> {
   let serveMode = false;
   let servePort: number | undefined;
   let timeBudgetSec: number | undefined;
+  let goalStatementOpt: string | undefined;
+  const goalCriteriaOpt: Array<
+    string | { text: string; check?: { kind: "command"; command: string } }
+  > = [];
+  let goalConstraintsOpt: string | undefined;
   let shareMode = false;
   let showQr = true;
   let noBrowser = false;
@@ -394,6 +399,28 @@ export async function run(args: string[]): Promise<void> {
       const value = Number(args[++i]);
       if (Number.isFinite(value) && value > 0)
         timeBudgetSec = Math.floor(value);
+    } else if (a === "--goal") {
+      const value = args[++i];
+      if (value && value.trim()) goalStatementOpt = value.trim();
+    } else if (a === "--criteria") {
+      const value = args[++i];
+      if (value) {
+        for (const piece of value.split(/\r?\n|;/)) {
+          const trimmed = piece.trim();
+          if (trimmed) goalCriteriaOpt.push(trimmed);
+        }
+      }
+    } else if (a === "--check") {
+      const value = args[++i];
+      if (value && value.trim()) {
+        goalCriteriaOpt.push({
+          text: value.trim(),
+          check: { kind: "command", command: value.trim() },
+        });
+      }
+    } else if (a === "--constraints") {
+      const value = args[++i];
+      if (value !== undefined) goalConstraintsOpt = value.trim();
     } else if (a === "--help") {
       process.stdout.write(HELP_TEXT);
       return;
@@ -560,7 +587,7 @@ export async function run(args: string[]): Promise<void> {
     : undefined;
 
   // ---- Headless / one-shot mode (routed through daemon HTTP+SSE) ----
-  if (oneShot || !interactive) {
+  if (oneShot || !interactive || goalStatementOpt) {
     for (const message of configWarnings) {
       process.stderr.write(`atom-lite: ${message}\n`);
     }
@@ -575,8 +602,21 @@ export async function run(args: string[]): Promise<void> {
     const { runHeadlessOverDaemon } =
       await import("../client/headless-runner.js");
     const exitCode = await runHeadlessOverDaemon({
-      prompt: oneShot || " ",
+      prompt: oneShot || (goalStatementOpt ? "" : " "),
       workspace: process.cwd(),
+      ...(goalStatementOpt
+        ? {
+            goal: {
+              statement: goalStatementOpt,
+              ...(goalCriteriaOpt.length > 0
+                ? { criteria: goalCriteriaOpt }
+                : {}),
+              ...(goalConstraintsOpt
+                ? { constraints: goalConstraintsOpt }
+                : {}),
+            },
+          }
+        : {}),
       server: serverUrl,
       standalone: standaloneMode,
       session: sessionOverride,
@@ -4028,6 +4068,10 @@ export async function run(args: string[]): Promise<void> {
 
     if (lower === "goal") {
       const res = await bridge.executeCommand("goal", parsed.args);
+      if (res.needsPicker === "goal-compose") {
+        void openGoalComposer();
+        return { handled: true, name: "goal" };
+      }
       if (res.output) appendLine(res.output);
       syncGoalPanel();
       return { handled: true, name: "goal" };
@@ -4367,6 +4411,133 @@ export async function run(args: string[]): Promise<void> {
     });
   }
 
+  async function openGoalComposer(): Promise<void> {
+    const existing = bridge.session.goal;
+    const askText = (title: string, prefill = ""): Promise<string | null> =>
+      new Promise((resolvePrompt) => {
+        uiModalOpen = true;
+        closeOverlay();
+        dropdownContainer.clear();
+        const wrapper = new Container();
+        wrapper.addChild(new Text(theme.tokens.accent(title)));
+        const editor = new Editor(tui, editorTheme, {});
+        if (prefill) editor.setText(prefill);
+        let done = false;
+        const finish = (val: string | null) => {
+          if (done) return;
+          done = true;
+          removeListener();
+          uiModalOpen = false;
+          dropdownContainer.clear();
+          tui.setFocus(input);
+          tui.requestRender();
+          resolvePrompt(val);
+        };
+        const removeListener = tui.addInputListener((data: string) => {
+          if (matchesKey(data, Key.escape)) {
+            finish(null);
+            return { consume: true };
+          }
+          return undefined;
+        });
+        editor.onSubmit = (value: string) => finish(value.trim());
+        wrapper.addChild(editor);
+        dropdownContainer.addChild(wrapper);
+        tui.setFocus(editor);
+        closeActiveOverlay = () => finish(null);
+        tui.requestRender();
+      });
+
+    const statement = await askText(
+      "Goal statement (Enter to continue, Esc to cancel):",
+      existing?.statement ?? "",
+    );
+    if (!statement) return;
+
+    const existingCriteriaStr = (existing?.items ?? [])
+      .map((item) =>
+        item.check ? `${item.text} [cmd: ${item.check.command}]` : item.text,
+      )
+      .join("; ");
+    const criteriaRaw = await askText(
+      "Success criteria (; separated; optional [cmd: npm test], Enter to skip):",
+      existingCriteriaStr,
+    );
+    if (criteriaRaw === null) return;
+
+    const constraintsRaw = await askText(
+      "Constraints (optional, Enter to skip):",
+      existing?.constraints ?? "",
+    );
+    if (constraintsRaw === null) return;
+
+    const modeChoice = await new Promise<"start" | "draft" | null>(
+      (resolveChoice) => {
+        uiModalOpen = true;
+        closeOverlay();
+        dropdownContainer.clear();
+        let done = false;
+        const finish = (val: "start" | "draft" | null) => {
+          if (done) return;
+          done = true;
+          uiModalOpen = false;
+          dropdownContainer.clear();
+          tui.setFocus(input);
+          tui.requestRender();
+          resolveChoice(val);
+        };
+        const picker = openSearchablePicker({
+          tui,
+          container: dropdownContainer,
+          title: "Goal action",
+          theme,
+          items: [
+            { value: "start", label: "Save & start now" },
+            { value: "draft", label: "Save as draft (/goal start later)" },
+          ],
+          closeOnSelect: true,
+          onSelect: (picked) =>
+            finish(picked.value === "draft" ? "draft" : "start"),
+          onCancel: () => finish(null),
+          restoreFocus: () => tui.setFocus(input),
+        });
+        closeActiveOverlay = () => {
+          picker.close();
+          finish(null);
+        };
+        tui.requestRender();
+      },
+    );
+    if (!modeChoice) return;
+
+    const criteria = criteriaRaw
+      ? criteriaRaw
+          .split(/\r?\n|;/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    try {
+      await bridge.goal({
+        action: "set",
+        statement,
+        ...(criteria && criteria.length > 0 ? { criteria } : {}),
+        ...(constraintsRaw ? { constraints: constraintsRaw } : {}),
+        ...(modeChoice === "draft" ? { draft: true } : {}),
+      });
+      appendLine(
+        modeChoice === "draft"
+          ? `goal draft saved: ${statement} (run /goal start to begin)`
+          : `goal set: ${statement}`,
+      );
+      syncGoalPanel();
+    } catch (err) {
+      appendLine(
+        `goal error: ${err instanceof Error ? err.message : String(err)}`,
+        theme.tokens.error,
+      );
+    }
+  }
+
   function handleExtensionUiPrompt(
     item: PendingExtensionUiView,
   ): Promise<ExtensionUiAnswerBody | void> {
@@ -4547,7 +4718,9 @@ export async function run(args: string[]): Promise<void> {
       } else if (e.type === "goal_review_started") {
         activity.setPhase("reviewing");
         appendLine(
-          `goal review round ${e.round}: running in background — do not interrupt`,
+          e.tier === "checks"
+            ? `goal checks (round ${e.round}): running deterministic checks…`
+            : `goal review round ${e.round}: CodeMode reviewer running in background — do not interrupt`,
           theme.tokens.dim,
         );
         tui.requestRender();
@@ -4555,12 +4728,16 @@ export async function run(args: string[]): Promise<void> {
         activity.setPhase("working");
         if (e.verdict === "PROMISE-DONE") {
           appendLine(
-            `goal review: PROMISE-DONE (round ${e.round})${e.summary ? " — " + e.summary : ""}`,
+            e.deterministic
+              ? `goal verified (deterministic): ${e.summary || "all checks passed"}`
+              : `goal review: PROMISE-DONE (round ${e.round})${e.summary ? " — " + e.summary : ""}`,
             theme.tokens.success,
           );
         } else if (e.verdict === "NOT-YET") {
           appendLine(
-            `goal review: NOT-YET (round ${e.round}) — findings returned to agent`,
+            e.deterministic
+              ? `goal checks failed (round ${e.round}) — output returned to agent`
+              : `goal review: NOT-YET (round ${e.round}) — findings returned to agent`,
             theme.tokens.warning,
           );
         } else {
@@ -4571,7 +4748,7 @@ export async function run(args: string[]): Promise<void> {
         }
         if (e.exhausted) {
           appendLine(
-            "goal review exhausted: goal remains active and unverified — /goal resume to re-verify, /goal complete to accept, /goal clear to drop",
+            "goal review exhausted: goal needs attention — /goal resume to re-verify, /goal verify to re-check, /goal complete to accept, /goal clear to drop",
             theme.tokens.error,
           );
         }

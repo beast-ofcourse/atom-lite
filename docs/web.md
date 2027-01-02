@@ -130,7 +130,7 @@ Activating a terminal focuses the emulator's text area. Pointer-down in the pane
 
 ### Goal
 
-The goal renders in the Goal tab. It shows the goal statement, status, criteria, and constraints, and a context notice reports compaction starting or failing. Goal state is restored on resume. `/goal` works in the browser (`POST /api/sessions/:id/goal`) with the same forms as the terminal. `/goal pause` and `/goal resume` work while a turn runs; other goal mutators are refused while a turn runs.
+The goal renders in the Goal tab with phase badge (`draft`, `active`, `verifying`, `paused`, `needs_attention`, `complete`), per-criterion live verification states and `[cmd]` tags, open review findings (`P0`/`P1` with `file:line`), constraints, review provenance, completed history count, an inline **New / Edit** composer, and quick **Start**, **Verify**, **Pause / Resume**, **Complete**, and **Clear** actions. Goal state is restored on resume. `/goal` works in the browser (`POST /api/sessions/:id/goal`) with the same direct `/goal <statement>` syntax, inline flags, semicolon-only criteria, and clearable constraints as the terminal. `/goal pause` and `/goal resume` work while a turn runs; other goal mutators are refused while a turn runs.
 
 ### Subagents
 

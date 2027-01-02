@@ -1341,4 +1341,78 @@ describe("headless daemon runner E2E", () => {
       await closeTestDaemon(daemon);
     }
   });
+
+  test("9. headless --goal runs deterministic Tier-1 checks with exit 0 on pass and exit 2 on unverified failure", async () => {
+    removeRegFileIfPresent();
+    stubProvider.reset();
+    const password = "goal-headless-password";
+    const daemon = await createTestDaemon(password);
+
+    try {
+      stubProvider.setResponder(() => ({
+        kind: "text",
+        text: "goal attempt finished",
+      }));
+
+      // Passing deterministic check -> short-circuits to complete and exits 0.
+      const ioPass = captureStreams();
+      const codePass = await runHeadlessOverDaemon({
+        prompt: "",
+        goal: {
+          statement: "Verify echo check",
+          criteria: [
+            {
+              text: "echo check succeeds",
+              check: { kind: "command", command: "echo headless-goal-ok" },
+            },
+          ],
+        },
+        workspace: workspaceDir,
+        server: daemon.url,
+        password,
+        noSession: true,
+        jsonMode: true,
+        stdout: ioPass.stdout,
+        stderr: ioPass.stderr,
+        handleSigint: false,
+      });
+      assert.equal(codePass, 0, ioPass.getStderr());
+      const passPayload = JSON.parse(ioPass.getStdout().trim()) as {
+        result: string;
+        goal?: { phase?: string; review?: { provenance?: string } };
+      };
+      assert.equal(passPayload.goal?.phase, "complete");
+      assert.equal(passPayload.goal?.review?.provenance, "deterministic");
+
+      // Failing deterministic check -> exhausts fix budget and exits 2.
+      const ioFail = captureStreams();
+      const codeFail = await runHeadlessOverDaemon({
+        prompt: "",
+        goal: {
+          statement: "Verify failing check",
+          criteria: [
+            {
+              text: "impossible check",
+              check: { kind: "command", command: "exit 1" },
+            },
+          ],
+        },
+        workspace: workspaceDir,
+        server: daemon.url,
+        password,
+        noSession: true,
+        jsonMode: true,
+        stdout: ioFail.stdout,
+        stderr: ioFail.stderr,
+        handleSigint: false,
+      });
+      assert.equal(codeFail, 2, ioFail.getStderr());
+      const failPayload = JSON.parse(ioFail.getStdout().trim()) as {
+        goal?: { phase?: string };
+      };
+      assert.equal(failPayload.goal?.phase, "needs_attention");
+    } finally {
+      await closeTestDaemon(daemon);
+    }
+  });
 });

@@ -6,6 +6,7 @@ import {
   contextMessagesFromEntries,
   isBranchSummaryEntry,
   isCustomMessageEntry,
+  isGoalFeedbackEntry,
 } from "../sessions/tree.js";
 import {
   sessionSelectionFromEvents,
@@ -78,7 +79,8 @@ function isContextMarkerEntry(event: SessionEventLike): boolean {
   if (!event || typeof event !== "object") return false;
   return (
     isBranchSummaryEntry(event as SessionEvent) ||
-    isCustomMessageEntry(event as SessionEvent)
+    isCustomMessageEntry(event as SessionEvent) ||
+    isGoalFeedbackEntry(event as SessionEvent)
   );
 }
 

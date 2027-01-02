@@ -764,6 +764,8 @@ export async function createSessionRuntime(
       web: config.web,
       shell: config.shell,
       formatter: config.formatter,
+      timeoutSec: config.goal.reviewerTimeoutSec,
+      allowWeb: config.goal.reviewerAllowWeb,
       supportsVision: currentModelCapabilities?.supportsVision,
       limits: {
         maxParallelToolCalls: config.runtime.maxParallelToolCalls,
@@ -791,6 +793,7 @@ export async function createSessionRuntime(
     questions,
     persona: configuredAgent.persona,
     goalReviewer,
+    goalConfig: config.goal,
     mode: currentMode,
     bashOnly: config.runtime.bashOnly,
     web: config.web,
