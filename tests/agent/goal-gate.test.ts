@@ -170,7 +170,7 @@ test("CRUD methods mutate store, emit goal_state events, and persist to session"
   assert.deepEqual(controller.continuationInput(), {
     statement: "Ship feature",
     criteria: ["tests pass", "docs updated"],
-    nextAction: "Ship feature",
+    nextAction: "Complete criterion [c1]: tests pass",
   });
 
   // pauseGoal: emits/persists only on actual transition
@@ -521,11 +521,14 @@ test("runReviewGate nudges up to 3 times on unmet local criteria, then delivers 
     });
     assert.deepEqual(decision, { action: "continue" });
     assert.equal(budget.localNudges, i);
-    assert.equal(session.messages.length, i);
-    const last = session.messages[session.messages.length - 1];
-    assert.equal(last.role, "user");
+    // Goal feedback is persisted as a typed marker event, never polluting human session.messages.
+    assert.equal(session.messages.length, 0);
+    const feedbackEvents = session.events.filter((e) => e.type === "goal_feedback");
+    assert.equal(feedbackEvents.length, i);
+    const last = feedbackEvents[feedbackEvents.length - 1]!;
+    assert.equal(last.kind, "nudge");
     assert.match(
-      JSON.stringify(last.content),
+      String(last.content),
       /Goal criteria are not yet met: tests pass; lint clean/,
     );
   }
@@ -609,7 +612,11 @@ test("runReviewGate PROMISE-DONE completes goal with reviewed provenance and emi
     events.map((e) => e.type),
     ["goal_state", "goal_review_started", "goal_state", "goal_review_verdict"],
   );
-  assert.deepEqual(events[1], { type: "goal_review_started", round: 1 });
+  assert.deepEqual(events[1], {
+    type: "goal_review_started",
+    round: 1,
+    tier: "reviewer",
+  });
   assert.deepEqual(events[3], {
     type: "goal_review_verdict",
     verdict: "PROMISE-DONE",
@@ -656,8 +663,10 @@ test("runReviewGate NOT-YET injects findings; unchanged fingerprint escalates wi
   assert.equal(controller.getGoal()?.review?.attempts, 1);
   assert.equal(controller.getGoal()?.review?.lastVerdict, "NOT-YET");
 
-  assert.equal(session.messages.length, 1);
-  const injected = JSON.stringify(session.messages[0].content);
+  assert.equal(session.messages.length, 0);
+  const feedbackEvents = session.events.filter((e) => e.type === "goal_feedback");
+  assert.equal(feedbackEvents.length, 1);
+  const injected = String(feedbackEvents[0]!.content);
   assert.match(injected, /Independent goal review round 1 returned NOT-YET/);
   assert.match(
     injected,
@@ -718,7 +727,10 @@ test("runReviewGate runs round 2 when bashCommands change fingerprint and exhaus
   });
   assert.deepEqual(d1, { action: "continue" });
   assert.equal(calls, 1);
-  assert.equal(session.messages.length, 1);
+  assert.equal(
+    session.events.filter((e) => e.type === "goal_feedback").length,
+    1,
+  );
 
   // Different bash command changes fingerprint -> reviewer called for round 2 and exhausts
   const d2 = await controller.runReviewGate({
@@ -737,8 +749,11 @@ test("runReviewGate runs round 2 when bashCommands change fingerprint and exhaus
   );
   assert.equal(controller.getGoal()?.review?.state, "exhausted");
   assert.equal(controller.getGoal()?.review?.attempts, 2);
-  // Exhausted round does not append another continuation user message
-  assert.equal(session.messages.length, 1);
+  // Exhausted round does not append another feedback event
+  assert.equal(
+    session.events.filter((e) => e.type === "goal_feedback").length,
+    1,
+  );
 });
 
 test("runReviewGate escalates immediately when armed review already reached MAX_GOAL_REVIEW_ROUNDS", async () => {
@@ -881,8 +896,10 @@ test("runReviewGate converts throwing reviewer into INCONCLUSIVE verdict", async
   assert.equal(verdict1.verdict, "INCONCLUSIVE");
   assert.equal(verdict1.reason, "reviewer failed: provider offline");
   assert.equal(verdict1.exhausted, false);
+  const fb1 = session.events.find((e) => e.type === "goal_feedback");
+  assert.ok(fb1);
   assert.match(
-    JSON.stringify(session.messages[0].content),
+    String(fb1.content),
     /Reason: reviewer failed: provider offline/,
   );
 
@@ -973,10 +990,153 @@ test("runReviewGate treats unparseable reviewer output as INCONCLUSIVE and never
   assert.deepEqual(decision, { action: "continue" });
   assert.equal(controller.getStatus(), "active");
   assert.equal(controller.getGoal()?.review?.lastVerdict, "INCONCLUSIVE");
+  const fbUnparseable = session.events.find((e) => e.type === "goal_feedback");
+  assert.ok(fbUnparseable);
   assert.match(
-    JSON.stringify(session.messages[0].content),
+    String(fbUnparseable.content),
     /reviewer output was not a verdict object/,
   );
+});
+
+test("Tier-1 deterministic checks fast-fail without LLM reviewer, then short-circuit to complete when all pass", async () => {
+  let reviewerCalls = 0;
+  const session = new MockSession();
+  const { workspace, controller } = createController({
+    goalReviewer: async () => {
+      reviewerCalls += 1;
+      return passJson("should not be called");
+    },
+  });
+  const marker = join(workspace, "ready.flag");
+  controller.setGoal("Ship deterministic check", session, {
+    criteria: [
+      {
+        text: "ready flag exists",
+        check: { kind: "command", command: `test -f ${JSON.stringify(marker)}` },
+      },
+    ],
+  });
+
+  const budget = { localNudges: 0, checkFixRounds: 0 };
+  const signal = new AbortController().signal;
+
+  // Fail round: Tier-1 fails, LLM reviewer is NOT called, feedback injected.
+  const r1 = await controller.runReviewGate({
+    session,
+    finalText: "I think it is done",
+    signal,
+    changedPaths: [],
+    bashCommands: [],
+    budget,
+  });
+  assert.deepEqual(r1, { action: "continue" });
+  assert.equal(reviewerCalls, 0);
+  assert.equal(controller.getGoal()?.items[0]?.status, "failed");
+  assert.equal(
+    session.events.some(
+      (e) => e.type === "goal_feedback" && e.kind === "check_failed",
+    ),
+    true,
+  );
+
+  // Worker fixes the failure.
+  writeFileSync(marker, "ok\n");
+  const r2 = await controller.runReviewGate({
+    session,
+    finalText: "created ready.flag",
+    signal,
+    changedPaths: ["ready.flag"],
+    bashCommands: [],
+    budget,
+  });
+  assert.equal(reviewerCalls, 0, "all-check goal with no constraints short-circuits");
+  assert.equal(r2.action, "deliver");
+  assert.match(r2.text, /Goal verified: All 1 deterministic check/);
+  assert.equal(controller.getGoal()?.phase, "complete");
+  assert.equal(controller.getGoal()?.review?.provenance, "deterministic");
+  assert.equal(controller.getGoal()?.items[0]?.status, "passed");
+});
+
+test("pause during in-flight review cancels reviewer and never overwrites paused with complete", async () => {
+  const session = new MockSession();
+  let resolveReviewer!: (val: string) => void;
+  let sawAbort = false;
+  const { controller } = createController({
+    goalReviewer: async (_packet, signal) => {
+      signal.addEventListener("abort", () => {
+        sawAbort = true;
+      });
+      return new Promise<string>((resolve) => {
+        resolveReviewer = resolve;
+      });
+    },
+  });
+  controller.setGoal("Ship feature", session, { criteria: ["tests pass"] });
+
+  const gatePromise = controller.runReviewGate({
+    session,
+    finalText: "tests pass",
+    signal: new AbortController().signal,
+    changedPaths: [],
+    bashCommands: [],
+    budget: { localNudges: 0 },
+  });
+
+  // Wait until reviewer has started, then pause the goal and deliver a late PROMISE-DONE.
+  await new Promise((r) => setTimeout(r, 40));
+  controller.pauseGoal(session);
+  resolveReviewer(passJson("late pass"));
+
+  const decision = await gatePromise;
+  assert.equal(sawAbort, true, "pause should abort in-flight reviewer");
+  assert.deepEqual(decision, { action: "paused" });
+  assert.equal(controller.getGoal()?.phase, "paused");
+  assert.equal(controller.getGoal()?.status, "paused");
+});
+
+test("editing criteria during in-flight review discards stale PROMISE-DONE verdict", async () => {
+  const session = new MockSession();
+  let resolveReviewer!: (val: string) => void;
+  const { controller } = createController({
+    goalReviewer: async () =>
+      new Promise<string>((resolve) => {
+        resolveReviewer = resolve;
+      }),
+  });
+  controller.setGoal("Ship feature", session, { criteria: ["tests pass"] });
+
+  const gatePromise = controller.runReviewGate({
+    session,
+    finalText: "tests pass",
+    signal: new AbortController().signal,
+    changedPaths: [],
+    bashCommands: [],
+    budget: { localNudges: 0 },
+  });
+
+  await new Promise((r) => setTimeout(r, 40));
+  // User adds a new criterion mid-review -> bumps revision.
+  controller.addGoalCriterion("docs updated", session);
+  resolveReviewer(passJson("stale pass for old criteria"));
+
+  const decision = await gatePromise;
+  assert.equal(decision.action, "deliver");
+  assert.equal(controller.getGoal()?.phase, "active");
+  assert.equal(controller.getGoal()?.items.length, 2);
+});
+
+test("verifyNow runs Tier-1 checks on demand without a worker turn", async () => {
+  const session = new MockSession();
+  const { controller } = createController();
+  controller.setGoal("Check echo", session, {
+    criteria: [
+      { text: "echo succeeds", check: { kind: "command", command: "echo hi" } },
+    ],
+  });
+  const res = await controller.verifyNow(session, new AbortController().signal);
+  assert.equal(res.ok, true);
+  assert.equal(res.verdict, "PROMISE-DONE");
+  assert.equal(controller.getGoal()?.phase, "complete");
 });
 
 test("persist, emitState, and commit work directly", () => {

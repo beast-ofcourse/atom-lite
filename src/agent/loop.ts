@@ -43,7 +43,11 @@ import {
   type ForegroundShellHost,
 } from "../runtime/background-tasks.js";
 import { formatSubagentCompletionNotice } from "../runtime/subagent-envelope.js";
-import type { GoalState } from "../runtime/goal.js";
+import type {
+  GoalCriterionInput,
+  GoalHistoryEntry,
+  GoalState,
+} from "../runtime/goal.js";
 import { modelRequestOptions, runModelTurn } from "./model-turn.js";
 import { costForUsage } from "../usage/pricing.js";
 import type { TelemetryEmitter } from "../telemetry/client.js";
@@ -310,6 +314,8 @@ export class AgentRuntime {
       workspace: this.workspace,
       goalStore: options.goalStore,
       goalReviewer: options.goalReviewer,
+      goalConfig: options.goalConfig,
+      shellPath: options.shell?.shellPath,
       emitEvent: (ev) => this.emitEvent(ev),
     });
 
@@ -975,12 +981,50 @@ export class AgentRuntime {
     return this.goalGate.getGoal();
   }
 
-  setGoal(statement: string, session?: GoalEventSession): GoalState {
-    return this.goalGate.setGoal(statement, session);
+  getGoalHistory(): GoalHistoryEntry[] {
+    return this.goalGate.getHistory();
   }
 
-  setGoalCriteria(criteria: string[], session?: GoalEventSession): GoalState {
+  setGoal(
+    statement: string,
+    session?: GoalEventSession,
+    opts?: {
+      criteria?: readonly (string | GoalCriterionInput)[];
+      constraints?: string;
+      draft?: boolean;
+      baseHead?: string;
+    },
+  ): GoalState {
+    return this.goalGate.setGoal(statement, session, opts);
+  }
+
+  startGoal(session?: GoalEventSession): {
+    ok: boolean;
+    error?: string;
+    goal: GoalState | null;
+  } {
+    return this.goalGate.startGoal(session);
+  }
+
+  setGoalCriteria(
+    criteria: readonly (string | GoalCriterionInput)[],
+    session?: GoalEventSession,
+  ): GoalState {
     return this.goalGate.setGoalCriteria(criteria, session);
+  }
+
+  addGoalCriterion(
+    criterion: string | GoalCriterionInput,
+    session?: GoalEventSession,
+  ): GoalState {
+    return this.goalGate.addGoalCriterion(criterion, session);
+  }
+
+  removeGoalCriterion(
+    idOrText: string,
+    session?: GoalEventSession,
+  ): { removed: boolean; goal: GoalState | null } {
+    return this.goalGate.removeGoalCriterion(idOrText, session);
   }
 
   setGoalConstraints(value: string, session?: GoalEventSession): GoalState {
@@ -1002,13 +1046,20 @@ export class AgentRuntime {
   completeGoal(
     evidence?: string,
     session?: GoalEventSession,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; criteriaEvidence?: Record<string, string> },
   ): {
     ok: boolean;
     unmet: string[];
     goal: GoalState | null;
   } {
     return this.goalGate.completeGoal(evidence, session, opts);
+  }
+
+  verifyGoal(
+    session: import("./types.js").AgentSession,
+    signal: AbortSignal,
+  ): ReturnType<GoalGateController["verifyNow"]> {
+    return this.goalGate.verifyNow(session, signal);
   }
 
   // ---------------------------------------------------------------------------
@@ -1019,6 +1070,7 @@ export class AgentRuntime {
     const hints = this.toolCatalog.computeDisabledToolHints();
     this.contextManager.setStaticContext({
       goal: this.goalGate.renderForPrompt(),
+      goalStatus: this.goalGate.renderDynamicStatusForPrompt(),
       files,
       time: this.renderTimeBudget(),
       mcpServers: this.toolCatalog.renderMcpServerList(),

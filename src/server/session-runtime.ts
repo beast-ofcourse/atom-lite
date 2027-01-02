@@ -793,6 +793,7 @@ export async function createSessionRuntime(
     questions,
     persona: configuredAgent.persona,
     goalReviewer,
+    goalConfig: config.goal,
     mode: currentMode,
     bashOnly: config.runtime.bashOnly,
     web: config.web,
