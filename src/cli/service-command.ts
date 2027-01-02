@@ -219,6 +219,39 @@ function findMatchingRemoteUrl(
   return undefined;
 }
 
+async function defaultServiceCommandDeps(
+  out: (text: string) => void,
+  err: (text: string) => void,
+): Promise<ServiceCommandDeps> {
+  const [configMod, lifecycleMod, clientMod] = await Promise.all([
+    import("../service/config.js"),
+    import("../service/lifecycle.js"),
+    import("../client/client.js"),
+  ]);
+  const makeClient = (endpoint: Endpoint) =>
+    new clientMod.AtomLiteClient({
+      baseUrl: endpoint.url,
+      password: endpoint.auth?.password,
+    });
+  return {
+    readConfig: () => configMod.readServiceConfig(),
+    writeConfig: (cfg) => configMod.writeServiceConfig(cfg),
+    ensurePassword: () => configMod.ensureServicePassword(),
+    readLogs: (lines) => configMod.readServiceLogs(lines),
+    discover: (opts) => lifecycleMod.discover(opts),
+    ensure: (opts) => lifecycleMod.ensure(opts),
+    stop: (opts) => lifecycleMod.stop(opts),
+    fetchInfo: (endpoint, timeoutMs) => makeClient(endpoint).info(timeoutMs),
+    requestPair: (endpoint) => makeClient(endpoint).pair(),
+    listSessions: async (endpoint) => makeClient(endpoint).listSessions(),
+    ensureRemoteTunnel: () => RemoteTunnel.ensure({ stderr: err }),
+    remoteTunnelHostname: (route) => RemoteTunnel.hostname(route),
+    stdout: out,
+    stderr: err,
+    version: VERSION,
+  };
+}
+
 export async function runServiceCommand(
   args: string[],
   deps?: ServiceCommandDeps,
@@ -257,9 +290,8 @@ export async function runServiceCommand(
     return 0;
   }
 
-  if (!deps) {
-    return fail("Service command dependencies are not configured");
-  }
+  const resolvedDeps = deps ?? (await defaultServiceCommandDeps(out, err));
+  deps = resolvedDeps;
 
   try {
     switch (subcommand) {

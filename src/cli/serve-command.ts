@@ -252,13 +252,18 @@ export async function runServeCommand(
     return 0;
   }
 
-  if (!deps) {
-    err("atom-lite: Serve command dependencies are not configured\n");
-    return 1;
-  }
+  const effectiveDeps: ServeCommandDeps =
+    deps ?? {
+      runServerProcess: async (opts) => {
+        const { runServerProcess } = await import("../server/process.js");
+        await runServerProcess(opts);
+      },
+      stdout: out,
+      stderr: err,
+    };
 
   try {
-    await deps.runServerProcess(parsed.value.options);
+    await effectiveDeps.runServerProcess(parsed.value.options);
     return 0;
   } catch (thrown) {
     err(

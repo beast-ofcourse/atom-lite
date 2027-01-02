@@ -257,9 +257,14 @@ export async function createSessionRuntime(
   const buildProviderStrict = (
     profile: string,
     model?: string,
+    allowUnconfiguredFallback = false,
   ): { adapter: ProviderAdapter; pcfg: Record<string, unknown> } => {
     const pcfg = ensureProfileInMemory(profile);
     if (!pcfg) {
+      if (allowUnconfiguredFallback) {
+        const adapter = createProvider(config, profile, model) as ProviderAdapter;
+        return { adapter, pcfg: {} };
+      }
       throw new DaemonHttpError(
         400,
         "invalid_request",
@@ -433,6 +438,19 @@ export async function createSessionRuntime(
   });
 
   try {
+    const pendingTrust = extensionLoader
+      .discover()
+      .filter(
+        (entry) =>
+          entry.source === "project" &&
+          !entry.trusted &&
+          entry.skipReason === "project is not trusted",
+      );
+    if (pendingTrust.length > 0) {
+      process.stderr.write(
+        `atom-lite: skipping ${pendingTrust.length} untrusted project extension(s); run interactively to review\n`,
+      );
+    }
     await extensionLoader.loadAll();
   } catch (error) {
     if (strictCliSources) {
@@ -506,8 +524,17 @@ export async function createSessionRuntime(
       options.provider ?? savedSelection.provider ?? config.defaultProvider;
     const requestedModel =
       options.model ?? (options.provider ? undefined : savedSelection.model);
+    const allowFallback =
+      !options.provider &&
+      (!savedSelection.provider || savedSelection.provider === "none") &&
+      (initialProfile === "none" ||
+        Object.keys(config.providers ?? {}).length === 0);
     try {
-      const built = buildProviderStrict(initialProfile, requestedModel);
+      const built = buildProviderStrict(
+        initialProfile,
+        requestedModel,
+        allowFallback,
+      );
       provider = built.adapter;
       modelOverride =
         requestedModel ??
