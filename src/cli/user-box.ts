@@ -1,4 +1,8 @@
-import type { Component } from "@earendil-works/pi-tui";
+import type {
+  Component,
+  TuiMouseEvent,
+  TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 /**
@@ -6,6 +10,8 @@ import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
  * separate from tool-call panels (which use a dark-gray background).
  */
 export class UserBox implements Component {
+  /** Returns true when the event is handled (press claims the click gesture). */
+  onMouse?: (event: TuiMouseEvent) => boolean;
   private text: string;
   private cachedWidth = -1;
   private cachedLines: string[] = [];
@@ -15,6 +21,17 @@ export class UserBox implements Component {
   invalidate(): void {
     this.cachedWidth = -1;
     this.cachedLines = [];
+  }
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.button !== "left") return undefined;
+    if (event.type === "press")
+      return this.onMouse?.(event)
+        ? { handled: true, capture: true }
+        : undefined;
+    if (event.type === "click") {
+      return this.onMouse?.(event) ? { handled: true } : undefined;
+    }
+    return undefined;
   }
   render(width: number): string[] {
     if (this.cachedWidth === width) return this.cachedLines;

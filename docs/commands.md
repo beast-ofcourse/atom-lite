@@ -84,7 +84,7 @@ Criteria may span multiple lines. `/goal set` starts a turn with the statement w
 | `/usage`                                                           | Show session token and cost totals, cache hit rate, per-model rows, and provider quota when available.    |
 | `/steer <message>`                                                 | Inject a message into the active turn.                                                                    |
 
-`/undo` also removes the last turn's rows from the TUI transcript and puts its prompt back in the input. `/redo` re-inserts those rows and clears the input if it still holds that prompt. Outside a git workspace, and in broad folders such as the home directory, `/undo` and `/redo` rewind the conversation only; file changes are not restored.
+`/undo` also removes the last turn's rows from the TUI transcript and puts its prompt back in the input. `/redo` re-inserts those rows and clears the input if it still holds that prompt. Outside a git workspace, and in broad folders such as the home directory, `/undo` and `/redo` rewind the conversation only; file changes are not restored. Clicking any of your messages in the transcript opens the same choices for that point instead: undo to before it, with or without reverting files, or fork a new session from there. For messages restored from a previous run, only the fork is available.
 
 `/btw` is available in the terminal and in the web UI; its answer stays out of the transcript and session history.
 

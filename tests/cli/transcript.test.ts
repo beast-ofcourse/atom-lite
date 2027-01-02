@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Text } from "@earendil-works/pi-tui";
+import {
+  Text,
+  type Component,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 import {
   Transcript,
   TRANSCRIPT_MAX_CHILDREN,
@@ -153,4 +157,58 @@ test("rewindTo falls back to the survivors when the boundary row was pruned", ()
     t.container.children[0].render(80).join("\n"),
     /earlier entries hidden/,
   );
+});
+
+test("wasPruned distinguishes trimmed rows from rows missing after a reset", () => {
+  const t = new Transcript();
+  const mark = new Text("mark");
+  t.add(mark);
+  for (let i = 0; i < TRANSCRIPT_MAX_CHILDREN + TRANSCRIPT_PRUNE_COUNT; i++) {
+    t.add(new Text(`turn ${i}`));
+  }
+  assert.equal(t.container.children.includes(mark), false);
+  assert.equal(t.wasPruned(mark), true);
+
+  t.reset();
+  assert.equal(t.wasPruned(mark), false);
+});
+
+test("a consumed transcript press dismisses and swallows the following click before children", () => {
+  const t = new Transcript();
+  const seen: string[] = [];
+  const child: Component = {
+    render: () => ["row"],
+    invalidate: () => {},
+    handleMouse: (event) => {
+      seen.push(event.type);
+      return { handled: true };
+    },
+  };
+  t.add(child);
+  const event = (type: TuiMouseEvent["type"]): TuiMouseEvent => ({
+    type,
+    button: "left",
+    x: 0,
+    y: 0,
+    screenX: 0,
+    screenY: 0,
+    width: 40,
+    height: 10,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  });
+
+  t.onBeforeMouseEvent = (mouse) => {
+    if (mouse.type !== "press") return false;
+    seen.push("dismiss");
+    return true;
+  };
+  assert.ok(t.container.handleMouse(event("press")));
+  assert.ok(t.container.handleMouse(event("click")));
+  assert.deepEqual(seen, ["dismiss"]);
+
+  t.onBeforeMouseEvent = () => false;
+  assert.ok(t.container.handleMouse(event("press")));
+  assert.deepEqual(seen, ["dismiss", "press"]);
 });

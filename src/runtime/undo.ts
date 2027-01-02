@@ -11,6 +11,7 @@ export interface UndoRecord {
   messageCountAfter: number;
   droppedMessages?: Message[];
   prompt?: string;
+  restoreFilesOnRedo?: boolean;
 }
 
 interface SessionLike {
@@ -114,27 +115,70 @@ export class UndoManager {
     return record;
   }
 
+  async undoTo(
+    session: SessionLike,
+    target: UndoRecord,
+    options?: { restoreFiles?: boolean },
+  ): Promise<UndoRecord[]> {
+    const stack = undoStack(session);
+    if (!stack.includes(target)) return [];
+    const restoreFiles = options?.restoreFiles !== false;
+    const popped: UndoRecord[] = [];
+    for (let index = stack.length - 1; ; index--) {
+      const record = stack[index];
+      popped.push(record);
+      if (record === target) break;
+    }
+    if (restoreFiles) {
+      for (const record of popped) {
+        if (record.snapshot && record.files.length > 0) {
+          await snapshotFor(session).restore({
+            files: new Map(record.files.map((file) => [file, record.snapshot])),
+          });
+        }
+      }
+    }
+    const redo = redoStack(session);
+    for (const record of popped) {
+      const droppedMessages = session.messages.slice(record.messageCountBefore);
+      let failure: { error: unknown } | undefined;
+      try {
+        await truncateSessionMessages(session, record.messageCountBefore);
+      } catch (error) {
+        failure = { error };
+      }
+      if (
+        failure !== undefined &&
+        session.messages.length > record.messageCountBefore
+      ) {
+        throw failure.error;
+      }
+      record.restoreFilesOnRedo = restoreFiles;
+      record.droppedMessages = droppedMessages;
+      stack.pop();
+      redo.push(record);
+      if (failure !== undefined) throw failure.error;
+    }
+    return popped;
+  }
+
   async undo(session: SessionLike): Promise<UndoRecord | undefined> {
     const stack = undoStack(session);
     const record = stack[stack.length - 1];
     if (!record) return undefined;
-    if (record.snapshot && record.files.length > 0) {
-      await snapshotFor(session).restore({
-        files: new Map(record.files.map((file) => [file, record.snapshot])),
-      });
-    }
-    stack.pop();
-    record.droppedMessages = session.messages.slice(record.messageCountBefore);
-    await truncateSessionMessages(session, record.messageCountBefore);
-    redoStack(session).push(record);
-    return record;
+    const [undone] = await this.undoTo(session, record);
+    return undone;
   }
 
   async redo(session: SessionLike): Promise<UndoRecord | undefined> {
     const stack = redoStack(session);
     const record = stack[stack.length - 1];
     if (!record) return undefined;
-    if (record.afterSnapshot && record.files.length > 0) {
+    if (
+      record.restoreFilesOnRedo !== false &&
+      record.afterSnapshot &&
+      record.files.length > 0
+    ) {
       await snapshotFor(session).restore({
         files: new Map(
           record.files.map((file) => [file, record.afterSnapshot]),
@@ -173,6 +217,10 @@ export class UndoManager {
 
   hasUndo(session: SessionLike): boolean {
     return undoStack(session).length > 0;
+  }
+
+  hasRecord(session: SessionLike, record: UndoRecord): boolean {
+    return undoStack(session).includes(record);
   }
 
   hasRedo(session: SessionLike): boolean {

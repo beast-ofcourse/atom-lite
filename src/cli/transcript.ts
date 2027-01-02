@@ -1,4 +1,9 @@
-import { Container, Text, type Component } from "@earendil-works/pi-tui";
+import {
+  Container,
+  Text,
+  type Component,
+  type TuiMouseEvent,
+} from "@earendil-works/pi-tui";
 import { darkTheme, type Theme } from "./theme.js";
 
 /** Soft cap on rendered transcript children before the oldest are collapsed. */
@@ -22,8 +27,38 @@ interface ChildLines {
 }
 
 class TranscriptBody extends Container {
+  private swallowClick = false;
+
   constructor(private readonly owner: Transcript) {
     super();
+  }
+
+  private consume(event: TuiMouseEvent): ReturnType<Container["handleMouse"]> {
+    return {
+      handled: true,
+      target: {
+        component: this,
+        originX: event.screenX - event.x,
+        originY: event.screenY - event.y,
+        width: event.width,
+        height: event.height,
+      },
+    };
+  }
+
+  override handleMouse(
+    event: TuiMouseEvent,
+  ): ReturnType<Container["handleMouse"]> {
+    if (event.type === "click" && this.swallowClick) {
+      this.swallowClick = false;
+      return this.consume(event);
+    }
+    if (event.type === "press") this.swallowClick = false;
+    if (this.owner.onBeforeMouseEvent?.(event)) {
+      this.swallowClick = event.type === "press";
+      return this.consume(event);
+    }
+    return super.handleMouse(event);
   }
 
   override render(width: number): string[] {
@@ -38,12 +73,18 @@ class TranscriptBody extends Container {
 }
 
 export class Transcript {
+  /**
+   * Called before a mouse event reaches transcript children; true = consumed.
+   * A consumed press also swallows the click that follows it.
+   */
+  onBeforeMouseEvent?: (event: TuiMouseEvent) => boolean;
   readonly container: Container;
   private readonly body: TranscriptBody;
   private hidden = 0;
   private marker: Text | null = null;
   private theme: Theme;
   private readonly heights = new Map<Component, number>();
+  private readonly pruned = new Set<Component>();
   private lastWidth = -1;
 
   constructor(theme: Theme = darkTheme) {
@@ -63,6 +104,7 @@ export class Transcript {
     this.hidden = 0;
     this.marker = null;
     this.heights.clear();
+    this.pruned.clear();
     this.markStructureChanged();
   }
 
@@ -96,6 +138,11 @@ export class Transcript {
   mark(): Component | undefined {
     const children = this.container.children;
     return children[children.length - 1];
+  }
+
+  /** True when `child` was dropped from the visible transcript by trimming. */
+  wasPruned(child: Component): boolean {
+    return this.pruned.has(child);
   }
 
   /** Remove every child added after `mark` and return the removed rows. */
@@ -232,6 +279,7 @@ export class Transcript {
     if (removable <= 0) return 0;
     for (const child of this.container.children.splice(start, removable)) {
       this.heights.delete(child);
+      this.pruned.add(child);
     }
     this.hidden += removable;
     this.updateMarker();
