@@ -23,10 +23,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import {
-  request as httpRequest,
-  type IncomingMessage,
-} from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -233,7 +230,7 @@ function lastUserText(request: ModelRequest): string {
     if (typeof msg.content === "string") return msg.content;
     if (Array.isArray(msg.content)) {
       return msg.content
-        .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+        .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
         .join("");
     }
   }
@@ -246,7 +243,7 @@ function lastToolResultText(request: ModelRequest): string | undefined {
   if (typeof last.content === "string") return last.content;
   if (Array.isArray(last.content)) {
     return last.content
-      .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+      .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
       .join("");
   }
   return undefined;
@@ -352,16 +349,28 @@ describe("sessions API live HTTP + SSE integration", () => {
     let sseA: SseClient | undefined;
     let sseB: SseClient | undefined;
     try {
-      const createA = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: wsA,
-        title: "Alpha Session",
-        noTools: true,
-      });
-      const createB = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: wsB,
-        title: "Beta Session",
-        noTools: true,
-      });
+      const createA = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: wsA,
+          title: "Alpha Session",
+          noTools: true,
+        },
+      );
+      const createB = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: wsB,
+          title: "Beta Session",
+          noTools: true,
+        },
+      );
       assert.equal(createA.status, 201);
       assert.equal(createB.status, 201);
       const idA = createA.json.session.id as string;
@@ -416,7 +425,12 @@ describe("sessions API live HTTP + SSE integration", () => {
       // Both turns must run concurrently inside the provider at the same time.
       await Promise.all([enteredA.promise, enteredB.promise]);
 
-      const midA = await jsonReq(daemon.port, password, "GET", `/api/sessions/${idA}`);
+      const midA = await jsonReq(
+        daemon.port,
+        password,
+        "GET",
+        `/api/sessions/${idA}`,
+      );
       assert.equal(midA.status, 200);
       assert.equal(midA.json.session.running, true);
       assert.equal(midA.json.replay?.turnId, inA.json.turnId);
@@ -426,10 +440,14 @@ describe("sessions API live HTTP + SSE integration", () => {
       releaseB.resolve();
 
       const doneA = await sseA.waitFor(
-        (ev) => ev.type === "turn.completed" && (ev.data as any)?.turnId === inA.json.turnId,
+        (ev) =>
+          ev.type === "turn.completed" &&
+          (ev.data as any)?.turnId === inA.json.turnId,
       );
       const doneB = await sseB.waitFor(
-        (ev) => ev.type === "turn.completed" && (ev.data as any)?.turnId === inB.json.turnId,
+        (ev) =>
+          ev.type === "turn.completed" &&
+          (ev.data as any)?.turnId === inB.json.turnId,
       );
       assert.equal((doneA.data as any).outcome, "completed");
       assert.equal((doneA.data as any).result, "alpha-result");
@@ -458,20 +476,40 @@ describe("sessions API live HTTP + SSE integration", () => {
       const idxAgent = typesA.indexOf("agent.event");
       const idxMessageEnd = typesA.indexOf("message.end");
       const idxCompleted = typesA.indexOf("turn.completed");
-      assert.ok(idxAccepted >= 0, `missing input.accepted in ${typesA.join(",")}`);
-      assert.ok(idxStarted > idxAccepted, "turn.started must follow input.accepted");
+      assert.ok(
+        idxAccepted >= 0,
+        `missing input.accepted in ${typesA.join(",")}`,
+      );
+      assert.ok(
+        idxStarted > idxAccepted,
+        "turn.started must follow input.accepted",
+      );
       assert.ok(idxAgent > idxStarted, "agent.event must follow turn.started");
-      assert.ok(idxMessageEnd > idxStarted, "message.end must follow turn.started");
-      assert.ok(idxCompleted > idxAgent, "turn.completed must follow agent.event");
-      assert.ok(idxCompleted > idxMessageEnd, "turn.completed must follow message.end");
+      assert.ok(
+        idxMessageEnd > idxStarted,
+        "message.end must follow turn.started",
+      );
+      assert.ok(
+        idxCompleted > idxAgent,
+        "turn.completed must follow agent.event",
+      );
+      assert.ok(
+        idxCompleted > idxMessageEnd,
+        "turn.completed must follow message.end",
+      );
 
       // JSONL session log persisted on disk and readable via GET /api/sessions/:id/events.
-      const files = readdirSync(sessionsDir).filter((f) => f.endsWith(".jsonl"));
+      const files = readdirSync(sessionsDir).filter((f) =>
+        f.endsWith(".jsonl"),
+      );
       assert.ok(
         files.some((f) => f.includes(idA)),
         `expected JSONL file for ${idA}, found ${files.join(",")}`,
       );
-      const logFile = join(sessionsDir, files.find((f) => f.includes(idA))!);
+      const logFile = join(
+        sessionsDir,
+        files.find((f) => f.includes(idA))!,
+      );
       const logText = readFileSync(logFile, "utf8");
       assert.match(logText, /"turn_started"/);
       assert.match(logText, /"turn_completed"/);
@@ -557,7 +595,9 @@ describe("sessions API live HTTP + SSE integration", () => {
             gateTurn.promise,
             new Promise<void>((res) => {
               if (request.signal?.aborted) res();
-              request.signal?.addEventListener("abort", () => res(), { once: true });
+              request.signal?.addEventListener("abort", () => res(), {
+                once: true,
+              });
             }),
           ]);
           if (request.signal?.aborted) {
@@ -579,11 +619,17 @@ describe("sessions API live HTTP + SSE integration", () => {
 
     let sse: SseClient | undefined;
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: gitWs,
-        mode: "yolo",
-        tools: ["write", "read"],
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: gitWs,
+          mode: "yolo",
+          tools: ["write", "read"],
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
 
@@ -597,7 +643,10 @@ describe("sessions API live HTTP + SSE integration", () => {
       );
       assert.equal(editNoTurn.status, 409);
       assert.equal(editNoTurn.json.error.code, "conflict");
-      assert.equal(editNoTurn.json.error.message, "the last turn cannot be rewound");
+      assert.equal(
+        editNoTurn.json.error.message,
+        "the last turn cannot be rewound",
+      );
 
       // Empty text -> 400 invalid_request.
       const editEmpty = await jsonReq(
@@ -630,9 +679,15 @@ describe("sessions API live HTTP + SSE integration", () => {
       gateNext = true;
       gateTurn = makeDeferred();
       enteredTurn = makeDeferred();
-      const t1 = await jsonReq(daemon.port, password, "POST", `/api/sessions/${id}/input`, {
-        text: "turn-1",
-      });
+      const t1 = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        {
+          text: "turn-1",
+        },
+      );
       assert.equal(t1.status, 200);
       await enteredTurn.promise;
 
@@ -652,22 +707,46 @@ describe("sessions API live HTTP + SSE integration", () => {
       );
 
       // Queue one prompt to keep, two prompts to recall, and one steering prompt.
-      await jsonReq(daemon.port, password, "POST", `/api/sessions/${id}/input`, {
-        text: "queued-keep",
-        steer: false,
-      });
-      await jsonReq(daemon.port, password, "POST", `/api/sessions/${id}/input`, {
-        text: "recall-by-name",
-        steer: false,
-      });
-      await jsonReq(daemon.port, password, "POST", `/api/sessions/${id}/input`, {
-        text: "recall-latest",
-        steer: false,
-      });
-      await jsonReq(daemon.port, password, "POST", `/api/sessions/${id}/input`, {
-        text: "steer-once",
-        steer: true,
-      });
+      await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        {
+          text: "queued-keep",
+          steer: false,
+        },
+      );
+      await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        {
+          text: "recall-by-name",
+          steer: false,
+        },
+      );
+      await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        {
+          text: "recall-latest",
+          steer: false,
+        },
+      );
+      await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        {
+          text: "steer-once",
+          steer: true,
+        },
+      );
 
       const rec1 = await jsonReq(
         daemon.port,
@@ -694,7 +773,9 @@ describe("sessions API live HTTP + SSE integration", () => {
       gateTurn.resolve();
 
       await sse.waitFor(
-        (ev) => ev.type === "turn.completed" && (ev.data as any)?.turnId === t1.json.turnId,
+        (ev) =>
+          ev.type === "turn.completed" &&
+          (ev.data as any)?.turnId === t1.json.turnId,
         fromIdx,
       );
       const t2Started = await sse.waitFor(
@@ -780,7 +861,10 @@ describe("sessions API live HTTP + SSE integration", () => {
           (ev.data as any)?.turnId === tWrite.json.turnId,
         writeIdx,
       );
-      assert.equal(readFileSync(join(gitWs, "file.txt"), "utf8"), "mutated-by-turn\n");
+      assert.equal(
+        readFileSync(join(gitWs, "file.txt"), "utf8"),
+        "mutated-by-turn\n",
+      );
 
       const editIdx = sse.events.length;
       const edited = await jsonReq(
@@ -856,9 +940,13 @@ describe("sessions API live HTTP + SSE integration", () => {
           return {
             message: {
               role: "assistant",
-              toolCalls: [{ id: tcId, name: "bash", arguments: { command: cmd } }],
+              toolCalls: [
+                { id: tcId, name: "bash", arguments: { command: cmd } },
+              ],
             },
-            toolCalls: [{ id: tcId, name: "bash", arguments: { command: cmd } }],
+            toolCalls: [
+              { id: tcId, name: "bash", arguments: { command: cmd } },
+            ],
             finishReason: "tool_calls",
           };
         }
@@ -899,12 +987,18 @@ describe("sessions API live HTTP + SSE integration", () => {
 
     let sse: SseClient | undefined;
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws,
-        mode: "plan",
-        tools: ["bash", "question"],
-        extensions: { paths: [extFile] },
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws,
+          mode: "plan",
+          tools: ["bash", "question"],
+          extensions: { paths: [extFile] },
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
 
@@ -921,7 +1015,10 @@ describe("sessions API live HTTP + SSE integration", () => {
         () => daemon.sessions.get(id)?.running === false,
         "no-subscriber bash turn completion",
       );
-      assert.match(toolResults[toolResults.length - 1] ?? "", /COMMAND_APPROVAL_REQUIRED/);
+      assert.match(
+        toolResults[toolResults.length - 1] ?? "",
+        /COMMAND_APPROVAL_REQUIRED/,
+      );
 
       const noSubQ = await jsonReq(
         daemon.port,
@@ -979,7 +1076,10 @@ describe("sessions API live HTTP + SSE integration", () => {
       );
       assert.equal(reconnectedState.status, 200);
       assert.equal(reconnectedState.json.session.pending.approvals.length, 1);
-      assert.equal(reconnectedState.json.session.pending.approvals[0].id, appId);
+      assert.equal(
+        reconnectedState.json.session.pending.approvals[0].id,
+        appId,
+      );
 
       // Wrong turnId -> 409 conflict.
       const wrongTurn = await jsonReq(
@@ -1177,7 +1277,12 @@ describe("sessions API live HTTP + SSE integration", () => {
       assert.equal((uiReq.data as any).title, "Confirm action");
       assert.equal((uiReq.data as any).message, "Deploy v2?");
 
-      const uiState = await jsonReq(daemon.port, password, "GET", `/api/sessions/${id}`);
+      const uiState = await jsonReq(
+        daemon.port,
+        password,
+        "GET",
+        `/api/sessions/${id}`,
+      );
       assert.equal(uiState.json.session.pending.extensionUi.length, 1);
 
       const uiReply = await jsonReq(
@@ -1212,11 +1317,19 @@ describe("sessions API live HTTP + SSE integration", () => {
           message: {
             role: "assistant",
             toolCalls: [
-              { id: "bash-grace", name: "bash", arguments: { command: "echo grace" } },
+              {
+                id: "bash-grace",
+                name: "bash",
+                arguments: { command: "echo grace" },
+              },
             ],
           },
           toolCalls: [
-            { id: "bash-grace", name: "bash", arguments: { command: "echo grace" } },
+            {
+              id: "bash-grace",
+              name: "bash",
+              arguments: { command: "echo grace" },
+            },
           ],
           finishReason: "tool_calls",
         };
@@ -1245,9 +1358,15 @@ describe("sessions API live HTTP + SSE integration", () => {
         `sessionId=${encodeURIComponent(id)}`,
       );
 
-      await jsonReq(graceDaemon.port, password, "POST", `/api/sessions/${id}/input`, {
-        text: "run grace",
-      });
+      await jsonReq(
+        graceDaemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        {
+          text: "run grace",
+        },
+      );
       await graceSse.waitFor((ev) => ev.type === "approval.requested");
 
       // Disconnect the last subscriber and do NOT reconnect; grace timer denies it.
@@ -1383,12 +1502,22 @@ describe("sessions API live HTTP + SSE integration", () => {
       const existingCount = daemon.sessions.allOpen().length;
       const toCreate = MAX_OPEN_SESSIONS - existingCount;
       for (let i = 0; i < toCreate; i++) {
-        const res = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-          workspace: ws,
-          ephemeral: true,
-          noTools: true,
-        });
-        assert.equal(res.status, 201, `expected 201 for slot ${i + existingCount + 1}`);
+        const res = await jsonReq(
+          daemon.port,
+          password,
+          "POST",
+          "/api/sessions",
+          {
+            workspace: ws,
+            ephemeral: true,
+            noTools: true,
+          },
+        );
+        assert.equal(
+          res.status,
+          201,
+          `expected 201 for slot ${i + existingCount + 1}`,
+        );
       }
       assert.equal(daemon.sessions.allOpen().length, MAX_OPEN_SESSIONS);
 
@@ -1483,11 +1612,17 @@ describe("sessions API live HTTP + SSE integration", () => {
 
     let sse: SseClient | undefined;
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws,
-        mode: "yolo",
-        tools: ["bash", "task"],
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws,
+          mode: "yolo",
+          tools: ["bash", "task"],
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
 
@@ -1526,7 +1661,8 @@ describe("sessions API live HTTP + SSE integration", () => {
         (continuationStarted.data as any).input,
         "Continue with the background task result.",
       );
-      const continuationTurnId = (continuationStarted.data as any).turnId as string;
+      const continuationTurnId = (continuationStarted.data as any)
+        .turnId as string;
       const continuationDone = await sse.waitFor(
         (ev) =>
           ev.type === "turn.completed" &&
@@ -1538,7 +1674,9 @@ describe("sessions API live HTTP + SSE integration", () => {
 
       // Wait briefly to guarantee NO extra continuation turn is triggered.
       await new Promise((r) => setTimeout(r, 200));
-      const allTurnStarts = sse.events.filter((ev) => ev.type === "turn.started");
+      const allTurnStarts = sse.events.filter(
+        (ev) => ev.type === "turn.started",
+      );
       assert.equal(
         allTurnStarts.length,
         2,

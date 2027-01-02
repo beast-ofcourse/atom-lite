@@ -23,10 +23,8 @@ const SESSION_EDIT_LAST_PROMPT_RE =
 const SESSION_RECALL_RE = /^\/api\/sessions\/([^/]+)\/recall$/;
 const SESSION_STOP_RE = /^\/api\/sessions\/([^/]+)\/stop$/;
 const SESSION_HANDOFF_SHELLS_RE = /^\/api\/sessions\/([^/]+)\/handoff-shells$/;
-const SESSION_APPROVAL_RE =
-  /^\/api\/sessions\/([^/]+)\/approvals\/([^/]+)$/;
-const SESSION_QUESTION_RE =
-  /^\/api\/sessions\/([^/]+)\/questions\/([^/]+)$/;
+const SESSION_APPROVAL_RE = /^\/api\/sessions\/([^/]+)\/approvals\/([^/]+)$/;
+const SESSION_QUESTION_RE = /^\/api\/sessions\/([^/]+)\/questions\/([^/]+)$/;
 const SESSION_EXTENSION_UI_RE =
   /^\/api\/sessions\/([^/]+)\/extension-ui\/([^/]+)$/;
 

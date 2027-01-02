@@ -10,7 +10,11 @@ import {
   userStateDir,
 } from "../config/paths.js";
 import { saveLspEnabled, saveProviderSelection } from "../config/write.js";
-import { denyProject, trustProject, untrustProject } from "../extensions/trust.js";
+import {
+  denyProject,
+  trustProject,
+  untrustProject,
+} from "../extensions/trust.js";
 import * as lspApi from "../lsp/index.js";
 import { McpManager } from "../mcp/manager.js";
 import {
@@ -95,7 +99,10 @@ export interface StartDaemonInternalOptions extends DaemonOptions {
 }
 
 function isWildcardHostname(host: string): boolean {
-  const bare = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const bare = host
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
   return bare === "0.0.0.0" || bare === "::";
 }
 
@@ -118,7 +125,10 @@ function computeServerUrls(
 
   push(clientBaseUrl(hostname, port));
 
-  const bare = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const bare = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
   if (bare === "0.0.0.0" || bare === "::") {
     const family = bare === "0.0.0.0" ? "IPv4" : "IPv6";
     const ifaces = networkInterfaces();
@@ -350,8 +360,7 @@ export async function startDaemon(
   const telemetryIdentity = new TelemetryIdentityStore();
   const telemetryQueue = new TelemetryQueue();
   const telemetrySurface =
-    options.telemetrySurface ??
-    (mode === "stdio" ? "headless" : "web");
+    options.telemetrySurface ?? (mode === "stdio" ? "headless" : "web");
   const telemetry = createTelemetryClient({
     config: telemetryConfig,
     identity: telemetryIdentity,
@@ -627,7 +636,11 @@ export async function startDaemon(
   ): Promise<ProviderConnectResult> => {
     const preset = getPreset(id);
     if (!preset) {
-      throw new DaemonHttpError(400, "invalid_request", `unknown provider: ${id}`);
+      throw new DaemonHttpError(
+        400,
+        "invalid_request",
+        `unknown provider: ${id}`,
+      );
     }
     const key =
       apiKey?.trim() ||
@@ -656,9 +669,9 @@ export async function startDaemon(
     }
 
     const { config } = workspaces.get(defaultWorkspace).loadConfig();
-    const existing = (config.providers as Record<string, Record<string, unknown>>)[
-      preset.id
-    ];
+    const existing = (
+      config.providers as Record<string, Record<string, unknown>>
+    )[preset.id];
     const materialized = materializeProviderConfig(preset, existing);
     const chosenModel =
       discovered?.find((m) => Boolean(m)) ??
@@ -784,7 +797,11 @@ export async function startDaemon(
         const doc = await host.doctor();
         return { report: doc, doctor: doc, doctorJson: "[]" };
       }
-      return { report: "No extensions loaded.", doctor: "ok", doctorJson: "[]" };
+      return {
+        report: "No extensions loaded.",
+        doctor: "ok",
+        doctorJson: "[]",
+      };
     },
     reloadExtensions: async () => {
       workspaces.invalidate();

@@ -8,9 +8,16 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createDaemonRequestHandler } from "../../dist/server/http.js";
-import { DaemonHttpError, type DaemonRouteDeps, type SessionHostLike } from "../../dist/server/interfaces.js";
+import {
+  DaemonHttpError,
+  type DaemonRouteDeps,
+  type SessionHostLike,
+} from "../../dist/server/interfaces.js";
 import { SessionLockError } from "../../dist/sessions/lock.js";
-import type { ServerInfo, ServerStatusKind } from "../../dist/service/protocol.js";
+import type {
+  ServerInfo,
+  ServerStatusKind,
+} from "../../dist/service/protocol.js";
 import type { SessionState } from "../../dist/server/protocol.js";
 import type { TerminalInfo } from "../../dist/pty/protocol.js";
 
@@ -118,7 +125,9 @@ function createMockHost(
     },
     recall: (text) => {
       record("recall", text);
-      return text === "missing" ? undefined : { text: text ?? "recalled prompt" };
+      return text === "missing"
+        ? undefined
+        : { text: text ?? "recalled prompt" };
     },
     stop: async () => {
       record("stop");
@@ -188,7 +197,9 @@ function createMockHost(
           label: "undo-1",
           timestamp: 123,
           files: [],
-        } as unknown as NonNullable<Awaited<ReturnType<SessionHostLike["undo"]>>["record"]>,
+        } as unknown as NonNullable<
+          Awaited<ReturnType<SessionHostLike["undo"]>>["record"]
+        >,
         session: state,
       };
     },
@@ -206,7 +217,10 @@ function createMockHost(
     },
     fork: async (entryId) => {
       record("fork", entryId);
-      return makeSessionState({ id: `${id}-fork`, title: `Fork of ${entryId}` });
+      return makeSessionState({
+        id: `${id}-fork`,
+        title: `Fork of ${entryId}`,
+      });
     },
     clone: async () => {
       record("clone");
@@ -253,7 +267,10 @@ function createMockHost(
     },
     exportSession: (options) => {
       record("exportSession", options);
-      return { content: "# Transcript", filename: `${id}.${options?.format ?? "md"}` };
+      return {
+        content: "# Transcript",
+        filename: `${id}.${options?.format ?? "md"}`,
+      };
     },
     toolsStatus: () => {
       record("toolsStatus");
@@ -296,7 +313,11 @@ function createMockHost(
     refreshTools: () => {},
     reloadExtensions: async () => {},
     models: async () => [],
-    commands: () => ({ extensionCommands: [], promptTemplates: [], skills: [] }),
+    commands: () => ({
+      extensionCommands: [],
+      promptTemplates: [],
+      skills: [],
+    }),
     doctor: async () => "ok",
     resumeInterruptedTurn: async () => {},
     dispose: async () => {},
@@ -328,7 +349,11 @@ interface Harness {
 
 async function startHarness(): Promise<Harness> {
   const calls: RecordedCall[] = [];
-  const publishedEvents: Array<{ type: string; data: unknown; sessionId?: string }> = [];
+  const publishedEvents: Array<{
+    type: string;
+    data: unknown;
+    sessionId?: string;
+  }> = [];
   let statusKind: ServerStatusKind = "ready";
   let authorized = true;
   let webSurfaceHandled = true;
@@ -369,7 +394,10 @@ async function startHarness(): Promise<Harness> {
     auth: {
       checkHostAndOrigin: (req, url, options) => guardFn(req, url, options),
       authorize: (req, url) => {
-        calls.push({ name: "auth.authorize", args: [req.method, url.pathname] });
+        calls.push({
+          name: "auth.authorize",
+          args: [req.method, url.pathname],
+        });
         if (!authorized) return null;
         return {
           credential: "secret",
@@ -383,7 +411,10 @@ async function startHarness(): Promise<Harness> {
         return "session-tok-xyz";
       },
       sessionCookieHeader: (hostHeader, token) => {
-        calls.push({ name: "auth.sessionCookieHeader", args: [hostHeader, token] });
+        calls.push({
+          name: "auth.sessionCookieHeader",
+          args: [hostHeader, token],
+        });
         return `atom_lite_session_7317=${token}; Path=/; HttpOnly; SameSite=Lax`;
       },
       addAllowedHost: () => {},
@@ -458,14 +489,16 @@ async function startHarness(): Promise<Harness> {
       },
       open: async (id) => {
         const host = hosts.get(id);
-        if (!host) throw new DaemonHttpError(404, "not_found", `Unknown session: ${id}`);
+        if (!host)
+          throw new DaemonHttpError(404, "not_found", `Unknown session: ${id}`);
         return host;
       },
       get: (id) => hosts.get(id),
       getOrOpen: async (id) => {
         calls.push({ name: "sessions.getOrOpen", args: [id] });
         const host = hosts.get(id);
-        if (!host) throw new DaemonHttpError(404, "not_found", `Unknown session: ${id}`);
+        if (!host)
+          throw new DaemonHttpError(404, "not_found", `Unknown session: ${id}`);
         return host;
       },
       allOpen: () => [...hosts.values()],
@@ -829,7 +862,12 @@ test("readiness gate enforces starting/stopping/failed while keeping GET /api/in
     assert.equal(infoStopping.headers.get("retry-after"), "1");
     assert.equal(infoStopping.json.status, "stopping");
 
-    const apiStopping = await jsonRequest(h.baseUrl, "POST", "/api/sessions", {});
+    const apiStopping = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions",
+      {},
+    );
     assert.equal(apiStopping.status, 503);
     assert.equal(apiStopping.headers.get("retry-after"), "1");
     assert.deepEqual(apiStopping.json, {
@@ -851,7 +889,8 @@ test("readiness gate enforces starting/stopping/failed while keeping GET /api/in
       error: {
         code: "service_failed",
         message: "The background service could not start.",
-        action: "Run `atom-lite service restart` after checking the service logs.",
+        action:
+          "Run `atom-lite service restart` after checking the service logs.",
       },
     });
   } finally {
@@ -875,9 +914,15 @@ test("auth 401 behavior, WWW-Authenticate omission, foreign Host/Origin 403, all
     });
 
     // Browser navigation still includes WWW-Authenticate
-    const navUnauth = await jsonRequest(h.baseUrl, "GET", "/api/sessions", undefined, {
-      "sec-fetch-mode": "navigate",
-    });
+    const navUnauth = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/sessions",
+      undefined,
+      {
+        "sec-fetch-mode": "navigate",
+      },
+    );
     assert.equal(navUnauth.status, 401);
     assert.equal(
       navUnauth.headers.get("www-authenticate"),
@@ -961,9 +1006,15 @@ test("auth 401 behavior, WWW-Authenticate omission, foreign Host/Origin 403, all
 
     // Normal CORS request keeps CORS headers on JSON response
     h.setAuthorized(true);
-    const corsInfo = await jsonRequest(h.baseUrl, "GET", "/api/info", undefined, {
-      origin: "https://app.example",
-    });
+    const corsInfo = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/info",
+      undefined,
+      {
+        origin: "https://app.example",
+      },
+    );
     assert.equal(corsInfo.status, 200);
     assert.equal(
       corsInfo.headers.get("access-control-allow-origin"),
@@ -972,7 +1023,11 @@ test("auth 401 behavior, WWW-Authenticate omission, foreign Host/Origin 403, all
     assert.equal(corsInfo.headers.get("vary"), "Origin");
 
     // allowNullOrigin flag passed accurately to checkHostAndOrigin
-    const seenNullOrigin: Array<{ path: string; method: string; allowNullOrigin: boolean }> = [];
+    const seenNullOrigin: Array<{
+      path: string;
+      method: string;
+      allowNullOrigin: boolean;
+    }> = [];
     h.setGuard((req, url, options) => {
       seenNullOrigin.push({
         path: url.pathname,
@@ -1040,7 +1095,10 @@ test("pairing connect supports browser redirect + cookie, API JSON token, and 40
       { accept: "text/html" },
     );
     assert.equal(browserExpired.status, 401);
-    assert.match(browserExpired.headers.get("content-type") ?? "", /^text\/plain/);
+    assert.match(
+      browserExpired.headers.get("content-type") ?? "",
+      /^text\/plain/,
+    );
     assert.equal(
       browserExpired.text,
       "This pairing link expired or was already used. Run `atom-lite service pair` to get a new one.",
@@ -1100,12 +1158,20 @@ test("server routes: /api/event, /api/server/pair, shutdown, pty handoff & shutd
     assert.equal(pair.status, 200);
     assert.deepEqual(pair.json, { code: "issued-code-1", expires_in: 300 });
 
-    const shutdown = await jsonRequest(h.baseUrl, "POST", "/api/server/shutdown");
+    const shutdown = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/server/shutdown",
+    );
     assert.equal(shutdown.status, 202);
     assert.deepEqual(shutdown.json, { stopping: true });
     assert.ok(h.calls.some((c) => c.name === "requestShutdown"));
 
-    const handoff = await jsonRequest(h.baseUrl, "POST", "/api/server/pty/handoff");
+    const handoff = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/server/pty/handoff",
+    );
     assert.equal(handoff.status, 200);
     assert.deepEqual(handoff.json, {
       handoff: { instanceId: "pty-1", ticket: "tkt-1", expiresAt: 999999 },
@@ -1135,10 +1201,10 @@ test("session routes cover full CRUD, history, tree, prompt input, recall, stop,
     );
     assert.equal(list.status, 200);
     assert.equal(list.json.sessions.length, 1);
-    assert.deepEqual(
-      h.calls.find((c) => c.name === "sessions.list")?.args,
-      ["/tmp/ws", "test"],
-    );
+    assert.deepEqual(h.calls.find((c) => c.name === "sessions.list")?.args, [
+      "/tmp/ws",
+      "test",
+    ]);
 
     // POST /api/sessions -> 201 when created
     const created = await jsonRequest(h.baseUrl, "POST", "/api/sessions", {
@@ -1172,7 +1238,11 @@ test("session routes cover full CRUD, history, tree, prompt input, recall, stop,
     assert.equal(renamed.json.session.title, "Renamed");
 
     // GET /api/sessions/:id/events
-    const events = await jsonRequest(h.baseUrl, "GET", "/api/sessions/s1/events");
+    const events = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/sessions/s1/events",
+    );
     assert.equal(events.status, 200);
     assert.equal(events.json.events.length, 1);
 
@@ -1182,10 +1252,15 @@ test("session routes cover full CRUD, history, tree, prompt input, recall, stop,
     assert.deepEqual(tree.json, { entries: [], tree: [], leafId: "e1" });
 
     // POST /api/sessions/:id/input
-    const input = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/input", {
-      text: "hello world",
-      steer: true,
-    });
+    const input = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/input",
+      {
+        text: "hello world",
+        steer: true,
+      },
+    );
     assert.equal(input.status, 200);
     assert.deepEqual(input.json, { queued: true, turnId: "turn-1" });
 
@@ -1219,7 +1294,11 @@ test("session routes cover full CRUD, history, tree, prompt input, recall, stop,
     assert.equal(recallMiss.json.error.code, "not_found");
 
     // POST /api/sessions/:id/stop
-    const stopped = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/stop");
+    const stopped = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/stop",
+    );
     assert.equal(stopped.status, 200);
     assert.deepEqual(stopped.json, { stopped: true });
 
@@ -1267,17 +1346,27 @@ test("session routes cover full CRUD, history, tree, prompt input, recall, stop,
 test("all 24 session-control routes dispatch cleanly and return expected shapes and status codes", async () => {
   const h = await startHarness();
   try {
-    const model = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/model", {
-      provider: "openai",
-      model: "gpt-5",
-    });
+    const model = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/model",
+      {
+        provider: "openai",
+        model: "gpt-5",
+      },
+    );
     assert.equal(model.status, 200);
     assert.equal(model.json.session.provider, "openai");
     assert.equal(model.json.session.model, "gpt-5");
 
-    const agentSet = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/agent", {
-      name: "coder",
-    });
+    const agentSet = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/agent",
+      {
+        name: "coder",
+      },
+    );
     assert.equal(agentSet.status, 200);
     assert.equal(agentSet.json.session.agent, "coder");
 
@@ -1384,13 +1473,22 @@ test("all 24 session-control routes dispatch cleanly and return expected shapes 
     assert.equal(label.status, 200);
     assert.equal(label.json.session.id, "s1");
 
-    const forked = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/fork", {
-      entryId: "e1",
-    });
+    const forked = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/fork",
+      {
+        entryId: "e1",
+      },
+    );
     assert.equal(forked.status, 201);
     assert.equal(forked.json.session.id, "s1-fork");
 
-    const cloned = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/clone");
+    const cloned = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/clone",
+    );
     assert.equal(cloned.status, 201);
     assert.equal(cloned.json.session.id, "s1-clone");
 
@@ -1431,10 +1529,15 @@ test("all 24 session-control routes dispatch cleanly and return expected shapes 
     assert.equal(removed.status, 200);
     assert.deepEqual(removed.json, { ok: true });
 
-    const skill = await jsonRequest(h.baseUrl, "POST", "/api/sessions/s1/skill", {
-      name: "review",
-      extra: "focus on auth",
-    });
+    const skill = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/sessions/s1/skill",
+      {
+        name: "review",
+        extra: "focus on auth",
+      },
+    );
     assert.equal(skill.status, 200);
     assert.equal(skill.json.session.id, "s1");
 
@@ -1480,10 +1583,10 @@ test("all 25 catalog routes work including LSP 409 conflict while a turn is runn
     );
     assert.equal(models.status, 200);
     assert.equal(models.json.models.length, 1);
-    assert.deepEqual(
-      h.calls.find((c) => c.name === "listModels")?.args,
-      ["/tmp/ws", true],
-    );
+    assert.deepEqual(h.calls.find((c) => c.name === "listModels")?.args, [
+      "/tmp/ws",
+      true,
+    ]);
 
     const providers = await jsonRequest(h.baseUrl, "GET", "/api/providers");
     assert.equal(providers.status, 200);
@@ -1498,11 +1601,19 @@ test("all 25 catalog routes work including LSP 409 conflict while a turn is runn
     assert.equal(connected.status, 200);
     assert.equal(connected.json.provider, "openai");
 
-    const agents = await jsonRequest(h.baseUrl, "GET", "/api/agents?workspace=/w");
+    const agents = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/agents?workspace=/w",
+    );
     assert.equal(agents.status, 200);
     assert.equal(agents.json.agents[0].name, "coder");
 
-    const skills = await jsonRequest(h.baseUrl, "GET", "/api/skills?workspace=/w");
+    const skills = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/skills?workspace=/w",
+    );
     assert.equal(skills.status, 200);
     assert.equal(skills.json.skills[0].name, "review");
 
@@ -1555,18 +1666,31 @@ test("all 25 catalog routes work including LSP 409 conflict while a turn is runn
     assert.equal(extReload.status, 200);
     assert.deepEqual(extReload.json, { ok: true });
 
-    const trust = await jsonRequest(h.baseUrl, "POST", "/api/workspaces/trust", {
-      workspace: "/tmp/ws",
-      decision: "allow",
-    });
+    const trust = await jsonRequest(
+      h.baseUrl,
+      "POST",
+      "/api/workspaces/trust",
+      {
+        workspace: "/tmp/ws",
+        decision: "allow",
+      },
+    );
     assert.equal(trust.status, 200);
     assert.deepEqual(trust.json, { ok: true });
 
-    const doctor = await jsonRequest(h.baseUrl, "GET", "/api/doctor?sessionId=s1");
+    const doctor = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/doctor?sessionId=s1",
+    );
     assert.equal(doctor.status, 200);
     assert.deepEqual(doctor.json, { text: "doctor:s1" });
 
-    const dirs = await jsonRequest(h.baseUrl, "GET", "/api/directories?path=/tmp");
+    const dirs = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/directories?path=/tmp",
+    );
     assert.equal(dirs.status, 200);
     assert.equal(dirs.json.listing.path, "/tmp");
 
@@ -1584,7 +1708,11 @@ test("all 25 catalog routes work including LSP 409 conflict while a turn is runn
     assert.equal(telemetry.status, 200);
     assert.deepEqual(telemetry.json, { lines: ["telemetry:status"] });
 
-    const tools = await jsonRequest(h.baseUrl, "GET", "/api/tools?sessionId=s1");
+    const tools = await jsonRequest(
+      h.baseUrl,
+      "GET",
+      "/api/tools?sessionId=s1",
+    );
     assert.equal(tools.status, 200);
     assert.equal(tools.json.disabledCount, 1);
 
@@ -1711,7 +1839,13 @@ test("terminal routes handle lifecycle, ownership, and error event publication",
       h.baseUrl,
       "POST",
       "/api/sessions/s1/terminals/t1/input",
-      { subscriberId: "sub-1", attachmentId: "att-1", data: "ls\n", cols: 100, rows: 30 },
+      {
+        subscriberId: "sub-1",
+        attachmentId: "att-1",
+        data: "ls\n",
+        cols: 100,
+        rows: 30,
+      },
     );
     assert.equal(input.status, 200);
     assert.deepEqual(input.json, { ok: true });
@@ -1858,7 +1992,11 @@ test("error translation maps DaemonHttpError, SessionLockError, unknown Error, a
     const typedErr = await jsonRequest(h.baseUrl, "GET", "/api/doctor");
     assert.equal(typedErr.status, 409);
     assert.deepEqual(typedErr.json, {
-      error: { code: "conflict", message: "Doctor busy", action: "Retry later." },
+      error: {
+        code: "conflict",
+        message: "Doctor busy",
+        action: "Retry later.",
+      },
     });
 
     // SessionLockError (real instance) -> 409 session_locked

@@ -58,10 +58,7 @@ import { RemoteRuntime, RemoteSession } from "./remote-session.js";
 import { resolveServer, type ResolvedServer } from "./resolve-server.js";
 
 export type ConnectionState =
-  | "connecting"
-  | "connected"
-  | "disconnected"
-  | "reconnected";
+  "connecting" | "connected" | "disconnected" | "reconnected";
 
 export interface TurnEventMeta {
   external: boolean;
@@ -119,15 +116,11 @@ export interface TuiDaemonBridgeHooks {
   onApprovalRequest?: (
     request: PendingApprovalView,
   ) => void | ApprovalDecision | Promise<ApprovalDecision | void>;
-  onApprovalResolved?: (
-    data: DaemonEventPayloads["approval.resolved"],
-  ) => void;
+  onApprovalResolved?: (data: DaemonEventPayloads["approval.resolved"]) => void;
   onQuestionRequest?: (
     request: PendingQuestionView,
   ) => void | QuestionAnswerBody | Promise<QuestionAnswerBody | void>;
-  onQuestionResolved?: (
-    data: DaemonEventPayloads["question.resolved"],
-  ) => void;
+  onQuestionResolved?: (data: DaemonEventPayloads["question.resolved"]) => void;
   onExtensionNotice?: (notice: ExtensionNoticeEvent) => void;
   onExtensionUiRequest?: (
     request: PendingExtensionUiView,
@@ -1222,9 +1215,7 @@ export class TuiDaemonBridge {
       const currentProvider = this._session.provider;
 
       if (
-        models.some(
-          (m) => m.provider === currentProvider && m.model === target,
-        )
+        models.some((m) => m.provider === currentProvider && m.model === target)
       ) {
         resolvedProvider = currentProvider;
         resolvedModel = target;
@@ -1705,7 +1696,9 @@ export class TuiDaemonBridge {
       throw new Error(`unknown tool: ${name}`);
     }
     if (entry.state === "locked") {
-      throw new Error(`tool ${name} is locked: ${entry.reason ?? "unavailable"}`);
+      throw new Error(
+        `tool ${name} is locked: ${entry.reason ?? "unavailable"}`,
+      );
     }
     const nextEnabled = entry.state !== "on";
     const snapshot = await this.setToolEnabled(name, nextEnabled);
@@ -2005,7 +1998,9 @@ export class TuiDaemonBridge {
             name: "agent",
             needsPicker: "agent",
             data: agents,
-            output: agents.map((a) => `${a.name} - ${a.description}`).join("\n"),
+            output: agents
+              .map((a) => `${a.name} - ${a.description}`)
+              .join("\n"),
           };
         }
         const lower = argStr.toLowerCase();
@@ -2302,7 +2297,9 @@ export class TuiDaemonBridge {
       case "undo": {
         const tokens = argStr.split(/\s+/).filter(Boolean);
         const keepFiles = tokens.includes("--keep-files");
-        const res = await this.undo(keepFiles ? { keepFiles: true } : undefined);
+        const res = await this.undo(
+          keepFiles ? { keepFiles: true } : undefined,
+        );
         return {
           handled: true,
           name: "undo",

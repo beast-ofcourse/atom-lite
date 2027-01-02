@@ -16,10 +16,7 @@ import {
   realpathSync,
   rmSync,
 } from "node:fs";
-import {
-  request as httpRequest,
-  type IncomingMessage,
-} from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -295,7 +292,9 @@ describe("real pty-daemon handoff and fallback integration", () => {
         `/api/sessions/${sessionId}/terminals`,
         { id: "persist-1", cols: 80, rows: 24 },
       );
-      const appEv = await sse1.waitFor((ev) => ev.type === "approval.requested");
+      const appEv = await sse1.waitFor(
+        (ev) => ev.type === "approval.requested",
+      );
       await jsonReq(
         daemon1.port,
         password,
@@ -362,8 +361,12 @@ describe("real pty-daemon handoff and fallback integration", () => {
       assert.equal(handoffRes.status, 200);
       const handoff = handoffRes.json.handoff;
       assert.ok(handoff && typeof handoff.instanceId === "string");
-      assert.ok(typeof handoff.ticket === "string" && handoff.ticket.length > 0);
-      assert.ok(typeof handoff.expiresAt === "number" && handoff.expiresAt > Date.now());
+      assert.ok(
+        typeof handoff.ticket === "string" && handoff.ticket.length > 0,
+      );
+      assert.ok(
+        typeof handoff.expiresAt === "number" && handoff.expiresAt > Date.now(),
+      );
 
       sse1.close();
       sse1 = undefined;
@@ -508,10 +511,16 @@ describe("real pty-daemon handoff and fallback integration", () => {
       assert.deepEqual(handoffRes.json, { handoff: null });
 
       // In-process terminals still function normally after fallback.
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace,
-        noTools: true,
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace,
+          noTools: true,
+        },
+      );
       const sessionId = created.json.session.id as string;
 
       sse = await connectSse(

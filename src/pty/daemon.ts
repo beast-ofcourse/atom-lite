@@ -682,7 +682,10 @@ export async function runPtyDaemon(
     }
 
     const envelope = raw as unknown as PtyAuthEnvelope;
-    if (!isRecord(envelope.request) || typeof envelope.request.op !== "string") {
+    if (
+      !isRecord(envelope.request) ||
+      typeof envelope.request.op !== "string"
+    ) {
       await sendResponse(conn.socket, {
         type: "error",
         code: "invalid_request",

@@ -262,7 +262,9 @@ describe("AtomLiteClient", () => {
         // Sessions
         case "GET /api/sessions":
           return json(200, {
-            sessions: [{ id: "sess-1", workspace: "/tmp/ws", provider: "openai" }],
+            sessions: [
+              { id: "sess-1", workspace: "/tmp/ws", provider: "openai" },
+            ],
           });
         case "POST /api/sessions":
           return json(201, { session: sess });
@@ -394,7 +396,9 @@ describe("AtomLiteClient", () => {
         case "POST /api/workspace/pick":
           return json(200, { path: "/tmp/picked" });
         case "GET /api/usage":
-          return json(200, { breakdown: [{ key: "gpt-5", cost: 1, tokens: 100 }] });
+          return json(200, {
+            breakdown: [{ key: "gpt-5", cost: 1, tokens: 100 }],
+          });
         case "POST /api/telemetry":
           return json(200, { lines: ["telemetry: off"] });
         case "GET /api/tools":
@@ -453,14 +457,26 @@ describe("AtomLiteClient", () => {
       await c.shutdownPty();
 
       // Sessions
-      assert.equal((await c.listSessions({ workspace: "/tmp/ws", query: "foo" })).length, 1);
-      assert.equal((await c.createSession({ workspace: "/tmp/ws" })).id, "sess-1");
+      assert.equal(
+        (await c.listSessions({ workspace: "/tmp/ws", query: "foo" })).length,
+        1,
+      );
+      assert.equal(
+        (await c.createSession({ workspace: "/tmp/ws" })).id,
+        "sess-1",
+      );
       assert.equal((await c.getSession("sess-1")).session.id, "sess-1");
-      assert.equal((await c.renameSession("sess-1", "Renamed")).title, "Renamed");
+      assert.equal(
+        (await c.renameSession("sess-1", "Renamed")).title,
+        "Renamed",
+      );
       assert.equal(await c.deleteSession("sess-1"), true);
       assert.equal((await c.sessionEvents("sess-1")).length, 1);
       assert.equal((await c.sessionTree("sess-1")).leafId, "e1");
-      assert.equal((await c.input("sess-1", "hello", { steer: true })).turnId, "turn-1");
+      assert.equal(
+        (await c.input("sess-1", "hello", { steer: true })).turnId,
+        "turn-1",
+      );
       assert.equal((await c.editLastPrompt("sess-1", "edited")).id, "sess-1");
       assert.equal(await c.recall("sess-1", "prev"), "recalled prompt");
       assert.equal((await c.stop("sess-1")).stopped, true);
@@ -475,7 +491,10 @@ describe("AtomLiteClient", () => {
       await c.setVariant("sess-1", "high");
       await c.setCodeMode("sess-1", "hybrid");
       await c.setBashOnly("sess-1", true);
-      assert.equal((await c.goal("sess-1", { action: "set", statement: "ship" })).turnId, "goal-turn");
+      assert.equal(
+        (await c.goal("sess-1", { action: "set", statement: "ship" })).turnId,
+        "goal-turn",
+      );
       assert.equal((await c.compact("sess-1", "tests")).summary, "compacted");
       assert.equal(await c.rewritePrompt("sess-1", "draft"), "rewritten");
       assert.equal(await c.btw("sess-1", "why?"), "btw answer");
@@ -486,7 +505,10 @@ describe("AtomLiteClient", () => {
       assert.equal((await c.fork("sess-1", "e1")).id, "sess-2");
       assert.equal((await c.clone("sess-1")).id, "sess-2");
       await c.setWorkspace("sess-1", "/tmp/ws2");
-      assert.equal((await c.resumeSession("sess-1", "sess-0")).session.id, "sess-1");
+      assert.equal(
+        (await c.resumeSession("sess-1", "sess-0")).session.id,
+        "sess-1",
+      );
       assert.equal(
         (
           await c.attachFile("sess-1", {
@@ -499,21 +521,36 @@ describe("AtomLiteClient", () => {
       );
       await c.removeAttachment("sess-1", "/tmp/a.txt");
       await c.loadSkill("sess-1", "tdd", "extra");
-      assert.equal((await c.runCommand("sess-1", "my cmd", "--flag")).output, "cmd ran");
+      assert.equal(
+        (await c.runCommand("sess-1", "my cmd", "--flag")).output,
+        "cmd ran",
+      );
       assert.equal(await c.sessionDiff("sess-1", { stat: true }), "diff --git");
-      assert.equal((await c.exportSession("sess-1", { format: "md" })).filename, "session.md");
+      assert.equal(
+        (await c.exportSession("sess-1", { format: "md" })).filename,
+        "session.md",
+      );
 
       // Catalog, tools, LSP, subagents
-      assert.equal((await c.models({ workspace: "/tmp/ws", refresh: true })).length, 1);
+      assert.equal(
+        (await c.models({ workspace: "/tmp/ws", refresh: true })).length,
+        1,
+      );
       assert.deepEqual(await c.providers(), []);
-      assert.equal((await c.connectProvider("openai", "sk-test")).provider, "openai");
+      assert.equal(
+        (await c.connectProvider("openai", "sk-test")).provider,
+        "openai",
+      );
       assert.deepEqual(await c.agents("/tmp/ws"), []);
       assert.deepEqual(await c.skills("/tmp/ws"), []);
       assert.deepEqual((await c.commands("/tmp/ws")).skills, []);
       assert.deepEqual(await c.mcp(), []);
       assert.deepEqual(await c.setMcpEnabled("srv/1", false), []);
       assert.deepEqual(await c.reconnectMcp("srv/1"), []);
-      assert.equal((await c.extensions({ workspace: "/tmp/ws", format: "json" })).report, "r");
+      assert.equal(
+        (await c.extensions({ workspace: "/tmp/ws", format: "json" })).report,
+        "r",
+      );
       await c.reloadExtensions();
       await c.trustWorkspace("/tmp/ws", "allow");
       assert.equal(await c.doctor("sess-1"), "all ok");
@@ -522,16 +559,26 @@ describe("AtomLiteClient", () => {
       assert.equal((await c.usage())[0]?.key, "gpt-5");
       assert.deepEqual(await c.telemetry("status"), ["telemetry: off"]);
       assert.equal((await c.tools("sess-1")).disabledCount, 0);
-      assert.equal((await c.setToolEnabled("bash", false, "sess-1")).disabledCount, 0);
+      assert.equal(
+        (await c.setToolEnabled("bash", false, "sess-1")).disabledCount,
+        0,
+      );
       assert.equal(await c.lspStatus(), true);
       assert.equal(await c.setLsp(true), true);
       assert.deepEqual(await c.subagents("sess-1"), []);
-      assert.equal((await c.subagentTranscript("task-1", "sess-1")).taskId, "task-1");
+      assert.equal(
+        (await c.subagentTranscript("task-1", "sess-1")).taskId,
+        "task-1",
+      );
       await c.stopSubagent("sub-1", "sess-1");
       await c.stopSubagents("sess-1");
 
       // Terminals
-      assert.equal((await c.createTerminal("sess-1", { id: "term-1", cols: 80, rows: 24 })).id, "term-1");
+      assert.equal(
+        (await c.createTerminal("sess-1", { id: "term-1", cols: 80, rows: 24 }))
+          .id,
+        "term-1",
+      );
       assert.deepEqual(await c.listTerminals("sess-1"), []);
       await c.terminalInput("sess-1", "term-1", {
         subscriberId: "sub-1",
@@ -565,17 +612,28 @@ describe("AtomLiteClient", () => {
       await c.terminateTerminal("sess-1", "term-1");
 
       // Spot-check query strings & bodies
-      const listReq = seen.find((r) => r.method === "GET" && r.path === "/api/sessions");
+      const listReq = seen.find(
+        (r) => r.method === "GET" && r.path === "/api/sessions",
+      );
       assert.equal(listReq?.search, "?workspace=%2Ftmp%2Fws&query=foo");
 
-      const modelsReq = seen.find((r) => r.method === "GET" && r.path === "/api/models");
+      const modelsReq = seen.find(
+        (r) => r.method === "GET" && r.path === "/api/models",
+      );
       assert.equal(modelsReq?.search, "?workspace=%2Ftmp%2Fws&refresh=1");
 
-      const inputReq = seen.find((r) => r.path === "/api/sessions/sess-1/input");
+      const inputReq = seen.find(
+        (r) => r.path === "/api/sessions/sess-1/input",
+      );
       assert.deepEqual(inputReq?.body, { text: "hello", steer: true });
 
-      const approvalReq = seen.find((r) => r.path === "/api/sessions/sess-1/approvals/req-1");
-      assert.deepEqual(approvalReq?.body, { decision: "approve", turnId: "turn-1" });
+      const approvalReq = seen.find(
+        (r) => r.path === "/api/sessions/sess-1/approvals/req-1",
+      );
+      assert.deepEqual(approvalReq?.body, {
+        decision: "approve",
+        turnId: "turn-1",
+      });
     } finally {
       await srv.close();
     }

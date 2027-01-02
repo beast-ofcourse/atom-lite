@@ -4,11 +4,11 @@ import type { DefaultAgentRegistry } from "../agents/registry.js";
 import type { Config } from "../config/schema.js";
 import type { ExtensionLoader } from "../extensions/loader.js";
 import type { McpManager } from "../mcp/manager.js";
+import type { TerminalAttachResult, TerminalInfo } from "../pty/protocol.js";
 import type {
-  TerminalAttachResult,
-  TerminalInfo,
-} from "../pty/protocol.js";
-import type { ApprovalContext, ApprovalDecision } from "../runtime/approvals.js";
+  ApprovalContext,
+  ApprovalDecision,
+} from "../runtime/approvals.js";
 import type { BackgroundTaskManager } from "../runtime/background-tasks.js";
 import type { QuestionContext } from "../runtime/questions.js";
 import type { SubagentTranscriptService } from "../runtime/subagent-transcript.js";
@@ -77,12 +77,7 @@ export interface ServerStatusLike {
 }
 
 export type AuthCredentialKind =
-  | "basic"
-  | "bearer"
-  | "query"
-  | "header"
-  | "login_cookie"
-  | "session_cookie";
+  "basic" | "bearer" | "query" | "header" | "login_cookie" | "session_cookie";
 
 export interface AuthorizedRequest {
   credential: string;
@@ -191,13 +186,18 @@ export interface SessionRuntimeBundle {
   toolsSnapshot(): WebToolSnapshot;
   models(): WebModel[];
   refreshModels(): Promise<WebModel[]>;
-  switchModel(providerName: string, modelId: string): Promise<{
+  switchModel(
+    providerName: string,
+    modelId: string,
+  ): Promise<{
     provider: string;
     model: string;
     variant: string;
     models: WebModel[];
   }>;
-  setAgent(name: string | null): Promise<{ agent: string | null; agents: WebAgent[] }>;
+  setAgent(
+    name: string | null,
+  ): Promise<{ agent: string | null; agents: WebAgent[] }>;
   setWorkspace(root: string): void;
   refreshTools(): void;
   dispose(): Promise<void>;
@@ -221,7 +221,10 @@ export interface CreateSessionRuntimeOptions {
   timeBudgetSec?: number;
   extensions?: { paths?: string[]; npm?: string[]; git?: string[] };
   onExtensionMessageEnd?: (message: import("../types.js").Message) => void;
-  onExtensionNotice?: (message: string, type?: "info" | "warning" | "error") => void;
+  onExtensionNotice?: (
+    message: string,
+    type?: "info" | "warning" | "error",
+  ) => void;
   onExtensionUiRequest?: (req: {
     kind: "select" | "confirm" | "input" | "editor";
     title: string;
@@ -339,8 +342,12 @@ export interface SessionHostLike {
   setVariant(variant: string): SessionState;
   setCodeMode(mode: "direct" | "hybrid" | "execute"): SessionState;
   setBashOnly(enabled: boolean): SessionState;
-  goal(body: GoalMutationBody): Promise<{ session: SessionState; turnId?: string }>;
-  compact(focus?: string): Promise<{ session: SessionState; summary?: string | null }>;
+  goal(
+    body: GoalMutationBody,
+  ): Promise<{ session: SessionState; turnId?: string }>;
+  compact(
+    focus?: string,
+  ): Promise<{ session: SessionState; summary?: string | null }>;
   rewritePrompt(draft: string): Promise<{ text: string }>;
   btw(question: string): Promise<{ text: string }>;
   undo(options?: { keepFiles?: boolean }): Promise<SessionUndoResponse>;
@@ -355,7 +362,9 @@ export interface SessionHostLike {
   clone(): Promise<SessionState>;
   rename(title: string): Promise<SessionState>;
   setWorkspace(path: string): Promise<SessionState>;
-  resume(from?: string): Promise<{ session: SessionState; events: SessionEvent[] }>;
+  resume(
+    from?: string,
+  ): Promise<{ session: SessionState; events: SessionEvent[] }>;
   attachFile(body: AttachmentUploadBody): AttachmentInfo;
   removeAttachment(path: string): void;
   loadSkill(name: string, extra?: string): Promise<SessionState>;
@@ -384,8 +393,13 @@ export interface SessionHostLike {
 
 export interface SessionManagerLike {
   list(workspace?: string, query?: string): SessionSummary[];
-  create(input: CreateSessionBody): Promise<{ host: SessionHostLike; created: boolean }>;
-  open(id: string, overrides?: Partial<CreateSessionBody>): Promise<SessionHostLike>;
+  create(
+    input: CreateSessionBody,
+  ): Promise<{ host: SessionHostLike; created: boolean }>;
+  open(
+    id: string,
+    overrides?: Partial<CreateSessionBody>,
+  ): Promise<SessionHostLike>;
   get(id: string): SessionHostLike | undefined;
   getOrOpen(id: string): Promise<SessionHostLike>;
   allOpen(): SessionHostLike[];
@@ -435,13 +449,19 @@ export interface DaemonRouteDeps {
     name: string,
     args?: string,
   ): Promise<string>;
-  extensionsReport(workspace?: string, format?: string): Promise<{
+  extensionsReport(
+    workspace?: string,
+    format?: string,
+  ): Promise<{
     report: string;
     doctor: string;
     doctorJson: string;
   }>;
   reloadExtensions(): Promise<void>;
-  trustWorkspace(workspace: string, decision: "allow" | "deny" | "reset"): Promise<void>;
+  trustWorkspace(
+    workspace: string,
+    decision: "allow" | "deny" | "reset",
+  ): Promise<void>;
   doctor(sessionId?: string): Promise<string>;
   browseDirectories(path?: string): DirectoryListing;
   pickWorkspace(): Promise<string | null>;

@@ -9,8 +9,7 @@ import {
 } from "../http.js";
 
 const TERMINALS_COLLECTION_RE = /^\/api\/sessions\/([^/]+)\/terminals$/;
-const TERMINAL_ITEM_RE =
-  /^\/api\/sessions\/([^/]+)\/terminals\/([^/]+)$/;
+const TERMINAL_ITEM_RE = /^\/api\/sessions\/([^/]+)\/terminals\/([^/]+)$/;
 const TERMINAL_ACTION_RE =
   /^\/api\/sessions\/([^/]+)\/terminals\/([^/]+)\/(input|resize|attach|detach|takeover)$/;
 
@@ -254,11 +253,7 @@ export async function handleTerminalRoutes(
   const sessionId = decodeSegment(actionMatch[1]);
   const terminalId = decodeSegment(actionMatch[2]);
   const action = actionMatch[3] as
-    | "input"
-    | "resize"
-    | "attach"
-    | "detach"
-    | "takeover";
+    "input" | "resize" | "attach" | "detach" | "takeover";
 
   const body = await readJsonBody(req);
 

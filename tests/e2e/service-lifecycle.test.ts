@@ -71,7 +71,14 @@ function createIsolatedEnv(prefix = "atom-e2e-svc-life-"): IsolatedEnv {
   const cacheHome = join(root, "cache");
   const agentDir = join(root, "agent");
   const project = join(root, "project");
-  for (const dir of [home, configHome, stateHome, cacheHome, agentDir, project]) {
+  for (const dir of [
+    home,
+    configHome,
+    stateHome,
+    cacheHome,
+    agentDir,
+    project,
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
 
@@ -459,7 +466,10 @@ async function openSse(
 
   const connected = await waitFor((ev) => ev.type === "server.connected");
   const subscriberId = String(connected.data.subscriberId ?? "");
-  assert.ok(subscriberId.length > 0, "server.connected must report subscriberId");
+  assert.ok(
+    subscriberId.length > 0,
+    "server.connected must report subscriberId",
+  );
 
   return {
     subscriberId,
@@ -587,7 +597,11 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
       assert.equal(statusText.status, 0, statusText.stderr);
       assert.equal(statusText.stdout, `${expectedUrl}\n`);
 
-      const statusJson = await runCliAsync(iso, ["service", "status", "--json"]);
+      const statusJson = await runCliAsync(iso, [
+        "service",
+        "status",
+        "--json",
+      ]);
       assert.equal(statusJson.status, 0, statusJson.stderr);
       const parsedStatus = JSON.parse(statusJson.stdout) as {
         pid: number;
@@ -638,7 +652,11 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
       assert.equal(afterStopText.status, 0);
       assert.equal(afterStopText.stdout, "stopped\n");
 
-      const afterStopJson = await runCliAsync(iso, ["service", "status", "--json"]);
+      const afterStopJson = await runCliAsync(iso, [
+        "service",
+        "status",
+        "--json",
+      ]);
       assert.equal(afterStopJson.status, 0);
       assert.equal(afterStopJson.stdout, '{"status":"stopped"}\n');
     } finally {
@@ -707,11 +725,15 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
         });
       `;
 
-      const fixture = spawn(process.execPath, ["--input-type=module", "-e", fixtureScript], {
-        cwd: iso.project,
-        env: { ...iso.env, FIXTURE_REG: iso.serviceRegPath },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const fixture = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", fixtureScript],
+        {
+          cwd: iso.project,
+          env: { ...iso.env, FIXTURE_REG: iso.serviceRegPath },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
       iso.extraChildren.add(fixture);
       if (fixture.pid) iso.extraPids.add(fixture.pid);
 
@@ -743,7 +765,11 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
       assert.equal(statusText.status, 0, statusText.stderr);
       assert.equal(statusText.stdout, `${fixtureUrl}\n`);
 
-      const statusJson = await runCliAsync(iso, ["service", "status", "--json"]);
+      const statusJson = await runCliAsync(iso, [
+        "service",
+        "status",
+        "--json",
+      ]);
       assert.equal(statusJson.status, 0, statusJson.stderr);
       const parsed = JSON.parse(statusJson.stdout) as {
         version: string;
@@ -763,7 +789,8 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
     try {
       const port = await allocateFreePort();
       assert.equal(
-        (await runCliAsync(iso, ["service", "set", "port", String(port)])).status,
+        (await runCliAsync(iso, ["service", "set", "port", String(port)]))
+          .status,
         0,
       );
 
@@ -798,7 +825,10 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
       assert.equal(start2.stdout.trim(), `http://127.0.0.1:${port}`);
 
       const reg2 = readJsonIfExists<ServiceReg>(iso.serviceRegPath);
-      assert.ok(reg2, "new registration should replace stale SIGKILLed registration");
+      assert.ok(
+        reg2,
+        "new registration should replace stale SIGKILLed registration",
+      );
       iso.extraPids.add(reg2.pid);
       assert.notEqual(reg2.pid, reg1.pid);
       assert.equal(isProcessAlive(reg2.pid), true);
@@ -818,7 +848,8 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
     try {
       const port = await allocateFreePort();
       assert.equal(
-        (await runCliAsync(iso, ["service", "set", "port", String(port)])).status,
+        (await runCliAsync(iso, ["service", "set", "port", String(port)]))
+          .status,
         0,
       );
 
@@ -883,7 +914,10 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
         "0",
       ]);
       assert.equal(missingPw.status, 1);
-      assert.match(missingPw.stderr, /ATOM_LITE_PASSWORD is required for serve --stdio/);
+      assert.match(
+        missingPw.stderr,
+        /ATOM_LITE_PASSWORD is required for serve --stdio/,
+      );
 
       const secretPassword = "stdio-secret-password-e2e";
       const secretHandoff = JSON.stringify({
@@ -1080,16 +1114,19 @@ describe("service lifecycle e2e", { concurrency: 3 }, () => {
       sse = undefined;
 
       // Closing stdin shuts down `serve --stdio` cleanly with exit code 0 and single stdout line.
-      const exitPromise = new Promise<number | null>((resolveExit, rejectExit) => {
-        const timer = setTimeout(
-          () => rejectExit(new Error("serve --stdio did not exit on stdin EOF")),
-          10_000,
-        );
-        child.once("exit", (code) => {
-          clearTimeout(timer);
-          resolveExit(code);
-        });
-      });
+      const exitPromise = new Promise<number | null>(
+        (resolveExit, rejectExit) => {
+          const timer = setTimeout(
+            () =>
+              rejectExit(new Error("serve --stdio did not exit on stdin EOF")),
+            10_000,
+          );
+          child.once("exit", (code) => {
+            clearTimeout(timer);
+            resolveExit(code);
+          });
+        },
+      );
       child.stdin?.end();
       const exitCode = await exitPromise;
       assert.equal(exitCode, 0);

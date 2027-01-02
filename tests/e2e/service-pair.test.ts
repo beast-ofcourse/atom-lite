@@ -48,7 +48,14 @@ function createIsolatedEnv(prefix = "atom-e2e-svc-pair-"): IsolatedEnv {
   const cacheHome = join(root, "cache");
   const agentDir = join(root, "agent");
   const project = join(root, "project");
-  for (const dir of [home, configHome, stateHome, cacheHome, agentDir, project]) {
+  for (const dir of [
+    home,
+    configHome,
+    stateHome,
+    cacheHome,
+    agentDir,
+    project,
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
 
@@ -292,7 +299,9 @@ describe("service pair e2e", () => {
       assert.doesNotMatch(pair1.stdout, /[▄▀█]/);
 
       const linkMatch = pair1.stdout.match(
-        new RegExp(`(http://127\\.0\\.0\\.1:${port}/auth/connect/[A-Za-z0-9_%-]+)`),
+        new RegExp(
+          `(http://127\\.0\\.0\\.1:${port}/auth/connect/[A-Za-z0-9_%-]+)`,
+        ),
       );
       assert.ok(linkMatch, `expected pairing link in output:\n${pair1.stdout}`);
       const pairLink = linkMatch[1]!;
@@ -344,7 +353,9 @@ describe("service pair e2e", () => {
       assert.equal(pageRes.status, 200);
       const html = await pageRes.text();
       assert.ok(
-        html.includes(`window.__ATOM_TOKEN__ = ${JSON.stringify(sessionToken)}`),
+        html.includes(
+          `window.__ATOM_TOKEN__ = ${JSON.stringify(sessionToken)}`,
+        ),
         "expected index HTML to embed the signed session token",
       );
       assert.equal(
@@ -380,7 +391,9 @@ describe("service pair e2e", () => {
       const pair2 = await runCliAsync(iso, ["service", "pair"]);
       assert.equal(pair2.status, 0, pair2.stderr);
       const link2Match = pair2.stdout.match(
-        new RegExp(`(http://127\\.0\\.0\\.1:${port}/auth/connect/[A-Za-z0-9_%-]+)`),
+        new RegExp(
+          `(http://127\\.0\\.0\\.1:${port}/auth/connect/[A-Za-z0-9_%-]+)`,
+        ),
       );
       assert.ok(link2Match, `expected second pairing link:\n${pair2.stdout}`);
 

@@ -24,7 +24,13 @@ export function userStateDir(): string {
     return join(base, "atom-lite", "state");
   }
   if (platform() === "darwin") {
-    return join(homedir(), "Library", "Application Support", "atom-lite", "state");
+    return join(
+      homedir(),
+      "Library",
+      "Application Support",
+      "atom-lite",
+      "state",
+    );
   }
   const base = process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
   return join(base, "atom-lite");

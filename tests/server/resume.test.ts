@@ -18,10 +18,7 @@ import {
   realpathSync,
   rmSync,
 } from "node:fs";
-import {
-  request as httpRequest,
-  type IncomingMessage,
-} from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,11 +47,11 @@ process.env.PI_CODING_AGENT_DIR = isolatedPi;
 process.env.ATOM_LITE_TELEMETRY = "0";
 
 const { startDaemon } = await import("../../dist/server/daemon.js");
-const { ProviderError } = await import("../../dist/providers/provider-error.js");
+const { ProviderError } =
+  await import("../../dist/providers/provider-error.js");
 const { TurnJournalStore } = await import("../../dist/server/turn-journal.js");
-const { RESUME_MAX_ATTEMPTS, RESUME_PROMPT } = await import(
-  "../../dist/service/protocol.js"
-);
+const { RESUME_MAX_ATTEMPTS, RESUME_PROMPT } =
+  await import("../../dist/service/protocol.js");
 const { shutdownLsp } = await import("../../dist/lsp/index.js");
 import type { DaemonEvent } from "../../dist/server/protocol.js";
 import type { ProviderAdapter } from "../../dist/providers/types.js";
@@ -208,7 +205,7 @@ function lastUserText(request: ModelRequest): string {
     if (typeof msg.content === "string") return msg.content;
     if (Array.isArray(msg.content)) {
       return msg.content
-        .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+        .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
         .join("");
     }
   }
@@ -257,7 +254,9 @@ describe("interrupted turn journaling and resumeInterruptedTurns()", () => {
         entered.resolve();
         await new Promise<void>((res) => {
           if (request.signal?.aborted) res();
-          request.signal?.addEventListener("abort", () => res(), { once: true });
+          request.signal?.addEventListener("abort", () => res(), {
+            once: true,
+          });
         });
         const err = new Error("aborted");
         err.name = "AbortError";
@@ -278,10 +277,16 @@ describe("interrupted turn journaling and resumeInterruptedTurns()", () => {
 
     let sessionId = "";
     try {
-      const created = await jsonReq(daemon1.port, password, "POST", "/api/sessions", {
-        workspace,
-        noTools: true,
-      });
+      const created = await jsonReq(
+        daemon1.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace,
+          noTools: true,
+        },
+      );
       assert.equal(created.status, 201);
       sessionId = created.json.session.id as string;
 
@@ -402,7 +407,9 @@ describe("interrupted turn journaling and resumeInterruptedTurns()", () => {
         enteredAbort.resolve();
         await new Promise<void>((res) => {
           if (request.signal?.aborted) res();
-          request.signal?.addEventListener("abort", () => res(), { once: true });
+          request.signal?.addEventListener("abort", () => res(), {
+            once: true,
+          });
         });
         const err = new Error("aborted");
         err.name = "AbortError";
@@ -543,11 +550,17 @@ describe("interrupted turn journaling and resumeInterruptedTurns()", () => {
     let sse: SseClient | undefined;
     try {
       // Create a persisted session (with title so JSONL log exists) and close/release it.
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace,
-        title: "Exhausted Session",
-        noTools: true,
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace,
+          title: "Exhausted Session",
+          noTools: true,
+        },
+      );
       const exhaustedId = created.json.session.id as string;
 
       // Seed an exhausted journal (attempts === RESUME_MAX_ATTEMPTS = 10) AND an orphan journal.

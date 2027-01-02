@@ -1,11 +1,5 @@
-import type {
-  PtyAttachStreamHandle,
-  PtyDaemonClient,
-} from "../pty/client.js";
-import type {
-  TerminalAttachResult,
-  TerminalInfo,
-} from "../pty/protocol.js";
+import type { PtyAttachStreamHandle, PtyDaemonClient } from "../pty/client.js";
+import type { TerminalAttachResult, TerminalInfo } from "../pty/protocol.js";
 import { TerminalRegistry } from "../pty/registry.js";
 import type { PtyHandoffDescriptor } from "../service/protocol.js";
 import type { openTerminalProcess } from "../web/terminal-process.js";
@@ -48,7 +42,10 @@ function attachmentKey(terminalId: string, attachmentId: string): string {
   return `${terminalId}\0${attachmentId}`;
 }
 
-function subscriberTerminalKey(subscriberId: string, terminalId: string): string {
+function subscriberTerminalKey(
+  subscriberId: string,
+  terminalId: string,
+): string {
   return `${subscriberId}\0${terminalId}`;
 }
 
@@ -786,7 +783,8 @@ export class DaemonTerminalBackend implements TerminalBackendLike {
   }
 
   async detachSubscriber(subscriberId: string): Promise<void> {
-    if (this.fallback) return await this.fallback.detachSubscriber(subscriberId);
+    if (this.fallback)
+      return await this.fallback.detachSubscriber(subscriberId);
     const set = this.attachmentsBySubscriber.get(subscriberId);
     if (!set || set.size === 0) return;
     const entries = [...set];
@@ -949,7 +947,10 @@ export class DaemonTerminalBackend implements TerminalBackendLike {
   }
 
   private registerAttachmentEntry(entry: ActiveDaemonAttachment): void {
-    this.attachments.set(attachmentKey(entry.terminalId, entry.attachmentId), entry);
+    this.attachments.set(
+      attachmentKey(entry.terminalId, entry.attachmentId),
+      entry,
+    );
     let termSet = this.attachmentsByTerminal.get(entry.terminalId);
     if (!termSet) {
       termSet = new Set();
@@ -974,7 +975,8 @@ export class DaemonTerminalBackend implements TerminalBackendLike {
     const termSet = this.attachmentsByTerminal.get(entry.terminalId);
     if (termSet) {
       termSet.delete(entry);
-      if (termSet.size === 0) this.attachmentsByTerminal.delete(entry.terminalId);
+      if (termSet.size === 0)
+        this.attachmentsByTerminal.delete(entry.terminalId);
     }
     const subSet = this.attachmentsBySubscriber.get(entry.subscriberId);
     if (subSet) {

@@ -156,10 +156,16 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
 
   test("enforces default dimensions, clamping, duplicate IDs, and live session cap (4)", async () => {
     const factory = createFakeTerminalFactory();
-    const registry = new TerminalRegistry({ openTerminal: factory.openTerminal });
+    const registry = new TerminalRegistry({
+      openTerminal: factory.openTerminal,
+    });
     registries.push(registry);
 
-    const t1 = await registry.create({ id: "t1", sessionId: "s1", cwd: "/tmp" });
+    const t1 = await registry.create({
+      id: "t1",
+      sessionId: "s1",
+      cwd: "/tmp",
+    });
     assert.equal(t1.cols, 80);
     assert.equal(t1.rows, 24);
     assert.equal(t1.finished, false);
@@ -211,7 +217,11 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
     assert.equal(registry.liveCount(), 3);
     assert.equal(registry.get("t1")?.finished, true);
 
-    const t5 = await registry.create({ id: "t5", sessionId: "s1", cwd: "/tmp" });
+    const t5 = await registry.create({
+      id: "t5",
+      sessionId: "s1",
+      cwd: "/tmp",
+    });
     assert.equal(t5.id, "t5");
     assert.equal(registry.liveCount(), 4);
 
@@ -223,7 +233,9 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
 
   test("enforces 60k output cap and 32k ANSI-safe replay cap with monotonic cursors", async () => {
     const factory = createFakeTerminalFactory();
-    const registry = new TerminalRegistry({ openTerminal: factory.openTerminal });
+    const registry = new TerminalRegistry({
+      openTerminal: factory.openTerminal,
+    });
     registries.push(registry);
 
     const emitted: TerminalRegistryEvent[] = [];
@@ -266,7 +278,9 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
     assert.equal(afterCap.outputChars, TERMINAL_OUTPUT_MAX_CHARS);
     assert.equal(afterCap.capped, true);
 
-    const outputsBeforeExtra = emitted.filter((e) => e.type === "output").length;
+    const outputsBeforeExtra = emitted.filter(
+      (e) => e.type === "output",
+    ).length;
     fake.emitData("DROPPED_AFTER_CAP");
     const outputsAfterExtra = emitted.filter((e) => e.type === "output").length;
     assert.equal(outputsAfterExtra, outputsBeforeExtra);
@@ -282,7 +296,9 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
 
   test("enforces controller/observer roles, reattach role preservation, takeover, and detach promotion", async () => {
     const factory = createFakeTerminalFactory();
-    const registry = new TerminalRegistry({ openTerminal: factory.openTerminal });
+    const registry = new TerminalRegistry({
+      openTerminal: factory.openTerminal,
+    });
     registries.push(registry);
 
     const events: TerminalRegistryEvent[] = [];
@@ -298,18 +314,23 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
     assert.equal(a2.result.role, "observer");
 
     // Reattaching same attachmentId preserves role
-    assert.equal(registry.attach("own", "a1", 0, "sub-1").result.role, "controller");
-    assert.equal(registry.attach("own", "a2", 0, "sub-2").result.role, "observer");
+    assert.equal(
+      registry.attach("own", "a1", 0, "sub-1").result.role,
+      "controller",
+    );
+    assert.equal(
+      registry.attach("own", "a2", 0, "sub-2").result.role,
+      "observer",
+    );
 
     // Observer cannot write or resize
     assert.throws(
       () => registry.write("own", "a2", "nope", undefined, undefined, "sub-2"),
       { message: "only the controller attachment may write to this terminal" },
     );
-    assert.throws(
-      () => registry.resize("own", "a2", 100, 30, "sub-2"),
-      { message: "only the controller attachment may resize this terminal" },
-    );
+    assert.throws(() => registry.resize("own", "a2", 100, 30, "sub-2"), {
+      message: "only the controller attachment may resize this terminal",
+    });
     // Wrong subscriber using controller attachmentId is also rejected
     assert.throws(
       () => registry.write("own", "a1", "spoof", undefined, undefined, "sub-2"),
@@ -358,7 +379,8 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
     registry.detach("own", "a2");
     assert.equal(registry.get("own")?.controllerId, "a1");
     assert.equal(
-      events.filter((e) => e.type === "controller_changed").at(-1)?.attachmentId,
+      events.filter((e) => e.type === "controller_changed").at(-1)
+        ?.attachmentId,
       "a1",
     );
 
@@ -369,14 +391,17 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
     assert.equal(registry.get("own")?.finished, false);
     assert.equal(fake.killed, false);
     assert.equal(
-      events.filter((e) => e.type === "controller_changed").at(-1)?.attachmentId,
+      events.filter((e) => e.type === "controller_changed").at(-1)
+        ?.attachmentId,
       null,
     );
   });
 
   test("enforces 64 KiB input limit, canonical terminal size, and unknown terminal errors", async () => {
     const factory = createFakeTerminalFactory();
-    const registry = new TerminalRegistry({ openTerminal: factory.openTerminal });
+    const registry = new TerminalRegistry({
+      openTerminal: factory.openTerminal,
+    });
     registries.push(registry);
 
     await registry.create({
@@ -527,7 +552,8 @@ describe("TerminalRegistry (ADR 0027 invariants)", () => {
       const afterClose = events.length;
       fake.emitData("SILENT");
       assert.equal(
-        events.slice(afterClose).filter((e) => e.type === "terminal.output").length,
+        events.slice(afterClose).filter((e) => e.type === "terminal.output")
+          .length,
         0,
       );
     } finally {

@@ -210,7 +210,7 @@ function lastUserText(request: ModelRequest): string {
     if (typeof msg.content === "string") return msg.content;
     if (Array.isArray(msg.content)) {
       return msg.content
-        .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+        .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
         .join("");
     }
   }
@@ -223,7 +223,7 @@ function lastToolResultText(request: ModelRequest): string | undefined {
   if (typeof last.content === "string") return last.content;
   if (Array.isArray(last.content)) {
     return last.content
-      .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+      .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
       .join("");
   }
   return undefined;
@@ -364,7 +364,9 @@ describe("catalog endpoints live HTTP integration", () => {
             gateRun.promise,
             new Promise<void>((res) => {
               if (request.signal?.aborted) res();
-              request.signal?.addEventListener("abort", () => res(), { once: true });
+              request.signal?.addEventListener("abort", () => res(), {
+                once: true,
+              });
             }),
           ]);
         }
@@ -406,7 +408,9 @@ describe("catalog endpoints live HTTP integration", () => {
       assert.equal(providersRes.status, 200);
       assert.ok(Array.isArray(providersRes.json.providers));
       assert.ok(providersRes.json.providers.length > 0);
-      assert.ok(providersRes.json.providers.some((p: any) => p.id === "ollama"));
+      assert.ok(
+        providersRes.json.providers.some((p: any) => p.id === "ollama"),
+      );
 
       const connectUnknown = await jsonReq(
         daemon.port,
@@ -589,10 +593,16 @@ describe("catalog endpoints live HTTP integration", () => {
       );
 
       // Create a session so extensions, tools, models, commands, doctor, and usage attach to it.
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws,
-        tools: ["read", "write"],
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws,
+          tools: ["read", "write"],
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
       assert.equal(created.json.session.trusted, true);
@@ -605,8 +615,12 @@ describe("catalog endpoints live HTTP integration", () => {
         `/api/commands?workspace=${encodeURIComponent(ws)}`,
       );
       assert.equal(cmdsV1.status, 200);
-      assert.ok(cmdsV1.json.extensionCommands.some((c: any) => c.name === "cat-v1"));
-      assert.ok(cmdsV1.json.promptTemplates.some((p: any) => p.name === "cat-tmpl"));
+      assert.ok(
+        cmdsV1.json.extensionCommands.some((c: any) => c.name === "cat-v1"),
+      );
+      assert.ok(
+        cmdsV1.json.promptTemplates.some((p: any) => p.name === "cat-tmpl"),
+      );
       assert.ok(cmdsV1.json.skills.some((s: any) => s.name === "cat-skill"));
 
       // GET /api/extensions + POST /api/extensions/reload picks up on-disk edits.
@@ -649,7 +663,9 @@ describe("catalog endpoints live HTTP integration", () => {
         `/api/commands?workspace=${encodeURIComponent(ws)}`,
       );
       assert.equal(cmdsV2.status, 200);
-      assert.ok(cmdsV2.json.extensionCommands.some((c: any) => c.name === "cat-v2"));
+      assert.ok(
+        cmdsV2.json.extensionCommands.some((c: any) => c.name === "cat-v2"),
+      );
       assert.equal(
         cmdsV2.json.extensionCommands.some((c: any) => c.name === "cat-v1"),
         false,
@@ -685,7 +701,12 @@ describe("catalog endpoints live HTTP integration", () => {
           (ev.data as any)?.turnId === uTurn.json.turnId,
       );
 
-      const usageRes = await jsonReq(daemon.port, password, "GET", "/api/usage");
+      const usageRes = await jsonReq(
+        daemon.port,
+        password,
+        "GET",
+        "/api/usage",
+      );
       assert.equal(usageRes.status, 200);
       assert.ok(Array.isArray(usageRes.json.breakdown));
 
@@ -869,7 +890,11 @@ describe("catalog endpoints live HTTP integration", () => {
                 finish_reason: "stop",
               },
             ],
-            usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+            usage: {
+              prompt_tokens: 12,
+              completion_tokens: 4,
+              total_tokens: 16,
+            },
           });
           res.writeHead(200, { "content-type": "application/json" });
           res.end(body);
@@ -940,11 +965,17 @@ describe("catalog endpoints live HTTP integration", () => {
 
     let sse: SseClient | undefined;
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws,
-        mode: "yolo",
-        tools: ["task", "read"],
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws,
+          mode: "yolo",
+          tools: ["task", "read"],
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
 
@@ -1027,7 +1058,10 @@ describe("catalog endpoints live HTTP integration", () => {
           "GET",
           `/api/subagents?sessionId=${encodeURIComponent(id)}`,
         );
-        return res.json?.subagents?.find((s: any) => s.id === task1.id)?.status === "cancelled";
+        return (
+          res.json?.subagents?.find((s: any) => s.id === task1.id)?.status ===
+          "cancelled"
+        );
       }, "subagent #1 to transition to cancelled");
 
       // Launch subagent #2 and stop all via POST /api/subagents/stop.

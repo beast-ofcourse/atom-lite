@@ -1,7 +1,11 @@
 import type { AgentEvent, ContextUsage } from "../agent/types.js";
 import type { AgentTurnPhase } from "../agent/state-machine.js";
 import { clampVariantId } from "../providers/model-catalog.js";
-import type { ApprovalDecision, ApprovalMode, ApprovalRequest } from "../runtime/approvals.js";
+import type {
+  ApprovalDecision,
+  ApprovalMode,
+  ApprovalRequest,
+} from "../runtime/approvals.js";
 import type { GoalState } from "../runtime/goal.js";
 import type { QuestionOutcome, QuestionPrompt } from "../runtime/questions.js";
 import type { SubagentTranscript } from "../runtime/subagent-transcript.js";

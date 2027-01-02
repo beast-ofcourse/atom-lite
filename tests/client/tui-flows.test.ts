@@ -118,7 +118,10 @@ function lastUserText(req: ModelRequest): string {
     if (typeof msg.content === "string") return msg.content;
     if (Array.isArray(msg.content)) {
       const text = msg.content
-        .filter((part): part is { type: "text"; text: string } => part.type === "text")
+        .filter(
+          (part): part is { type: "text"; text: string } =>
+            part.type === "text",
+        )
         .map((part) => part.text)
         .join("\n");
       if (text) return text;
@@ -359,7 +362,8 @@ describe("TuiDaemonBridge end-to-end flows", () => {
       const q1 = await bridge.queueInput("recall-me-later");
       assert.equal(q1.queued, true);
       await waitForCondition(
-        () => queuedEvents.some((e) => e.text === "recall-me-later" && !e.steer),
+        () =>
+          queuedEvents.some((e) => e.text === "recall-me-later" && !e.steer),
         "input.queued for recall-me-later",
       );
 
@@ -400,7 +404,10 @@ describe("TuiDaemonBridge end-to-end flows", () => {
       holdEntered = deferred<void>();
       const localTurnPromise = bridge.runTurn("HOLD:local-abort");
       await holdEntered.promise;
-      await waitForCondition(() => bridge!.isTurnActive(), "local-abort active");
+      await waitForCondition(
+        () => bridge!.isTurnActive(),
+        "local-abort active",
+      );
       const localStop = await bridge.stopTurn();
       assert.equal(localStop.stopped, true);
       await assert.rejects(() => localTurnPromise, /USER_CANCELLED/);
@@ -809,9 +816,9 @@ export default (api) => {
           /summar/i.test(prompt)
         ) {
           return {
-            text: SUMMARY_HEADINGS.map((h) => `${h}\n- preserved key facts`).join(
-              "\n\n",
-            ),
+            text: SUMMARY_HEADINGS.map(
+              (h) => `${h}\n- preserved key facts`,
+            ).join("\n\n"),
           };
         }
         if (prompt.includes("write-target-file")) {
@@ -924,7 +931,10 @@ export default (api) => {
         () => !bridge!.isTurnActive(),
         "goal set turn completes",
       );
-      assert.equal(bridge.session.goal?.statement, "Ship the TUI daemon bridge");
+      assert.equal(
+        bridge.session.goal?.statement,
+        "Ship the TUI daemon bridge",
+      );
 
       await bridge.executeCommand(
         "/goal criteria all tests pass; typecheck green",
@@ -1219,7 +1229,9 @@ export default (api) => {
       const tree1 = await bridge.getTree();
       assert.ok(tree1.leafId);
       assert.ok(tree1.entries.length >= 4);
-      const userEntries = tree1.entries.filter((e) => e.type === "user_message");
+      const userEntries = tree1.entries.filter(
+        (e) => e.type === "user_message",
+      );
       const assistantEntries = tree1.entries.filter(
         (e) => e.type === "assistant_message",
       );
@@ -1280,8 +1292,16 @@ export default (api) => {
     const sessionsDir = makeTempDir("atom-tui-ops-sess-");
 
     // Create a git diff (modified tracked file + untracked file).
-    writeFileSync(join(workspace, "file.txt"), "original line\nadded line\n", "utf8");
-    writeFileSync(join(workspace, "new-file.txt"), "untracked content\n", "utf8");
+    writeFileSync(
+      join(workspace, "file.txt"),
+      "original line\nadded line\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(workspace, "new-file.txt"),
+      "untracked content\n",
+      "utf8",
+    );
 
     // Create a project skill under .agents/skills/demo-skill/SKILL.md.
     const skillDir = join(workspace, ".agents", "skills", "demo-skill");
@@ -1488,8 +1508,9 @@ export default (api) => {
         () =>
           bridge!
             .getCachedSubagents()
-            ?.some((v) => v.id === runningSub.id && v.status === "cancelled") ===
-          true,
+            ?.some(
+              (v) => v.id === runningSub.id && v.status === "cancelled",
+            ) === true,
         "subagent cancelled",
       );
       await bridge.stopSubagents();
@@ -1734,12 +1755,14 @@ export default (api) => {
       assert.ok(connHistory.some((h) => h.state === "reconnected"));
       assert.equal(bridge.session.title, "Renamed While Disconnected");
       assert.equal(resyncs[0].session.title, "Renamed While Disconnected");
-      assert.ok(
-        resyncs[0].pending.approvals.some((a) => a.id === firstReq.id),
-      );
+      assert.ok(resyncs[0].pending.approvals.some((a) => a.id === firstReq.id));
 
       // Answer the re-dispatched approval and confirm the turn completes!
-      await bridge.answerApproval(redispatched.id, "approve", redispatched.turnId);
+      await bridge.answerApproval(
+        redispatched.id,
+        "approve",
+        redispatched.turnId,
+      );
       const finalReply = await turnPromise;
       assert.match(finalReply, /RECONNECT_APPROVED/);
       assert.equal(bridge.session.pending.approvals.length, 0);
@@ -1838,9 +1861,12 @@ export default (api) => {
       assert.equal(toolsSnap.noTools, true);
 
       await optsBridge.runTurn("check-system-prompt");
-      const firstSys = seenRequests[0]?.messages.find((m) => m.role === "system");
+      const firstSys = seenRequests[0]?.messages.find(
+        (m) => m.role === "system",
+      );
       assert.ok(
-        firstSys && JSON.stringify(firstSys.content).includes("BRIDGE_SYSTEM_MARKER_99"),
+        firstSys &&
+          JSON.stringify(firstSys.content).includes("BRIDGE_SYSTEM_MARKER_99"),
       );
 
       // Reopen same sessionId with a second bridge and confirm history restored.
@@ -1857,8 +1883,9 @@ export default (api) => {
       const turnStarts: Array<
         DaemonEventPayloads["turn.started"] & { external: boolean }
       > = [];
-      const turnCompletes: Array<TurnCompletedEventData & { external: boolean }> =
-        [];
+      const turnCompletes: Array<
+        TurnCompletedEventData & { external: boolean }
+      > = [];
       bgBridge = await connectTuiToDaemon({
         client,
         workspace,

@@ -50,12 +50,10 @@ process.env.ATOM_LITE_TELEMETRY = "0";
 const { AgentRuntime } = await import("../../dist/agent/loop.js");
 const { DefaultAgentRegistry } = await import("../../dist/agents/registry.js");
 const { AtomLiteClient } = await import("../../dist/client/client.js");
-const { RemoteRuntime, RemoteSession } = await import(
-  "../../dist/client/remote-session.js"
-);
-const { defaultUserConfigPath, userStateDir } = await import(
-  "../../dist/config/paths.js"
-);
+const { RemoteRuntime, RemoteSession } =
+  await import("../../dist/client/remote-session.js");
+const { defaultUserConfigPath, userStateDir } =
+  await import("../../dist/config/paths.js");
 const { ConfigSchema } = await import("../../dist/config/schema.js");
 const { ExtensionLoader } = await import("../../dist/extensions/loader.js");
 const {
@@ -67,27 +65,22 @@ const {
 const { McpManager } = await import("../../dist/mcp/manager.js");
 const { FakeProvider } = await import("../../dist/providers/fake.js");
 const { defaultPtyRegistrationPath } = await import("../../dist/pty/daemon.js");
-const { BackgroundTaskManager } = await import(
-  "../../dist/runtime/background-tasks.js"
-);
-const { SubagentTranscriptService } = await import(
-  "../../dist/runtime/subagent-transcript.js"
-);
+const { BackgroundTaskManager } =
+  await import("../../dist/runtime/background-tasks.js");
+const { SubagentTranscriptService } =
+  await import("../../dist/runtime/subagent-transcript.js");
 const { UndoManager } = await import("../../dist/runtime/undo.js");
 const { startDaemon } = await import("../../dist/server/daemon.js");
 const { DaemonHttpError } = await import("../../dist/server/interfaces.js");
 const { SessionManager } = await import("../../dist/server/session-manager.js");
 const { WorkspaceManager } = await import("../../dist/server/workspace.js");
-const { createContenderPool } = await import(
-  "../../dist/service/contenders.js"
-);
+const { createContenderPool } =
+  await import("../../dist/service/contenders.js");
 const { MAX_CONTENDERS } = await import("../../dist/service/protocol.js");
 const { JsonlSessionStore } = await import("../../dist/sessions/store.js");
 const { DefaultSkillRegistry } = await import("../../dist/skills/registry.js");
 const { ToolControl } = await import("../../dist/tools/tool-control.js");
-const { ToolDisabledState } = await import(
-  "../../dist/tools/user-disabled.js"
-);
+const { ToolDisabledState } = await import("../../dist/tools/user-disabled.js");
 const { createDaemonTransport } = await import("../../web/transport.js");
 
 import type { ProviderAdapter } from "../../dist/providers/types.js";
@@ -633,7 +626,9 @@ after(async () => {
 describe("1. Concurrent session-cap serialization (SessionManager.reserveCapacitySlot)", () => {
   test("admits at most maxOpenSessions under concurrent create() and rejects the contender with 409 conflict", async () => {
     const ws = makeTempDir("atom-reg1-ws-");
-    const store = new JsonlSessionStore({ rootDir: makeTempDir("atom-reg1-s-") });
+    const store = new JsonlSessionStore({
+      rootDir: makeTempDir("atom-reg1-s-"),
+    });
     const mcp = new McpManager({ servers: {}, workspace: () => ws });
 
     let enteredFirst!: () => void;
@@ -699,7 +694,9 @@ describe("1. Concurrent session-cap serialization (SessionManager.reserveCapacit
 
   test("restores the reserved slot when an in-flight create() fails so a subsequent create() succeeds", async () => {
     const ws = makeTempDir("atom-reg1b-ws-");
-    const store = new JsonlSessionStore({ rootDir: makeTempDir("atom-reg1b-s-") });
+    const store = new JsonlSessionStore({
+      rootDir: makeTempDir("atom-reg1b-s-"),
+    });
     const mcp = new McpManager({ servers: {}, workspace: () => ws });
 
     let enteredFirst!: () => void;
@@ -784,8 +781,10 @@ describe("2. Queued remote turn correlation, pre-input abort, and MAX_QUEUED_TUR
       providerOverride: provider,
     });
 
-    let streamA: ReturnType<InstanceType<typeof AtomLiteClient>["events"]> | undefined;
-    let streamB: ReturnType<InstanceType<typeof AtomLiteClient>["events"]> | undefined;
+    let streamA:
+      ReturnType<InstanceType<typeof AtomLiteClient>["events"]> | undefined;
+    let streamB:
+      ReturnType<InstanceType<typeof AtomLiteClient>["events"]> | undefined;
 
     try {
       const clientA = new AtomLiteClient({ baseUrl: daemon.url, password });
@@ -1198,7 +1197,9 @@ process.stdin.on("end", () => process.exit(0));
       assert.equal(lspEnabled(), true);
 
       // Workspace A still uses its own fakePrimary ("workspace-A") server.
-      const defA = (await lspDefinition(fileA, 1, 1)) as { uri?: string } | null;
+      const defA = (await lspDefinition(fileA, 1, 1)) as {
+        uri?: string;
+      } | null;
       assert.ok(defA, "Workspace A must retain its configured LSP server");
       assert.equal(defA.uri, "file:///fake-lsp/workspace-A");
 
@@ -1211,7 +1212,9 @@ process.stdin.on("end", () => process.exit(0));
       );
 
       // Workspace C respects fakePrimary.disabled=true and routes to fakeAlt.
-      const defC = (await lspDefinition(fileC, 1, 1)) as { uri?: string } | null;
+      const defC = (await lspDefinition(fileC, 1, 1)) as {
+        uri?: string;
+      } | null;
       assert.ok(defC, "Workspace C must use its own enabled server");
       assert.equal(defC.uri, "file:///fake-lsp/workspace-C-alt");
     } finally {
@@ -1435,7 +1438,8 @@ describe("7. Untitled fresh session with persistent terminal survives daemon res
     mkdirSync(dirname(cfgPath), { recursive: true });
     writeFileSync(
       cfgPath,
-      JSON.stringify({ defaultProvider: "none", providers: {} }, null, 2) + "\n",
+      JSON.stringify({ defaultProvider: "none", providers: {} }, null, 2) +
+        "\n",
       "utf8",
     );
 
@@ -1661,7 +1665,11 @@ describe("8. Terminal error HTTP status mapping (src/server/routes/terminals.ts)
         password,
         "POST",
         `/api/sessions/${sessionId}/terminals/t-map/attach`,
-        { subscriberId: ctrlSse.subscriberId, attachmentId: "ctrl-1", cursor: 0 },
+        {
+          subscriberId: ctrlSse.subscriberId,
+          attachmentId: "ctrl-1",
+          cursor: 0,
+        },
       );
       assert.equal(attCtrl.status, 200);
       assert.equal(attCtrl.json.role, "controller");

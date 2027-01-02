@@ -42,7 +42,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function parsePtyHandoff(raw: string | undefined): PtyHandoffDescriptor | undefined {
+function parsePtyHandoff(
+  raw: string | undefined,
+): PtyHandoffDescriptor | undefined {
   if (!raw) return undefined;
   try {
     const parsed = JSON.parse(raw) as Partial<PtyHandoffDescriptor>;
@@ -96,7 +98,9 @@ function consumeInternalEnv(): {
  * - `"stdio"`: standalone private server for one client (`atom-lite serve --stdio`)
  * - `"default"`: foreground server + web UI (`atom-lite serve` / `atom-lite --serve`)
  */
-export async function runServerProcess(options: ServeRunOptions): Promise<void> {
+export async function runServerProcess(
+  options: ServeRunOptions,
+): Promise<void> {
   const { passwordEnv, ptyHandoff, surface } = consumeInternalEnv();
 
   if (options.mode === "stdio") {
@@ -230,7 +234,9 @@ async function runServiceMode(
         await sleep(EADDRINUSE_POLL_MS);
       }
       const owner = describePortOwner(port, hostname);
-      process.stderr.write(`${formatPortConflictMessage(port, hostname, owner)}\n`);
+      process.stderr.write(
+        `${formatPortConflictMessage(port, hostname, owner)}\n`,
+      );
       process.exitCode = 1;
       return;
     }
@@ -333,7 +339,9 @@ async function runForegroundMode(
   const hostname = share ? "0.0.0.0" : (options.hostname ?? "127.0.0.1");
   const port = options.port ?? DEFAULT_SERVICE_PORT;
   const password = passwordEnv || randomBytes(24).toString("base64url");
-  const workspace = options.workspace ? resolve(options.workspace) : process.cwd();
+  const workspace = options.workspace
+    ? resolve(options.workspace)
+    : process.cwd();
 
   let shutdownResolve: (() => void) | undefined;
   const shutdownSignal = new Promise<void>((res) => {

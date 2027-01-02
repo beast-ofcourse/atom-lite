@@ -49,7 +49,14 @@ function createIsolatedEnv(prefix = "atom-e2e-svc-cfg-"): IsolatedEnv {
   const cacheHome = join(root, "cache");
   const agentDir = join(root, "agent");
   const project = join(root, "project");
-  for (const dir of [home, configHome, stateHome, cacheHome, agentDir, project]) {
+  for (const dir of [
+    home,
+    configHome,
+    stateHome,
+    cacheHome,
+    agentDir,
+    project,
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
 
@@ -139,7 +146,10 @@ function releaseSpawnSlot(): void {
 async function runCli(
   iso: IsolatedEnv,
   args: string[],
-  options: { nodeArgs?: string[]; extraEnv?: Record<string, string | undefined> } = {},
+  options: {
+    nodeArgs?: string[];
+    extraEnv?: Record<string, string | undefined>;
+  } = {},
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
   await acquireSpawnSlot();
   const env: NodeJS.ProcessEnv = { ...iso.env };
@@ -149,41 +159,43 @@ async function runCli(
       else env[k] = v;
     }
   }
-  return await new Promise<{ status: number | null; stdout: string; stderr: string }>(
-    (resolveRun, rejectRun) => {
-      const child = spawn(
-        process.execPath,
-        [...(options.nodeArgs ?? []), CLI_MAIN, ...args],
-        {
-          cwd: iso.project,
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-        },
+  return await new Promise<{
+    status: number | null;
+    stdout: string;
+    stderr: string;
+  }>((resolveRun, rejectRun) => {
+    const child = spawn(
+      process.execPath,
+      [...(options.nodeArgs ?? []), CLI_MAIN, ...args],
+      {
+        cwd: iso.project,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      rejectRun(
+        new Error(`CLI timed out: atom-lite ${args.join(" ")}\n${stderr}`),
       );
-      let stdout = "";
-      let stderr = "";
-      child.stdout?.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString("utf8");
-      });
-      child.stderr?.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8");
-      });
-      const timer = setTimeout(() => {
-        child.kill("SIGKILL");
-        rejectRun(
-          new Error(`CLI timed out: atom-lite ${args.join(" ")}\n${stderr}`),
-        );
-      }, 30_000);
-      child.once("error", (err) => {
-        clearTimeout(timer);
-        rejectRun(err);
-      });
-      child.once("close", (code) => {
-        clearTimeout(timer);
-        resolveRun({ status: code, stdout, stderr });
-      });
-    },
-  ).finally(() => {
+    }, 30_000);
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      rejectRun(err);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      resolveRun({ status: code, stdout, stderr });
+    });
+  }).finally(() => {
     releaseSpawnSlot();
   });
 }
@@ -204,15 +216,24 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     const iso = createIsolatedEnv();
 
     const helpResults = await Promise.all(
-      [["service"], ["service", "--help"], ["service", "-h"], ["service", "help"]].map(
-        async (args) => ({ args, r: await runCli(iso, args) }),
-      ),
+      [
+        ["service"],
+        ["service", "--help"],
+        ["service", "-h"],
+        ["service", "help"],
+      ].map(async (args) => ({ args, r: await runCli(iso, args) })),
     );
     for (const { args, r } of helpResults) {
       assert.equal(r.status, 0, `expected exit 0 for ${args.join(" ")}`);
       assert.equal(r.stderr, "");
-      assert.match(r.stdout, /^Usage: atom-lite service <subcommand> \[options\]/);
-      assert.match(r.stdout, /Config keys: disabled, hostname, port, password, cors, env, remote/);
+      assert.match(
+        r.stdout,
+        /^Usage: atom-lite service <subcommand> \[options\]/,
+      );
+      assert.match(
+        r.stdout,
+        /Config keys: disabled, hostname, port, password, cors, env, remote/,
+      );
       assert.doesNotMatch(r.stdout, /atom-lite \[task\]/);
     }
 
@@ -234,10 +255,16 @@ describe("service config CLI e2e", { concurrency: true }, () => {
 
     // `daemon` alias routes to the same service dispatcher.
     assert.equal(daemonHelp.status, 0);
-    assert.match(daemonHelp.stdout, /^Usage: atom-lite service <subcommand> \[options\]/);
+    assert.match(
+      daemonHelp.stdout,
+      /^Usage: atom-lite service <subcommand> \[options\]/,
+    );
 
     assert.equal(unknown.status, 1);
-    assert.equal(unknown.stderr, "atom-lite: Unknown service subcommand: bogus\n");
+    assert.equal(
+      unknown.stderr,
+      "atom-lite: Unknown service subcommand: bogus\n",
+    );
   });
 
   test("service get omits password, redacts remote to {}, and service get password persists 0600 config", async () => {
@@ -274,10 +301,9 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     if (platform() !== "win32") {
       assert.equal(statSync(iso.serviceConfigPath).mode & 0o777, 0o600);
     }
-    const persisted = JSON.parse(readFileSync(iso.serviceConfigPath, "utf8")) as Record<
-      string,
-      unknown
-    >;
+    const persisted = JSON.parse(
+      readFileSync(iso.serviceConfigPath, "utf8"),
+    ) as Record<string, unknown>;
     assert.equal(persisted.password, password);
 
     // Subsequent `service get password` reuses the persisted password.
@@ -321,11 +347,20 @@ describe("service config CLI e2e", { concurrency: true }, () => {
 
     // `service get` argument validation errors.
     assert.equal(extraArg.status, 1);
-    assert.equal(extraArg.stderr, "atom-lite: Usage: atom-lite service get <key>\n");
+    assert.equal(
+      extraArg.stderr,
+      "atom-lite: Usage: atom-lite service get <key>\n",
+    );
     assert.equal(extraEnvArg.status, 1);
-    assert.equal(extraEnvArg.stderr, "atom-lite: Usage: atom-lite service get env [key]\n");
+    assert.equal(
+      extraEnvArg.stderr,
+      "atom-lite: Usage: atom-lite service get env [key]\n",
+    );
     assert.equal(badKey.status, 1);
-    assert.equal(badKey.stderr, "atom-lite: Unknown service config key: nonexistent\n");
+    assert.equal(
+      badKey.stderr,
+      "atom-lite: Unknown service config key: nonexistent\n",
+    );
   });
 
   test("service set validates port, hostname, disabled, cors, env, password, and remote true/false", async () => {
@@ -409,11 +444,20 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     ]);
 
     assert.equal(noArgs.status, 1);
-    assert.equal(noArgs.stderr, "atom-lite: Usage: atom-lite service set <key> <value>\n");
+    assert.equal(
+      noArgs.stderr,
+      "atom-lite: Usage: atom-lite service set <key> <value>\n",
+    );
     assert.equal(extra.status, 1);
-    assert.equal(extra.stderr, "atom-lite: Usage: atom-lite service set <key> <value>\n");
+    assert.equal(
+      extra.stderr,
+      "atom-lite: Usage: atom-lite service set <key> <value>\n",
+    );
     assert.equal(unknownKey.status, 1);
-    assert.equal(unknownKey.stderr, "atom-lite: Unknown service config key: bogus\n");
+    assert.equal(
+      unknownKey.stderr,
+      "atom-lite: Unknown service config key: bogus\n",
+    );
 
     for (const { badPort, r } of badPortResults) {
       assert.equal(r.status, 1, `expected port "${badPort}" to fail`);
@@ -444,7 +488,11 @@ describe("service config CLI e2e", { concurrency: true }, () => {
       "atom-lite: Invalid environment variable name: BAD=KEY\n",
     );
     for (const { reserved, r } of reservedResults) {
-      assert.equal(r.status, 1, `expected reserved env ${reserved} to be rejected`);
+      assert.equal(
+        r.status,
+        1,
+        `expected reserved env ${reserved} to be rejected`,
+      );
       assert.equal(
         r.stderr,
         `atom-lite: Cannot override reserved environment variable: ${reserved}\n`,
@@ -460,15 +508,34 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     assert.equal(existsSync(iso.serviceConfigPath), false);
 
     // Valid mutating writes run sequentially so each persists cleanly on top of the previous.
-    assert.equal((await runCli(iso, ["service", "set", "port", "18443"])).status, 0);
+    assert.equal(
+      (await runCli(iso, ["service", "set", "port", "18443"])).status,
+      0,
+    );
     if (platform() !== "win32") {
       assert.equal(statSync(iso.serviceConfigPath).mode & 0o777, 0o600);
     }
-    assert.equal((await runCli(iso, ["service", "set", "hostname", "0.0.0.0"])).status, 0);
-    assert.equal((await runCli(iso, ["service", "set", "disabled", "true"])).status, 0);
-    assert.equal((await runCli(iso, ["service", "get", "disabled"])).stdout, "true\n");
-    assert.equal((await runCli(iso, ["service", "set", "disabled", "false"])).status, 0);
-    assert.equal((await runCli(iso, ["service", "set", "password", "my-custom-pw"])).status, 0);
+    assert.equal(
+      (await runCli(iso, ["service", "set", "hostname", "0.0.0.0"])).status,
+      0,
+    );
+    assert.equal(
+      (await runCli(iso, ["service", "set", "disabled", "true"])).status,
+      0,
+    );
+    assert.equal(
+      (await runCli(iso, ["service", "get", "disabled"])).stdout,
+      "true\n",
+    );
+    assert.equal(
+      (await runCli(iso, ["service", "set", "disabled", "false"])).status,
+      0,
+    );
+    assert.equal(
+      (await runCli(iso, ["service", "set", "password", "my-custom-pw"]))
+        .status,
+      0,
+    );
     assert.equal(
       (
         await runCli(iso, [
@@ -493,15 +560,16 @@ describe("service config CLI e2e", { concurrency: true }, () => {
       0,
     );
 
-    const [gPort, gHost, gDis, gPw, gCors, gEnvKey, gEnvAll] = await Promise.all([
-      runCli(iso, ["service", "get", "port"]),
-      runCli(iso, ["service", "get", "hostname"]),
-      runCli(iso, ["service", "get", "disabled"]),
-      runCli(iso, ["service", "get", "password"]),
-      runCli(iso, ["service", "get", "cors"]),
-      runCli(iso, ["service", "get", "env", "HTTPS_PROXY"]),
-      runCli(iso, ["service", "get", "env"]),
-    ]);
+    const [gPort, gHost, gDis, gPw, gCors, gEnvKey, gEnvAll] =
+      await Promise.all([
+        runCli(iso, ["service", "get", "port"]),
+        runCli(iso, ["service", "get", "hostname"]),
+        runCli(iso, ["service", "get", "disabled"]),
+        runCli(iso, ["service", "get", "password"]),
+        runCli(iso, ["service", "get", "cors"]),
+        runCli(iso, ["service", "get", "env", "HTTPS_PROXY"]),
+        runCli(iso, ["service", "get", "env"]),
+      ]);
     assert.equal(gPort.stdout, "18443\n");
     assert.equal(gHost.stdout, "0.0.0.0\n");
     assert.equal(gDis.stdout, "false\n");
@@ -545,16 +613,23 @@ describe("service config CLI e2e", { concurrency: true }, () => {
       "utf8",
     );
 
-    const enableRemote = await runCli(iso, ["service", "set", "remote", "true"], {
-      nodeArgs: ["--import", hookPath],
-    });
+    const enableRemote = await runCli(
+      iso,
+      ["service", "set", "remote", "true"],
+      {
+        nodeArgs: ["--import", hookPath],
+      },
+    );
     assert.equal(enableRemote.status, 0, enableRemote.stderr);
     const rawAfterEnable = JSON.parse(
       readFileSync(iso.serviceConfigPath, "utf8"),
     ) as { remote?: { route?: string }; remoteAccepted?: boolean };
     assert.match(rawAfterEnable.remote?.route ?? "", /^[0-9a-f]{16}$/);
     assert.equal(rawAfterEnable.remoteAccepted, true);
-    assert.equal((await runCli(iso, ["service", "get", "remote"])).stdout, "true\n");
+    assert.equal(
+      (await runCli(iso, ["service", "get", "remote"])).stdout,
+      "true\n",
+    );
     assert.deepEqual(
       (
         JSON.parse((await runCli(iso, ["service", "get"])).stdout) as Record<
@@ -577,9 +652,17 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     assert.equal(rawAfterReEnable.remote?.route, routeBefore);
 
     // Disabling remote removes `remote` while keeping `remoteAccepted: true`.
-    const disableRemote = await runCli(iso, ["service", "set", "remote", "false"]);
+    const disableRemote = await runCli(iso, [
+      "service",
+      "set",
+      "remote",
+      "false",
+    ]);
     assert.equal(disableRemote.status, 0, disableRemote.stderr);
-    assert.equal((await runCli(iso, ["service", "get", "remote"])).stdout, "false\n");
+    assert.equal(
+      (await runCli(iso, ["service", "get", "remote"])).stdout,
+      "false\n",
+    );
     const rawAfterDisable = JSON.parse(
       readFileSync(iso.serviceConfigPath, "utf8"),
     ) as Record<string, unknown>;
@@ -609,8 +692,14 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     );
 
     // `unset disabled` removes `disabled` and preserves all other keys.
-    assert.equal((await runCli(iso, ["service", "unset", "disabled"])).status, 0);
-    assert.equal((await runCli(iso, ["service", "get", "disabled"])).stdout, "false\n");
+    assert.equal(
+      (await runCli(iso, ["service", "unset", "disabled"])).status,
+      0,
+    );
+    assert.equal(
+      (await runCli(iso, ["service", "get", "disabled"])).stdout,
+      "false\n",
+    );
     let raw = JSON.parse(readFileSync(iso.serviceConfigPath, "utf8")) as Record<
       string,
       unknown
@@ -619,11 +708,20 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     assert.equal(raw.port, 18555);
 
     // `unset env <key>` removes one key, and removes `env` when empty.
-    assert.equal((await runCli(iso, ["service", "unset", "env", "ALPHA"])).status, 0);
-    assert.deepEqual(JSON.parse((await runCli(iso, ["service", "get", "env"])).stdout), {
-      BETA: "2",
-    });
-    assert.equal((await runCli(iso, ["service", "unset", "env", "BETA"])).status, 0);
+    assert.equal(
+      (await runCli(iso, ["service", "unset", "env", "ALPHA"])).status,
+      0,
+    );
+    assert.deepEqual(
+      JSON.parse((await runCli(iso, ["service", "get", "env"])).stdout),
+      {
+        BETA: "2",
+      },
+    );
+    assert.equal(
+      (await runCli(iso, ["service", "unset", "env", "BETA"])).status,
+      0,
+    );
     raw = JSON.parse(readFileSync(iso.serviceConfigPath, "utf8")) as Record<
       string,
       unknown
@@ -631,7 +729,13 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     assert.equal("env" in raw, false);
 
     // Unset remaining keys.
-    for (const key of ["hostname", "port", "cors", "password", "remote"] as const) {
+    for (const key of [
+      "hostname",
+      "port",
+      "cors",
+      "password",
+      "remote",
+    ] as const) {
       assert.equal((await runCli(iso, ["service", "unset", key])).status, 0);
       raw = JSON.parse(readFileSync(iso.serviceConfigPath, "utf8")) as Record<
         string,
@@ -642,16 +746,23 @@ describe("service config CLI e2e", { concurrency: true }, () => {
     assert.equal(raw.remoteAccepted, true);
 
     // Error cases concurrently.
-    const [noArgs, extraUnset, unsetEnvNoName, unsetUnknown] = await Promise.all([
-      runCli(iso, ["service", "unset"]),
-      runCli(iso, ["service", "unset", "port", "extra"]),
-      runCli(iso, ["service", "unset", "env"]),
-      runCli(iso, ["service", "unset", "nope"]),
-    ]);
+    const [noArgs, extraUnset, unsetEnvNoName, unsetUnknown] =
+      await Promise.all([
+        runCli(iso, ["service", "unset"]),
+        runCli(iso, ["service", "unset", "port", "extra"]),
+        runCli(iso, ["service", "unset", "env"]),
+        runCli(iso, ["service", "unset", "nope"]),
+      ]);
     assert.equal(noArgs.status, 1);
-    assert.equal(noArgs.stderr, "atom-lite: Usage: atom-lite service unset <key>\n");
+    assert.equal(
+      noArgs.stderr,
+      "atom-lite: Usage: atom-lite service unset <key>\n",
+    );
     assert.equal(extraUnset.status, 1);
-    assert.equal(extraUnset.stderr, "atom-lite: Usage: atom-lite service unset <key>\n");
+    assert.equal(
+      extraUnset.stderr,
+      "atom-lite: Usage: atom-lite service unset <key>\n",
+    );
     assert.equal(unsetEnvNoName.status, 1);
     assert.equal(
       unsetEnvNoName.stderr,

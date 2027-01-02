@@ -54,13 +54,8 @@ const userConfigPath = join(
 writeFileSync(userConfigPath, JSON.stringify({}), "utf8");
 
 import type { ProviderAdapter } from "../../dist/providers/types.js";
-import type {
-  DaemonEvent,
-  SessionState,
-} from "../../dist/server/protocol.js";
-import type {
-  DaemonHandle,
-} from "../../dist/server/interfaces.js";
+import type { DaemonEvent, SessionState } from "../../dist/server/protocol.js";
+import type { DaemonHandle } from "../../dist/server/interfaces.js";
 import type {
   ModelRequest,
   ModelResponse,
@@ -159,9 +154,7 @@ interface TestDaemonOptions {
   eventHeartbeatMs?: number;
 }
 
-async function startTestDaemon(
-  opts: TestDaemonOptions = {},
-): Promise<{
+async function startTestDaemon(opts: TestDaemonOptions = {}): Promise<{
   daemon: DaemonHandle;
   workspace: string;
   sessionsDir: string;
@@ -205,7 +198,11 @@ async function apiJson<T = any>(
   baseUrl: string,
   token: string,
   path: string,
-  init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<{ status: number; data: T; headers: Headers }> {
   const method = init.method ?? "GET";
   const headers: Record<string, string> = {
@@ -236,7 +233,11 @@ function rawHttpGet(
   port: number,
   path: string,
   headers: Record<string, string>,
-): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
+): Promise<{
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+}> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       { host: "127.0.0.1", port, path, method: "GET", headers },
@@ -357,9 +358,7 @@ class SseClient {
         }
       } catch (err) {
         if (!this.controller.signal.aborted) {
-          rejectConnected(
-            err instanceof Error ? err : new Error(String(err)),
-          );
+          rejectConnected(err instanceof Error ? err : new Error(String(err)));
         }
       }
     })();
@@ -496,10 +495,7 @@ function makeGate() {
   return { promise, open };
 }
 
-function waitOrAbort(
-  gate: Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> {
+function waitOrAbort(gate: Promise<void>, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     const err = new Error("aborted");
     err.name = "AbortError";
@@ -1342,7 +1338,10 @@ describe("2. Equal multi-tab clients", () => {
         body: JSON.stringify({ revision: rev1, content: "v2-by-B\n" }),
       });
       assert.equal(putB.status, 200);
-      assert.equal(readFileSync(join(workspace, "shared.txt"), "utf8"), "v2-by-B\n");
+      assert.equal(
+        readFileSync(join(workspace, "shared.txt"), "utf8"),
+        "v2-by-B\n",
+      );
 
       // Concurrent input queuing: Tab A starts gated turn 4, Tab B queues turn 5.
       const idxAQ = tabA.events.length;
@@ -1379,12 +1378,10 @@ describe("2. Equal multi-tab clients", () => {
       // Wait until both Turn 4 and queued Turn 5 complete.
       await waitUntil(
         () =>
-          tabA.events
-            .slice(idxAQ)
-            .filter((e) => e.type === "turn.completed").length >= 2 &&
-          tabB.events
-            .slice(idxBQ)
-            .filter((e) => e.type === "turn.completed").length >= 2,
+          tabA.events.slice(idxAQ).filter((e) => e.type === "turn.completed")
+            .length >= 2 &&
+          tabB.events.slice(idxBQ).filter((e) => e.type === "turn.completed")
+            .length >= 2,
         "both Turn 4 and queued Turn 5 completed on both tabs",
       );
     } finally {
@@ -1408,7 +1405,11 @@ describe("3. Turns, streaming, replay & edit-last-prompt", () => {
         {
           thinking: "Let me inspect note.txt first.",
           toolCalls: [
-            { id: "call-read-1", name: "read", arguments: { path: "note.txt" } },
+            {
+              id: "call-read-1",
+              name: "read",
+              arguments: { path: "note.txt" },
+            },
           ],
           usage: { input: 100, output: 25, cacheRead: 40 },
         },
@@ -1559,7 +1560,12 @@ describe("3. Turns, streaming, replay & edit-last-prompt", () => {
       // Reconnecting client fetches GET /api/sessions/:id mid-turn.
       const mid = await apiJson<{
         session: SessionState;
-        replay?: { turnId: string; prompts: string[]; events: any[]; truncated: boolean };
+        replay?: {
+          turnId: string;
+          prompts: string[];
+          events: any[];
+          truncated: boolean;
+        };
       }>(daemon.url, password, `/api/sessions/${sid}`);
       assert.equal(mid.status, 200);
       assert.equal(mid.data.session.running, true);
@@ -1577,11 +1583,10 @@ describe("3. Turns, streaming, replay & edit-last-prompt", () => {
       await sse.waitFor((e) => e.type === "turn.completed");
 
       // After turn ends, replay is omitted.
-      const afterTurn = await apiJson<{ session: SessionState; replay?: unknown }>(
-        daemon.url,
-        password,
-        `/api/sessions/${sid}`,
-      );
+      const afterTurn = await apiJson<{
+        session: SessionState;
+        replay?: unknown;
+      }>(daemon.url, password, `/api/sessions/${sid}`);
       assert.equal(afterTurn.data.session.running, false);
       assert.equal(afterTurn.data.replay, undefined);
     } finally {
@@ -1711,8 +1716,7 @@ describe("3. Turns, streaming, replay & edit-last-prompt", () => {
         "all 3 prompts (turn-one, steer-now, next-turn-followup) delivered",
       );
       await waitUntil(
-        () =>
-          sse.events.filter((e) => e.type === "turn.completed").length >= 2,
+        () => sse.events.filter((e) => e.type === "turn.completed").length >= 2,
         "both turns completed",
       );
 
@@ -1788,9 +1792,7 @@ describe("3. Turns, streaming, replay & edit-last-prompt", () => {
       async () => makeTextResponse("turn-2-done"),
       // Turn 2 rerun after edit-last-prompt: no file write
       async (req) => {
-        const lastUser = req.messages
-          .filter((m) => m.role === "user")
-          .pop();
+        const lastUser = req.messages.filter((m) => m.role === "user").pop();
         const txt = Array.isArray(lastUser?.content)
           ? lastUser.content
               .filter((p: any) => p.type === "text")
@@ -2293,7 +2295,10 @@ describe("4. Approvals & questions", () => {
         daemon.url,
         password,
         `/api/sessions/${sid1}/approvals/${req2.data.id}`,
-        { method: "POST", body: { decision: "deny", turnId: req2.data.turnId } },
+        {
+          method: "POST",
+          body: { decision: "deny", turnId: req2.data.turnId },
+        },
       );
       await sse.waitFor((e) => e.type === "turn.completed", idx);
       assert.equal(existsSync(file2), false);
@@ -2306,12 +2311,16 @@ describe("4. Approvals & questions", () => {
               "tool_result",
         );
       assert.equal(
-        (deniedToolResult?.data as { event: { content: string; isError: boolean } })
-          .event.content,
+        (
+          deniedToolResult?.data as {
+            event: { content: string; isError: boolean };
+          }
+        ).event.content,
         "WRITE_APPROVAL_REQUIRED",
       );
       assert.equal(
-        (deniedToolResult?.data as { event: { isError: boolean } }).event.isError,
+        (deniedToolResult?.data as { event: { isError: boolean } }).event
+          .isError,
         true,
       );
 
@@ -2385,7 +2394,10 @@ describe("4. Approvals & questions", () => {
         daemon.url,
         password,
         `/api/sessions/${sid2}/approvals/${req5.data.id}`,
-        { method: "POST", body: { decision: "approve", turnId: req5.data.turnId } },
+        {
+          method: "POST",
+          body: { decision: "approve", turnId: req5.data.turnId },
+        },
       );
       await sse.waitFor((e) => e.type === "turn.completed", idx5);
       assert.equal(readFileSync(file5, "utf8"), "grace-ok-5");
@@ -2644,7 +2656,11 @@ describe("5. Goals & session lifecycle", () => {
           };
           return;
         }
-        if (userTxt.includes("continue") && !allowResume2 && pauseGateConsumed) {
+        if (
+          userTxt.includes("continue") &&
+          !allowResume2 &&
+          pauseGateConsumed
+        ) {
           pauseTurnCalls++;
           yield { type: "text", text: "should-not-run-after-pause" };
           yield {
@@ -2653,7 +2669,11 @@ describe("5. Goals & session lifecycle", () => {
           };
           return;
         }
-        if (userTxt.includes("continue") && allowResume2 && !resumeGateConsumed) {
+        if (
+          userTxt.includes("continue") &&
+          allowResume2 &&
+          !resumeGateConsumed
+        ) {
           resumeGateConsumed = true;
           // Resume turn 2: emits delta and holds on gateResume while test pauses & resumes mid-turn.
           yield { type: "text", text: "holding-mid-turn" };
@@ -2710,7 +2730,10 @@ describe("5. Goals & session lifecycle", () => {
         `/api/sessions/${sid}/goal`,
         {
           method: "POST",
-          body: { action: "criteria", criteria: ["tests pass", "docs updated"] },
+          body: {
+            action: "criteria",
+            criteria: ["tests pass", "docs updated"],
+          },
         },
       );
       assert.equal(critRes.status, 200);
@@ -2753,12 +2776,13 @@ describe("5. Goals & session lifecycle", () => {
 
       // Resume starts a gated turn -> pause DURING turn stops before next model call!
       idx = sse.events.length;
-      const resumeRes = await apiJson<{ session: SessionState; turnId?: string }>(
-        daemon.url,
-        password,
-        `/api/sessions/${sid}/goal`,
-        { method: "POST", body: { action: "resume" } },
-      );
+      const resumeRes = await apiJson<{
+        session: SessionState;
+        turnId?: string;
+      }>(daemon.url, password, `/api/sessions/${sid}/goal`, {
+        method: "POST",
+        body: { action: "resume" },
+      });
       assert.equal(resumeRes.status, 200);
       assert.ok(resumeRes.data.turnId);
       await sse.waitFor((e) => e.type === "turn.started", idx);
@@ -2821,12 +2845,13 @@ describe("5. Goals & session lifecycle", () => {
       assert.equal(pauseMid2.status, 200);
       assert.equal(pauseMid2.data.session.goal?.status, "paused");
 
-      const resumeMid = await apiJson<{ session: SessionState; turnId?: string }>(
-        daemon.url,
-        password,
-        `/api/sessions/${sid}/goal`,
-        { method: "POST", body: { action: "resume" } },
-      );
+      const resumeMid = await apiJson<{
+        session: SessionState;
+        turnId?: string;
+      }>(daemon.url, password, `/api/sessions/${sid}/goal`, {
+        method: "POST",
+        body: { action: "resume" },
+      });
       assert.equal(resumeMid.status, 200);
       assert.equal(resumeMid.data.session.goal?.status, "active");
       assert.equal(
@@ -2856,7 +2881,11 @@ describe("5. Goals & session lifecycle", () => {
         `/api/sessions/${sid}/goal`,
         {
           method: "POST",
-          body: { action: "complete", force: true, evidence: "manually verified" },
+          body: {
+            action: "complete",
+            force: true,
+            evidence: "manually verified",
+          },
         },
       );
       assert.equal(forceComplete.status, 200);
@@ -2949,12 +2978,18 @@ describe("5. Goals & session lifecycle", () => {
       await sse2.close();
 
       // Listing filters cleanly by workspace.
-      const listA = await apiJson<{ sessions: Array<{ id: string; title: string }> }>(
+      const listA = await apiJson<{
+        sessions: Array<{ id: string; title: string }>;
+      }>(
         daemon.url,
         password,
         `/api/sessions?workspace=${encodeURIComponent(wsA)}`,
       );
-      assert.ok(listA.data.sessions.some((s) => s.id === s1 && s.title === "Alpha Session"));
+      assert.ok(
+        listA.data.sessions.some(
+          (s) => s.id === s1 && s.title === "Alpha Session",
+        ),
+      );
       assert.ok(!listA.data.sessions.some((s) => s.id === s2));
 
       const listB = await apiJson<{ sessions: Array<{ id: string }> }>(
@@ -3001,14 +3036,19 @@ describe("5. Goals & session lifecycle", () => {
         password,
         `/api/sessions/${cloned.data.session.id}/events`,
       );
-      assert.ok(JSON.stringify(cloneHist.data.events).includes("second message A"));
+      assert.ok(
+        JSON.stringify(cloneHist.data.events).includes("second message A"),
+      );
 
       // Fork S1 before second user message -> 201 with truncated history.
-      const tree1 = await apiJson<{ entries: Array<{ id: string; type: string; content?: unknown; message?: unknown }> }>(
-        daemon.url,
-        password,
-        `/api/sessions/${s1}/tree`,
-      );
+      const tree1 = await apiJson<{
+        entries: Array<{
+          id: string;
+          type: string;
+          content?: unknown;
+          message?: unknown;
+        }>;
+      }>(daemon.url, password, `/api/sessions/${s1}/tree`);
       const secondUserEntry = tree1.data.entries.find(
         (e) =>
           e.type === "user_message" &&
@@ -3028,8 +3068,12 @@ describe("5. Goals & session lifecycle", () => {
         password,
         `/api/sessions/${forked.data.session.id}/events`,
       );
-      assert.ok(JSON.stringify(forkHist.data.events).includes("first message A"));
-      assert.ok(!JSON.stringify(forkHist.data.events).includes("second message A"));
+      assert.ok(
+        JSON.stringify(forkHist.data.events).includes("first message A"),
+      );
+      assert.ok(
+        !JSON.stringify(forkHist.data.events).includes("second message A"),
+      );
 
       // Resume S1 returns session + events.
       const resumed = await apiJson<{ session: SessionState; events: any[] }>(
@@ -3040,9 +3084,7 @@ describe("5. Goals & session lifecycle", () => {
       );
       assert.equal(resumed.status, 200);
       assert.equal(resumed.data.session.id, s1);
-      assert.ok(
-        resumed.data.events.some((e) => e.type === "session_resumed"),
-      );
+      assert.ok(resumed.data.events.some((e) => e.type === "session_resumed"));
 
       // Delete S2 -> 200 { deleted: true } and GET returns 404.
       const del = await apiJson<{ deleted: boolean }>(
@@ -3165,7 +3207,9 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
             );
             assert.equal(models.status, 200);
             assert.ok(
-              models.data.models.some((m) => m.provider === "stub" && m.model === "stub-model-a"),
+              models.data.models.some(
+                (m) => m.provider === "stub" && m.model === "stub-model-a",
+              ),
             );
 
             const providers = await apiJson<{ providers: any[] }>(
@@ -3192,7 +3236,9 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
             assert.equal(skills.status, 200);
             assert.ok(skills.data.skills.some((s) => s.name === "demo-skill"));
 
-            const dirs = await apiJson<{ listing: { path: string; directories: any[] } }>(
+            const dirs = await apiJson<{
+              listing: { path: string; directories: any[] };
+            }>(
               daemon.url,
               password,
               `/api/directories?path=${encodeURIComponent(workspace)}`,
@@ -3214,7 +3260,10 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
               daemon.url,
               password,
               `/api/sessions/${sid}/model`,
-              { method: "POST", body: { provider: "stub", model: "stub-model-b" } },
+              {
+                method: "POST",
+                body: { provider: "stub", model: "stub-model-b" },
+              },
             );
             assert.equal(swModel.status, 200);
             assert.equal(swModel.data.session.model, "stub-model-b");
@@ -3396,17 +3445,24 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
           }>(daemon.url, password, `/api/tools?sessionId=${sid}`);
           assert.equal(tools0.status, 200);
           assert.ok(tools0.data.entries.some((e) => e.name === "webfetch"));
-          assert.ok(tools0.data.entries.some((e) => e.name === "mcp__demo__ping"));
+          assert.ok(
+            tools0.data.entries.some((e) => e.name === "mcp__demo__ping"),
+          );
 
           // Disable webfetch -> broadcasts `tools` SSE event.
           idx = sse.events.length;
           const off = await apiJson<{
             entries: Array<{ name: string; state: string }>;
             disabledCount: number;
-          }>(daemon.url, password, `/api/tools/webfetch/enabled?sessionId=${sid}`, {
-            method: "POST",
-            body: { enabled: false },
-          });
+          }>(
+            daemon.url,
+            password,
+            `/api/tools/webfetch/enabled?sessionId=${sid}`,
+            {
+              method: "POST",
+              body: { enabled: false },
+            },
+          );
           assert.equal(off.status, 200);
           assert.equal(
             off.data.entries.find((e) => e.name === "webfetch")?.state,
@@ -3425,10 +3481,15 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
           idx = sse.events.length;
           const on = await apiJson<{
             entries: Array<{ name: string; state: string }>;
-          }>(daemon.url, password, `/api/tools/webfetch/enabled?sessionId=${sid}`, {
-            method: "POST",
-            body: { enabled: true },
-          });
+          }>(
+            daemon.url,
+            password,
+            `/api/tools/webfetch/enabled?sessionId=${sid}`,
+            {
+              method: "POST",
+              body: { enabled: true },
+            },
+          );
           assert.equal(on.status, 200);
           assert.equal(
             on.data.entries.find((e) => e.name === "webfetch")?.state,
@@ -3811,7 +3872,13 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
 
             // Upload two attachments, remove one, consume remaining on input.
             const up1 = await apiJson<{
-              attachment: { id?: string; name: string; path: string; size: number; mime: string };
+              attachment: {
+                id?: string;
+                name: string;
+                path: string;
+                size: number;
+                mime: string;
+              };
             }>(daemon.url, password, `/api/sessions/${sid}/attachments`, {
               method: "POST",
               body: {
@@ -3936,7 +4003,10 @@ describe("6. Models, providers, agents, skills, MCP, tools, subagents, attachmen
               daemon.url,
               password,
               `/api/sessions/${sid}/btw`,
-              { method: "POST", body: { question: "side question while busy" } },
+              {
+                method: "POST",
+                body: { question: "side question while busy" },
+              },
             );
             assert.equal(btwActive.status, 200);
             assert.equal(btwActive.data.text, "btw-answer-42");
@@ -3975,7 +4045,11 @@ describe("7. Workspace file surface & terminals", () => {
     symlinkSync(join(outsideDir, "secret.txt"), join(ws1, "escape.txt"));
 
     // Modify tracked.txt in ws1 to produce a real git diff.
-    writeFileSync(join(ws1, "tracked.txt"), "line 1\nline 2 modified\nline 3\n", "utf8");
+    writeFileSync(
+      join(ws1, "tracked.txt"),
+      "line 1\nline 2 modified\nline 3\n",
+      "utf8",
+    );
 
     // Create image, media, and download fixtures in ws1.
     const pngBytes = Buffer.from([
@@ -4032,9 +4106,12 @@ describe("7. Workspace file surface & terminals", () => {
       assert.equal(await fileWs2.text(), "hello from ws2\n");
       assert.equal(ws2Rev, sha256("hello from ws2\n"));
 
-      const traversalFile = await fetch(`${daemon.url}/file?path=../secret.txt`, {
-        headers: authHeaders(password),
-      });
+      const traversalFile = await fetch(
+        `${daemon.url}/file?path=../secret.txt`,
+        {
+          headers: authHeaders(password),
+        },
+      );
       assert.equal(traversalFile.status, 403);
 
       const symlinkFile = await fetch(`${daemon.url}/file?path=escape.txt`, {
@@ -4047,30 +4124,42 @@ describe("7. Workspace file surface & terminals", () => {
         `${daemon.url}/file?path=only-ws2.txt&workspace=${encodeURIComponent(ws2)}`,
         {
           method: "PUT",
-          headers: authHeaders(password, { "Content-Type": "application/json" }),
+          headers: authHeaders(password, {
+            "Content-Type": "application/json",
+          }),
           body: JSON.stringify({ revision: ws2Rev, content: "updated ws2\n" }),
         },
       );
       assert.equal(putOk.status, 200);
       const putData = (await putOk.json()) as { revision: string };
       assert.equal(putData.revision, sha256("updated ws2\n"));
-      assert.equal(readFileSync(join(ws2, "only-ws2.txt"), "utf8"), "updated ws2\n");
+      assert.equal(
+        readFileSync(join(ws2, "only-ws2.txt"), "utf8"),
+        "updated ws2\n",
+      );
 
       const putStale = await fetch(
         `${daemon.url}/file?path=only-ws2.txt&workspace=${encodeURIComponent(ws2)}`,
         {
           method: "PUT",
-          headers: authHeaders(password, { "Content-Type": "application/json" }),
+          headers: authHeaders(password, {
+            "Content-Type": "application/json",
+          }),
           body: JSON.stringify({ revision: ws2Rev, content: "stale\n" }),
         },
       );
       assert.equal(putStale.status, 409);
 
-      const putTraversal = await fetch(`${daemon.url}/file?path=../secret.txt`, {
-        method: "PUT",
-        headers: authHeaders(password, { "Content-Type": "application/json" }),
-        body: JSON.stringify({ revision: ws2Rev, content: "hack" }),
-      });
+      const putTraversal = await fetch(
+        `${daemon.url}/file?path=../secret.txt`,
+        {
+          method: "PUT",
+          headers: authHeaders(password, {
+            "Content-Type": "application/json",
+          }),
+          body: JSON.stringify({ revision: ws2Rev, content: "hack" }),
+        },
+      );
       assert.equal(putTraversal.status, 403);
 
       const putBinary = await fetch(`${daemon.url}/file?path=pic.png`, {
@@ -4082,7 +4171,12 @@ describe("7. Workspace file surface & terminals", () => {
 
       // /diff returns real hunks for ws1 and reflects ws2 edits.
       const diff1 = await apiJson<{
-        entries: Array<{ path: string; added: number; deleted: number; hunks: any[] }>;
+        entries: Array<{
+          path: string;
+          added: number;
+          deleted: number;
+          hunks: any[];
+        }>;
         truncated: boolean;
       }>(daemon.url, password, `/diff?workspace=${encodeURIComponent(ws1)}`);
       assert.equal(diff1.status, 200);
@@ -4146,7 +4240,10 @@ describe("7. Workspace file surface & terminals", () => {
         { headers: authHeaders(password) },
       );
       assert.equal(dlRes.status, 200);
-      assert.equal(dlRes.headers.get("content-type"), "application/octet-stream");
+      assert.equal(
+        dlRes.headers.get("content-type"),
+        "application/octet-stream",
+      );
       assert.equal(
         dlRes.headers.get("content-disposition"),
         'attachment; filename="archive.bin"',
@@ -4213,15 +4310,14 @@ describe("7. Workspace file surface & terminals", () => {
       );
 
       // Attach sub1 as controller -> terminal.attached + terminal.replay_complete.
-      const attach1 = await apiJson<{ role: string; cols: number; rows: number }>(
-        daemon.url,
-        password,
-        `/api/sessions/${sid}/terminals/t1/attach`,
-        {
-          method: "POST",
-          body: { subscriberId: "term-sub-1", attachmentId: "att-1", cursor: 0 },
-        },
-      );
+      const attach1 = await apiJson<{
+        role: string;
+        cols: number;
+        rows: number;
+      }>(daemon.url, password, `/api/sessions/${sid}/terminals/t1/attach`, {
+        method: "POST",
+        body: { subscriberId: "term-sub-1", attachmentId: "att-1", cursor: 0 },
+      });
       assert.equal(attach1.status, 200);
       assert.equal(attach1.data.role, "controller");
       await sub1.waitFor(
@@ -4312,7 +4408,11 @@ describe("7. Workspace file surface & terminals", () => {
         `/api/sessions/${sid}/terminals/t1/attach`,
         {
           method: "POST",
-          body: { subscriberId: "term-sub-2", attachmentId: "att-2", cursor: 0 },
+          body: {
+            subscriberId: "term-sub-2",
+            attachmentId: "att-2",
+            cursor: 0,
+          },
         },
       );
       assert.equal(attach2.status, 200);
@@ -4466,14 +4566,14 @@ describe("7. Workspace file surface & terminals", () => {
         },
       );
       assert.equal(detachRes.status, 200);
-      const listAfterDetach = await apiJson<{ terminals: Array<{ id: string; finished: boolean }> }>(
-        daemon.url,
-        password,
-        `/api/sessions/${sid}/terminals`,
-      );
+      const listAfterDetach = await apiJson<{
+        terminals: Array<{ id: string; finished: boolean }>;
+      }>(daemon.url, password, `/api/sessions/${sid}/terminals`);
       assert.equal(listAfterDetach.status, 200);
       assert.ok(
-        listAfterDetach.data.terminals.some((t) => t.id === "t1" && !t.finished),
+        listAfterDetach.data.terminals.some(
+          (t) => t.id === "t1" && !t.finished,
+        ),
       );
 
       // Cap at 4 live terminals (session already trusted, so opens succeed directly).
@@ -4523,7 +4623,11 @@ describe("7. Workspace file surface & terminals", () => {
         `/api/sessions/${sid}/terminals/t2/attach`,
         {
           method: "POST",
-          body: { subscriberId: "term-sub-temp", attachmentId: "att-temp", cursor: 0 },
+          body: {
+            subscriberId: "term-sub-temp",
+            attachmentId: "att-temp",
+            cursor: 0,
+          },
         },
       );
       await tempSub.waitFor((e) => e.type === "terminal.replay_complete");
@@ -4561,7 +4665,9 @@ describe("7. Workspace file surface & terminals", () => {
       const listAfterSseClose = await apiJson<{
         terminals: Array<{ id: string; finished: boolean; attachments: any[] }>;
       }>(daemon.url, password, `/api/sessions/${sid}/terminals`);
-      const t2Info = listAfterSseClose.data.terminals.find((t) => t.id === "t2");
+      const t2Info = listAfterSseClose.data.terminals.find(
+        (t) => t.id === "t2",
+      );
       assert.ok(t2Info && !t2Info.finished, "closing SSE must not kill shell");
 
       // Reattach sub1 to t2, run `exit 7`, detach immediately, then reattach sub2 -> sees exit code 7!
@@ -4571,7 +4677,11 @@ describe("7. Workspace file surface & terminals", () => {
         `/api/sessions/${sid}/terminals/t2/attach`,
         {
           method: "POST",
-          body: { subscriberId: "term-sub-1", attachmentId: "att-t2-1", cursor: 0 },
+          body: {
+            subscriberId: "term-sub-1",
+            attachmentId: "att-t2-1",
+            cursor: 0,
+          },
         },
       );
       const idxExitWait = sub1.events.length;
@@ -4604,7 +4714,11 @@ describe("7. Workspace file surface & terminals", () => {
         `/api/sessions/${sid}/terminals/t2/attach`,
         {
           method: "POST",
-          body: { subscriberId: "term-sub-2", attachmentId: "att-t2-2", cursor: 0 },
+          body: {
+            subscriberId: "term-sub-2",
+            attachmentId: "att-t2-2",
+            cursor: 0,
+          },
         },
       );
       const exitedReplay = await sub2.waitFor<{ id: string; code: number }>(
@@ -4789,7 +4903,9 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
       assert.equal(turnEnd.stopped, false);
       const streamed = messages
         .slice(idx)
-        .filter((m) => m.type === "event" && m.event?.type === "assistant_delta")
+        .filter(
+          (m) => m.type === "event" && m.event?.type === "assistant_delta",
+        )
         .map((m) => m.event.text)
         .join("");
       assert.equal(streamed, "Hello from transport!");
@@ -4815,14 +4931,20 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
         decision: "approve",
       });
       await openTermPromise;
-      await waitMsg((m) => m.type === "terminal_started" && m.id === "tr-t1", idx);
+      await waitMsg(
+        (m) => m.type === "terminal_started" && m.id === "tr-t1",
+        idx,
+      );
       await transport.send({
         type: "terminal_attach",
         id: "tr-t1",
         attachmentId: "tr-att-1",
         cursor: 0,
       });
-      await waitMsg((m) => m.type === "terminal_replay_complete" && m.id === "tr-t1", idx);
+      await waitMsg(
+        (m) => m.type === "terminal_replay_complete" && m.id === "tr-t1",
+        idx,
+      );
       await transport.sendBinary(
         encodeTerminalBinaryFrame(
           "tr-t1",
@@ -4846,7 +4968,10 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
       // 5. switch_workspace to ws2 -> workspace_changed & session_changed with new sessionId.
       idx = messages.length;
       await transport.send({ type: "switch_workspace", path: ws2 });
-      const wsChanged = await waitMsg((m) => m.type === "workspace_changed", idx);
+      const wsChanged = await waitMsg(
+        (m) => m.type === "workspace_changed",
+        idx,
+      );
       assert.equal(wsChanged.workspace, ws2);
       assert.notEqual(wsChanged.sessionId, hello.sessionId);
       assert.equal(transport.workspace, ws2);
@@ -4881,7 +5006,8 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
         "EventSource reconnected after drop",
       );
       const resyncedSession = await waitMsg(
-        (m) => m.type === "session_changed" && m.sessionId === wsChanged.sessionId,
+        (m) =>
+          m.type === "session_changed" && m.sessionId === wsChanged.sessionId,
         dropIdx,
       );
       assert.equal(resyncedSession.workspace, ws2);
@@ -4972,14 +5098,18 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
       id: "fake",
       async generate(req: ModelRequest): Promise<ModelResponse> {
         const txt = JSON.stringify(req.messages);
-        if (txt.includes("quick btw")) return makeTextResponse("btw-transport-ok");
+        if (txt.includes("quick btw"))
+          return makeTextResponse("btw-transport-ok");
         return makeTextResponse("transport-turn-ok");
       },
       async *stream(req: ModelRequest): AsyncIterable<ModelStreamEvent> {
         const txt = JSON.stringify(req.messages);
         if (txt.includes("quick btw")) {
           yield { type: "text", text: "btw-transport-ok" };
-          yield { type: "done", response: makeTextResponse("btw-transport-ok") };
+          yield {
+            type: "done",
+            response: makeTextResponse("btw-transport-ok"),
+          };
           return;
         }
         if (txt.includes("hold-for-recall")) {
@@ -5006,7 +5136,11 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
       onMessage: (m: any) => messages.push(m),
     });
 
-    const waitMsg = async (pred: (m: any) => boolean, from = 0, timeoutMs = 5000) => {
+    const waitMsg = async (
+      pred: (m: any) => boolean,
+      from = 0,
+      timeoutMs = 5000,
+    ) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         for (let i = from; i < messages.length; i++) {
@@ -5102,18 +5236,26 @@ describe("8. End-to-end web/transport.js against the REAL daemon", () => {
       // new_session -> resume_session(firstId) -> delete_session(firstId) auto-creates fresh session.
       idx = messages.length;
       await transport.send({ type: "new_session" });
-      const createdNew = await waitMsg((m) => m.type === "session_changed", idx);
+      const createdNew = await waitMsg(
+        (m) => m.type === "session_changed",
+        idx,
+      );
       assert.notEqual(createdNew.sessionId, firstId);
 
       idx = messages.length;
       await transport.send({ type: "resume_session", id: firstId });
       const resumed = await waitMsg((m) => m.type === "session_changed", idx);
       assert.equal(resumed.sessionId, firstId);
-      assert.ok(JSON.stringify(resumed.history).includes("first transport msg"));
+      assert.ok(
+        JSON.stringify(resumed.history).includes("first transport msg"),
+      );
 
       idx = messages.length;
       await transport.send({ type: "delete_session", id: firstId });
-      const afterDelete = await waitMsg((m) => m.type === "session_changed", idx);
+      const afterDelete = await waitMsg(
+        (m) => m.type === "session_changed",
+        idx,
+      );
       assert.notEqual(afterDelete.sessionId, firstId);
       const listAfterDel = await waitMsg((m) => m.type === "sessions", idx);
       assert.ok(!listAfterDel.sessions.some((s: any) => s.id === firstId));

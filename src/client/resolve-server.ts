@@ -51,9 +51,9 @@ async function resolveDiscover(
   deps?: Partial<ServiceLifecycleDeps>,
 ): Promise<ServiceLifecycleDeps["discover"]> {
   if (deps?.discover) return deps.discover;
-  const mod = await dynamicImportRelative<Pick<ServiceLifecycleDeps, "discover">>(
-    "../service/lifecycle.js",
-  );
+  const mod = await dynamicImportRelative<
+    Pick<ServiceLifecycleDeps, "discover">
+  >("../service/lifecycle.js");
   return mod.discover;
 }
 

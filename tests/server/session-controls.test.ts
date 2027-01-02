@@ -216,7 +216,7 @@ function lastUserText(request: ModelRequest): string {
     if (typeof msg.content === "string") return msg.content;
     if (Array.isArray(msg.content)) {
       return msg.content
-        .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+        .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
         .join("");
     }
   }
@@ -229,7 +229,7 @@ function lastToolResultText(request: ModelRequest): string | undefined {
   if (typeof last.content === "string") return last.content;
   if (Array.isArray(last.content)) {
     return last.content
-      .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+      .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
       .join("");
   }
   return undefined;
@@ -346,7 +346,9 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
             gateRun.promise,
             new Promise<void>((res) => {
               if (request.signal?.aborted) res();
-              request.signal?.addEventListener("abort", () => res(), { once: true });
+              request.signal?.addEventListener("abort", () => res(), {
+                once: true,
+              });
             }),
           ]);
           if (request.signal?.aborted) {
@@ -377,12 +379,18 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
 
     let sse: SseClient | undefined;
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws1,
-        mode: "yolo",
-        tools: ["read", "write"],
-        extensions: { paths: [extFile] },
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws1,
+          mode: "yolo",
+          tools: ["read", "write"],
+          extensions: { paths: [extFile] },
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
 
@@ -519,7 +527,10 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         { action: "set", statement: "Deliver controls feature" },
       );
       assert.equal(goalSet.status, 200);
-      assert.equal(goalSet.json.session.goal?.statement, "Deliver controls feature");
+      assert.equal(
+        goalSet.json.session.goal?.statement,
+        "Deliver controls feature",
+      );
       assert.ok(goalSet.json.turnId);
       await sse.waitFor(
         (ev) =>
@@ -546,7 +557,10 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         { action: "constraints", constraints: "zero regressions" },
       );
       assert.equal(goalConst.status, 200);
-      assert.equal(goalConst.json.session.goal?.constraints, "zero regressions");
+      assert.equal(
+        goalConst.json.session.goal?.constraints,
+        "zero regressions",
+      );
 
       const goalPause = await jsonReq(
         daemon.port,
@@ -678,7 +692,10 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         { stat: true, path: "app.txt" },
       );
       assert.equal(diffStat.status, 200);
-      assert.match(diffStat.json.text, /1 file changed: 0 added, 1 modified, 0 deleted/);
+      assert.match(
+        diffStat.json.text,
+        /1 file changed: 0 added, 1 modified, 0 deleted/,
+      );
       assert.match(diffStat.json.text, /modified\s+app\.txt/);
 
       // Start a gated turn, verify btw works mid-turn, then call undo while running -> aborts turn first!
@@ -716,7 +733,10 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         {},
       );
       assert.equal(undoRunningRes.status, 200);
-      assert.ok(undoRunningRes.json.record, "undo should return the undone turn record");
+      assert.ok(
+        undoRunningRes.json.record,
+        "undo should return the undone turn record",
+      );
       assert.equal(undoRunningRes.json.session.running, false);
       const abortedMid = await sse.waitFor(
         (ev) =>
@@ -747,7 +767,10 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         {},
       );
       assert.equal(redoRestoreRes.status, 200);
-      assert.ok(redoRestoreRes.json.record, "redo should return restored record");
+      assert.ok(
+        redoRestoreRes.json.record,
+        "redo should return restored record",
+      );
       assert.equal(readFileSync(join(ws1, "app.txt"), "utf8"), "v2\n");
 
       // Also verify POST /redo while a turn is running aborts the active turn first!
@@ -792,7 +815,10 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
       const userEntries = (treeBefore.json.entries as any[]).filter(
         (e) => e.type === "user_message" && e.id,
       );
-      assert.ok(userEntries.length >= 2, "expected multiple user_message tree entries");
+      assert.ok(
+        userEntries.length >= 2,
+        "expected multiple user_message tree entries",
+      );
       const earlierEntryId = userEntries[0].id as string;
 
       const labelRes = await jsonReq(
@@ -813,9 +839,15 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
       );
       assert.equal(navRes.status, 200);
       if (navRes.json.session.goal) {
-        await jsonReq(daemon.port, password, "POST", `/api/sessions/${id}/goal`, {
-          action: "clear",
-        });
+        await jsonReq(
+          daemon.port,
+          password,
+          "POST",
+          `/api/sessions/${id}/goal`,
+          {
+            action: "clear",
+          },
+        );
       }
 
       // 15 & 16. fork (201 + open) and clone (201 + open)
@@ -910,7 +942,9 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
       );
       const att1Prompts = seenPrompts.slice(promptsBeforeAtt1);
       assert.ok(
-        att1Prompts.some((p) => p.includes("check attachment") && p.includes(attPath)),
+        att1Prompts.some(
+          (p) => p.includes("check attachment") && p.includes(attPath),
+        ),
         `first input after upload must receive staged attachment (${attPath}); got: ${JSON.stringify(att1Prompts)}`,
       );
 
@@ -993,7 +1027,8 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
       assert.equal(resumeRes.status, 200);
       assert.ok(
         resumeRes.json.events.some(
-          (e: any) => e.type === "session_directory_changed" && e.directory === ws2,
+          (e: any) =>
+            e.type === "session_directory_changed" && e.directory === ws2,
         ),
         "expected session_directory_changed in history",
       );
@@ -1104,10 +1139,16 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
     });
 
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws,
-        noTools: true,
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws,
+          noTools: true,
+        },
+      );
       const id = created.json.session.id as string;
 
       const rewritten = await jsonReq(
@@ -1146,7 +1187,9 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
           release.promise,
           new Promise<void>((res) => {
             if (request.signal?.aborted) res();
-            request.signal?.addEventListener("abort", () => res(), { once: true });
+            request.signal?.addEventListener("abort", () => res(), {
+              once: true,
+            });
           }),
         ]);
         return textResponse("finished");
@@ -1161,10 +1204,16 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
     });
 
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace: ws,
-        tools: ["read"],
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace: ws,
+          tools: ["read"],
+        },
+      );
       assert.equal(created.status, 201);
       const id = created.json.session.id as string;
 
@@ -1189,7 +1238,8 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
           label: "edit-last-prompt",
           path: `/api/sessions/${id}/edit-last-prompt`,
           body: { text: "edited" },
-          expectedMessage: "cannot edit the last prompt while a turn is running",
+          expectedMessage:
+            "cannot edit the last prompt while a turn is running",
         },
         {
           label: "model",
@@ -1308,7 +1358,13 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
       ];
 
       for (const tc of guardCases) {
-        const res = await jsonReq(daemon.port, password, "POST", tc.path, tc.body);
+        const res = await jsonReq(
+          daemon.port,
+          password,
+          "POST",
+          tc.path,
+          tc.body,
+        );
         assert.equal(
           res.status,
           409,

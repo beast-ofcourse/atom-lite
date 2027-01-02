@@ -252,15 +252,14 @@ export async function runServeCommand(
     return 0;
   }
 
-  const effectiveDeps: ServeCommandDeps =
-    deps ?? {
-      runServerProcess: async (opts) => {
-        const { runServerProcess } = await import("../server/process.js");
-        await runServerProcess(opts);
-      },
-      stdout: out,
-      stderr: err,
-    };
+  const effectiveDeps: ServeCommandDeps = deps ?? {
+    runServerProcess: async (opts) => {
+      const { runServerProcess } = await import("../server/process.js");
+      await runServerProcess(opts);
+    },
+    stdout: out,
+    stderr: err,
+  };
 
   try {
     await effectiveDeps.runServerProcess(parsed.value.options);

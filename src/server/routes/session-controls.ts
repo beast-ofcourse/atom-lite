@@ -13,8 +13,7 @@ import {
   sendJson,
 } from "../http.js";
 
-const SESSION_COMMAND_RE =
-  /^\/api\/sessions\/([^/]+)\/commands\/([^/]+)$/;
+const SESSION_COMMAND_RE = /^\/api\/sessions\/([^/]+)\/commands\/([^/]+)$/;
 const SESSION_SUBPATH_RE = /^\/api\/sessions\/([^/]+)\/(.+)$/;
 
 const VALID_GOAL_ACTIONS = new Set<GoalMutationBody["action"]>([

@@ -97,7 +97,11 @@ export function readPtyRegistration(
   if (!raw) return null;
   if (raw.protocol !== PTY_PROTOCOL_VERSION) return null;
   if (typeof raw.instanceId !== "string" || !raw.instanceId) return null;
-  if (typeof raw.pid !== "number" || !Number.isInteger(raw.pid) || raw.pid <= 0) {
+  if (
+    typeof raw.pid !== "number" ||
+    !Number.isInteger(raw.pid) ||
+    raw.pid <= 0
+  ) {
     return null;
   }
   if (typeof raw.socket !== "string" || !raw.socket) return null;
@@ -152,9 +156,9 @@ export class PtyDaemonClient {
   get isOwnerConnected(): boolean {
     return Boolean(
       this.ownerSocket &&
-        !this.ownerSocket.destroyed &&
-        this.ownerSocket.writable &&
-        this.ownerEstablished,
+      !this.ownerSocket.destroyed &&
+      this.ownerSocket.writable &&
+      this.ownerEstablished,
     );
   }
 
@@ -195,7 +199,9 @@ export class PtyDaemonClient {
     };
   }
 
-  async own(options: { instanceId?: string; ticket?: string } = {}): Promise<void> {
+  async own(
+    options: { instanceId?: string; ticket?: string } = {},
+  ): Promise<void> {
     if (this.ownerSocket) {
       this.closeOwnerConnection();
     }
@@ -283,7 +289,9 @@ export class PtyDaemonClient {
 
   async prepareHandoff(): Promise<PtyHandoffDescriptor> {
     const response =
-      this.ownerSocket && !this.ownerSocket.destroyed && this.ownerSocket.writable
+      this.ownerSocket &&
+      !this.ownerSocket.destroyed &&
+      this.ownerSocket.writable
         ? await this.requestOnOwnerSocket(this.ownerSocket, {
             op: "prepare_handoff",
           })
@@ -355,7 +363,9 @@ export class PtyDaemonClient {
   async snapshot(id: string): Promise<TerminalSnapshot> {
     const response = await this.requestOnce({ op: "snapshot", id });
     if (response.type !== "snapshot") {
-      throw new PtyRpcError(`unexpected response to snapshot: ${response.type}`);
+      throw new PtyRpcError(
+        `unexpected response to snapshot: ${response.type}`,
+      );
     }
     return {
       terminal: response.terminal,
@@ -397,7 +407,9 @@ export class PtyDaemonClient {
   async terminate(id: string): Promise<void> {
     const response = await this.requestOnce({ op: "terminate", id });
     if (response.type !== "ok") {
-      throw new PtyRpcError(`unexpected response to terminate: ${response.type}`);
+      throw new PtyRpcError(
+        `unexpected response to terminate: ${response.type}`,
+      );
     }
   }
 
@@ -419,17 +431,23 @@ export class PtyDaemonClient {
       attachmentId,
     });
     if (response.type !== "ok") {
-      throw new PtyRpcError(`unexpected response to takeover: ${response.type}`);
+      throw new PtyRpcError(
+        `unexpected response to takeover: ${response.type}`,
+      );
     }
   }
 
   async shutdown(): Promise<void> {
     const response =
-      this.ownerSocket && !this.ownerSocket.destroyed && this.ownerSocket.writable
+      this.ownerSocket &&
+      !this.ownerSocket.destroyed &&
+      this.ownerSocket.writable
         ? await this.requestOnOwnerSocket(this.ownerSocket, { op: "shutdown" })
         : await this.requestOnce({ op: "shutdown" });
     if (response.type !== "ok") {
-      throw new PtyRpcError(`unexpected response to shutdown: ${response.type}`);
+      throw new PtyRpcError(
+        `unexpected response to shutdown: ${response.type}`,
+      );
     }
   }
 
@@ -468,128 +486,137 @@ export class PtyDaemonClient {
       }
     };
 
-    return await new Promise<PtyAttachStreamHandle>((resolveAttach, rejectAttach) => {
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        socket.destroy();
-        rejectAttach(new Error("pty daemon attach timed out"));
-      }, this.rpcTimeoutMs);
-
-      const failInitial = (err: Error): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        socket.destroy();
-        rejectAttach(err);
-      };
-
-      socket.on("data", (chunk: Buffer) => {
-        let frames: unknown[];
-        try {
-          frames = decoder.push(chunk);
-        } catch (err) {
-          failInitial(err instanceof Error ? err : new Error(String(err)));
+    return await new Promise<PtyAttachStreamHandle>(
+      (resolveAttach, rejectAttach) => {
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
           socket.destroy();
-          return;
-        }
-        for (const raw of frames) {
-          const response = raw as PtyResponse;
-          if (response.type === "error") {
-            failInitial(new PtyRpcError(response.message, response.code));
+          rejectAttach(new Error("pty daemon attach timed out"));
+        }, this.rpcTimeoutMs);
+
+        const failInitial = (err: Error): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          socket.destroy();
+          rejectAttach(err);
+        };
+
+        socket.on("data", (chunk: Buffer) => {
+          let frames: unknown[];
+          try {
+            frames = decoder.push(chunk);
+          } catch (err) {
+            failInitial(err instanceof Error ? err : new Error(String(err)));
             socket.destroy();
             return;
           }
-          if (response.type === "attached") {
-            attachedFrame = response;
-            dispatch(response);
-            continue;
-          }
-          if (response.type === "output" && !settled) {
-            replayFrames.push({ data: response.data, cursor: response.cursor });
-            dispatch(response);
-            continue;
-          }
-          if (response.type === "replay_complete" && !settled) {
-            dispatch(response);
-            if (!attachedFrame) {
-              failInitial(new Error("pty daemon sent replay_complete before attached"));
+          for (const raw of frames) {
+            const response = raw as PtyResponse;
+            if (response.type === "error") {
+              failInitial(new PtyRpcError(response.message, response.code));
+              socket.destroy();
               return;
             }
-            const result: TerminalAttachResult = {
-              role: attachedFrame.role,
-              cols: attachedFrame.cols,
-              rows: attachedFrame.rows,
-              replayFrom: attachedFrame.replayFrom,
-              capped: attachedFrame.capped,
-              ...(attachedFrame.terminal.finished
-                ? {
-                    finished: true,
-                    exitCode: attachedFrame.terminal.exitCode,
-                  }
-                : {}),
-            };
-            const terminal = attachedFrame.terminal;
-            settled = true;
-            clearTimeout(timer);
-            resolveAttach({
-              result,
-              terminal,
-              replayFrames,
-              closed,
-              onEvent(listener) {
-                listeners.add(listener);
-                if (bufferedLive.length > 0) {
-                  const queued = bufferedLive.splice(0);
-                  for (const event of queued) {
-                    try {
-                      listener(event);
-                    } catch {
-                      // Isolate subscriber errors.
+            if (response.type === "attached") {
+              attachedFrame = response;
+              dispatch(response);
+              continue;
+            }
+            if (response.type === "output" && !settled) {
+              replayFrames.push({
+                data: response.data,
+                cursor: response.cursor,
+              });
+              dispatch(response);
+              continue;
+            }
+            if (response.type === "replay_complete" && !settled) {
+              dispatch(response);
+              if (!attachedFrame) {
+                failInitial(
+                  new Error("pty daemon sent replay_complete before attached"),
+                );
+                return;
+              }
+              const result: TerminalAttachResult = {
+                role: attachedFrame.role,
+                cols: attachedFrame.cols,
+                rows: attachedFrame.rows,
+                replayFrom: attachedFrame.replayFrom,
+                capped: attachedFrame.capped,
+                ...(attachedFrame.terminal.finished
+                  ? {
+                      finished: true,
+                      exitCode: attachedFrame.terminal.exitCode,
+                    }
+                  : {}),
+              };
+              const terminal = attachedFrame.terminal;
+              settled = true;
+              clearTimeout(timer);
+              resolveAttach({
+                result,
+                terminal,
+                replayFrames,
+                closed,
+                onEvent(listener) {
+                  listeners.add(listener);
+                  if (bufferedLive.length > 0) {
+                    const queued = bufferedLive.splice(0);
+                    for (const event of queued) {
+                      try {
+                        listener(event);
+                      } catch {
+                        // Isolate subscriber errors.
+                      }
                     }
                   }
-                }
-                return () => {
-                  listeners.delete(listener);
-                };
-              },
-              close() {
-                if (!socket.destroyed) {
-                  socket.destroy();
-                }
-              },
-            });
-            continue;
+                  return () => {
+                    listeners.delete(listener);
+                  };
+                },
+                close() {
+                  if (!socket.destroyed) {
+                    socket.destroy();
+                  }
+                },
+              });
+              continue;
+            }
+            if (
+              response.type === "output" ||
+              response.type === "replay_complete" ||
+              response.type === "resized" ||
+              response.type === "controller_changed" ||
+              response.type === "exited"
+            ) {
+              dispatch(response);
+            }
           }
-          if (
-            response.type === "output" ||
-            response.type === "replay_complete" ||
-            response.type === "resized" ||
-            response.type === "controller_changed" ||
-            response.type === "exited"
-          ) {
-            dispatch(response);
-          }
-        }
-      });
+        });
 
-      socket.on("error", (err) => {
-        failInitial(err);
-      });
+        socket.on("error", (err) => {
+          failInitial(err);
+        });
 
-      socket.on("close", () => {
-        failInitial(new Error("pty daemon attach socket closed before replay_complete"));
-        resolveClosed();
-      });
+        socket.on("close", () => {
+          failInitial(
+            new Error("pty daemon attach socket closed before replay_complete"),
+          );
+          resolveClosed();
+        });
 
-      const envelope: PtyAuthEnvelope = {
-        token: this.registration.token,
-        request: { op: "attach", id, attachmentId, cursor },
-      };
-      void writeFrame(socket, envelope).catch((err) => {
-        failInitial(err instanceof Error ? err : new Error(String(err)));
-      });
-    });
+        const envelope: PtyAuthEnvelope = {
+          token: this.registration.token,
+          request: { op: "attach", id, attachmentId, cursor },
+        };
+        void writeFrame(socket, envelope).catch((err) => {
+          failInitial(err instanceof Error ? err : new Error(String(err)));
+        });
+      },
+    );
   }
 
   private connectSocket(): Promise<Socket> {
@@ -682,7 +709,11 @@ export class PtyDaemonClient {
       });
 
       socket.on("close", () => {
-        finish(new Error(`pty daemon closed socket before responding to ${request.op}`));
+        finish(
+          new Error(
+            `pty daemon closed socket before responding to ${request.op}`,
+          ),
+        );
       });
 
       void writeFrame(socket, envelope).catch((err) => {

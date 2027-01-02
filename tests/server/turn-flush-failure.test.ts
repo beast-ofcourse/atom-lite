@@ -5,16 +5,8 @@
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import {
-  request as httpRequest,
-  type IncomingMessage,
-} from "node:http";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -197,7 +189,7 @@ function lastUserText(request: ModelRequest): string {
     if (typeof msg.content === "string") return msg.content;
     if (Array.isArray(msg.content)) {
       return msg.content
-        .map((p: any) => (p?.type === "text" ? p.text ?? "" : ""))
+        .map((p: any) => (p?.type === "text" ? (p.text ?? "") : ""))
         .join("");
     }
   }
@@ -254,10 +246,16 @@ test("session flush failure emits SSE error and still delivers steering and queu
 
   let sse: SseClient | undefined;
   try {
-    const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-      workspace,
-      noTools: true,
-    });
+    const created = await jsonReq(
+      daemon.port,
+      password,
+      "POST",
+      "/api/sessions",
+      {
+        workspace,
+        noTools: true,
+      },
+    );
     assert.equal(created.status, 201);
     const sessionId = created.json.session.id as string;
 
@@ -343,8 +341,7 @@ test("session flush failure emits SSE error and still delivers steering and queu
     // Wait for the queued next turn to start and complete cleanly.
     const secondStarted = await sse.waitFor(
       (ev) =>
-        ev.type === "turn.started" &&
-        (ev.data as any)?.turnId !== firstTurnId,
+        ev.type === "turn.started" && (ev.data as any)?.turnId !== firstTurnId,
     );
     const secondTurnId = (secondStarted.data as any).turnId as string;
     const secondDone = await sse.waitFor(

@@ -10,16 +10,8 @@
 
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import {
-  request as httpRequest,
-  type IncomingMessage,
-} from "node:http";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -314,8 +306,7 @@ describe("terminals live HTTP + SSE integration", () => {
 
       await sub1.waitFor(
         (ev) =>
-          ev.type === "terminal.started" &&
-          (ev.data as any)?.id === "t-main",
+          ev.type === "terminal.started" && (ev.data as any)?.id === "t-main",
         startIdx,
       );
 
@@ -436,7 +427,10 @@ describe("terminals live HTTP + SSE integration", () => {
         (ev) => ev.type === "terminal.replay_complete",
       );
       assert.ok(idxAttached >= 0, "sub2 must receive terminal.attached");
-      assert.ok(idxReplayOut > idxAttached, "replay output must follow terminal.attached");
+      assert.ok(
+        idxReplayOut > idxAttached,
+        "replay output must follow terminal.attached",
+      );
       assert.ok(
         idxReplayComplete > idxReplayOut,
         "terminal.replay_complete must follow replay output",
@@ -544,7 +538,11 @@ describe("terminals live HTTP + SSE integration", () => {
         const term = list.json?.terminals?.find((t: any) => t.id === "t-main");
         return Boolean(term && term.attachments.length === 0 && !term.finished);
       }, "all subscribers detached while shell stays alive");
-      assert.equal(isPidAlive(shellPid), true, "shell must remain alive after SSE disconnect");
+      assert.equal(
+        isPidAlive(shellPid),
+        true,
+        "shell must remain alive after SSE disconnect",
+      );
 
       // Reconnect sub3, attach (becomes controller again), and DELETE kills the shell.
       sub3 = await connectSse(
@@ -571,7 +569,8 @@ describe("terminals live HTTP + SSE integration", () => {
       );
       assert.equal(del.status, 200);
       await sub3.waitFor(
-        (ev) => ev.type === "terminal.exited" && (ev.data as any)?.id === "t-main",
+        (ev) =>
+          ev.type === "terminal.exited" && (ev.data as any)?.id === "t-main",
         exitIdx,
       );
       await waitUntil(
@@ -648,85 +647,94 @@ describe("terminals live HTTP + SSE integration", () => {
       assert.equal(att2.status, 200);
       assert.equal(att2.json.role, "observer");
 
-      await t.test("observer input returns 409 conflict + SSE error", async () => {
-        const errIdx = sub2!.events.length;
-        const obsInput = await jsonReq(
-          daemon.port,
-          password,
-          "POST",
-          `/api/sessions/${sessionId}/terminals/t-guard/input`,
-          {
-            subscriberId: sub2!.subscriberId,
-            attachmentId: "obs",
-            data: "echo forbidden\n",
-          },
-        );
-        await sub2!.waitFor(
-          (ev) => ev.type === "error" && (ev.data as any)?.id === "t-guard",
-          errIdx,
-        );
-        assert.equal(
-          obsInput.status,
-          409,
-          `observer input must return 409 conflict, got ${obsInput.status}: ${obsInput.text}`,
-        );
-        assert.equal(obsInput.json.error.code, "conflict");
-      });
+      await t.test(
+        "observer input returns 409 conflict + SSE error",
+        async () => {
+          const errIdx = sub2!.events.length;
+          const obsInput = await jsonReq(
+            daemon.port,
+            password,
+            "POST",
+            `/api/sessions/${sessionId}/terminals/t-guard/input`,
+            {
+              subscriberId: sub2!.subscriberId,
+              attachmentId: "obs",
+              data: "echo forbidden\n",
+            },
+          );
+          await sub2!.waitFor(
+            (ev) => ev.type === "error" && (ev.data as any)?.id === "t-guard",
+            errIdx,
+          );
+          assert.equal(
+            obsInput.status,
+            409,
+            `observer input must return 409 conflict, got ${obsInput.status}: ${obsInput.text}`,
+          );
+          assert.equal(obsInput.json.error.code, "conflict");
+        },
+      );
 
-      await t.test("observer resize returns 409 conflict + SSE error", async () => {
-        const errIdx = sub2!.events.length;
-        const obsResize = await jsonReq(
-          daemon.port,
-          password,
-          "POST",
-          `/api/sessions/${sessionId}/terminals/t-guard/resize`,
-          {
-            subscriberId: sub2!.subscriberId,
-            attachmentId: "obs",
-            cols: 80,
-            rows: 24,
-          },
-        );
-        await sub2!.waitFor(
-          (ev) => ev.type === "error" && (ev.data as any)?.id === "t-guard",
-          errIdx,
-        );
-        assert.equal(
-          obsResize.status,
-          409,
-          `observer resize must return 409 conflict, got ${obsResize.status}: ${obsResize.text}`,
-        );
-        assert.equal(obsResize.json.error.code, "conflict");
-      });
+      await t.test(
+        "observer resize returns 409 conflict + SSE error",
+        async () => {
+          const errIdx = sub2!.events.length;
+          const obsResize = await jsonReq(
+            daemon.port,
+            password,
+            "POST",
+            `/api/sessions/${sessionId}/terminals/t-guard/resize`,
+            {
+              subscriberId: sub2!.subscriberId,
+              attachmentId: "obs",
+              cols: 80,
+              rows: 24,
+            },
+          );
+          await sub2!.waitFor(
+            (ev) => ev.type === "error" && (ev.data as any)?.id === "t-guard",
+            errIdx,
+          );
+          assert.equal(
+            obsResize.status,
+            409,
+            `observer resize must return 409 conflict, got ${obsResize.status}: ${obsResize.text}`,
+          );
+          assert.equal(obsResize.json.error.code, "conflict");
+        },
+      );
 
-      await t.test("canonical size mismatch returns 400 or 409 + SSE error", async () => {
-        const errIdx = sub1!.events.length;
-        const badSize = await jsonReq(
-          daemon.port,
-          password,
-          "POST",
-          `/api/sessions/${sessionId}/terminals/t-guard/input`,
-          {
-            subscriberId: sub1!.subscriberId,
-            attachmentId: "ctrl",
-            data: "echo bad-size\n",
-            cols: 80,
-            rows: 24,
-          },
-        );
-        await sub1!.waitFor(
-          (ev) => ev.type === "error" && (ev.data as any)?.id === "t-guard",
-          errIdx,
-        );
-        assert.ok(
-          badSize.status === 400 || badSize.status === 409,
-          `canonical size mismatch must return 400/409, got ${badSize.status}: ${badSize.text}`,
-        );
-        assert.match(
-          String(badSize.json?.error?.message ?? ""),
-          /canonical terminal size/i,
-        );
-      });
+      await t.test(
+        "canonical size mismatch returns 400 or 409 + SSE error",
+        async () => {
+          const errIdx = sub1!.events.length;
+          const badSize = await jsonReq(
+            daemon.port,
+            password,
+            "POST",
+            `/api/sessions/${sessionId}/terminals/t-guard/input`,
+            {
+              subscriberId: sub1!.subscriberId,
+              attachmentId: "ctrl",
+              data: "echo bad-size\n",
+              cols: 80,
+              rows: 24,
+            },
+          );
+          await sub1!.waitFor(
+            (ev) => ev.type === "error" && (ev.data as any)?.id === "t-guard",
+            errIdx,
+          );
+          assert.ok(
+            badSize.status === 400 || badSize.status === 409,
+            `canonical size mismatch must return 400/409, got ${badSize.status}: ${badSize.text}`,
+          );
+          assert.match(
+            String(badSize.json?.error?.message ?? ""),
+            /canonical terminal size/i,
+          );
+        },
+      );
     } finally {
       sub1?.close();
       sub2?.close();
@@ -747,11 +755,17 @@ describe("terminals live HTTP + SSE integration", () => {
     try {
       // Session in PLAN mode: interactive terminals are admitted after approval,
       // and denied with 403 when rejected.
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace,
-        mode: "plan",
-        noTools: true,
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace,
+          mode: "plan",
+          noTools: true,
+        },
+      );
       assert.equal(created.status, 201);
       const sessionId = created.json.session.id as string;
 
@@ -899,10 +913,16 @@ describe("terminals live HTTP + SSE integration", () => {
 
     let sse: SseClient | undefined;
     try {
-      const created = await jsonReq(daemon.port, password, "POST", "/api/sessions", {
-        workspace,
-        noTools: true,
-      });
+      const created = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        {
+          workspace,
+          noTools: true,
+        },
+      );
       const sessionId = created.json.session.id as string;
       sse = await connectSse(
         daemon.port,
@@ -946,8 +966,16 @@ describe("terminals live HTTP + SSE integration", () => {
 
       assert.deepEqual(kills, ["kill"]);
       assert.deepEqual(order, ["closed"]);
-      assert.equal(dataListeners, 0, "disposed terminal must not register data listeners");
-      assert.equal(exitListeners, 0, "disposed terminal must not register exit listeners");
+      assert.equal(
+        dataListeners,
+        0,
+        "disposed terminal must not register data listeners",
+      );
+      assert.equal(
+        exitListeners,
+        0,
+        "disposed terminal must not register exit listeners",
+      );
     } finally {
       resolveOpen?.(fakeProc);
       sse?.close();

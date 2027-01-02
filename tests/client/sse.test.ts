@@ -2,12 +2,16 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { parseSseStream, type SseFrame } from "../../dist/client/sse.js";
 
-function streamFromChunks(chunks: Array<string | Uint8Array>): ReadableStream<Uint8Array> {
+function streamFromChunks(
+  chunks: Array<string | Uint8Array>,
+): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) {
-        controller.enqueue(typeof chunk === "string" ? encoder.encode(chunk) : chunk);
+        controller.enqueue(
+          typeof chunk === "string" ? encoder.encode(chunk) : chunk,
+        );
       }
       controller.close();
     },
@@ -94,9 +98,7 @@ describe("parseSseStream", () => {
     ]);
 
     const frames = await collect(stream);
-    assert.deepEqual(frames, [
-      { data: "line 1\n  indented\n\n\nno-space" },
-    ]);
+    assert.deepEqual(frames, [{ data: "line 1\n  indented\n\n\nno-space" }]);
   });
 
   test("does not dispatch empty frames without data and ignores NUL ids / unknown fields", async () => {
@@ -162,7 +164,10 @@ describe("parseSseStream", () => {
     const frames: SseFrame[] = [];
 
     const task = (async () => {
-      for await (const frame of parseSseStream(stream, abortController.signal)) {
+      for await (const frame of parseSseStream(
+        stream,
+        abortController.signal,
+      )) {
         frames.push(frame);
         if (frames.length === 1) {
           setTimeout(() => abortController.abort(), 15);

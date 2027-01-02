@@ -1,7 +1,4 @@
-import {
-  AgentEventBus,
-  type AgentEventListener,
-} from "../agent/event-bus.js";
+import { AgentEventBus, type AgentEventListener } from "../agent/event-bus.js";
 import { computeRestoredUsageTotals } from "../agent/session-sync.js";
 import type {
   AgentTurnPhase,
@@ -257,7 +254,10 @@ export class RemoteSession implements AgentSession {
     }
   }
 
-  private hasEvent(candidate: SessionEvent, list: readonly SessionEvent[]): boolean {
+  private hasEvent(
+    candidate: SessionEvent,
+    list: readonly SessionEvent[],
+  ): boolean {
     if (typeof candidate.id === "string" && candidate.id) {
       return list.some((existing) => existing.id === candidate.id);
     }
@@ -445,9 +445,7 @@ export class RemoteSession implements AgentSession {
       }
       case "approval.requested": {
         const data = event.data as DaemonEventPayloads["approval.requested"];
-        if (
-          !this.state.pending.approvals.some((item) => item.id === data.id)
-        ) {
+        if (!this.state.pending.approvals.some((item) => item.id === data.id)) {
           this.state.pending.approvals.push({
             id: data.id,
             turnId: data.turnId,
@@ -468,9 +466,7 @@ export class RemoteSession implements AgentSession {
       }
       case "question.requested": {
         const data = event.data as DaemonEventPayloads["question.requested"];
-        if (
-          !this.state.pending.questions.some((item) => item.id === data.id)
-        ) {
+        if (!this.state.pending.questions.some((item) => item.id === data.id)) {
           this.state.pending.questions.push({
             id: data.id,
             turnId: data.turnId,
@@ -500,7 +496,9 @@ export class RemoteSession implements AgentSession {
             kind: data.kind,
             title: data.title,
             ...(data.message !== undefined ? { message: data.message } : {}),
-            ...(data.options !== undefined ? { options: [...data.options] } : {}),
+            ...(data.options !== undefined
+              ? { options: [...data.options] }
+              : {}),
             ...(data.placeholder !== undefined
               ? { placeholder: data.placeholder }
               : {}),
@@ -740,7 +738,9 @@ export class RemoteRuntime {
     }
   }
 
-  private takeCompletedTurn(turnId: string): TurnCompletedEventData | undefined {
+  private takeCompletedTurn(
+    turnId: string,
+  ): TurnCompletedEventData | undefined {
     const found = this.recentCompletedTurns.get(turnId);
     if (found) {
       this.recentCompletedTurns.delete(turnId);

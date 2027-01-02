@@ -262,7 +262,11 @@ export async function createSessionRuntime(
     const pcfg = ensureProfileInMemory(profile);
     if (!pcfg) {
       if (allowUnconfiguredFallback) {
-        const adapter = createProvider(config, profile, model) as ProviderAdapter;
+        const adapter = createProvider(
+          config,
+          profile,
+          model,
+        ) as ProviderAdapter;
         return { adapter, pcfg: {} };
       }
       throw new DaemonHttpError(

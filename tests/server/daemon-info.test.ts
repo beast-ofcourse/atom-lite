@@ -4,16 +4,8 @@
 
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import {
-  request as httpRequest,
-  type IncomingHttpHeaders,
-} from "node:http";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,9 +42,8 @@ const {
   SERVICE_USERNAME,
   SESSION_COOKIE_PREFIX,
 } = await import("../../dist/service/protocol.js");
-const { userConfigDir, userStateDir } = await import(
-  "../../dist/config/paths.js"
-);
+const { userConfigDir, userStateDir } =
+  await import("../../dist/config/paths.js");
 const { isAndroid } = await import("../../dist/web/native-picker.js");
 const { shutdownLsp } = await import("../../dist/lsp/index.js");
 
@@ -185,25 +176,24 @@ describe("daemon lifecycle, /api/info, auth, CORS, and pairing", () => {
       });
       assert.equal(infoReady.status, 200);
       assert.equal(infoReady.headers["retry-after"], undefined);
-      assert.deepEqual(
-        Object.keys(infoReady.json).sort(),
-        [
-          "capabilities",
-          "paths",
-          "pid",
-          "protocol",
-          "status",
-          "urls",
-          "version",
-          "workspace",
-        ],
-      );
+      assert.deepEqual(Object.keys(infoReady.json).sort(), [
+        "capabilities",
+        "paths",
+        "pid",
+        "protocol",
+        "status",
+        "urls",
+        "version",
+        "workspace",
+      ]);
       assert.equal(infoReady.json.version, VERSION);
       assert.equal(infoReady.json.protocol, PROTOCOL_VERSION);
       assert.equal(infoReady.json.pid, process.pid);
       assert.equal(infoReady.json.status, "ready");
       assert.ok(Array.isArray(infoReady.json.urls));
-      assert.ok(infoReady.json.urls.includes(`http://127.0.0.1:${daemon.port}`));
+      assert.ok(
+        infoReady.json.urls.includes(`http://127.0.0.1:${daemon.port}`),
+      );
       assert.equal(infoReady.json.workspace, defaultWorkspace);
       assert.deepEqual(infoReady.json.capabilities, {
         persistentTerminals: false,
@@ -584,7 +574,10 @@ describe("daemon lifecycle, /api/info, auth, CORS, and pairing", () => {
       );
       assert.equal(replayApi.status, 401);
       assert.equal(replayApi.json.error.code, "unauthorized");
-      assert.match(replayApi.json.error.message, /expired or was already used/i);
+      assert.match(
+        replayApi.json.error.message,
+        /expired or was already used/i,
+      );
     } finally {
       await daemon.close();
     }

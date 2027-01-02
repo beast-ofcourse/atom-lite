@@ -76,7 +76,14 @@ function createIsolatedEnv(prefix = "atom-e2e-pty-restart-"): IsolatedEnv {
   const cacheHome = join(root, "cache");
   const agentDir = join(root, "agent");
   const project = join(root, "project");
-  for (const dir of [home, configHome, stateHome, cacheHome, agentDir, project]) {
+  for (const dir of [
+    home,
+    configHome,
+    stateHome,
+    cacheHome,
+    agentDir,
+    project,
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
 
@@ -435,7 +442,10 @@ async function openSse(
 
   const connected = await waitFor((ev) => ev.type === "server.connected");
   const subscriberId = String(connected.data.subscriberId ?? "");
-  assert.ok(subscriberId.length > 0, "server.connected must report subscriberId");
+  assert.ok(
+    subscriberId.length > 0,
+    "server.connected must report subscriberId",
+  );
 
   return {
     subscriberId,
@@ -481,7 +491,10 @@ describe("persistent PTY daemon restart handoff e2e", () => {
       iso.trackedPids.add(reg1.pid);
 
       const ptyReg1 = readJsonIfExists<PtyReg>(iso.ptyRegPath);
-      assert.ok(ptyReg1, "expected PTY daemon registration at <state>/pty/service.json");
+      assert.ok(
+        ptyReg1,
+        "expected PTY daemon registration at <state>/pty/service.json",
+      );
       iso.trackedPids.add(ptyReg1.pid);
       assert.equal(isProcessAlive(ptyReg1.pid), true);
 
@@ -625,7 +638,11 @@ describe("persistent PTY daemon restart handoff e2e", () => {
       const reg2 = readJsonIfExists<ServiceReg>(iso.serviceRegPath);
       assert.ok(reg2, "expected new service registration after restart");
       iso.trackedPids.add(reg2.pid);
-      assert.notEqual(reg2.pid, reg1.pid, "service restart must spawn a new daemon PID");
+      assert.notEqual(
+        reg2.pid,
+        reg1.pid,
+        "service restart must spawn a new daemon PID",
+      );
 
       await waitUntil(
         () => !isProcessAlive(reg1.pid),
@@ -672,7 +689,10 @@ describe("persistent PTY daemon restart handoff e2e", () => {
         terminals: TerminalInfo[];
       };
       const surviving = terminals.find((t) => t.id === termId);
-      assert.ok(surviving, "terminal must still be listed after daemon restart");
+      assert.ok(
+        surviving,
+        "terminal must still be listed after daemon restart",
+      );
       assert.equal(surviving.finished, false);
       assert.equal(surviving.pid, shellPid);
 

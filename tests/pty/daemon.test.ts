@@ -12,10 +12,7 @@ import {
   type PtyAttachStreamEvent,
 } from "../../dist/pty/client.js";
 import { FrameDecoder, writeFrame } from "../../dist/pty/codec.js";
-import {
-  runPtyDaemon,
-  type PtyDaemonHandle,
-} from "../../dist/pty/daemon.js";
+import { runPtyDaemon, type PtyDaemonHandle } from "../../dist/pty/daemon.js";
 import type { EventFeedLike } from "../../dist/server/interfaces.js";
 import { DaemonTerminalBackend } from "../../dist/server/terminals.js";
 import { PTY_PROTOCOL_VERSION } from "../../dist/service/protocol.js";
@@ -765,7 +762,9 @@ describe("PTY daemon, handoff, client, and DaemonTerminalBackend", () => {
     await backend.close();
     assert.equal(fallbackCount, 0);
     await new Promise((resolve) => setTimeout(resolve, 40));
-    const pingStillAlive = await new PtyDaemonClient(daemon.registration).ping();
+    const pingStillAlive = await new PtyDaemonClient(
+      daemon.registration,
+    ).ping();
     assert.equal(pingStillAlive.instanceId, daemon.instanceId);
 
     // Now test unexpected daemon drop -> automatic fallback to LocalTerminalBackend!
@@ -872,7 +871,12 @@ describe("PTY daemon, handoff, client, and DaemonTerminalBackend", () => {
     assert.equal(late.result.role, "observer");
     assert.equal(late.result.finished, true);
     assert.equal(late.result.exitCode, 7);
-    assert.ok(late.replayFrames.map((f) => f.data).join("").includes("EXITING"));
+    assert.ok(
+      late.replayFrames
+        .map((f) => f.data)
+        .join("")
+        .includes("EXITING"),
+    );
     await waitUntil(
       () => lateEvents.some((ev) => ev.type === "exited" && ev.code === 7),
       "late attach exited event",
@@ -940,7 +944,9 @@ describe("PTY daemon, handoff, client, and DaemonTerminalBackend", () => {
             attachmentId: "att-a",
             data: "stale",
           }),
-        { message: "only the controller attachment may write to this terminal" },
+        {
+          message: "only the controller attachment may write to this terminal",
+        },
       );
       await backend.write("tk1", {
         subscriberId: "sub-b",

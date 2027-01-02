@@ -208,7 +208,8 @@ describe("resolveServer", () => {
           env: {},
         }),
       {
-        message: "Could not reach server at http://127.0.0.1:19999: ECONNREFUSED",
+        message:
+          "Could not reach server at http://127.0.0.1:19999: ECONNREFUSED",
       },
     );
   });
@@ -233,7 +234,12 @@ describe("resolveServer", () => {
     });
 
     // 1) Explicit standalone flag
-    const r1 = await resolveServer({ standalone: true, surface: "cli", deps, env: {} });
+    const r1 = await resolveServer({
+      standalone: true,
+      surface: "cli",
+      deps,
+      env: {},
+    });
     assert.equal(r1.mode, "standalone");
     assert.equal(r1.standalone, handle);
     assert.equal(r1.endpoint.url, "http://127.0.0.1:41234");
@@ -256,7 +262,11 @@ describe("resolveServer", () => {
         return handle;
       },
     });
-    const r3 = await resolveServer({ surface: "cli", deps: disabledDeps, env: {} });
+    const r3 = await resolveServer({
+      surface: "cli",
+      deps: disabledDeps,
+      env: {},
+    });
     assert.equal(r3.mode, "standalone");
     await r3.close();
 
@@ -286,11 +296,18 @@ describe("resolveServer", () => {
       },
       startStandalone: async (opts) => {
         standaloneSurfaces.push(opts?.surface);
-        return { endpoint: { url: "http://127.0.0.1:8888" }, close: async () => {} };
+        return {
+          endpoint: { url: "http://127.0.0.1:8888" },
+          close: async () => {},
+        };
       },
     });
 
-    const found = await resolveServer({ autostart: false, deps: depsFound, env: {} });
+    const found = await resolveServer({
+      autostart: false,
+      deps: depsFound,
+      env: {},
+    });
     assert.equal(found.mode, "service");
     assert.deepEqual(found.endpoint, serviceEndpoint);
     assert.deepEqual(discoverCalls, [{ version: undefined }]);

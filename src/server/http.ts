@@ -4,10 +4,7 @@ import { SessionLockError } from "../sessions/lock.js";
 import { DaemonHttpError, type DaemonRouteDeps } from "./interfaces.js";
 import type { ApiErrorBody, ApiErrorCode } from "./protocol.js";
 import { handleCatalogRoutes } from "./routes/catalog.js";
-import {
-  handlePairingConnect,
-  handleServerRoutes,
-} from "./routes/server.js";
+import { handlePairingConnect, handleServerRoutes } from "./routes/server.js";
 import { handleSessionControlRoutes } from "./routes/session-controls.js";
 import { handleSessionRoutes } from "./routes/sessions.js";
 import { handleTerminalRoutes } from "./routes/terminals.js";
@@ -150,7 +147,9 @@ export async function readJsonBody<T = Record<string, unknown>>(
       settled = true;
       cleanup();
       resolve(
-        chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, totalBytes),
+        chunks.length === 0
+          ? Buffer.alloc(0)
+          : Buffer.concat(chunks, totalBytes),
       );
     };
 

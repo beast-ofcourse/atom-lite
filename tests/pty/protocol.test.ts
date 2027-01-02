@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
-import {
-  encodeFrame,
-  FrameDecoder,
-  writeFrame,
-} from "../../dist/pty/codec.js";
+import { encodeFrame, FrameDecoder, writeFrame } from "../../dist/pty/codec.js";
 import { PTY_MAX_FRAME_BYTES } from "../../dist/service/protocol.js";
 
 describe("PTY binary framing codec", () => {
@@ -56,7 +52,13 @@ describe("PTY binary framing codec", () => {
   });
 
   test("handles multiple frames in one chunk with a trailing partial frame", () => {
-    const first = { type: "pong", instanceId: "a", pid: 1, protocol: 1, features: [] };
+    const first = {
+      type: "pong",
+      instanceId: "a",
+      pid: 1,
+      protocol: 1,
+      features: [],
+    };
     const second = { type: "owned" };
     const third = { type: "output", id: "t1", data: "hello world", cursor: 7 };
 

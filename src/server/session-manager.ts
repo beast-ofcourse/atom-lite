@@ -396,10 +396,7 @@ export class SessionManager implements SessionManagerLike {
           if (err instanceof SessionLockError) {
             throw new DaemonHttpError(409, "session_locked", err.message);
           }
-          if (
-            err instanceof Error &&
-            /invalid session id/i.test(err.message)
-          ) {
+          if (err instanceof Error && /invalid session id/i.test(err.message)) {
             throw new DaemonHttpError(400, "invalid_request", err.message);
           }
           throw err;

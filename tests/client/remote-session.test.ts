@@ -13,10 +13,7 @@ import {
   RemoteSession,
 } from "../../dist/client/remote-session.js";
 import type { AgentEvent } from "../../dist/agent/types.js";
-import type {
-  DaemonEvent,
-  SessionState,
-} from "../../dist/server/protocol.js";
+import type { DaemonEvent, SessionState } from "../../dist/server/protocol.js";
 import type { SessionEvent } from "../../dist/sessions/events.js";
 import { buildTree } from "../../dist/sessions/tree.js";
 
@@ -110,7 +107,10 @@ describe("RemoteSession", () => {
       seq: 2,
       id: "e2",
       parentId: "e1",
-      message: { role: "assistant", content: [{ type: "text", text: "Hi there" }] },
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Hi there" }],
+      },
     };
     const lbl: SessionEvent = {
       type: "label",
@@ -217,10 +217,14 @@ describe("RemoteSession", () => {
       message: { role: "user", content: [{ type: "text", text: "Ping" }] },
     };
     assert.equal(
-      remote.applyEvent(makeEvent("session.event", { sessionId: "sess-1", event: userEv })),
+      remote.applyEvent(
+        makeEvent("session.event", { sessionId: "sess-1", event: userEv }),
+      ),
       true,
     );
-    remote.applyEvent(makeEvent("session.event", { sessionId: "sess-1", event: userEv }));
+    remote.applyEvent(
+      makeEvent("session.event", { sessionId: "sess-1", event: userEv }),
+    );
     assert.equal(remote.events.length, 1);
     assert.equal(remote.messages.length, 1);
 
@@ -230,7 +234,12 @@ describe("RemoteSession", () => {
         sessionId: "sess-1",
         id: "app-1",
         turnId: "t1",
-        request: { command: "ls", cwd: "/tmp", timeoutMs: 5000, sandboxed: false },
+        request: {
+          command: "ls",
+          cwd: "/tmp",
+          timeoutMs: 5000,
+          sandboxed: false,
+        },
       }),
     );
     assert.equal(remote.pending.approvals.length, 1);
@@ -451,7 +460,12 @@ describe("RemoteRuntime", () => {
 
       // 2) Error outcome
       await assert.rejects(
-        () => runtime.runAgentTurn("Fail task", session, new AbortController().signal),
+        () =>
+          runtime.runAgentTurn(
+            "Fail task",
+            session,
+            new AbortController().signal,
+          ),
         { message: "provider exploded" },
       );
 
@@ -489,7 +503,11 @@ describe("RemoteRuntime", () => {
           if (body.action === "set") {
             serverState = {
               ...serverState,
-              goal: { statement: body.statement, criteria: [], status: "active" },
+              goal: {
+                statement: body.statement,
+                criteria: [],
+                status: "active",
+              },
             };
           } else if (body.action === "criteria") {
             serverState = {
@@ -503,24 +521,34 @@ describe("RemoteRuntime", () => {
             serverState = {
               ...serverState,
               goal: {
-                ...(serverState.goal ?? { statement: "", criteria: [], status: "active" }),
+                ...(serverState.goal ?? {
+                  statement: "",
+                  criteria: [],
+                  status: "active",
+                }),
                 constraints: body.constraints,
               },
             };
           } else if (body.action === "pause") {
             serverState = {
               ...serverState,
-              goal: serverState.goal ? { ...serverState.goal, status: "paused" } : null,
+              goal: serverState.goal
+                ? { ...serverState.goal, status: "paused" }
+                : null,
             };
           } else if (body.action === "resume") {
             serverState = {
               ...serverState,
-              goal: serverState.goal ? { ...serverState.goal, status: "active" } : null,
+              goal: serverState.goal
+                ? { ...serverState.goal, status: "active" }
+                : null,
             };
           } else if (body.action === "complete") {
             serverState = {
               ...serverState,
-              goal: serverState.goal ? { ...serverState.goal, status: "complete" } : null,
+              goal: serverState.goal
+                ? { ...serverState.goal, status: "complete" }
+                : null,
             };
           } else if (body.action === "clear") {
             serverState = { ...serverState, goal: null };
@@ -545,7 +573,11 @@ describe("RemoteRuntime", () => {
           res.end(JSON.stringify({ session: serverState }));
           return;
         case "/api/sessions/sess-1/model":
-          serverState = { ...serverState, provider: body.provider, model: body.model };
+          serverState = {
+            ...serverState,
+            provider: body.provider,
+            model: body.model,
+          };
           res.end(JSON.stringify({ session: serverState }));
           return;
         case "/api/sessions/sess-1/bash-only":
@@ -553,7 +585,12 @@ describe("RemoteRuntime", () => {
           res.end(JSON.stringify({ session: serverState }));
           return;
         case "/api/sessions/sess-1/compact":
-          res.end(JSON.stringify({ session: serverState, summary: "compacted summary" }));
+          res.end(
+            JSON.stringify({
+              session: serverState,
+              summary: "compacted summary",
+            }),
+          );
           return;
         default:
           res.end("{}");
@@ -566,16 +603,29 @@ describe("RemoteRuntime", () => {
       const runtime = new RemoteRuntime(client, session);
 
       // generate, steer, stop
-      const btw = await runtime.generate("what?", session, new AbortController().signal);
+      const btw = await runtime.generate(
+        "what?",
+        session,
+        new AbortController().signal,
+      );
       assert.equal(btw, "btw:what?");
       assert.deepEqual(await runtime.steer("focus on tests"), { queued: true });
       assert.deepEqual(await runtime.stop(), { stopped: true });
 
       // Goal lifecycle
       assert.equal(runtime.getGoal(), null);
-      assert.equal((await runtime.setGoal("Finish SDK"))?.statement, "Finish SDK");
-      assert.deepEqual((await runtime.setGoalCriteria(["tests pass"]))?.criteria, ["tests pass"]);
-      assert.equal((await runtime.setGoalConstraints("no deps"))?.constraints, "no deps");
+      assert.equal(
+        (await runtime.setGoal("Finish SDK"))?.statement,
+        "Finish SDK",
+      );
+      assert.deepEqual(
+        (await runtime.setGoalCriteria(["tests pass"]))?.criteria,
+        ["tests pass"],
+      );
+      assert.equal(
+        (await runtime.setGoalConstraints("no deps"))?.constraints,
+        "no deps",
+      );
       assert.equal((await runtime.pauseGoal())?.status, "paused");
       assert.equal((await runtime.resumeGoal())?.status, "active");
       const completed = await runtime.completeGoal("tests pass");
@@ -681,8 +731,13 @@ describe("RemoteRuntime", () => {
       runtime.dispose();
 
       // Verify steer sent steer: true
-      const steerCall = calls.find((c) => c.path === "/api/sessions/sess-1/input");
-      assert.deepEqual(steerCall?.body, { text: "focus on tests", steer: true });
+      const steerCall = calls.find(
+        (c) => c.path === "/api/sessions/sess-1/input",
+      );
+      assert.deepEqual(steerCall?.body, {
+        text: "focus on tests",
+        steer: true,
+      });
     } finally {
       await srv.close();
     }
@@ -741,7 +796,9 @@ describe("RemoteRuntime", () => {
         new AbortController().signal,
       );
       setTimeout(() => runtime.dispose(), 15);
-      await assert.rejects(() => pending, { message: "RemoteRuntime disposed" });
+      await assert.rejects(() => pending, {
+        message: "RemoteRuntime disposed",
+      });
     } finally {
       await srv.close();
     }

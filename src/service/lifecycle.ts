@@ -47,7 +47,10 @@ function readProcessStartToken(pid: number): string | undefined {
     const closeParen = stat.lastIndexOf(")");
     if (closeParen === -1) return undefined;
     // Field 22 (starttime) is index 19 after the ") " delimiter (fields start at field 3 = state).
-    const rest = stat.slice(closeParen + 2).trim().split(/\s+/);
+    const rest = stat
+      .slice(closeParen + 2)
+      .trim()
+      .split(/\s+/);
     return rest[19];
   } catch {
     return undefined;

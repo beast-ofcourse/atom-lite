@@ -1,7 +1,4 @@
-import type {
-  TerminalAttachResult,
-  TerminalInfo,
-} from "../pty/protocol.js";
+import type { TerminalAttachResult, TerminalInfo } from "../pty/protocol.js";
 import type { ApprovalDecision } from "../runtime/approvals.js";
 import type { SubagentTranscript } from "../runtime/subagent-transcript.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
@@ -41,12 +38,7 @@ export class AtomLiteApiError extends Error {
   readonly code: string;
   readonly action?: string;
 
-  constructor(
-    status: number,
-    code: string,
-    message: string,
-    action?: string,
-  ) {
+  constructor(status: number, code: string, message: string, action?: string) {
     super(message);
     this.name = "AtomLiteApiError";
     this.status = status;
@@ -278,11 +270,15 @@ export class AtomLiteClient {
           controller.abort(opts.signal.reason);
         } else {
           onExternalAbort = () => controller?.abort(opts.signal?.reason);
-          opts.signal.addEventListener("abort", onExternalAbort, { once: true });
+          opts.signal.addEventListener("abort", onExternalAbort, {
+            once: true,
+          });
         }
       }
       timer = setTimeout(() => {
-        controller?.abort(new Error(`Request timed out after ${opts.timeoutMs}ms`));
+        controller?.abort(
+          new Error(`Request timed out after ${opts.timeoutMs}ms`),
+        );
       }, opts.timeoutMs);
     }
 
@@ -400,7 +396,10 @@ export class AtomLiteClient {
             throw new Error("SSE response did not include a readable body");
           }
 
-          for await (const frame of parseSseStream(res.body, controller.signal)) {
+          for await (const frame of parseSseStream(
+            res.body,
+            controller.signal,
+          )) {
             if (closed) break;
             if (!frame.data) continue;
 
@@ -909,7 +908,11 @@ export class AtomLiteClient {
 
   async exportSession(
     id: string,
-    opts?: { format?: "md" | "json" | "html"; redact?: boolean; force?: boolean },
+    opts?: {
+      format?: "md" | "json" | "html";
+      redact?: boolean;
+      force?: boolean;
+    },
   ): Promise<SessionExportResponse> {
     return this.request<SessionExportResponse>(
       "POST",
@@ -926,12 +929,16 @@ export class AtomLiteClient {
     workspace?: string;
     refresh?: boolean;
   }): Promise<WebModel[]> {
-    const res = await this.request<{ models: WebModel[] }>("GET", "/api/models", {
-      query: {
-        workspace: opts?.workspace,
-        refresh: opts?.refresh ? "1" : undefined,
+    const res = await this.request<{ models: WebModel[] }>(
+      "GET",
+      "/api/models",
+      {
+        query: {
+          workspace: opts?.workspace,
+          refresh: opts?.refresh ? "1" : undefined,
+        },
       },
-    });
+    );
     return res.models;
   }
 
@@ -959,16 +966,24 @@ export class AtomLiteClient {
   }
 
   async agents(workspace?: string): Promise<WebAgent[]> {
-    const res = await this.request<{ agents: WebAgent[] }>("GET", "/api/agents", {
-      query: { workspace },
-    });
+    const res = await this.request<{ agents: WebAgent[] }>(
+      "GET",
+      "/api/agents",
+      {
+        query: { workspace },
+      },
+    );
     return res.agents;
   }
 
   async skills(workspace?: string): Promise<WebSkill[]> {
-    const res = await this.request<{ skills: WebSkill[] }>("GET", "/api/skills", {
-      query: { workspace },
-    });
+    const res = await this.request<{ skills: WebSkill[] }>(
+      "GET",
+      "/api/skills",
+      {
+        query: { workspace },
+      },
+    );
     return res.skills;
   }
 

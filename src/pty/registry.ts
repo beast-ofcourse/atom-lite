@@ -166,7 +166,9 @@ export class TerminalRegistry {
   private readonly terminals = new Map<string, TerminalRecord>();
   private readonly pendingIds = new Set<string>();
   private readonly pendingOpens = new Set<Promise<TerminalProcess>>();
-  private readonly listeners = new Set<(event: TerminalRegistryEvent) => void>();
+  private readonly listeners = new Set<
+    (event: TerminalRegistryEvent) => void
+  >();
   private readonly openTerminal: typeof openTerminalProcess;
   private readonly maxSessions: number;
   private readonly maxOutputChars: number;
@@ -681,8 +683,7 @@ export class TerminalRegistry {
       return;
     }
     const next = record.attachments.values().next().value as
-      | AttachmentRecord
-      | undefined;
+      AttachmentRecord | undefined;
     if (next) {
       next.role = "controller";
       record.controllerId = next.id;

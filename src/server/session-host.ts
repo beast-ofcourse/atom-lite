@@ -1576,15 +1576,12 @@ export class SessionHost implements SessionHostLike {
     this.model = switched.model;
     this.variant = switched.variant;
     const lastEv = this.session.events[this.session.events.length - 1] as
-      | { type?: string; provider?: string; model?: string }
-      | undefined;
-    if (
-      !(
-        lastEv?.type === "model_switched" &&
-        lastEv.provider === this.providerName &&
-        lastEv.model === this.model
-      )
-    ) {
+      { type?: string; provider?: string; model?: string } | undefined;
+    if (!(
+      lastEv?.type === "model_switched" &&
+      lastEv.provider === this.providerName &&
+      lastEv.model === this.model
+    )) {
       this.session.appendEvent?.({
         type: "model_switched",
         provider: this.providerName,

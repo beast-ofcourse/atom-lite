@@ -1,10 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  createServer,
-  request as httpRequest,
-  type Server,
-} from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { createDaemonRequestHandler } from "../../dist/server/http.js";
 import {
@@ -113,7 +109,11 @@ async function startMalformedHarness(): Promise<{
     refreshTools: () => {},
     reloadExtensions: async () => {},
     models: async () => [],
-    commands: () => ({ extensionCommands: [], promptTemplates: [], skills: [] }),
+    commands: () => ({
+      extensionCommands: [],
+      promptTemplates: [],
+      skills: [],
+    }),
     doctor: async () => "ok",
     resumeInterruptedTurn: async () => {},
     dispose: async () => {},
@@ -252,7 +252,11 @@ async function startMalformedHarness(): Promise<{
     listMcp: () => [],
     setMcpEnabled: async () => [],
     reconnectMcp: async () => [],
-    extensionsReport: async () => ({ report: "", doctor: "", doctorJson: "{}" }),
+    extensionsReport: async () => ({
+      report: "",
+      doctor: "",
+      doctorJson: "{}",
+    }),
     reloadExtensions: async () => {},
     trustWorkspace: async () => {},
     doctor: async () => "ok",
@@ -505,19 +509,15 @@ test("oversized standard JSON bodies return 413 payload_too_large for both Conte
 
     // 2. Chunked upload (no Content-Length) exceeding MAX_JSON_BODY_BYTES
     const chunk = Buffer.alloc(256 * 1024, "x");
-    const resChunked = await sendChunkedBody(
-      h.port,
-      "/api/sessions/s1/input",
-      [
-        Buffer.from('{"text":"'),
-        chunk,
-        chunk,
-        chunk,
-        chunk,
-        chunk, // 1.25 MiB > 1 MiB
-        Buffer.from('"}'),
-      ],
-    );
+    const resChunked = await sendChunkedBody(h.port, "/api/sessions/s1/input", [
+      Buffer.from('{"text":"'),
+      chunk,
+      chunk,
+      chunk,
+      chunk,
+      chunk, // 1.25 MiB > 1 MiB
+      Buffer.from('"}'),
+    ]);
     assert.equal(resChunked.status, 413);
     assert.equal(JSON.parse(resChunked.body).error.code, "payload_too_large");
 
@@ -578,7 +578,9 @@ test("attachments route allows >1 MiB payloads up to MAX_ATTACHMENT_BODY_BYTES (
     // Chunked streaming body > MAX_ATTACHMENT_BODY_BYTES -> 413
     const oneMb = Buffer.alloc(1024 * 1024, "B");
     const thirtyThreeChunks = [
-      Buffer.from('{"name":"huge.bin","mime":"application/octet-stream","data":"'),
+      Buffer.from(
+        '{"name":"huge.bin","mime":"application/octet-stream","data":"',
+      ),
       ...Array.from({ length: 33 }, () => oneMb), // 33 MiB > 33_554_432 (32 MiB)
       Buffer.from('"}'),
     ];
@@ -731,7 +733,12 @@ test("invalid field values, enums, terminal bounds, and unmatched routes/methods
       {
         method: "POST",
         path: "/api/sessions/s1/terminals/t1/resize",
-        body: { subscriberId: "sub", attachmentId: "att", cols: 80, rows: 1001 },
+        body: {
+          subscriberId: "sub",
+          attachmentId: "att",
+          cols: 80,
+          rows: 1001,
+        },
         expectedStatus: 400,
         expectedCode: "invalid_request",
       },
