@@ -3,7 +3,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseClientMessage } from "../../dist/web/protocol.js";
-import { buildRuntime, start, Client } from "./protocol-harness.ts";
+import {
+  buildRuntime,
+  start,
+  Client,
+  tempWorkspace,
+} from "./protocol-harness.ts";
+import { JsonlSessionStore } from "../../dist/sessions/store.js";
 
 const readWeb = (rel: string) =>
   readFileSync(new URL(`../../web/${rel}`, import.meta.url), "utf8");
@@ -136,6 +142,10 @@ test("compaction locks mutations, flushes the captured session, and survives rec
       { type: "compact" },
       { type: "new_session" },
       { type: "set_mode", mode: "plan" },
+      { type: "edit_last_prompt", text: "no rewind during compaction" },
+      { type: "goal_action", action: "resume" },
+      { type: "set_mcp_enabled", name: "fs", enabled: false },
+      { type: "set_tool_enabled", name: "bash", enabled: false },
       { type: "recall_input", text: "old prompt" },
     ]) {
       client.send(message as any);
@@ -186,6 +196,44 @@ test("failed compaction reports an error and re-enables the next compaction", as
     await reconnect.open();
     assert.equal((await reconnect.waitFor("hello")).compacting, false);
     reconnect.close();
+  } finally {
+    client.close();
+    await server.close();
+  }
+});
+
+test("workspace switches and active session deletion rebind session-specific state", async () => {
+  const built = buildRuntime();
+  const store = new JsonlSessionStore(
+    tempWorkspace("composer-adoption-store-"),
+  );
+  built.session = store.create(built.workspace, "fake", "adopt-a") as any;
+  const boundSessions: string[] = [];
+  const subagents = {
+    setSession: (id: string) => boundSessions.push(id),
+    list: () => [],
+    subscribe: () => () => {},
+  };
+  let contextResets = 0;
+  const reset = built.runtime.resetContextUsage.bind(built.runtime);
+  built.runtime.resetContextUsage = () => {
+    contextResets++;
+    reset();
+  };
+  const server = await start(built, { store, subagents });
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    await client.waitFor("hello");
+    const nextWorkspace = tempWorkspace("composer-adoption-workspace-");
+    client.send({ type: "switch_workspace", path: nextWorkspace });
+    const workspace = await client.waitForNext("workspace_changed");
+    const activeDelete = workspace.sessionId;
+    client.send({ type: "delete_session", id: activeDelete });
+    const deleted = await client.waitForNext("session_changed");
+    assert.deepEqual(boundSessions, [workspace.sessionId, deleted.sessionId]);
+    assert.notEqual(deleted.sessionId, activeDelete);
+    assert.equal(contextResets, 2);
   } finally {
     client.close();
     await server.close();

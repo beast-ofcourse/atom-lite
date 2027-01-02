@@ -338,6 +338,44 @@ test("daemon transport clears old subagent threads and ignores stale roster and 
   transport.close();
 });
 
+test("daemon transport ignores delayed stop-subagent rosters after changing sessions", async () => {
+  for (const action of ["stop_subagent", "stop_subagents"]) {
+    const stopped = deferred();
+    const { transport, messages } = createHarness({
+      "POST /api/subagents/task-a/stop": () => stopped.promise,
+      "POST /api/subagents/stop": () => stopped.promise,
+      "GET /api/sessions/sess-b": () =>
+        jsonResponse({ session: makeSession({ id: "sess-b" }) }),
+      "GET /api/sessions/sess-b/events": () => jsonResponse({ events: [] }),
+      "GET /api/subagents": (record) =>
+        jsonResponse({
+          subagents:
+            record.searchParams.get("sessionId") === "sess-b"
+              ? [{ id: "task-b", status: "running" }]
+              : [{ id: "task-a", status: "running" }],
+        }),
+    });
+    await transport.connect();
+    const pending = transport.send({ type: action, id: "task-a" });
+    await transport.send({ type: "resume_session", id: "sess-b" });
+    const beforeLateReply = messages.length;
+    stopped.resolve(
+      jsonResponse({ subagents: [{ id: "task-a", status: "completed" }] }),
+    );
+    await pending;
+    await flushMicrotasks();
+    assert.deepEqual(
+      messages.slice(beforeLateReply).filter((m) => m.type === "subagents"),
+      [],
+      action,
+    );
+    const roster = messages.filter((m) => m.type === "subagents").at(-1);
+    assert.equal(roster.sessionId, "sess-b");
+    assert.equal(roster.subagents[0].id, "task-b");
+    transport.close();
+  }
+});
+
 test("daemon transport ignores a compact response after changing sessions", async () => {
   const compaction = deferred();
   const { transport, messages } = createHarness({

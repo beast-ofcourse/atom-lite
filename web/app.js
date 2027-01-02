@@ -71,6 +71,7 @@ import {
   refreshSubagents,
   registerSubagents,
   renderSubagentEntries,
+  reconcileStableChildren,
   selectSubagent,
   setSubagentTranscript,
   setSubagentViews,
@@ -3623,17 +3624,19 @@ function renderActiveSubagentStage() {
     }
   }
 
-  subagentStripPills.replaceChildren();
+  const pills = [];
   const mainPill = document.createElement("button");
+  mainPill.dataset.stableKey = "main";
   mainPill.type = "button";
   mainPill.className = "subagent-strip-pill";
   mainPill.textContent = "Main";
   mainPill.addEventListener("click", () => exitSubagentThread());
-  subagentStripPills.append(mainPill);
+  pills.push(mainPill);
 
   for (const view of running) {
     const pill = document.createElement("button");
     pill.type = "button";
+    pill.dataset.stableKey = `task:${view.id}`;
     pill.className = `subagent-strip-pill${view.id === active.id ? " is-active" : ""}`;
     pill.setAttribute("role", "tab");
     pill.setAttribute("aria-selected", String(view.id === active.id));
@@ -3644,8 +3647,9 @@ function renderActiveSubagentStage() {
     label.textContent = view.title || view.description || view.id;
     pill.append(dot, label);
     pill.addEventListener("click", () => openSubagentThread(view.id));
-    subagentStripPills.append(pill);
+    pills.push(pill);
   }
+  reconcileStableChildren(subagentStripPills, pills);
 
   subagentStripMeta.textContent = [
     active.agent,

@@ -472,10 +472,7 @@ export class SessionHost implements SessionHostLike {
     }
   }
 
-  private assertIdle(message: string): void {
-    if (this._running) {
-      throw new DaemonHttpError(409, "turn_running", message);
-    }
+  private assertNoManualCompaction(): void {
     if (this._manualCompacting) {
       throw new DaemonHttpError(
         409,
@@ -483,6 +480,13 @@ export class SessionHost implements SessionHostLike {
         "Wait for context compaction to finish before changing this session.",
       );
     }
+  }
+
+  private assertIdle(message: string): void {
+    if (this._running) {
+      throw new DaemonHttpError(409, "turn_running", message);
+    }
+    this.assertNoManualCompaction();
   }
 
   private emitSessionUpdated(): void {
@@ -1430,6 +1434,7 @@ export class SessionHost implements SessionHostLike {
 
   async editLastPrompt(text: string): Promise<SessionState> {
     this.assertNotDisposed();
+    this.assertNoManualCompaction();
     const trimmed = typeof text === "string" ? text.trim() : "";
     if (!trimmed) {
       throw new DaemonHttpError(
@@ -1922,9 +1927,11 @@ export class SessionHost implements SessionHostLike {
 
   async undo(options?: { keepFiles?: boolean }): Promise<SessionUndoResponse> {
     this.assertNotDisposed();
+    this.assertNoManualCompaction();
     if (this._running) {
       await this.stop();
     }
+    this.assertNoManualCompaction();
     this._lastActiveAt = Date.now();
     let record: UndoRecord | undefined;
     if (options?.keepFiles) {
@@ -1953,9 +1960,11 @@ export class SessionHost implements SessionHostLike {
 
   async redo(): Promise<SessionUndoResponse> {
     this.assertNotDisposed();
+    this.assertNoManualCompaction();
     if (this._running) {
       await this.stop();
     }
+    this.assertNoManualCompaction();
     this._lastActiveAt = Date.now();
     const record = await this.undoManager.redo(this.session);
     if (record) {

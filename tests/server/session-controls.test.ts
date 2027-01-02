@@ -726,6 +726,21 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         { mode: "plan" },
       );
       assert.equal(competingMode.status, 409);
+      for (const [path, body] of [
+        ["edit-last", { text: "must not rewind during compaction" }],
+        ["undo", {}],
+        ["redo", {}],
+      ]) {
+        const mutation = await jsonReq(
+          daemon.port,
+          password,
+          "POST",
+          `/api/sessions/${id}/${path}`,
+          body,
+        );
+        assert.equal(mutation.status, 409, path);
+        assert.equal(mutation.json.error.code, "compaction_running", path);
+      }
       const switchedWorkspace = await jsonReq(
         daemon.port,
         password,

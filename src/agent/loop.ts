@@ -935,13 +935,16 @@ export class AgentRuntime {
           session,
           contextManager: this.contextManager,
         });
-        this.mirrorContinuation(this.contextManager.getContinuation(), session);
+        const continuation = this.contextManager.getContinuation();
+        this.mirrorContinuation(continuation, session);
         this.lastCompactionOutcome = { status: "success" };
-        // All summaries terminate the pending UI state, not only goal summaries.
-        this.emitEvent({
-          type: "compaction_continuation",
-          text: this.contextManager.getContinuation() ?? "",
-        });
+        // Even a summary without goal continuation must finish the UI state.
+        if (!continuation) {
+          this.emitEvent({
+            type: "compaction_continuation",
+            text: "",
+          });
+        }
       } else if (failure) {
         this.lastCompactionOutcome = { status: "failed", reason: failure };
       }

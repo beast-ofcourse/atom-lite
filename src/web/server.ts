@@ -1883,6 +1883,14 @@ export async function startWebServer(
     broadcast({ type: "sessions", sessions: listSessions() });
   };
 
+  const adoptSession = (next: Session): void => {
+    session = next;
+    options.approvals.resetTrust?.();
+    options.subagents?.setSession?.(next.id);
+    steeringQueue.length = 0;
+    options.runtime.resetContextUsage?.();
+  };
+
   const deleteSession = async (id: string): Promise<void> => {
     if (!options.store) throw new Error("sessions are disabled");
     if (!options.store.listSessions(workspace).some((item) => item.id === id)) {
@@ -1894,8 +1902,7 @@ export async function startWebServer(
       // The user asked for deleting the current chat to start a fresh one.
       const previous = session;
       const next = newSession();
-      session = next;
-      steeringQueue.length = 0;
+      adoptSession(next);
       broadcast({
         type: "session_changed",
         sessionId: session.id,
@@ -1922,7 +1929,7 @@ export async function startWebServer(
     removeAttachmentDirectory(previous.id);
     workspace = target;
     options.runtime.setWorkspace(target);
-    options.approvals.resetTrust?.();
+    adoptSession(next);
     if (options.agents && activeAgent) {
       const available = agentList();
       if (!available.some((agent) => agent.name === activeAgent)) {
@@ -1936,7 +1943,6 @@ export async function startWebServer(
       }
     }
     steeringQueue.length = 0;
-    session = next;
     broadcast({
       type: "workspace_changed",
       workspace,
@@ -2264,6 +2270,11 @@ export async function startWebServer(
   };
 
   const runTurn = async (initial: string): Promise<void> => {
+    if (manualCompactionRunning) {
+      throw new Error(
+        "Wait for context compaction to finish before starting a turn.",
+      );
+    }
     turnRunning = true;
     turnEvents = [];
     replayBytes = 0;
@@ -2522,13 +2533,9 @@ export async function startWebServer(
     const previous = session;
     sessionAttachments.delete(previous.id);
     removeAttachmentDirectory(previous.id);
-    session = next;
-    options.approvals.resetTrust?.();
-    options.subagents?.setSession?.(session.id);
-    steeringQueue.length = 0;
+    adoptSession(next);
     // A switched session has no live context occupancy until its next turn;
-    // drop stale counters and session memory from the previous session.
-    options.runtime.resetContextUsage?.();
+    // the shared adoption helper dropped stale counters and subagent state.
     broadcast({
       type: "session_changed",
       sessionId: session.id,
@@ -3272,6 +3279,7 @@ export async function startWebServer(
         return;
       case "edit_last_prompt":
         if (!requireController(client)) return;
+        if (rejectWhileTurnRunning(client)) return;
         void editLastPrompt(client, message.text).catch((err) =>
           fail(client, err),
         );
@@ -3689,6 +3697,14 @@ export async function startWebServer(
             });
           }
         } else if (message.action === "resume") {
+          if (manualCompactionRunning) {
+            sendTo(client, {
+              type: "error",
+              message:
+                "Wait for context compaction to finish before resuming a goal.",
+            });
+            return;
+          }
           const before = goalOf(session);
           options.runtime.resumeGoal(session);
           if (before?.status === "paused") {
@@ -3761,10 +3777,12 @@ export async function startWebServer(
         return;
       case "set_mcp_enabled":
         if (!requireController(client)) return;
-        if (turnRunning) {
+        if (turnRunning || manualCompactionRunning) {
           sendTo(client, {
             type: "error",
-            message: "cannot change MCP servers while a turn is running",
+            message: manualCompactionRunning
+              ? "Wait for context compaction to finish before changing MCP servers."
+              : "cannot change MCP servers while a turn is running",
           });
           return;
         }
@@ -3798,10 +3816,12 @@ export async function startWebServer(
         return;
       case "set_tool_enabled":
         if (!requireController(client)) return;
-        if (turnRunning) {
+        if (turnRunning || manualCompactionRunning) {
           sendTo(client, {
             type: "error",
-            message: "cannot change tools while a turn is running",
+            message: manualCompactionRunning
+              ? "Wait for context compaction to finish before changing tools."
+              : "cannot change tools while a turn is running",
           });
           return;
         }

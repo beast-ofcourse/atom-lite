@@ -1488,7 +1488,8 @@ export function createDaemonTransport(options = {}) {
           },
         );
         if (Array.isArray(res?.subagents)) {
-          emit({ type: "subagents", subagents: res.subagents });
+          if (closed || currentSessionId !== sid) return;
+          emit({ type: "subagents", sessionId: sid, subagents: res.subagents });
         }
         return;
       }
@@ -1500,7 +1501,8 @@ export function createDaemonTransport(options = {}) {
           body: { sessionId: sid },
         });
         if (Array.isArray(res?.subagents)) {
-          emit({ type: "subagents", subagents: res.subagents });
+          if (closed || currentSessionId !== sid) return;
+          emit({ type: "subagents", sessionId: sid, subagents: res.subagents });
         }
         return;
       }
