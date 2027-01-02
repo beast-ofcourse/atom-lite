@@ -1,5 +1,8 @@
 assets/*
 !assets/brand/
+!assets/atom-lite-icon.svg
+!assets/atom-lite-logo.svg
+!assets/atom-lite-logo-dark.svg
 node_modules/
 dist/
 .typecheck.tsbuildinfo

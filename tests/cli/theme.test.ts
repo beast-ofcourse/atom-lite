@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import {
+  setCapabilityOverrides,
+  stripTerminalSequences,
+} from "@earendil-works/pi-tui";
 import {
   ansiTheme,
   darkTheme,
@@ -99,6 +102,7 @@ test("auto detects the background from COLORFGBG then defaults to dark", () => {
 });
 
 test("every themed palette exposes tool surfaces and diff tints", () => {
+  setCapabilityOverrides({ trueColor: true });
   for (const theme of themes) {
     if (theme.mode === "ansi") {
       for (const value of Object.values(theme.backgrounds)) {
