@@ -52,6 +52,16 @@ export interface ToolExecutorOptions {
   limits?: unknown;
 }
 
+export interface ToolExecutorCallbacks {
+  onToolStart?: (call: ToolCall, index: number) => void;
+  onToolComplete?: (
+    call: ToolCall,
+    result: ToolResult,
+    index: number,
+    durationMs: number,
+  ) => void;
+}
+
 /**
  * Enforce the active persona's tool policy before a tool runs. `allow` and
  * `deny` are absolute; `ask` reuses the existing approval handler.
@@ -122,7 +132,7 @@ export class ToolExecutor {
     context: ToolContext & {
       toolMap: Map<string, Tool>;
       lockManager?: LockManager;
-    },
+    } & ToolExecutorCallbacks,
     signal: AbortSignal,
   ): Promise<ToolResult[]> {
     const toolMap = context.toolMap;
@@ -135,6 +145,31 @@ export class ToolExecutor {
     const bashConcurrency = this.bashConcurrency;
     const bashOnlyShellTool =
       ctx.bashOnly === true ? resolveShellToolName(toolMap.keys()) : undefined;
+    const onToolStart = context.onToolStart;
+    const onToolComplete = context.onToolComplete;
+
+    const notifyStart = (call: ToolCall, index: number): void => {
+      if (!onToolStart) return;
+      try {
+        onToolStart(call, index);
+      } catch {
+        // Callback errors must never break tool execution.
+      }
+    };
+
+    const notifyComplete = (
+      call: ToolCall,
+      result: ToolResult,
+      index: number,
+      durationMs: number,
+    ): void => {
+      if (!onToolComplete) return;
+      try {
+        onToolComplete(call, result, index, durationMs);
+      } catch {
+        // Callback errors must never break tool execution.
+      }
+    };
 
     const acquire = async (call: ToolCall): Promise<Release> => {
       if (isBash(call)) {
@@ -205,85 +240,55 @@ export class ToolExecutor {
 
     const tasks = calls.map((call, i) => {
       return (async () => {
-        const alias = resolveToolAlias(call.name, toolMap);
-        const aliasedFrom = alias ? call.name : undefined;
-        const targetCall: ToolCall = alias
-          ? { ...call, name: alias.name }
-          : call;
-        const tool = alias?.tool ?? toolMap.get(call.name);
-        const disabledName = ctx.isToolDisabled
-          ? (matchDisabledAlias(call.name, ctx.isToolDisabled) ??
-            matchDisabledAlias(targetCall.name, ctx.isToolDisabled))
-          : undefined;
-        if (disabledName) {
-          results[i] = {
-            toolCallId: call.id,
-            name: call.name,
-            content: toolDisabledMessage(disabledName),
-            isError: true,
-          };
-          return;
-        }
-        if (ctx.bashOnly === true && targetCall.name !== bashOnlyShellTool) {
-          results[i] = {
-            toolCallId: call.id,
-            name: call.name,
-            content: bashOnlyBlockMessage(targetCall.name),
-            isError: true,
-          };
-          return;
-        }
-        if (
-          (ctx.mode as "plan" | "yolo" | undefined) === "plan" &&
-          !isPlanToolAllowedForCall(
-            targetCall.name,
-            targetCall.arguments,
-            tool?.annotations?.readOnlyHint === true,
-          )
-        ) {
-          // Plan mode blocks the mutating built-ins. MCP and extension tools
-          // are not built-ins, so they must either declare `readOnlyHint` or
-          // are treated as mutating and blocked until the mode is lifted.
-          results[i] = {
-            toolCallId: call.id,
-            name: call.name,
-            content: planModeBlockMessage(targetCall.name),
-            isError: true,
-          };
-          return;
-        }
-        if (signal.aborted) {
-          results[i] = {
-            toolCallId: call.id,
-            name: call.name,
-            content: "USER_CANCELLED",
-            isError: true,
-          };
-          return;
-        }
-        let release: Release | undefined;
+        let execStartedAt: number | undefined;
         try {
-          await acquireSlot(signal);
-        } catch {
-          results[i] = {
-            toolCallId: call.id,
-            name: call.name,
-            content: "USER_CANCELLED",
-            isError: true,
-          };
-          return;
-        }
-        try {
-          const permissionResult = await personaPermissionResult(
-            targetCall,
-            ctx,
-            signal,
-          );
-          if (permissionResult) {
-            results[i] = permissionResult;
+          const alias = resolveToolAlias(call.name, toolMap);
+          const aliasedFrom = alias ? call.name : undefined;
+          const targetCall: ToolCall = alias
+            ? { ...call, name: alias.name }
+            : call;
+          const tool = alias?.tool ?? toolMap.get(call.name);
+          const disabledName = ctx.isToolDisabled
+            ? (matchDisabledAlias(call.name, ctx.isToolDisabled) ??
+              matchDisabledAlias(targetCall.name, ctx.isToolDisabled))
+            : undefined;
+          if (disabledName) {
+            results[i] = {
+              toolCallId: call.id,
+              name: call.name,
+              content: toolDisabledMessage(disabledName),
+              isError: true,
+            };
             return;
           }
-          release = await acquire(targetCall);
+          if (ctx.bashOnly === true && targetCall.name !== bashOnlyShellTool) {
+            results[i] = {
+              toolCallId: call.id,
+              name: call.name,
+              content: bashOnlyBlockMessage(targetCall.name),
+              isError: true,
+            };
+            return;
+          }
+          if (
+            (ctx.mode as "plan" | "yolo" | undefined) === "plan" &&
+            !isPlanToolAllowedForCall(
+              targetCall.name,
+              targetCall.arguments,
+              tool?.annotations?.readOnlyHint === true,
+            )
+          ) {
+            // Plan mode blocks the mutating built-ins. MCP and extension tools
+            // are not built-ins, so they must either declare `readOnlyHint` or
+            // are treated as mutating and blocked until the mode is lifted.
+            results[i] = {
+              toolCallId: call.id,
+              name: call.name,
+              content: planModeBlockMessage(targetCall.name),
+              isError: true,
+            };
+            return;
+          }
           if (signal.aborted) {
             results[i] = {
               toolCallId: call.id,
@@ -293,38 +298,81 @@ export class ToolExecutor {
             };
             return;
           }
-          if (!tool) {
+          let release: Release | undefined;
+          try {
+            await acquireSlot(signal);
+          } catch {
             results[i] = {
               toolCallId: call.id,
               name: call.name,
-              content: `TOOL_NOT_FOUND: ${call.name}`,
+              content: "USER_CANCELLED",
               isError: true,
             };
-          } else {
-            const repaired = repairToolInput(
-              targetCall.arguments,
-              tool.definition.parameters,
-            );
-            const args = isRecord(repaired) ? repaired : targetCall.arguments;
-            const deliveryCall: ToolCall =
-              aliasedFrom !== undefined || args !== targetCall.arguments
-                ? { ...targetCall, arguments: args }
-                : targetCall;
-            const r = await tool.execute(deliveryCall, ctx);
-            results[i] = aliasedFrom
-              ? { ...r, content: withToolRepairNote(r.content, aliasedFrom) }
-              : r;
+            return;
           }
-        } catch (err) {
-          results[i] = {
-            toolCallId: call.id,
-            name: call.name,
-            content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-            isError: true,
-          };
+          try {
+            const permissionResult = await personaPermissionResult(
+              targetCall,
+              ctx,
+              signal,
+            );
+            if (permissionResult) {
+              results[i] = permissionResult;
+              return;
+            }
+            release = await acquire(targetCall);
+            if (signal.aborted) {
+              results[i] = {
+                toolCallId: call.id,
+                name: call.name,
+                content: "USER_CANCELLED",
+                isError: true,
+              };
+              return;
+            }
+            if (!tool) {
+              results[i] = {
+                toolCallId: call.id,
+                name: call.name,
+                content: `TOOL_NOT_FOUND: ${call.name}`,
+                isError: true,
+              };
+            } else {
+              const repaired = repairToolInput(
+                targetCall.arguments,
+                tool.definition.parameters,
+              );
+              const args = isRecord(repaired) ? repaired : targetCall.arguments;
+              const deliveryCall: ToolCall =
+                aliasedFrom !== undefined || args !== targetCall.arguments
+                  ? { ...targetCall, arguments: args }
+                  : targetCall;
+              notifyStart(call, i);
+              execStartedAt = Date.now();
+              const r = await tool.execute(deliveryCall, ctx);
+              results[i] = aliasedFrom
+                ? { ...r, content: withToolRepairNote(r.content, aliasedFrom) }
+                : r;
+            }
+          } catch (err) {
+            results[i] = {
+              toolCallId: call.id,
+              name: call.name,
+              content: `COMMAND_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+              isError: true,
+            };
+          } finally {
+            if (release) release();
+            releaseSlot();
+          }
         } finally {
-          if (release) release();
-          releaseSlot();
+          const durationMs =
+            execStartedAt === undefined
+              ? 0
+              : Math.max(0, Date.now() - execStartedAt);
+          if (results[i] !== undefined) {
+            notifyComplete(call, results[i], i, durationMs);
+          }
         }
       })();
     });

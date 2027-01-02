@@ -12,6 +12,13 @@ import type { AtomEvent } from "../extensions/types.js";
 import type { LockManager } from "../runtime/locks.js";
 import type { CodeModeSurface } from "../codemode/selection.js";
 import type { JobKind } from "../runtime/background-tasks.js";
+import type {
+  AgentTurnPhase,
+  SteeringSource,
+  TurnOutcome,
+  TurnStateSnapshot,
+} from "./state-machine.js";
+import type { LoopGuardKind, LoopGuardOptions } from "./guards.js";
 
 /** Timing for one model call within a turn. Contains no prompt, tool, or answer text. */
 export interface TurnStepTiming {
@@ -181,6 +188,65 @@ export type AgentEvent =
       status?: number;
     }
   | { type: "user_message_retry"; retry_of: unknown; reason: string }
+  | {
+      type: "turn_start";
+      turnId: number;
+      requestId: string;
+      input: string;
+    }
+  | {
+      type: "turn_end";
+      turnId: number;
+      requestId: string;
+      outcome: TurnOutcome;
+      steps: number;
+      elapsedMs: number;
+      reason?: string;
+    }
+  | {
+      type: "step_start";
+      turnId: number;
+      step: number;
+    }
+  | {
+      type: "step_end";
+      turnId: number;
+      step: number;
+      toolCallCount: number;
+      hasFinalAnswer: boolean;
+    }
+  | {
+      type: "phase_change";
+      turnId: number;
+      from: AgentTurnPhase;
+      to: AgentTurnPhase;
+      step: number;
+      previousPhaseDurationMs: number;
+      detail?: string;
+    }
+  | {
+      type: "execution_progress";
+      toolCallId: string;
+      name: string;
+      status: "started" | "completed" | "blocked";
+      step: number;
+      durationMs?: number;
+      isError?: boolean;
+    }
+  | {
+      type: "steering_injected";
+      turnId: number;
+      count: number;
+      sources: SteeringSource[];
+    }
+  | {
+      type: "loop_guard";
+      kind: LoopGuardKind;
+      action: "warn" | "stop";
+      step: number;
+      detail: string;
+      blocks: number;
+    }
   | { type: "error"; message: string };
 
 /**
@@ -325,6 +391,14 @@ export interface AgentRuntimeOptions {
   disabledTools?: Iterable<string>;
   /** Live source of user-disabled tool names; overrides disabledTools when provided. */
   getDisabledTools?: () => readonly string[];
+  /** Optional safety cap on loop iterations per turn (overrides limits.maxSteps). */
+  maxSteps?: number | null;
+  /** Optional bounded ring buffer size for recent event envelopes on the event bus. */
+  eventHistoryLimit?: number;
+  /** Optional fault-isolation callback invoked when an event listener throws. */
+  onEventListenerError?: (error: unknown, event: AgentEvent) => void;
+  /** Optional doom-loop guard tuning overrides. */
+  loopGuard?: LoopGuardOptions;
 }
 
 /** A session event read back from the durable log. Event shapes are additive. */
@@ -355,6 +429,37 @@ export interface ContextUsage {
   tokens?: number | null;
   contextWindow?: number | null;
   percent?: number | null;
+}
+
+export interface RunAgentTurnOptions {
+  requestId?: string;
+  queuedMs?: number;
+  preflightMs?: number;
+}
+
+export interface StreamAgentTurnOptions extends RunAgentTurnOptions {
+  /** Max buffered high-frequency delta events before dropping oldest deltas. Default 256. */
+  maxBufferedDeltas?: number;
+}
+
+/**
+ * Live handle returned by `AgentRuntime.streamAgentTurn(...)`.
+ * Consumers can iterate `for await (const event of stream)`, await `stream.result`,
+ * inspect `stream.getState()`, or push mid-turn guidance via `stream.steer(...)`.
+ */
+export interface AgentTurnStream extends AsyncIterable<AgentEvent> {
+  readonly turnId: number;
+  readonly requestId: string;
+  /** Resolves with the turn's final text (or rejects on error/abort). */
+  readonly result: Promise<string>;
+  /** Inject a mid-turn steering message into the running turn. */
+  steer(message: string, source?: SteeringSource): void;
+  /** Current immutable snapshot of the turn finite state machine. */
+  getState(): TurnStateSnapshot;
+  /** Count of high-frequency delta events dropped due to slow consumption. */
+  readonly droppedDeltas: number;
+  /** Close the consumer event stream early without aborting the turn. */
+  close(): void;
 }
 
 export interface RunTurnParams {

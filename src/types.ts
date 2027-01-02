@@ -183,6 +183,8 @@ export interface AgentLimits {
   maxParallelToolCalls: number;
   maxToolOutputBytes: number;
   maxBashTimeMs: number;
+  /** Optional safety cap on model-tool loop iterations per turn. Undefined/null = unlimited. */
+  maxSteps?: number | null;
 }
 
 export const DEFAULT_LIMITS: AgentLimits = {

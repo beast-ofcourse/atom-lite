@@ -1,6 +1,63 @@
 // Public library entry point.
 export { AgentRuntime } from "./agent/loop.js";
-export type { AgentRuntimeOptions } from "./agent/types.js";
+export type {
+  AgentEvent,
+  AgentRuntimeOptions,
+  AgentSession,
+  AgentTurnStream,
+  ContextUsage,
+  RunAgentTurnOptions,
+  StreamAgentTurnOptions,
+  TurnStepTiming,
+  TurnTiming,
+} from "./agent/types.js";
+export {
+  AgentEventBus,
+  AsyncEventChannel,
+  DEFAULT_DELTA_EVENT_TYPES,
+  isDeltaAgentEvent,
+} from "./agent/event-bus.js";
+export type {
+  AgentEventBusOptions,
+  AgentEventEnvelope,
+  AgentEventEnvelopeListener,
+  AgentEventListener,
+  AsyncEventChannelOptions,
+} from "./agent/event-bus.js";
+export {
+  InvalidTurnTransitionError,
+  TurnCommandInbox,
+  TurnConcurrencyError,
+  TurnSingleFlightGuard,
+  TurnStateMachine,
+  VALID_TURN_TRANSITIONS,
+} from "./agent/state-machine.js";
+export type {
+  AgentTurnPhase,
+  SteeringMessage,
+  SteeringSource,
+  TurnOutcome,
+  TurnPhaseTransition,
+  TurnStateSnapshot,
+} from "./agent/state-machine.js";
+export {
+  LoopGuard,
+  StopGateTracker,
+  canonicalizeToolCalls,
+  repairDanglingToolCalls,
+  stopGateEvidence,
+  truncateToolOutput,
+} from "./agent/guards.js";
+export type {
+  LoopGuardDecision,
+  LoopGuardKind,
+  LoopGuardOptions,
+  StopGateDecision,
+  StopGateFailure,
+  StopGateOptions,
+} from "./agent/guards.js";
+export { GoalGateController } from "./agent/goal-gate.js";
+export { ToolCatalog } from "./agent/tool-catalog.js";
 export { loadConfig } from "./config/load.js";
 export type { Config } from "./config/schema.js";
 export { FakeProvider } from "./providers/fake.js";
