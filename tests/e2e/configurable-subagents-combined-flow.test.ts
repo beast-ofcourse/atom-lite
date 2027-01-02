@@ -1,6 +1,6 @@
-// E2E: one --serve session exercises user-configured maxConcurrent, timeoutMs,
-// and shared isolation together, streams a subagent transcript over the web
-// protocol, and lands a shared edit directly in the parent workspace.
+// E2E: one `serve` session exercises user-configured maxConcurrent, timeoutMs,
+// and shared isolation together, streams a subagent transcript over HTTP JSON
+// + SSE, and lands a shared edit directly in the parent workspace.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -9,14 +9,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import { WebSocket } from "ws";
+import { AtomLiteClient } from "../../dist/client/client.js";
+import { parseSseStream } from "../../dist/client/sse.js";
+import type { DaemonEvent } from "../../dist/server/protocol.js";
 
 const root = mkdtempSync(join(tmpdir(), "atom-e2e-combined-"));
 const home = join(root, "home");
 const configHome = join(root, "config");
+const stateHome = join(root, "state");
 const agentDir = join(root, "agent");
 const project = join(root, "project");
-for (const dir of [home, configHome, agentDir, project]) {
+for (const dir of [home, configHome, stateHome, agentDir, project]) {
   mkdirSync(dir, { recursive: true });
 }
 writeFileSync(join(project, "target.txt"), "base\n");
@@ -242,66 +245,130 @@ after(() => {
   if (child && child.exitCode === null && !child.killed) child.kill("SIGKILL");
 });
 
-class Client {
-  readonly ws: WebSocket;
-  readonly messages: any[] = [];
-  private waiters: Array<{
-    matches: (m: any) => boolean;
-    resolve: (m: any) => void;
-  }> = [];
-  constructor(url: string) {
-    this.ws = new WebSocket(url);
-    this.ws.on("error", () => {});
-    this.ws.on("message", (data) => {
-      const msg = JSON.parse(data.toString());
-      this.messages.push(msg);
-      for (const waiter of [...this.waiters]) {
-        if (waiter.matches(msg)) {
-          this.waiters.splice(this.waiters.indexOf(waiter), 1);
-          waiter.resolve(msg);
+class SseClient {
+  readonly events: DaemonEvent[] = [];
+  private readonly controller = new AbortController();
+  private readonly listeners = new Set<(event: DaemonEvent) => void>();
+  private readonly pumpPromise: Promise<void>;
+  readonly connected: Promise<{ subscriberId: string }>;
+
+  constructor(
+    baseUrl: string,
+    token: string,
+    opts: { sessionId?: string } = {},
+  ) {
+    const params = new URLSearchParams();
+    params.set("token", token);
+    if (opts.sessionId) params.set("sessionId", opts.sessionId);
+    const url = `${baseUrl}/api/event?${params.toString()}`;
+
+    let settled = false;
+    let resolveConnected!: (value: { subscriberId: string }) => void;
+    let rejectConnected!: (err: Error) => void;
+    this.connected = new Promise((res, rej) => {
+      resolveConnected = (v) => {
+        if (settled) return;
+        settled = true;
+        res(v);
+      };
+      rejectConnected = (e) => {
+        if (settled) return;
+        settled = true;
+        rej(e);
+      };
+    });
+
+    this.pumpPromise = (async () => {
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: "text/event-stream" },
+          signal: this.controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          rejectConnected(new Error(`SSE failed with HTTP ${res.status}`));
+          return;
+        }
+        for await (const frame of parseSseStream(
+          res.body,
+          this.controller.signal,
+        )) {
+          if (!frame.data) continue;
+          let parsed: DaemonEvent;
+          try {
+            parsed = JSON.parse(frame.data) as DaemonEvent;
+          } catch {
+            continue;
+          }
+          if (parsed.type === "server.connected") {
+            const subId = (parsed.data as { subscriberId?: string })
+              ?.subscriberId;
+            if (subId) resolveConnected({ subscriberId: subId });
+          }
+          this.events.push(parsed);
+          for (const listener of [...this.listeners]) {
+            listener(parsed);
+          }
+        }
+        if (!settled && !this.controller.signal.aborted) {
+          rejectConnected(
+            new Error("SSE stream closed before server.connected"),
+          );
+        }
+      } catch (err) {
+        if (!this.controller.signal.aborted) {
+          rejectConnected(err instanceof Error ? err : new Error(String(err)));
         }
       }
-    });
+    })();
   }
-  async open(): Promise<void> {
-    if (this.ws.readyState === WebSocket.OPEN) return;
-    await once(this.ws, "open");
-  }
-  send(message: unknown): void {
-    this.ws.send(JSON.stringify(message));
-  }
-  waitForMatching(
-    matches: (message: any) => boolean,
-    timeoutMs = 20000,
-  ): Promise<any> {
-    const existing = this.messages.find(matches);
-    if (existing) return Promise.resolve(existing);
+
+  waitFor<T = any>(
+    predicate: (event: DaemonEvent) => boolean,
+    fromIndex = 0,
+    timeoutMs = 20_000,
+  ): Promise<DaemonEvent<T>> {
+    for (let i = fromIndex; i < this.events.length; i++) {
+      if (predicate(this.events[i])) {
+        return Promise.resolve(this.events[i] as DaemonEvent<T>);
+      }
+    }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("timed out waiting for a matching message")),
-        timeoutMs,
-      );
-      this.waiters.push({
-        matches,
-        resolve: (m) => {
+      const onEvent = (event: DaemonEvent) => {
+        if (predicate(event)) {
           clearTimeout(timer);
-          resolve(m);
-        },
-      });
+          this.listeners.delete(onEvent);
+          resolve(event as DaemonEvent<T>);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.listeners.delete(onEvent);
+        reject(
+          new Error(
+            `timed out waiting for a matching SSE event (seen ${this.events.length}: ${this.events
+              .slice(-15)
+              .map((e) => e.type)
+              .join(", ")})`,
+          ),
+        );
+      }, timeoutMs);
+      this.listeners.add(onEvent);
     });
+  }
+
+  async close(): Promise<void> {
+    this.controller.abort();
+    await this.pumpPromise.catch(() => {});
   }
 }
 
-function startServer(): Promise<string> {
+function startServer(): Promise<{ baseUrl: string; token: string }> {
   child = spawn(
     process.execPath,
     [
       join(process.cwd(), "dist", "cli", "main.js"),
-      "--serve",
+      "serve",
       "0",
       "--no-browser",
-      "--tools",
-      "read,edit,write,bash,task,tool_search",
     ],
     {
       cwd: project,
@@ -310,6 +377,7 @@ function startServer(): Promise<string> {
         ATOM_LITE_TELEMETRY: "0",
         HOME: home,
         XDG_CONFIG_HOME: configHome,
+        XDG_STATE_HOME: stateHome,
         PI_CODING_AGENT_DIR: agentDir,
         NO_COLOR: "1",
       },
@@ -320,14 +388,18 @@ function startServer(): Promise<string> {
     let output = "";
     const timer = setTimeout(
       () => reject(new Error(`web server did not start:\n${output}`)),
-      20000,
+      20_000,
     );
     const onData = (chunk: Buffer) => {
       output += chunk.toString();
       const match = output.match(/web UI at (http:\/\/\S+)/);
       if (match) {
         clearTimeout(timer);
-        resolve(match[1]);
+        const parsed = new URL(match[1]);
+        resolve({
+          baseUrl: parsed.origin,
+          token: parsed.searchParams.get("token") ?? "",
+        });
       }
     };
     child?.stdout?.on("data", onData);
@@ -342,34 +414,59 @@ function startServer(): Promise<string> {
 }
 
 test("combined config, isolation, timeout, and web transcript streaming in one session", async () => {
-  const url = await startServer();
-  const client = new Client(url.replace(/^http:/, "ws:"));
+  const { baseUrl, token } = await startServer();
+  const client = new AtomLiteClient({ baseUrl, password: token });
+  let sse: SseClient | undefined;
   try {
-    await client.open();
-    await client.waitForMatching((m) => m.type === "hello");
-    client.send({ type: "input", text: "COMBINED-TEST" });
+    const session = await client.createSession({
+      workspace: project,
+      tools: ["read", "edit", "write", "bash", "task", "tool_search"],
+    });
+    sse = new SseClient(baseUrl, token, { sessionId: session.id });
+    await sse.connected;
 
-    await client.waitForMatching(
-      (m) =>
-        m.type === "event" &&
-        m.event.type === "subagent_event" &&
-        m.event.event.type === "assistant_delta" &&
-        m.event.event.text.includes("COMBINED-A-TEXT"),
+    await client.input(session.id, "COMBINED-TEST");
+
+    await sse.waitFor(
+      (e) =>
+        e.type === "agent.event" &&
+        (e.data as any).event?.type === "subagent_event" &&
+        (e.data as any).event.event?.type === "assistant_delta" &&
+        String((e.data as any).event.event.text ?? "").includes(
+          "COMBINED-A-TEXT",
+        ),
     );
-    await client.waitForMatching(
-      (m) =>
-        m.type === "event" &&
-        m.event.type === "assistant_delta" &&
-        String(m.event.text ?? "").includes(
+    await sse.waitFor(
+      (e) =>
+        e.type === "agent.event" &&
+        (e.data as any).event?.type === "assistant_delta" &&
+        String((e.data as any).event.text ?? "").includes(
           "COMBINED-RESULT a=completed b=timed_out iso=shared",
         ),
     );
-    await client.waitForMatching(
-      (m) =>
-        m.type === "subagents" &&
-        m.subagents.some((v: any) => v.status === "completed") &&
-        m.subagents.some((v: any) => v.status === "timed_out"),
+    const finalRoster = await sse.waitFor<{ subagents: any[] }>(
+      (e) =>
+        e.type === "subagents" &&
+        (e.data as any).subagents.some((v: any) => v.status === "completed") &&
+        (e.data as any).subagents.some((v: any) => v.status === "timed_out"),
     );
+    const completedWorker = finalRoster.data.subagents.find(
+      (v: any) => v.status === "completed",
+    );
+    assert.ok(completedWorker, "completed worker is present in roster");
+    const transcript = await client.subagentTranscript(
+      completedWorker.id,
+      session.id,
+    );
+    assert.ok(
+      (transcript.entries as any[]).some(
+        (entry) =>
+          entry.kind === "assistant" &&
+          String(entry.text ?? "").includes("COMBINED-A-TEXT"),
+      ),
+      "worker transcript snapshot retains streamed text",
+    );
+
     assert.equal(
       readFileSync(join(project, "target.txt"), "utf8"),
       "combined edit\n",
@@ -381,6 +478,8 @@ test("combined config, isolation, timeout, and web transcript streaming in one s
     );
     assert.ok(parentCalls >= 3);
   } finally {
-    client.ws.close();
+    await sse?.close();
+    child?.kill("SIGTERM");
+    if (child && child.exitCode === null) await once(child, "exit");
   }
 });

@@ -1,7 +1,8 @@
-// E2E: the shipped binary serves the web surface. A real WebSocket client
-// runs a turn that hits the read tool outside the workspace, answers the
-// browser approval, and gets the tool result and final answer back.
-// No external network: the provider is a local stub OpenAI-compatible server.
+// E2E: the shipped binary serves the web surface over the unified daemon
+// HTTP JSON + SSE protocol. A real HTTP+SSE client runs a turn that hits the
+// read tool outside the workspace, answers the approval, and gets the tool
+// result and final answer back. No external network: the provider is a local
+// stub OpenAI-compatible server.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -16,18 +17,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import { WebSocket } from "ws";
+import { AtomLiteClient } from "../../dist/client/client.js";
+import { parseSseStream } from "../../dist/client/sse.js";
+import type { DaemonEvent } from "../../dist/server/protocol.js";
 
 const root = mkdtempSync(join(tmpdir(), "atom-e2e-web-"));
 const home = join(root, "home");
 const configHome = join(root, "config");
+const stateHome = join(root, "state");
 const agentDir = join(root, "agent");
 const project = join(root, "project");
-for (const dir of [home, configHome, agentDir, project]) {
+for (const dir of [home, configHome, stateHome, agentDir, project]) {
   mkdirSync(dir, { recursive: true });
 }
 const outsidePath = join(root, "outside.txt");
 writeFileSync(outsidePath, "E2E-WEB-OUTSIDE\n");
+writeFileSync(join(project, "inside.txt"), "E2E-WEB-INSIDE\n");
 
 let requests = 0;
 const stub: Server = createServer(async (req, res) => {
@@ -170,71 +175,137 @@ after(() => {
   if (child && child.exitCode === null && !child.killed) child.kill("SIGKILL");
 });
 
-/** A WebSocket client that buffers messages and waits for types. */
-class Client {
-  readonly ws: WebSocket;
-  readonly messages: any[] = [];
-  private waiters: Array<{
-    matches: (m: any) => boolean;
-    resolve: (m: any) => void;
-  }> = [];
+/** Real HTTP SSE subscriber built on Node fetch + parseSseStream. */
+class SseClient {
+  readonly events: DaemonEvent[] = [];
+  subscriberId = "";
+  private readonly controller = new AbortController();
+  private readonly listeners = new Set<(event: DaemonEvent) => void>();
+  private readonly pumpPromise: Promise<void>;
+  readonly connected: Promise<{ subscriberId: string }>;
 
-  constructor(url: string) {
-    this.ws = new WebSocket(url);
-    this.ws.on("error", () => {});
-    this.ws.on("message", (data) => {
-      const msg = JSON.parse(data.toString());
-      this.messages.push(msg);
-      for (const waiter of [...this.waiters]) {
-        if (waiter.matches(msg)) {
-          this.waiters.splice(this.waiters.indexOf(waiter), 1);
-          waiter.resolve(msg);
+  constructor(
+    baseUrl: string,
+    token: string,
+    opts: { sessionId?: string } = {},
+  ) {
+    const params = new URLSearchParams();
+    params.set("token", token);
+    if (opts.sessionId) params.set("sessionId", opts.sessionId);
+    const url = `${baseUrl}/api/event?${params.toString()}`;
+
+    let settled = false;
+    let resolveConnected!: (value: { subscriberId: string }) => void;
+    let rejectConnected!: (err: Error) => void;
+    this.connected = new Promise((res, rej) => {
+      resolveConnected = (v) => {
+        if (settled) return;
+        settled = true;
+        res(v);
+      };
+      rejectConnected = (e) => {
+        if (settled) return;
+        settled = true;
+        rej(e);
+      };
+    });
+
+    this.pumpPromise = (async () => {
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: "text/event-stream" },
+          signal: this.controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          rejectConnected(new Error(`SSE failed with HTTP ${res.status}`));
+          return;
+        }
+        for await (const frame of parseSseStream(
+          res.body,
+          this.controller.signal,
+        )) {
+          if (!frame.data) continue;
+          let parsed: DaemonEvent;
+          try {
+            parsed = JSON.parse(frame.data) as DaemonEvent;
+          } catch {
+            continue;
+          }
+          if (parsed.type === "server.connected") {
+            const subId = (parsed.data as { subscriberId?: string })
+              ?.subscriberId;
+            if (subId) {
+              this.subscriberId = subId;
+              resolveConnected({ subscriberId: subId });
+            }
+          }
+          this.events.push(parsed);
+          for (const listener of [...this.listeners]) {
+            listener(parsed);
+          }
+        }
+        if (!settled && !this.controller.signal.aborted) {
+          rejectConnected(
+            new Error("SSE stream closed before server.connected"),
+          );
+        }
+      } catch (err) {
+        if (!this.controller.signal.aborted) {
+          rejectConnected(err instanceof Error ? err : new Error(String(err)));
         }
       }
-    });
+    })();
   }
 
-  async open(): Promise<void> {
-    if (this.ws.readyState === WebSocket.OPEN) return;
-    await once(this.ws, "open");
-  }
-
-  send(message: unknown): void {
-    this.ws.send(JSON.stringify(message));
-  }
-
-  waitFor(type: string, timeoutMs = 15000): Promise<any> {
-    const existing = this.messages.find((m) => m.type === type);
-    if (existing) return Promise.resolve(existing);
-    return this.waitForMatching((m) => m.type === type, timeoutMs);
-  }
-
-  waitForMatching(
-    matches: (message: any) => boolean,
-    timeoutMs = 15000,
-  ): Promise<any> {
+  waitFor<T = any>(
+    predicate: (event: DaemonEvent) => boolean,
+    fromIndex = 0,
+    timeoutMs = 15_000,
+  ): Promise<DaemonEvent<T>> {
+    for (let i = fromIndex; i < this.events.length; i++) {
+      if (predicate(this.events[i])) {
+        return Promise.resolve(this.events[i] as DaemonEvent<T>);
+      }
+    }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("timed out waiting for a matching message")),
-        timeoutMs,
-      );
-      this.waiters.push({
-        matches,
-        resolve: (m) => {
+      const onEvent = (event: DaemonEvent) => {
+        if (predicate(event)) {
           clearTimeout(timer);
-          resolve(m);
-        },
-      });
+          this.listeners.delete(onEvent);
+          resolve(event as DaemonEvent<T>);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.listeners.delete(onEvent);
+        reject(
+          new Error(
+            `timed out waiting for a matching SSE event (seen ${this.events.length}: ${this.events
+              .slice(-15)
+              .map((e) => e.type)
+              .join(", ")})`,
+          ),
+        );
+      }, timeoutMs);
+      this.listeners.add(onEvent);
     });
+  }
+
+  async close(): Promise<void> {
+    this.controller.abort();
+    await this.pumpPromise.catch(() => {});
   }
 }
 
-function startServer(serverConfigHome = configHome): Promise<string> {
+function startServer(serverConfigHome = configHome): Promise<{
+  url: string;
+  baseUrl: string;
+  token: string;
+}> {
   child = spawn(
     process.execPath,
     [
       join(process.cwd(), "dist", "cli", "main.js"),
-      "--serve",
+      "serve",
       "0",
       "--no-browser",
     ],
@@ -245,6 +316,7 @@ function startServer(serverConfigHome = configHome): Promise<string> {
         ATOM_LITE_TELEMETRY: "0",
         HOME: home,
         XDG_CONFIG_HOME: serverConfigHome,
+        XDG_STATE_HOME: stateHome,
         PI_CODING_AGENT_DIR: agentDir,
         NO_COLOR: "1",
       },
@@ -255,20 +327,24 @@ function startServer(serverConfigHome = configHome): Promise<string> {
     let output = "";
     const timer = setTimeout(
       () => reject(new Error(`web server did not start:\n${output}`)),
-      20000,
+      20_000,
     );
     const onData = (chunk: Buffer) => {
       output += chunk.toString();
-      const match = output.match(/web UI at (http:\/\/\S+)/);
+      const match = output.match(
+        /atom-lite: web UI at (http:\/\/127\.0\.0\.1:\d+\/\?token=\S+)/,
+      );
       if (match) {
         clearTimeout(timer);
-        resolve(match[1]);
+        const parsed = new URL(match[1]);
+        const token = parsed.searchParams.get("token") ?? "";
+        resolve({ url: match[1], baseUrl: parsed.origin, token });
       }
     };
     child?.stdout?.on("data", onData);
     child?.stderr?.on("data", onData);
     child?.on("exit", (code) => {
-      if (!/web UI at/.test(output)) {
+      if (!/atom-lite: web UI at/.test(output)) {
         clearTimeout(timer);
         reject(new Error(`server exited (${code}):\n${output}`));
       }
@@ -277,139 +353,202 @@ function startServer(serverConfigHome = configHome): Promise<string> {
 }
 
 test("the real binary serves a turn with a tool approval over the web protocol", async () => {
-  const url = await startServer();
-  const wsUrl = url.replace(/^http:/, "ws:");
-  const client = new Client(wsUrl);
-  await client.open();
+  const { baseUrl, token } = await startServer();
+  assert.ok(token.length > 0, "printed URL includes the daemon token");
 
-  const hello = await client.waitFor("hello");
-  assert.ok(hello.sessionId, "the server reports its session");
-  assert.equal(hello.readOnly, false);
+  let sse: SseClient | undefined;
+  try {
+    // Auth and foreign-origin protection.
+    const noAuthApi = await fetch(`${baseUrl}/api/info`);
+    assert.equal(noAuthApi.status, 401, "missing token is rejected on API");
+    const badAuthApi = await fetch(`${baseUrl}/api/info?token=wrong-token`);
+    assert.equal(badAuthApi.status, 401, "wrong token is rejected on API");
+    const noAuthPage = await fetch(`${baseUrl}/`);
+    assert.equal(noAuthPage.status, 401, "missing token is rejected on /");
+    const foreignOrigin = await fetch(
+      `${baseUrl}/api/info?token=${encodeURIComponent(token)}`,
+      { headers: { Origin: "http://evil.example.test" } },
+    );
+    assert.equal(foreignOrigin.status, 403, "foreign Origin is forbidden");
 
-  // These callbacks run inside the real CLI serve branch, where TUI-only
-  // state is not initialized.
-  client.send({ type: "list_skills" });
-  const skills = await client.waitFor("skills");
-  assert.ok(Array.isArray(skills.skills), "skills come from the real registry");
+    const client = new AtomLiteClient({ baseUrl, password: token });
+    const info = await client.info();
+    assert.equal(info.status, "ready");
+    assert.ok(info.pid > 0);
 
-  client.send({ type: "refresh_models" });
-  const models = await client.waitFor("models");
-  assert.ok(
-    models.models.some(
-      (item: any) =>
-        item.provider === hello.provider && item.model === hello.model,
-    ),
-    "the live catalog contains the configured model",
-  );
+    const session = await client.createSession({ workspace: project });
+    assert.ok(session.id, "the server reports its session");
+    assert.equal(session.provider, "stub");
+    assert.equal(session.model, "e2e-model");
 
-  client.send({
-    type: "switch_model",
-    provider: hello.provider,
-    model: hello.model,
-  });
-  const switched = await client.waitFor("model_changed");
-  assert.equal(switched.provider, hello.provider);
-  assert.equal(switched.model, hello.model);
-  assert.ok(
-    !client.messages.some(
-      (message) =>
-        message.type === "error" &&
-        /before initialization/.test(message.message),
-    ),
-    "the real serve callbacks do not touch TUI-only state",
-  );
+    sse = new SseClient(baseUrl, token, { sessionId: session.id });
+    const connected = await sse.connected;
+    assert.ok(connected.subscriberId, "SSE reports subscriberId");
 
-  client.send({ type: "set_variant", variant: "high" });
-  const runtime = await client.waitForMatching(
-    (message) => message.type === "runtime_state" && message.variant === "high",
-  );
-  assert.equal(runtime.effort, "high");
-  const savedConfig = JSON.parse(
-    readFileSync(join(userConfigDir, "config.json"), "utf8"),
-  );
-  assert.equal(savedConfig.modelVariants["stub/e2e-model"], "high");
+    // Catalog, model switching, variant selection, and prompt rewrite.
+    const skills = await client.skills(project);
+    assert.ok(Array.isArray(skills), "skills come from the real registry");
 
-  client.send({ type: "rewrite_prompt", draft: "read outside" });
-  const rewritten = await client.waitFor("prompt_rewritten");
-  assert.equal(rewritten.draft, "read outside");
-  assert.equal(rewritten.text, "Rewrite: read the outside file");
+    const models = await client.models({ workspace: project, refresh: true });
+    assert.ok(
+      models.some(
+        (item) =>
+          item.provider === session.provider && item.model === session.model,
+      ),
+      "the live catalog contains the configured model",
+    );
 
-  client.send({ type: "input", text: "read the outside file" });
-  const approval = await client.waitFor("approval_request");
-  assert.match(approval.request.command, /read /);
-  assert.equal(approval.request.tool, "read");
-  assert.ok(
-    !client.messages.some((m) => m.type === "turn_end"),
-    "the turn waits for the approval",
-  );
+    const switched = await client.setModel(
+      session.id,
+      session.provider,
+      session.model,
+    );
+    assert.equal(switched.provider, session.provider);
+    assert.equal(switched.model, session.model);
+    assert.ok(
+      !sse.events.some(
+        (event) =>
+          event.type === "error" &&
+          /before initialization/.test(
+            String((event.data as { message?: string })?.message ?? ""),
+          ),
+      ),
+      "the real serve callbacks do not touch TUI-only state",
+    );
 
-  client.send({
-    type: "approval",
-    id: approval.id,
-    turnId: approval.turnId,
-    decision: "approve",
-  });
-  await client.waitFor("turn_end");
+    const beforeVariant = sse.events.length;
+    const variantUpdated = await client.setVariant(session.id, "high");
+    assert.equal(variantUpdated.variant, "high");
+    const variantEvent = await sse.waitFor<{ session: { variant: string } }>(
+      (event) =>
+        event.type === "session.updated" &&
+        (event.data as { session?: { variant?: string } })?.session?.variant ===
+          "high",
+      beforeVariant,
+    );
+    assert.equal(variantEvent.data.session.variant, "high");
 
-  const toolCall = client.messages.find(
-    (m) => m.type === "event" && m.event.type === "tool_call",
-  );
-  assert.equal(toolCall.event.name, "read");
-  assert.equal(toolCall.event.args.path, outsidePath);
+    const rewritten = await client.rewritePrompt(session.id, "read outside");
+    assert.equal(rewritten, "Rewrite: read the outside file");
 
-  const toolResult = client.messages.find(
-    (m) => m.type === "event" && m.event.type === "tool_result",
-  );
-  assert.match(toolResult.event.content, /E2E-WEB-OUTSIDE/);
+    // Workspace file tree & file reads.
+    const treeRes = await fetch(
+      `${baseUrl}/tree?workspace=${encodeURIComponent(project)}&token=${encodeURIComponent(token)}`,
+    );
+    assert.equal(treeRes.status, 200);
+    const tree = (await treeRes.json()) as {
+      entries: Array<{ name: string; type: string }>;
+    };
+    assert.ok(
+      tree.entries.some(
+        (entry) => entry.name === "inside.txt" && entry.type === "file",
+      ),
+      "workspace /tree lists project files",
+    );
 
-  const assistantText = client.messages
-    .filter(
-      (m) =>
-        m.type === "event" &&
-        (m.event.type === "assistant_text" ||
-          m.event.type === "assistant_delta"),
-    )
-    .map((m) => m.event.text)
-    .join("");
-  assert.match(assistantText, /E2E-WEB-OK/);
-  assert.ok(requests >= 2, "the provider ran the tool round-trip");
+    const fileRes = await fetch(
+      `${baseUrl}/file?workspace=${encodeURIComponent(project)}&path=inside.txt&token=${encodeURIComponent(token)}`,
+    );
+    assert.equal(fileRes.status, 200);
+    assert.equal(await fileRes.text(), "E2E-WEB-INSIDE\n");
+    assert.ok(fileRes.headers.get("x-file-revision"));
 
-  // The same durable log the terminal would read.
-  const sessionsDir = join(userConfigDir, "sessions");
-  const files = readdirSync(sessionsDir).filter((f) => f.endsWith(".jsonl"));
-  assert.ok(files.length > 0, "a session log was written");
-  const log = files
-    .map((f) => readFileSync(join(sessionsDir, f), "utf8"))
-    .join("\n");
-  assert.match(log, /"user_message"/);
-  assert.match(log, /"tool_result"/);
-  assert.match(log, /E2E-WEB-OUTSIDE/);
-  assert.match(log, /"assistant_message"/);
+    const escapeRes = await fetch(
+      `${baseUrl}/file?workspace=${encodeURIComponent(project)}&path=../outside.txt&token=${encodeURIComponent(token)}`,
+    );
+    assert.equal(escapeRes.status, 403, "workspace /file blocks traversal");
 
-  client.ws.close();
-  child?.kill("SIGTERM");
+    // Turn hitting `read` outside workspace requires approval.
+    await client.input(session.id, "read the outside file");
+    const approval = await sse.waitFor<{
+      id: string;
+      turnId: string;
+      request: { command: string; tool?: string };
+    }>((event) => event.type === "approval.requested");
+    assert.match(approval.data.request.command, /read /);
+    assert.equal(approval.data.request.tool, "read");
+    assert.ok(
+      !sse.events.some((event) => event.type === "turn.completed"),
+      "the turn waits for the approval",
+    );
+
+    await client.approval(
+      session.id,
+      approval.data.id,
+      "approve",
+      approval.data.turnId,
+    );
+    const completed = await sse.waitFor<{ outcome: string }>(
+      (event) => event.type === "turn.completed",
+    );
+    assert.equal(completed.data.outcome, "completed");
+
+    const toolCall = sse.events.find(
+      (event) =>
+        event.type === "agent.event" &&
+        (event.data as { event?: { type?: string } })?.event?.type ===
+          "tool_call",
+    );
+    assert.ok(toolCall, "tool_call event arrived");
+    assert.equal((toolCall.data as any).event.name, "read");
+    assert.equal((toolCall.data as any).event.args.path, outsidePath);
+
+    const toolResult = sse.events.find(
+      (event) =>
+        event.type === "agent.event" &&
+        (event.data as { event?: { type?: string } })?.event?.type ===
+          "tool_result",
+    );
+    assert.ok(toolResult, "tool_result event arrived");
+    assert.match((toolResult.data as any).event.content, /E2E-WEB-OUTSIDE/);
+
+    const assistantText = sse.events
+      .filter(
+        (event) =>
+          event.type === "agent.event" &&
+          ((event.data as any).event?.type === "assistant_text" ||
+            (event.data as any).event?.type === "assistant_delta"),
+      )
+      .map((event) => (event.data as any).event.text ?? "")
+      .join("");
+    assert.match(assistantText, /E2E-WEB-OK/);
+    assert.ok(requests >= 2, "the provider ran the tool round-trip");
+
+    // The same durable log the terminal would read.
+    const sessionsDir = join(userConfigDir, "sessions");
+    const files = readdirSync(sessionsDir).filter((f) => f.endsWith(".jsonl"));
+    assert.ok(files.length > 0, "a session log was written");
+    const log = files
+      .map((f) => readFileSync(join(sessionsDir, f), "utf8"))
+      .join("\n");
+    assert.match(log, /"user_message"/);
+    assert.match(log, /"tool_result"/);
+    assert.match(log, /E2E-WEB-OUTSIDE/);
+    assert.match(log, /"assistant_message"/);
+    assert.match(log, /"variant_selected"/);
+  } finally {
+    await sse?.close();
+    child?.kill("SIGTERM");
+  }
   const [code] = (await once(child!, "exit")) as [number | null];
   assert.equal(code, 0, "SIGTERM shuts the server down cleanly");
 });
 
 test("the web model list and the runtime show the same probed context window", async () => {
-  const url = await startServer(probeConfigHome);
-  const client = new Client(url.replace(/^http:/, "ws:"));
+  const { baseUrl, token } = await startServer(probeConfigHome);
+  const client = new AtomLiteClient({ baseUrl, password: token });
   try {
-    await client.open();
-    const hello = await client.waitFor("hello");
-    const listed = hello.models.find(
-      (model: any) => model.model === "probe-model",
-    );
+    const session = await client.createSession({ workspace: project });
+    const models = await client.models({ workspace: project });
+    const listed = models.find((model) => model.model === "probe-model");
     assert.equal(listed?.contextWindow, 65_536);
-    assert.equal(hello.context.contextWindow, listed.contextWindow);
+    assert.equal(session.context?.contextWindow, listed?.contextWindow);
     assert.equal(
       listed?.reasoning,
       false,
       "a non-reasoning model is reported explicitly",
     );
   } finally {
-    client.ws.close();
     child?.kill("SIGTERM");
     if (child && child.exitCode === null) await once(child, "exit");
   }
