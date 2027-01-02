@@ -165,7 +165,10 @@ export async function stop(options: StopOptions = {}): Promise<void> {
   }
 
   if (options.terminals === "handoff") {
-    await preparePtyHandoff(file, info, timing.requestTimeoutMs);
+    const handoffTimeoutMs =
+      options.timing?.requestTimeoutMs ??
+      Math.max(timing.requestTimeoutMs, 10_000);
+    await preparePtyHandoff(file, info, handoffTimeoutMs);
   } else {
     clearPtyHandoff(file);
   }

@@ -705,14 +705,17 @@ export async function connectOrSpawnPtyDaemon(
     options.registrationPath ?? defaultPtyRegistrationPath(options.stateDir);
   const timeoutMs = options.timeoutMs ?? DEFAULT_SPAWN_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const rpcTimeoutMs = options.rpcTimeoutMs ?? Math.min(timeoutMs, DEFAULT_RPC_TIMEOUT_MS);
+  const rpcTimeoutMs =
+    options.rpcTimeoutMs ?? Math.max(timeoutMs, DEFAULT_RPC_TIMEOUT_MS);
 
   // 1. Try handoff claim if an unexpired handoff descriptor was supplied.
   const handoff = options.handoff;
   if (handoff && handoff.expiresAt > Date.now()) {
     const reg = readPtyRegistration(registrationPath);
     if (reg && reg.instanceId === handoff.instanceId) {
-      const client = new PtyDaemonClient(reg, { rpcTimeoutMs });
+      const client = new PtyDaemonClient(reg, {
+        rpcTimeoutMs: Math.max(rpcTimeoutMs, 10_000),
+      });
       try {
         await client.own({
           instanceId: handoff.instanceId,
