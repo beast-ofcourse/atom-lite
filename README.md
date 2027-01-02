@@ -15,8 +15,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/npm/v/atom-lite?color=2c806b&logo=npm" alt="npm version"></a>
-  <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/npm/dm/atom-lite?color=2c806b&logo=npm" alt="npm downloads"></a>
-  <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/badge/npm_total_downloads-6.2k-2c806b?logo=npm" alt="npm total downloads"></a>
+  <a href="https://www.npmjs.com/package/atom-lite"><img src="https://img.shields.io/npm/dt/atom-lite?color=2c806b&logo=npm&label=npm%20total%20downloads" alt="npm total downloads"></a>
   <a href="https://github.com/beast-ofcourse/atom-lite/actions/workflows/ci.yml"><img src="https://github.com/beast-ofcourse/atom-lite/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/beast-ofcourse/atom-lite?color=2c806b" alt="license"></a>
   <a href="https://nodejs.org"><img src="https://img.shields.io/node/v/atom-lite?color=2c806b&logo=node.js" alt="node"></a>
