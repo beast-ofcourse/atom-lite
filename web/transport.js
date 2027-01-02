@@ -284,6 +284,8 @@ export function createDaemonTransport(options = {}) {
   let reconnectTimer = null;
   let connected = false;
   let closed = false;
+  let suppressNextSseRecallCount = 0;
+  let suppressNextSseRecallFailCount = 0;
 
   const emit = (message) => {
     if (!closed && message) onMessage(message);
@@ -495,9 +497,55 @@ export function createDaemonTransport(options = {}) {
       if (envelope.type === "session.updated") {
         const updated = envelope.data?.session;
         if (updated && updated.id === currentSessionId) {
+          const prev = currentSession;
           currentSession = updated;
           if (updated.workspace) currentWorkspace = updated.workspace;
+          if (prev) {
+            if (
+              prev.provider !== updated.provider ||
+              prev.model !== updated.model
+            ) {
+              emit({
+                type: "model_changed",
+                provider: updated.provider,
+                model: updated.model,
+                variant: updated.variant,
+              });
+            }
+            if (prev.agent !== updated.agent) {
+              emit({
+                type: "agent_changed",
+                agent: updated.agent,
+              });
+            }
+            if (
+              prev.mode !== updated.mode ||
+              prev.variant !== updated.variant
+            ) {
+              emit({
+                type: "runtime_state",
+                mode: updated.mode,
+                variant: updated.variant,
+                effort: updated.variant,
+              });
+            }
+          }
         }
+        return;
+      }
+
+      if (
+        envelope.type === "input.recalled" &&
+        suppressNextSseRecallCount > 0
+      ) {
+        suppressNextSseRecallCount -= 1;
+        return;
+      }
+      if (
+        envelope.type === "input.recall_failed" &&
+        suppressNextSseRecallFailCount > 0
+      ) {
+        suppressNextSseRecallFailCount -= 1;
         return;
       }
 
@@ -764,6 +812,7 @@ export function createDaemonTransport(options = {}) {
       case "recall_input":
         if (!sid) return;
         try {
+          if (connected) suppressNextSseRecallCount += 1;
           const res = await apiFetch(`/api/sessions/${encSid}/recall`, {
             method: "POST",
             body: message.text !== undefined ? { text: message.text } : {},
@@ -771,10 +820,24 @@ export function createDaemonTransport(options = {}) {
           if (res && typeof res.text === "string") {
             emit({ type: "input_recalled", text: res.text });
           } else {
+            if (connected) {
+              suppressNextSseRecallCount = Math.max(
+                0,
+                suppressNextSseRecallCount - 1,
+              );
+              suppressNextSseRecallFailCount += 1;
+            }
             emit({ type: "input_recall_failed", text: message.text });
           }
         } catch (err) {
+          if (connected) {
+            suppressNextSseRecallCount = Math.max(
+              0,
+              suppressNextSseRecallCount - 1,
+            );
+          }
           if (err && err.status === 404) {
+            if (connected) suppressNextSseRecallFailCount += 1;
             emit({ type: "input_recall_failed", text: message.text });
             return;
           }

@@ -297,6 +297,53 @@ export async function startDaemon(
     { prices: baseConfig.usage?.prices },
   );
 
+  // Bind the HTTP server FIRST before starting MCP, telemetry, or PTY daemon
+  // so losing EADDRINUSE contenders never clobber the winning daemon's PTY socket.
+  let boundPort = options.port;
+  let handler:
+    | ((
+        req: import("node:http").IncomingMessage,
+        res: import("node:http").ServerResponse,
+      ) => Promise<void>)
+    | undefined;
+
+  const httpServer = createServer((req, res) => {
+    if (!handler) {
+      res.writeHead(503, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: {
+            code: "service_starting",
+            message: "Background service is starting.",
+          },
+        }),
+      );
+      return;
+    }
+    void handler(req, res).catch((err) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: "internal_error",
+              message: err instanceof Error ? err.message : String(err),
+            },
+          }),
+        );
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+  });
+
+  boundPort = await listenServer(
+    httpServer,
+    hostname,
+    options.port,
+    options.portScanFallback ?? 0,
+  );
+
   // Shared daemon-wide telemetry client.
   const telemetryStartedAt = Date.now();
   const telemetryConfig = resolveTelemetryConfig(baseConfig.telemetry);
@@ -401,7 +448,6 @@ export async function startDaemon(
     sessions.refreshAllTools();
   };
 
-  let boundPort = options.port;
   let activeTunnelUrl: string | undefined = options.tunnelUrlGetter?.();
   let auth: AuthGuard;
 
@@ -436,64 +482,6 @@ export async function startDaemon(
     theme: options.webTheme,
     themeName: options.webThemeName,
   });
-
-  // Create HTTP server first with deferred handler bound after AuthGuard knows final port.
-  let handler:
-    | ((
-        req: import("node:http").IncomingMessage,
-        res: import("node:http").ServerResponse,
-      ) => Promise<void>)
-    | undefined;
-
-  const httpServer = createServer((req, res) => {
-    if (!handler) {
-      res.writeHead(503, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          error: {
-            code: "service_starting",
-            message: "Background service is starting.",
-          },
-        }),
-      );
-      return;
-    }
-    void handler(req, res).catch((err) => {
-      if (!res.headersSent) {
-        res.writeHead(500, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            error: {
-              code: "internal_error",
-              message: err instanceof Error ? err.message : String(err),
-            },
-          }),
-        );
-      } else if (!res.writableEnded) {
-        res.end();
-      }
-    });
-  });
-
-  try {
-    boundPort = await listenServer(
-      httpServer,
-      hostname,
-      options.port,
-      options.portScanFallback ?? 0,
-    );
-  } catch (err) {
-    events.closeAll();
-    await sessions.disposeAll("shutdown").catch(() => {});
-    await terminalBackend.close().catch(() => {});
-    await mcpManager.close().catch(() => {});
-    telemetry.sessionEnd({
-      durationMs: Date.now() - telemetryStartedAt,
-      endReason: "error",
-    });
-    await telemetry.shutdown().catch(() => {});
-    throw err;
-  }
 
   auth = new AuthGuard({
     password: options.password,

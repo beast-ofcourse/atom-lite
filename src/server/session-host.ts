@@ -236,8 +236,9 @@ export class SessionHost implements SessionHostLike {
   private disposePromise: Promise<void> | undefined;
 
   private readonly steeringQueue: string[] = [];
-  private readonly nextTurnQueue: string[] = [];
+  private readonly nextTurnQueue: Array<{ turnId: string; text: string }> = [];
   private readonly pendingAttachments: string[] = [];
+  private static readonly MAX_QUEUED_TURNS = 64;
 
   private turnEvents: AgentEvent[] = [];
   private replayBytes = 0;
@@ -1123,6 +1124,7 @@ export class SessionHost implements SessionHostLike {
     }
 
     const steer = Boolean(body.steer);
+    let queuedTurnId: string | undefined;
     if (steer) {
       // runtime.steer() writes into the attached this.steeringQueue when real
       // AgentRuntime is used. Guard against mock runtimes whose steer() is a
@@ -1133,26 +1135,42 @@ export class SessionHost implements SessionHostLike {
         this.steeringQueue.push(effectiveText);
       }
     } else {
-      this.nextTurnQueue.push(effectiveText);
+      if (this.nextTurnQueue.length >= SessionHost.MAX_QUEUED_TURNS) {
+        throw new DaemonHttpError(
+          409,
+          "conflict",
+          "too many queued inputs for this session",
+        );
+      }
+      queuedTurnId = randomUUID();
+      this.nextTurnQueue.push({ turnId: queuedTurnId, text: effectiveText });
     }
 
     this.eventFeed.publish(
       "input.queued",
-      { sessionId: this.id, text: trimmed, steer },
+      {
+        sessionId: this.id,
+        text: trimmed,
+        steer,
+        ...(queuedTurnId ? { turnId: queuedTurnId } : {}),
+      },
       this.id,
     );
-    return { queued: true };
+    return queuedTurnId
+      ? { queued: true, turnId: queuedTurnId }
+      : { queued: true };
   }
 
   private startTurnAsync(
     promptText: string,
     opts?: {
+      turnId?: string;
       resumed?: boolean;
       startedAt?: string;
       attempts?: number;
     },
   ): string {
-    const turnId = randomUUID();
+    const turnId = opts?.turnId ?? randomUUID();
     const abortController = new AbortController();
     this._running = true;
     this.activeTurnId = turnId;
@@ -1383,10 +1401,14 @@ export class SessionHost implements SessionHostLike {
     this.emitSessionUpdated();
 
     if (!this.disposed && outcome !== "aborted" && outcome !== "interrupted") {
-      const nextQueued =
-        this.steeringQueue.shift() ?? this.nextTurnQueue.shift();
-      if (nextQueued !== undefined) {
-        this.startTurnAsync(nextQueued);
+      const nextSteer = this.steeringQueue.shift();
+      if (nextSteer !== undefined) {
+        this.startTurnAsync(nextSteer);
+      } else {
+        const nextQueued = this.nextTurnQueue.shift();
+        if (nextQueued !== undefined) {
+          this.startTurnAsync(nextQueued.text, { turnId: nextQueued.turnId });
+        }
       }
     }
   }
@@ -1445,16 +1467,25 @@ export class SessionHost implements SessionHostLike {
       entry === text ||
       entry.startsWith(`${text}${ATTACHMENT_SUFFIX}`);
 
-    const popFrom = (queue: string[]): string | undefined => {
-      for (let i = queue.length - 1; i >= 0; i--) {
-        if (matches(queue[i])) {
-          return queue.splice(i, 1)[0];
+    const popNextTurn = (): string | undefined => {
+      for (let i = this.nextTurnQueue.length - 1; i >= 0; i--) {
+        if (matches(this.nextTurnQueue[i].text)) {
+          return this.nextTurnQueue.splice(i, 1)[0].text;
         }
       }
       return undefined;
     };
 
-    const entry = popFrom(this.nextTurnQueue) ?? popFrom(this.steeringQueue);
+    const popSteering = (): string | undefined => {
+      for (let i = this.steeringQueue.length - 1; i >= 0; i--) {
+        if (matches(this.steeringQueue[i])) {
+          return this.steeringQueue.splice(i, 1)[0];
+        }
+      }
+      return undefined;
+    };
+
+    const entry = popNextTurn() ?? popSteering();
     if (entry === undefined) {
       this.eventFeed.publish(
         "input.recall_failed",
@@ -1536,12 +1567,23 @@ export class SessionHost implements SessionHostLike {
     this.providerName = switched.provider;
     this.model = switched.model;
     this.variant = switched.variant;
-    this.session.appendEvent?.({
-      type: "model_switched",
-      provider: this.providerName,
-      model: this.model,
-      variant: this.variant,
-    });
+    const lastEv = this.session.events[this.session.events.length - 1] as
+      | { type?: string; provider?: string; model?: string }
+      | undefined;
+    if (
+      !(
+        lastEv?.type === "model_switched" &&
+        lastEv.provider === this.providerName &&
+        lastEv.model === this.model
+      )
+    ) {
+      this.session.appendEvent?.({
+        type: "model_switched",
+        provider: this.providerName,
+        model: this.model,
+        variant: this.variant,
+      });
+    }
     await this.flushSessionSafe();
     this.emitSessionUpdated();
     return this.info();
@@ -2520,6 +2562,16 @@ export class SessionHost implements SessionHostLike {
       );
     }
     await this.deps.onTerminalCheck?.(shell);
+    // Materialize durable session log so persistent terminals survive daemon restart
+    // even on brand-new untitled sessions with no turns yet.
+    if (!this.ephemeral) {
+      this.appendDurableBookkeeping({
+        type: "terminal_opened",
+        shell,
+        timestamp: nowIso(),
+      });
+      await this.flushSessionSafe();
+    }
   }
 
   refreshTools(): void {

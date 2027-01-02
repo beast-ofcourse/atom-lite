@@ -995,14 +995,17 @@ export class RemoteRuntime {
     let waiter: PendingTurnWaiter | undefined;
     let listening = false;
     try {
-      const accepted = await this.client.input(sessionId, prompt, {
-        steer: false,
-      });
-
       if (signal) {
+        if (signal.aborted) {
+          throw new Error("USER_CANCELLED");
+        }
         signal.addEventListener("abort", onAbort, { once: true });
         listening = true;
       }
+
+      const accepted = await this.client.input(sessionId, prompt, {
+        steer: false,
+      });
 
       let completed: TurnCompletedEventData;
       if (accepted.turnId) {
@@ -1013,7 +1016,7 @@ export class RemoteRuntime {
           }
           completed = already;
         } else {
-          if (!this.turnActive) {
+          if (!accepted.queued && !this.turnActive) {
             this.turnActive = true;
             this.activeTurnId = accepted.turnId;
             this.lastTurnId = accepted.turnId;

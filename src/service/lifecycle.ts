@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { ENSURE_TIMING, type Endpoint, type EnsureTiming } from "./protocol.js";
 import type {
   DiscoverOptions,
@@ -37,6 +38,34 @@ function isProcessAlive(pid: number): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException | undefined)?.code === "EPERM";
   }
+}
+
+function readProcessStartToken(pid: number): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) return undefined;
+    // Field 22 (starttime) is index 19 after the ") " delimiter (fields start at field 3 = state).
+    const rest = stat.slice(closeParen + 2).trim().split(/\s+/);
+    return rest[19];
+  } catch {
+    return undefined;
+  }
+}
+
+function isSameLiveProcess(
+  pid: number,
+  initialStartToken: string | undefined,
+): boolean {
+  if (!isProcessAlive(pid)) return false;
+  if (initialStartToken !== undefined) {
+    const current = readProcessStartToken(pid);
+    if (current !== undefined && current !== initialStartToken) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
@@ -154,15 +183,28 @@ export async function stop(options: StopOptions = {}): Promise<void> {
     // Best effort: proceed to signal escalation.
   }
 
-  if (isProcessAlive(info.pid)) {
-    signalProcess(info.pid, "SIGTERM");
+  const initialStartToken = readProcessStartToken(info.pid);
+  if (isSameLiveProcess(info.pid, initialStartToken)) {
+    const currentBeforeTerm = readRegistration(file);
+    if (
+      !currentBeforeTerm ||
+      (currentBeforeTerm.id === info.id && currentBeforeTerm.pid === info.pid)
+    ) {
+      signalProcess(info.pid, "SIGTERM");
+    }
     const exitedAfterTerm = await waitForProcessExit(
       info.pid,
       timing.stopPollIntervalMs,
       timing.stopPollAttempts,
     );
-    if (!exitedAfterTerm && isProcessAlive(info.pid)) {
-      signalProcess(info.pid, "SIGKILL");
+    if (!exitedAfterTerm && isSameLiveProcess(info.pid, initialStartToken)) {
+      const currentBeforeKill = readRegistration(file);
+      if (
+        !currentBeforeKill ||
+        (currentBeforeKill.id === info.id && currentBeforeKill.pid === info.pid)
+      ) {
+        signalProcess(info.pid, "SIGKILL");
+      }
       await waitForProcessExit(
         info.pid,
         timing.stopPollIntervalMs,
@@ -246,12 +288,30 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
           pool.evict(info.pid);
           const current = readRegistration(file);
           if (current && current.id === info.id && current.pid === info.pid) {
-            signalProcess(current.pid, "SIGKILL");
-            await waitForProcessExit(
-              current.pid,
-              timing.stopPollIntervalMs,
-              timing.stopPollAttempts,
-            );
+            const startToken = readProcessStartToken(current.pid);
+            if (isSameLiveProcess(current.pid, startToken)) {
+              signalProcess(current.pid, "SIGTERM");
+              const exited = await waitForProcessExit(
+                current.pid,
+                timing.stopPollIntervalMs,
+                timing.stopPollAttempts,
+              );
+              if (!exited && isSameLiveProcess(current.pid, startToken)) {
+                const recheck = readRegistration(file);
+                if (
+                  recheck &&
+                  recheck.id === current.id &&
+                  recheck.pid === current.pid
+                ) {
+                  signalProcess(current.pid, "SIGKILL");
+                  await waitForProcessExit(
+                    current.pid,
+                    timing.stopPollIntervalMs,
+                    timing.stopPollAttempts,
+                  );
+                }
+              }
+            }
             removeRegistrationIfOwned(current, file);
           }
           pool.recruitNow();

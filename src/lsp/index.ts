@@ -9,6 +9,7 @@ let enabled = false;
 let generation = 0;
 let workspace = process.cwd();
 const registeredWorkspaces = new Set<string>();
+const workspaceConfigs = new Map<string, Config["lsp"]>();
 const servers: LspServerInfo[] = [];
 const clients = new Map<string, LspClient>();
 const broken = new Set<string>();
@@ -21,18 +22,27 @@ let serverModule: ServerModule | undefined;
 let serverLoad: Promise<void> | undefined;
 let clientModule: typeof import("./client.js") | undefined;
 
+function buildServersForConfig(
+  module: ServerModule,
+  cfg: Config["lsp"],
+): LspServerInfo[] {
+  const result: LspServerInfo[] = [];
+  for (const server of module.builtinServers()) {
+    if (!cfg?.servers?.[server.id]?.disabled) result.push(server);
+  }
+  for (const [id, entry] of Object.entries(cfg?.servers ?? {})) {
+    if (entry.disabled) continue;
+    const existing = result.findIndex((s) => s.id === id);
+    const converted = module.configToServer(id, entry);
+    if (existing >= 0) result[existing] = converted;
+    else result.push(converted);
+  }
+  return result;
+}
+
 function populateServers(module: ServerModule): void {
   servers.length = 0;
-  for (const server of module.builtinServers()) {
-    if (!lspConfig?.servers?.[server.id]?.disabled) servers.push(server);
-  }
-  for (const [id, cfg] of Object.entries(lspConfig?.servers ?? {})) {
-    if (cfg.disabled) continue;
-    const existing = servers.findIndex((s) => s.id === id);
-    const converted = module.configToServer(id, cfg);
-    if (existing >= 0) servers[existing] = converted;
-    else servers.push(converted);
-  }
+  servers.push(...buildServersForConfig(module, lspConfig));
 }
 
 async function ensureServers(): Promise<ServerModule | undefined> {
@@ -78,19 +88,27 @@ export function initLsp(config: Config, ws: string): void {
   workspace = path.resolve(ws || process.cwd());
   registeredWorkspaces.clear();
   registeredWorkspaces.add(workspace);
+  workspaceConfigs.clear();
+  workspaceConfigs.set(workspace, config.lsp);
   lspConfig = config.lsp;
   if (enabled) void ensureServers();
 }
 
 /**
- * Configure daemon-wide LSP settings without clearing registered multi-workspace
- * roots. Disabling shuts down active clients; re-enabling clears broken marks.
+ * Configure daemon-wide or workspace-scoped LSP settings without clearing
+ * registered multi-workspace roots.
  */
-export function configureLsp(config: Config): void {
+export function configureLsp(config: Config, ws?: string): void {
   const nextEnabled = Boolean(config.lsp?.enabled);
-  lspConfig = config.lsp;
+  if (ws) {
+    const resolvedWs = path.resolve(ws);
+    registeredWorkspaces.add(resolvedWs);
+    workspaceConfigs.set(resolvedWs, config.lsp);
+  } else {
+    lspConfig = config.lsp;
+  }
   if (!nextEnabled) {
-    if (enabled) {
+    if (!ws && enabled) {
       enabled = false;
       generation++;
       for (const client of clients.values()) {
@@ -99,20 +117,28 @@ export function configureLsp(config: Config): void {
       clients.clear();
       broken.clear();
       inFlight.clear();
+      servers.length = 0;
     }
-    servers.length = 0;
     return;
   }
   enabled = true;
-  broken.clear();
-  if (serverModule) populateServers(serverModule);
-  else void ensureServers();
+  if (!ws) {
+    broken.clear();
+    if (serverModule) populateServers(serverModule);
+    else void ensureServers();
+  } else if (!serverModule) {
+    void ensureServers();
+  }
 }
 
 /** Register an additional workspace root for multi-workspace daemon LSP lookups. */
-export function registerLspWorkspace(ws: string): void {
+export function registerLspWorkspace(ws: string, config?: Config): void {
   if (!ws) return;
-  registeredWorkspaces.add(path.resolve(ws));
+  const resolvedWs = path.resolve(ws);
+  registeredWorkspaces.add(resolvedWs);
+  if (config) {
+    workspaceConfigs.set(resolvedWs, config.lsp);
+  }
 }
 
 function workspaceForFile(resolvedPath: string): string {
@@ -159,7 +185,12 @@ async function getClient(filePath: string): Promise<LspClient | undefined> {
   }
   const resolvedPath = path.resolve(filePath);
   const fileWorkspace = workspaceForFile(resolvedPath);
-  for (const server of servers) {
+  const wsCfg = workspaceConfigs.get(fileWorkspace);
+  if (wsCfg && wsCfg.enabled === false) return undefined;
+  const activeServers = wsCfg
+    ? buildServersForConfig(serverApi, wsCfg)
+    : servers;
+  for (const server of activeServers) {
     if (!serverApi.matchesExtension(server, resolvedPath)) continue;
     const root = serverApi.resolveRoot(server, resolvedPath, fileWorkspace);
     if (!root) continue;

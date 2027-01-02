@@ -125,6 +125,7 @@ function mapTerminalError(err: unknown): DaemonHttpError {
     lower.includes("belongs to another") ||
     lower.includes("not controller") ||
     lower.includes("not the controller") ||
+    lower.includes("only the controller") ||
     lower.includes("observer") ||
     lower.includes("stale") ||
     lower.includes("already connected") ||
@@ -140,7 +141,8 @@ function mapTerminalError(err: unknown): DaemonHttpError {
     lower.includes("invalid") ||
     lower.includes("must be") ||
     lower.includes("out of bounds") ||
-    lower.includes("needs ")
+    lower.includes("needs ") ||
+    lower.includes("canonical terminal size")
   ) {
     return new DaemonHttpError(400, "invalid_request", message);
   }

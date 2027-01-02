@@ -90,6 +90,8 @@ export class SessionManager implements SessionManagerLike {
   private readonly deps: SessionManagerDeps;
   private readonly hosts = new Map<string, SessionHost>();
   private readonly inFlightOpens = new Map<string, Promise<SessionHost>>();
+  private pendingSlots = 0;
+  private admissionQueue: Promise<void> = Promise.resolve();
   private readonly maxOpenSessions: number;
   private readonly sessionIdleReleaseMs: number;
   private readonly approvalGraceMs: number;
@@ -166,14 +168,31 @@ export class SessionManager implements SessionManagerLike {
     return oldest;
   }
 
-  private async ensureCapacity(): Promise<void> {
-    while (this.hosts.size >= this.maxOpenSessions) {
-      const victim = this.pickIdleEvictionCandidate();
-      if (!victim) {
-        throw new DaemonHttpError(409, "conflict", "too many open sessions");
+  private async reserveCapacitySlot(): Promise<() => void> {
+    let releaseQueue!: () => void;
+    const prev = this.admissionQueue;
+    this.admissionQueue = new Promise<void>((res) => {
+      releaseQueue = res;
+    });
+    await prev;
+    let released = false;
+    try {
+      while (this.hosts.size + this.pendingSlots >= this.maxOpenSessions) {
+        const victim = this.pickIdleEvictionCandidate();
+        if (!victim) {
+          throw new DaemonHttpError(409, "conflict", "too many open sessions");
+        }
+        this.hosts.delete(victim.id);
+        await victim.dispose("evicted");
       }
-      this.hosts.delete(victim.id);
-      await victim.dispose("evicted");
+      this.pendingSlots += 1;
+      return () => {
+        if (released) return;
+        released = true;
+        this.pendingSlots = Math.max(0, this.pendingSlots - 1);
+      };
+    } finally {
+      releaseQueue();
     }
   }
 
@@ -249,8 +268,9 @@ export class SessionManager implements SessionManagerLike {
   }
 
   private async adoptCopiedSession(copied: Session): Promise<SessionHost> {
+    let releaseSlot: (() => void) | undefined;
     try {
-      await this.ensureCapacity();
+      releaseSlot = await this.reserveCapacitySlot();
     } catch (err) {
       copied.releaseLock?.();
       throw err;
@@ -259,11 +279,13 @@ export class SessionManager implements SessionManagerLike {
     let host: SessionHost;
     try {
       host = await this.buildHost(copied, ephemeral, undefined, true);
+      this.hosts.set(host.id, host);
     } catch (err) {
       copied.releaseLock?.();
       throw err;
+    } finally {
+      releaseSlot();
     }
-    this.hosts.set(host.id, host);
     this.deps.eventFeed.publish(
       "session.created",
       { session: host.info() },
@@ -343,69 +365,71 @@ export class SessionManager implements SessionManagerLike {
       }
     }
 
-    await this.ensureCapacity();
-
-    const ephemeral = Boolean(input.ephemeral);
-    let defaultProvider = input.provider;
-    if (!defaultProvider) {
-      try {
-        defaultProvider =
-          this.deps.workspaceManager.get(workspace).loadConfig().config
-            .defaultProvider || "fake";
-      } catch {
-        defaultProvider = "fake";
-      }
-    }
-    let session: Session;
-    if (ephemeral) {
-      session = new InMemorySession(
-        input.id ?? randomUUID(),
-        workspace,
-        defaultProvider,
-      );
-    } else {
-      try {
-        session = this.store.createSession({
-          workspace,
-          provider: defaultProvider,
-          ...(input.id ? { id: input.id } : {}),
-        });
-      } catch (err) {
-        if (err instanceof SessionLockError) {
-          throw new DaemonHttpError(409, "session_locked", err.message);
-        }
-        if (err instanceof Error && /invalid session id/i.test(err.message)) {
-          throw new DaemonHttpError(400, "invalid_request", err.message);
-        }
-        throw err;
-      }
-    }
-
-    if (input.title?.trim()) {
-      const renameEv = { type: "session_renamed", title: input.title.trim() };
-      if (!ephemeral && typeof session.appendDurableEvent === "function") {
-        session.appendDurableEvent(renameEv);
-        await session.flush?.().catch(() => {});
-      } else {
-        session.appendEvent?.(renameEv);
-      }
-    }
-
-    let host: SessionHost;
+    const releaseSlot = await this.reserveCapacitySlot();
+    let session: Session | undefined;
     try {
-      host = await this.buildHost(session, ephemeral, input, false);
-    } catch (err) {
-      session.releaseLock?.();
-      throw err;
-    }
+      const ephemeral = Boolean(input.ephemeral);
+      let defaultProvider = input.provider;
+      if (!defaultProvider) {
+        try {
+          defaultProvider =
+            this.deps.workspaceManager.get(workspace).loadConfig().config
+              .defaultProvider || "fake";
+        } catch {
+          defaultProvider = "fake";
+        }
+      }
+      if (ephemeral) {
+        session = new InMemorySession(
+          input.id ?? randomUUID(),
+          workspace,
+          defaultProvider,
+        );
+      } else {
+        try {
+          session = this.store.createSession({
+            workspace,
+            provider: defaultProvider,
+            ...(input.id ? { id: input.id } : {}),
+          });
+        } catch (err) {
+          if (err instanceof SessionLockError) {
+            throw new DaemonHttpError(409, "session_locked", err.message);
+          }
+          if (
+            err instanceof Error &&
+            /invalid session id/i.test(err.message)
+          ) {
+            throw new DaemonHttpError(400, "invalid_request", err.message);
+          }
+          throw err;
+        }
+      }
 
-    this.hosts.set(host.id, host);
-    this.deps.eventFeed.publish(
-      "session.created",
-      { session: host.info() },
-      host.id,
-    );
-    return { host, created: true };
+      if (input.title?.trim()) {
+        const renameEv = { type: "session_renamed", title: input.title.trim() };
+        if (!ephemeral && typeof session.appendDurableEvent === "function") {
+          session.appendDurableEvent(renameEv);
+          await session.flush?.().catch(() => {});
+        } else {
+          session.appendEvent?.(renameEv);
+        }
+      }
+
+      const host = await this.buildHost(session, ephemeral, input, false);
+      this.hosts.set(host.id, host);
+      this.deps.eventFeed.publish(
+        "session.created",
+        { session: host.info() },
+        host.id,
+      );
+      return { host, created: true };
+    } catch (err) {
+      session?.releaseLock?.();
+      throw err;
+    } finally {
+      releaseSlot();
+    }
   }
 
   async open(
@@ -458,23 +482,24 @@ export class SessionManager implements SessionManagerLike {
       throw new DaemonHttpError(404, "not_found", `session not found: ${id}`);
     }
 
+    let releaseSlot: (() => void) | undefined;
     try {
-      await this.ensureCapacity();
+      releaseSlot = await this.reserveCapacitySlot();
     } catch (err) {
       session.releaseLock?.();
       throw err;
     }
 
-    let host: SessionHost;
     try {
-      host = await this.buildHost(session, false, overrides, true);
+      const host = await this.buildHost(session, false, overrides, true);
+      this.hosts.set(host.id, host);
+      return host;
     } catch (err) {
       session.releaseLock?.();
       throw err;
+    } finally {
+      releaseSlot();
     }
-
-    this.hosts.set(host.id, host);
-    return host;
   }
 
   get(id: string): SessionHostLike | undefined {

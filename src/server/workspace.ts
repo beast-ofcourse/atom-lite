@@ -196,8 +196,8 @@ export class WorkspaceContext implements WorkspaceContextLike {
   }
 
   ensureLsp(config: Config): void {
-    configureLsp(config);
-    registerLspWorkspace(this.root);
+    configureLsp(config, this.root);
+    registerLspWorkspace(this.root, config);
   }
 
   invalidateCaches(): void {

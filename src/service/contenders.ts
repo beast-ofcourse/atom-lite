@@ -190,7 +190,7 @@ export function createContenderPool(
       }
       lastNow = effectiveNow;
 
-      if (live.length >= MAX_CONTENDERS) {
+      if (live.length >= MAX_CONTENDERS || rememberedFailure !== undefined) {
         return false;
       }
 

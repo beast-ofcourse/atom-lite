@@ -526,8 +526,11 @@ export async function createSessionRuntime(
       options.model ?? (options.provider ? undefined : savedSelection.model);
     const allowFallback =
       !options.provider &&
-      (!savedSelection.provider || savedSelection.provider === "none") &&
+      (!savedSelection.provider ||
+        savedSelection.provider === "none" ||
+        savedSelection.provider === "fake") &&
       (initialProfile === "none" ||
+        initialProfile === "fake" ||
         Object.keys(config.providers ?? {}).length === 0);
     try {
       const built = buildProviderStrict(
