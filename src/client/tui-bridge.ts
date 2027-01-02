@@ -1141,6 +1141,13 @@ export class TuiDaemonBridge {
     return this.submitInput(text, { steer: true });
   }
 
+  async handoffForegroundShells(): Promise<{
+    backgrounded: number;
+    failed: number;
+  }> {
+    return this.client.handoffForegroundShells(this._session.id);
+  }
+
   async recallQueued(text?: string): Promise<string | undefined> {
     try {
       return await this.client.recall(this._session.id, text);

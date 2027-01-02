@@ -85,6 +85,12 @@ export async function handleCatalogRoutes(
         return true;
       }
 
+      case "/api/mcp/prompts": {
+        const prompts = deps.listMcpPrompts?.() ?? [];
+        sendJson(res, 200, { prompts });
+        return true;
+      }
+
       case "/api/extensions": {
         const workspace = url.searchParams.get("workspace") || undefined;
         const format = url.searchParams.get("format") || undefined;
@@ -233,6 +239,23 @@ export async function handleCatalogRoutes(
     case "/api/workspace/pick": {
       const path = await deps.pickWorkspace();
       sendJson(res, 200, { path });
+      return true;
+    }
+
+    case "/api/mcp/prompts/invoke": {
+      const body = await readJsonBody(req);
+      const server = requireString(body, "server");
+      const name = requireString(body, "name");
+      const args = optionalString(body, "args") ?? "";
+      if (!deps.invokeMcpPrompt) {
+        throw new DaemonHttpError(
+          404,
+          "not_found",
+          "MCP prompt invocation is not available",
+        );
+      }
+      const text = await deps.invokeMcpPrompt(server, name, args);
+      sendJson(res, 200, { text });
       return true;
     }
 

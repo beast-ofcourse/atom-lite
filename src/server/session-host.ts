@@ -1096,27 +1096,29 @@ export class SessionHost implements SessionHostLike {
   async input(body: {
     text: string;
     steer?: boolean;
+    allowEmpty?: boolean;
   }): Promise<{ queued: boolean; turnId?: string }> {
     this.assertNotDisposed();
     const trimmed = typeof body.text === "string" ? body.text.trim() : "";
-    if (!trimmed) {
+    if (!trimmed && !body.allowEmpty) {
       throw new DaemonHttpError(
         400,
         "invalid_request",
         "text must not be empty",
       );
     }
+    const displayText = trimmed || " ";
     this._lastActiveAt = Date.now();
 
     // Emit input.accepted FIRST with the trimmed user text (no attachment suffix).
     this.eventFeed.publish(
       "input.accepted",
-      { sessionId: this.id, text: trimmed },
+      { sessionId: this.id, text: displayText },
       this.id,
     );
 
     const attachments = this.pendingAttachments.splice(0);
-    const effectiveText = appendAttachmentSuffix(trimmed, attachments);
+    const effectiveText = appendAttachmentSuffix(displayText, attachments);
 
     if (!this._running) {
       const turnId = this.startTurnAsync(effectiveText);
@@ -1530,6 +1532,12 @@ export class SessionHost implements SessionHostLike {
       await pending;
     }
     return { stopped: true };
+  }
+
+  handoffForegroundShells(): { backgrounded: number; failed: number } {
+    this.assertNotDisposed();
+    this._lastActiveAt = Date.now();
+    return this.runtimeBundle.backgroundTasks.handoffForegroundShells();
   }
 
   // ---------------------------------------------------------------------------

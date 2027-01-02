@@ -781,6 +781,7 @@ export async function createSessionRuntime(
     backgroundTasks,
     telemetry: options.telemetry,
     tools: currentTools(true),
+    streamToolDiffs: true,
     disabledTools: disabledTools.list(),
     approvals,
     questions,

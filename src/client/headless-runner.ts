@@ -680,6 +680,25 @@ export async function runHeadlessOverDaemon(
       return 0;
     }
 
+    let effectivePrompt = options.prompt ?? "";
+    if (parsedCommand) {
+      try {
+        const prompts = await client.mcpPrompts();
+        const matched = prompts.find(
+          (entry) => entry.commandName === parsedCommand.name,
+        );
+        if (matched) {
+          effectivePrompt = await client.invokeMcpPrompt(
+            matched.server,
+            matched.remoteName,
+            parsedCommand.args,
+          );
+        }
+      } catch {
+        // Ignore if daemon doesn't support MCP prompt listing or has none.
+      }
+    }
+
     // Normal agent turn: subscribe to SSE and wait for server.connected BEFORE posting input.
     const activeClient = client;
     const sessionId = session.id;
@@ -909,7 +928,12 @@ export async function runHeadlessOverDaemon(
       throw new Error("USER_CANCELLED");
     }
 
-    const inputRes = await activeClient.input(sessionId, options.prompt);
+    const allowEmpty = effectivePrompt.trim().length === 0;
+    const inputRes = await activeClient.input(
+      sessionId,
+      allowEmpty ? " " : effectivePrompt,
+      allowEmpty ? { allowEmpty: true } : undefined,
+    );
 
     if (!inputRes.queued && inputRes.turnId) {
       targetTurnId = inputRes.turnId;

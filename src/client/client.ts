@@ -548,16 +548,31 @@ export class AtomLiteClient {
   async input(
     id: string,
     text: string,
-    opts?: { steer?: boolean },
+    opts?: { steer?: boolean; allowEmpty?: boolean },
   ): Promise<{ queued: boolean; turnId?: string }> {
-    const body: { text: string; steer?: boolean } = { text };
+    const body: { text: string; steer?: boolean; allowEmpty?: boolean } = {
+      text,
+    };
     if (opts?.steer !== undefined) {
       body.steer = opts.steer;
+    }
+    if (opts?.allowEmpty === true) {
+      body.allowEmpty = true;
     }
     return this.request<{ queued: boolean; turnId?: string }>(
       "POST",
       `/api/sessions/${encodeSegment(id)}/input`,
       { body },
+    );
+  }
+
+  async handoffForegroundShells(
+    id: string,
+  ): Promise<{ backgrounded: number; failed: number }> {
+    return this.request<{ backgrounded: number; failed: number }>(
+      "POST",
+      `/api/sessions/${encodeSegment(id)}/handoff-shells`,
+      { body: {} },
     );
   }
 
@@ -961,6 +976,38 @@ export class AtomLiteClient {
       "/api/mcp",
     );
     return res.servers;
+  }
+
+  async mcpPrompts(): Promise<
+    Array<{
+      server: string;
+      remoteName: string;
+      commandName: string;
+      description?: string;
+    }>
+  > {
+    const res = await this.request<{
+      prompts: Array<{
+        server: string;
+        remoteName: string;
+        commandName: string;
+        description?: string;
+      }>;
+    }>("GET", "/api/mcp/prompts");
+    return res.prompts;
+  }
+
+  async invokeMcpPrompt(
+    server: string,
+    name: string,
+    args = "",
+  ): Promise<string> {
+    const res = await this.request<{ text: string }>(
+      "POST",
+      "/api/mcp/prompts/invoke",
+      { body: { server, name, args } },
+    );
+    return res.text;
   }
 
   async setMcpEnabled(name: string, enabled: boolean): Promise<WebMcpServer[]> {

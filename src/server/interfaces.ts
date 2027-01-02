@@ -308,10 +308,15 @@ export interface SessionHostLike {
   replay(): TurnReplay | undefined;
   history(): SessionEvent[];
   tree(): SessionTreeResponse;
-  input(body: { text: string; steer?: boolean }): Promise<{
+  input(body: {
+    text: string;
+    steer?: boolean;
+    allowEmpty?: boolean;
+  }): Promise<{
     queued: boolean;
     turnId?: string;
   }>;
+  handoffForegroundShells?(): { backgrounded: number; failed: number };
   editLastPrompt(text: string): Promise<SessionState>;
   recall(text?: string): { text: string } | undefined;
   stop(): Promise<{ stopped: boolean }>;
@@ -419,6 +424,17 @@ export interface DaemonRouteDeps {
   listMcp(): WebMcpServer[];
   setMcpEnabled(name: string, enabled: boolean): Promise<WebMcpServer[]>;
   reconnectMcp(name: string): Promise<WebMcpServer[]>;
+  listMcpPrompts?(): Array<{
+    server: string;
+    remoteName: string;
+    commandName: string;
+    description?: string;
+  }>;
+  invokeMcpPrompt?(
+    server: string,
+    name: string,
+    args?: string,
+  ): Promise<string>;
   extensionsReport(workspace?: string, format?: string): Promise<{
     report: string;
     doctor: string;

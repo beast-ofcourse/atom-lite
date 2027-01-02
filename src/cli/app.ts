@@ -3825,7 +3825,19 @@ export async function run(args: string[]): Promise<void> {
         tui.requestRender();
         return;
       }
+      const prevDisabledNames = (cachedToolsSnapshot?.entries ?? [])
+        .filter((e) => e.disabledByUser)
+        .map((e) => e.name);
       const state = await bridge.newSession();
+      if (prevDisabledNames.length > 0) {
+        for (const toolName of prevDisabledNames) {
+          try {
+            cachedToolsSnapshot = await bridge.setToolEnabled(toolName, false);
+          } catch {
+            // Best effort carrying session-only toggles across /new.
+          }
+        }
+      }
       resetPendingAttachments();
       subagentViewsCache = [];
       subagentTranscriptCache.clear();
@@ -3893,6 +3905,28 @@ export async function run(args: string[]): Promise<void> {
     },
     searchSessions: searchSessionsInStore,
     renameSession,
+    listTools: (query?: string) => {
+      if (cachedToolsSnapshot?.noTools) {
+        return "tools are disabled (--no-tools)";
+      }
+      const entries = cachedToolsSnapshot?.entries ?? [];
+      if (entries.length === 0) return "tools unavailable";
+      const needle = (query ?? "").trim().toLowerCase();
+      const filtered = needle
+        ? entries.filter(
+            (e) =>
+              e.name.toLowerCase().includes(needle) ||
+              (e.description ?? "").toLowerCase().includes(needle),
+          )
+        : entries;
+      return filtered
+        .map((e) => {
+          const state = e.state === "off" ? "[off]" : "[on]";
+          const desc = e.description ? ` — ${e.description}` : "";
+          return `${state} ${e.name}${desc}`;
+        })
+        .join("\n");
+    },
     openToolsPicker: () => openToolsPickerFlow(),
     openSubagentsPicker: () => openSubagentPicker(),
     attachFile: attachFileFromCommand,
@@ -4905,6 +4939,20 @@ export async function run(args: string[]): Promise<void> {
         tui.requestRender();
         return { consume: true };
       }
+      // Hand off server-executed agent/subagent foreground bash shells over the daemon.
+      void bridge
+        .handoffForegroundShells()
+        .then((remoteOutcome) => {
+          if (remoteOutcome.failed > 0) {
+            appendLine(
+              `failed to move ${remoteOutcome.failed} shell command(s) to background`,
+              theme.tokens.error,
+            );
+            tui.requestRender();
+          }
+        })
+        .catch(() => {});
+      return { consume: true };
     }
 
     if (!uiModalOpen) {

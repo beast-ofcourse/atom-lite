@@ -165,10 +165,27 @@ export async function setLspEnabled(next: boolean): Promise<void> {
   if (next) {
     enabled = true;
     broken.clear();
+    for (const [root, cfg] of workspaceConfigs.entries()) {
+      if (cfg) {
+        workspaceConfigs.set(root, { ...cfg, enabled: true });
+      }
+    }
+    if (lspConfig) {
+      lspConfig = { ...lspConfig, enabled: true };
+    }
+    void ensureServers();
     return;
   }
   enabled = false;
   generation++;
+  for (const [root, cfg] of workspaceConfigs.entries()) {
+    if (cfg) {
+      workspaceConfigs.set(root, { ...cfg, enabled: false });
+    }
+  }
+  if (lspConfig) {
+    lspConfig = { ...lspConfig, enabled: false };
+  }
   await shutdownLsp();
 }
 

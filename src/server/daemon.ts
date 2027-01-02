@@ -386,7 +386,13 @@ export async function startDaemon(
   });
   const hasConfiguredMcp = Object.keys(mcpServersConfig).length > 0;
   if (hasConfiguredMcp) {
-    void mcpManager.syncTools().catch(() => {});
+    await Promise.race([
+      mcpManager.syncTools().catch(() => {}),
+      new Promise<void>((res) => {
+        const t = setTimeout(res, 8000);
+        t.unref?.();
+      }),
+    ]);
   }
 
   // Terminal backend: PTY daemon in service mode when requested, else in-process registry.
@@ -736,6 +742,15 @@ export async function startDaemon(
     listSkills,
     listCommands,
     listMcp: () => mapMcpServers(mcpManager),
+    listMcpPrompts: () =>
+      mcpManager.prompts().map((p) => ({
+        server: p.server,
+        remoteName: p.remoteName,
+        commandName: p.commandName,
+        ...(p.description !== undefined ? { description: p.description } : {}),
+      })),
+    invokeMcpPrompt: async (server: string, name: string, args = "") =>
+      mcpManager.invokePromptCommand(server, name, args),
     setMcpEnabled: async (name: string, enabled: boolean) => {
       try {
         await mcpManager.setEnabled(name, enabled);

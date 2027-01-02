@@ -22,6 +22,7 @@ const SESSION_EDIT_LAST_PROMPT_RE =
   /^\/api\/sessions\/([^/]+)\/edit-last-prompt$/;
 const SESSION_RECALL_RE = /^\/api\/sessions\/([^/]+)\/recall$/;
 const SESSION_STOP_RE = /^\/api\/sessions\/([^/]+)\/stop$/;
+const SESSION_HANDOFF_SHELLS_RE = /^\/api\/sessions\/([^/]+)\/handoff-shells$/;
 const SESSION_APPROVAL_RE =
   /^\/api\/sessions\/([^/]+)\/approvals\/([^/]+)$/;
 const SESSION_QUESTION_RE =
@@ -219,11 +220,27 @@ export async function handleSessionRoutes(
     const body = await readJsonBody(req);
     const text = requireString(body, "text");
     const steer = optionalBoolean(body, "steer");
+    const allowEmpty = optionalBoolean(body, "allowEmpty");
     const host = await deps.sessions.getOrOpen(id);
-    const result = await host.input(
-      steer !== undefined ? { text, steer } : { text },
-    );
+    const result = await host.input({
+      text,
+      ...(steer !== undefined ? { steer } : {}),
+      ...(allowEmpty === true ? { allowEmpty: true } : {}),
+    });
     sendJson(res, 200, result);
+    return true;
+  }
+
+  // POST /api/sessions/:id/handoff-shells
+  const handoffShellsMatch = SESSION_HANDOFF_SHELLS_RE.exec(pathname);
+  if (handoffShellsMatch) {
+    const id = decodeSegment(handoffShellsMatch[1]);
+    const host = await deps.sessions.getOrOpen(id);
+    const outcome = host.handoffForegroundShells?.() ?? {
+      backgrounded: 0,
+      failed: 0,
+    };
+    sendJson(res, 200, outcome);
     return true;
   }
 
