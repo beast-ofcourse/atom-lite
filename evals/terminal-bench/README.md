@@ -24,18 +24,18 @@ Each job keeps its Harbor recordings under `.scratch/terminal-bench-eval/jobs/<j
 
 `.github/workflows/tb-eval.yml` runs the same harness on GitHub-hosted runners, so a long run does not depend on this laptop. Start it from Actions, "TB eval", "Run workflow". Inputs:
 
-| Input                | Meaning                                                                                | Default  |
-| -------------------- | -------------------------------------------------------------------------------------- | -------- |
-| `mode`               | `subset` (tasks in subset.txt) or `all` (every task except the four with 2 GB+ images) | `subset` |
-| `tasks`              | Explicit task names (comma or space separated); overrides `mode`                         | `""`     |
-| `repeats`            | Runs per task                                                                          | `1`      |
-| `shards`             | Parallel jobs, each a balanced group of tasks                                          | `8`      |
-| `thinking`           | Reasoning effort                                                                       | `low`    |
-| `timeout_multiplier` | Agent timeout multiplier                                                               | `1`      |
-| `time_cap_minutes`   | Stop starting new tasks in a shard after this long                                     | `300`    |
-| `provider`           | Atom-lite provider profile                                                            | `subq`   |
-| `model`              | Atom-lite model id                                                                    | `subq-savant-1.5` |
-| `bash_only`          | Restrict the run to the bash tool                                                     | `true`   |
+| Input                | Meaning                                                                                | Default           |
+| -------------------- | -------------------------------------------------------------------------------------- | ----------------- |
+| `mode`               | `subset` (tasks in subset.txt) or `all` (every task except the four with 2 GB+ images) | `subset`          |
+| `tasks`              | Explicit task names (comma or space separated); overrides `mode`                       | `""`              |
+| `repeats`            | Runs per task                                                                          | `1`               |
+| `shards`             | Parallel jobs, each a balanced group of tasks                                          | `8`               |
+| `thinking`           | Reasoning effort                                                                       | `low`             |
+| `timeout_multiplier` | Agent timeout multiplier                                                               | `1`               |
+| `time_cap_minutes`   | Stop starting new tasks in a shard after this long                                     | `300`             |
+| `provider`           | Atom-lite provider profile                                                             | `subq`            |
+| `model`              | Atom-lite model id                                                                     | `subq-savant-1.5` |
+| `bash_only`          | Restrict the run to the bash tool                                                      | `true`            |
 
 The run needs the repository secret `ATOM_LITE_API_KEY` (the `subq` key). Each shard runs its tasks one at a time and prunes container images after each task, so disk stays small. Tasks that did not start before the time cap go to `leftover-<shard>.txt`, and tasks whose run failed go to `failed-<shard>.txt`. The final `aggregate` job merges every shard's metrics and writes the report to the workflow summary and the `report` artifact. Metrics for a run are also kept in its `jobs-<shard>` artifact.
 
