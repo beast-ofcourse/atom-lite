@@ -274,7 +274,8 @@ export class ExtensionLoader {
     installed: InstalledExtension[];
   } {
     let config: ReturnType<typeof loadConfig> | undefined;
-    const loadedConfig = () => (config ??= loadConfig());
+    const loadedConfig = () =>
+      (config ??= loadConfig({ projectRoot: this.workspace() }));
     return {
       trusted:
         this.options.trustedProjects ??

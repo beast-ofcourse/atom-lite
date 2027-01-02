@@ -391,6 +391,8 @@ const BOOKKEEPING_ENTRY_TYPES = new Set([
   "approval_requested",
   "approval_granted",
   "approval_denied",
+  "turn_started",
+  "turn_completed",
 ]);
 
 /** State-only entries with no conversation content of their own. */

@@ -8,6 +8,7 @@ type ServerModule = typeof import("./server.js");
 let enabled = false;
 let generation = 0;
 let workspace = process.cwd();
+const registeredWorkspaces = new Set<string>();
 const servers: LspServerInfo[] = [];
 const clients = new Map<string, LspClient>();
 const broken = new Set<string>();
@@ -75,8 +76,57 @@ export function initLsp(config: Config, ws: string): void {
   servers.length = 0;
   enabled = Boolean(config.lsp?.enabled);
   workspace = path.resolve(ws || process.cwd());
+  registeredWorkspaces.clear();
+  registeredWorkspaces.add(workspace);
   lspConfig = config.lsp;
   if (enabled) void ensureServers();
+}
+
+/**
+ * Configure daemon-wide LSP settings without clearing registered multi-workspace
+ * roots. Disabling shuts down active clients; re-enabling clears broken marks.
+ */
+export function configureLsp(config: Config): void {
+  const nextEnabled = Boolean(config.lsp?.enabled);
+  lspConfig = config.lsp;
+  if (!nextEnabled) {
+    if (enabled) {
+      enabled = false;
+      generation++;
+      for (const client of clients.values()) {
+        void client.shutdown().catch(() => {});
+      }
+      clients.clear();
+      broken.clear();
+      inFlight.clear();
+    }
+    servers.length = 0;
+    return;
+  }
+  enabled = true;
+  broken.clear();
+  if (serverModule) populateServers(serverModule);
+  else void ensureServers();
+}
+
+/** Register an additional workspace root for multi-workspace daemon LSP lookups. */
+export function registerLspWorkspace(ws: string): void {
+  if (!ws) return;
+  registeredWorkspaces.add(path.resolve(ws));
+}
+
+function workspaceForFile(resolvedPath: string): string {
+  const norm =
+    process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+  let best: string | undefined;
+  for (const root of registeredWorkspaces) {
+    const normRoot = process.platform === "win32" ? root.toLowerCase() : root;
+    const prefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+    if (norm === normRoot || norm.startsWith(prefix)) {
+      if (!best || root.length > best.length) best = root;
+    }
+  }
+  return best ?? workspace;
 }
 
 export function lspEnabled(): boolean {
@@ -108,9 +158,10 @@ async function getClient(filePath: string): Promise<LspClient | undefined> {
     return undefined;
   }
   const resolvedPath = path.resolve(filePath);
+  const fileWorkspace = workspaceForFile(resolvedPath);
   for (const server of servers) {
     if (!serverApi.matchesExtension(server, resolvedPath)) continue;
-    const root = serverApi.resolveRoot(server, resolvedPath, workspace);
+    const root = serverApi.resolveRoot(server, resolvedPath, fileWorkspace);
     if (!root) continue;
     const key = clientKey(server.id, root);
     if (broken.has(key)) continue;
