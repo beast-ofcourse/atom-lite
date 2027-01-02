@@ -1141,6 +1141,8 @@ export async function startWebServer(
   let session = options.session;
   let controller: WebSocket | null = null;
   let turnRunning = false;
+  let manualCompactionRunning = false;
+  let agentSwitchRunning = false;
   let pickingWorkspace = false;
   let turnCounter = 0;
   let turnStartedAt = 0;
@@ -1189,7 +1191,7 @@ export async function startWebServer(
     const payload = JSON.stringify(subagents);
     if (payload === lastSubagentsPayload) return;
     lastSubagentsPayload = payload;
-    broadcast({ type: "subagents", subagents });
+    broadcast({ type: "subagents", subagents, sessionId: session.id });
   };
   const unsubscribeSubagents = options.subagents?.subscribe(() => {
     broadcastSubagents();
@@ -1213,6 +1215,7 @@ export async function startWebServer(
     sendTo(client, {
       type: "subagents_transcript",
       taskId,
+      sessionId: session.id,
       transcript: transcriptFor(taskId),
     });
   };
@@ -1880,6 +1883,14 @@ export async function startWebServer(
     broadcast({ type: "sessions", sessions: listSessions() });
   };
 
+  const adoptSession = (next: Session): void => {
+    session = next;
+    options.approvals.resetTrust?.();
+    options.subagents?.setSession?.(next.id);
+    steeringQueue.length = 0;
+    options.runtime.resetContextUsage?.();
+  };
+
   const deleteSession = async (id: string): Promise<void> => {
     if (!options.store) throw new Error("sessions are disabled");
     if (!options.store.listSessions(workspace).some((item) => item.id === id)) {
@@ -1891,13 +1902,13 @@ export async function startWebServer(
       // The user asked for deleting the current chat to start a fresh one.
       const previous = session;
       const next = newSession();
-      session = next;
-      steeringQueue.length = 0;
+      adoptSession(next);
       broadcast({
         type: "session_changed",
         sessionId: session.id,
         history: historyOf(session),
         goal: goalOf(session),
+        contextDetails: options.runtime.getContextDetails?.(),
       });
       applyDefaultVariant();
       await retireSession(previous);
@@ -1918,7 +1929,7 @@ export async function startWebServer(
     removeAttachmentDirectory(previous.id);
     workspace = target;
     options.runtime.setWorkspace(target);
-    options.approvals.resetTrust?.();
+    adoptSession(next);
     if (options.agents && activeAgent) {
       const available = agentList();
       if (!available.some((agent) => agent.name === activeAgent)) {
@@ -1932,13 +1943,13 @@ export async function startWebServer(
       }
     }
     steeringQueue.length = 0;
-    session = next;
     broadcast({
       type: "workspace_changed",
       workspace,
       sessionId: session.id,
       history: historyOf(session),
       goal: goalOf(session),
+      contextDetails: options.runtime.getContextDetails?.(),
     });
     applyDefaultVariant();
     broadcast({ type: "sessions", sessions: listSessions() });
@@ -2194,18 +2205,34 @@ export async function startWebServer(
   };
 
   const switchAgent = async (name: string): Promise<void> => {
-    if (turnRunning) {
-      throw new Error("cannot switch agent while a turn is running");
+    if (turnRunning || manualCompactionRunning) {
+      throw new Error(
+        manualCompactionRunning
+          ? "Wait for context compaction to finish before changing the agent."
+          : "cannot switch agent while a turn is running",
+      );
     }
     if (!options.switchAgent) throw new Error("agent switching is disabled");
-    const result = await options.switchAgent(name, workspace);
-    if ("error" in result) throw new Error(result.error);
-    activeAgent = result.agent;
-    broadcast({
-      type: "agent_changed",
-      agent: activeAgent,
-      agents: result.agents,
-    });
+    agentSwitchRunning = true;
+    try {
+      const result = await options.switchAgent(name, workspace);
+      if (manualCompactionRunning || turnRunning) {
+        throw new Error(
+          manualCompactionRunning
+            ? "Wait for context compaction to finish before changing the agent."
+            : "cannot switch agent while a turn is running",
+        );
+      }
+      if ("error" in result) throw new Error(result.error);
+      activeAgent = result.agent;
+      broadcast({
+        type: "agent_changed",
+        agent: activeAgent,
+        agents: result.agents,
+      });
+    } finally {
+      agentSwitchRunning = false;
+    }
   };
 
   const denyPendingApprovals = (): void => {
@@ -2243,6 +2270,11 @@ export async function startWebServer(
   };
 
   const runTurn = async (initial: string): Promise<void> => {
+    if (manualCompactionRunning) {
+      throw new Error(
+        "Wait for context compaction to finish before starting a turn.",
+      );
+    }
     turnRunning = true;
     turnEvents = [];
     replayBytes = 0;
@@ -2436,6 +2468,7 @@ export async function startWebServer(
       sessionId: session.id,
       history: historyOf(session),
       goal: goalOf(session),
+      contextDetails: options.runtime.getContextDetails?.(),
     });
     const stash = sessionAttachments.get(session.id);
     if (stash) sessionAttachments.delete(session.id);
@@ -2454,7 +2487,22 @@ export async function startWebServer(
     }
     const trimmed = text.trim();
     if (!trimmed) return;
+    // Do not execute or queue a second mutation while compaction owns the
+    // shared context. The user's prompt is echoed, but no provider is called.
+    if (manualCompactionRunning) {
+      broadcast({ type: "user_input", text: trimmed });
+      sendTo(client, {
+        type: "notice",
+        message:
+          "Wait for context compaction to finish before sending a message.",
+      });
+      return;
+    }
     // Every tab sees the prompt, including viewer tabs that cannot send one.
+    if (agentSwitchRunning) {
+      fail(client, new Error("An agent switch is already in progress."));
+      return;
+    }
     broadcast({ type: "user_input", text: trimmed });
     if (turnRunning) {
       const attachments = sessionAttachments.get(session.id) ?? [];
@@ -2485,18 +2533,15 @@ export async function startWebServer(
     const previous = session;
     sessionAttachments.delete(previous.id);
     removeAttachmentDirectory(previous.id);
-    session = next;
-    options.approvals.resetTrust?.();
-    options.subagents?.setSession?.(session.id);
-    steeringQueue.length = 0;
+    adoptSession(next);
     // A switched session has no live context occupancy until its next turn;
-    // drop stale counters and session memory from the previous session.
-    options.runtime.resetContextUsage?.();
+    // the shared adoption helper dropped stale counters and subagent state.
     broadcast({
       type: "session_changed",
       sessionId: session.id,
       history: historyOf(session),
       goal: goalOf(session),
+      contextDetails: options.runtime.getContextDetails?.(),
     });
     broadcast({ type: "sessions", sessions: listSessions() });
     if (fresh) {
@@ -3115,12 +3160,16 @@ export async function startWebServer(
 
   /** Session switches race turns; refuse them until the turn ends. */
   const rejectWhileTurnRunning = (client: WebSocket): boolean => {
-    if (!turnRunning) return false;
-    sendTo(client, {
-      type: "error",
-      message: "cannot switch sessions while a turn is running",
-    });
-    return true;
+    if (turnRunning || manualCompactionRunning) {
+      sendTo(client, {
+        type: "error",
+        message: manualCompactionRunning
+          ? "Wait for context compaction to finish before changing the agent."
+          : "cannot switch agent while a turn is running",
+      });
+      return true;
+    }
+    return false;
   };
 
   const switchSessionIfIdle = (
@@ -3218,10 +3267,19 @@ export async function startWebServer(
         return;
       case "recall_input":
         if (!requireController(client)) return;
+        if (manualCompactionRunning) {
+          sendTo(client, {
+            type: "error",
+            message:
+              "Wait for context compaction to finish before recalling input.",
+          });
+          return;
+        }
         recallInput(client, message.text);
         return;
       case "edit_last_prompt":
         if (!requireController(client)) return;
+        if (rejectWhileTurnRunning(client)) return;
         void editLastPrompt(client, message.text).catch((err) =>
           fail(client, err),
         );
@@ -3277,6 +3335,7 @@ export async function startWebServer(
         sendTo(client, {
           type: "subagents",
           subagents: options.subagents?.list() ?? [],
+          sessionId: session.id,
         });
         return;
       case "list_subagent_transcript":
@@ -3298,6 +3357,51 @@ export async function startWebServer(
         options.subagents?.cancelSubagents();
         broadcastSubagents();
         return;
+      case "compact": {
+        if (!requireController(client)) return;
+        if (turnRunning || manualCompactionRunning) {
+          sendTo(client, {
+            type: "notice",
+            message: manualCompactionRunning
+              ? "Context compaction is already running."
+              : "Wait for the current turn to finish before compacting.",
+          });
+          return;
+        }
+        // Take the guard before the first await; session switches and input are
+        // rejected while the summarizer is mutating context state.
+        manualCompactionRunning = true;
+        const targetSession = session;
+        void (async () => {
+          try {
+            const summary = await options.runtime.compactSession(
+              targetSession,
+              message.focus,
+            );
+            await targetSession.flush?.();
+            const outcome = options.runtime.getLastCompactionOutcome() ?? {
+              status: summary ? "success" : "failed",
+              reason: summary
+                ? undefined
+                : "Summarization failed. Please try again.",
+            };
+            if (outcome.status === "failed") {
+              throw new Error(outcome.reason ?? "Compaction failed.");
+            }
+            broadcast({
+              type: "notice",
+              message: summary
+                ? "Context compacted."
+                : "Nothing to compact yet.",
+            });
+          } catch (err) {
+            fail(client, err);
+          } finally {
+            manualCompactionRunning = false;
+          }
+        })();
+        return;
+      }
       case "list_sessions":
         sendTo(client, { type: "sessions", sessions: listSessions() });
         return;
@@ -3373,6 +3477,7 @@ export async function startWebServer(
         return;
       case "switch_agent":
         if (!requireController(client)) return;
+        if (rejectWhileTurnRunning(client)) return;
         void switchAgent(message.name).catch((err) => fail(client, err));
         return;
       case "browse_directory":
@@ -3406,6 +3511,13 @@ export async function startWebServer(
             )();
             if (!picked) {
               sendTo(client, { type: "workspace_pick_cancelled" });
+              return;
+            }
+            if (turnRunning || manualCompactionRunning) {
+              fail(
+                client,
+                new Error("Wait for the active turn or compaction to finish."),
+              );
               return;
             }
             await switchWorkspace(picked);
@@ -3585,6 +3697,14 @@ export async function startWebServer(
             });
           }
         } else if (message.action === "resume") {
+          if (manualCompactionRunning) {
+            sendTo(client, {
+              type: "error",
+              message:
+                "Wait for context compaction to finish before resuming a goal.",
+            });
+            return;
+          }
           const before = goalOf(session);
           options.runtime.resumeGoal(session);
           if (before?.status === "paused") {
@@ -3657,10 +3777,12 @@ export async function startWebServer(
         return;
       case "set_mcp_enabled":
         if (!requireController(client)) return;
-        if (turnRunning) {
+        if (turnRunning || manualCompactionRunning) {
           sendTo(client, {
             type: "error",
-            message: "cannot change MCP servers while a turn is running",
+            message: manualCompactionRunning
+              ? "Wait for context compaction to finish before changing MCP servers."
+              : "cannot change MCP servers while a turn is running",
           });
           return;
         }
@@ -3694,10 +3816,12 @@ export async function startWebServer(
         return;
       case "set_tool_enabled":
         if (!requireController(client)) return;
-        if (turnRunning) {
+        if (turnRunning || manualCompactionRunning) {
           sendTo(client, {
             type: "error",
-            message: "cannot change tools while a turn is running",
+            message: manualCompactionRunning
+              ? "Wait for context compaction to finish before changing tools."
+              : "cannot change tools while a turn is running",
           });
           return;
         }
@@ -3801,6 +3925,8 @@ export async function startWebServer(
       nativePicker: !isAndroid(),
       history: visibleHistory(),
       context: options.runtime.getContextUsage(),
+      contextDetails: options.runtime.getContextDetails?.(),
+      compacting: manualCompactionRunning,
       goal: goalOf(session),
     });
     if (turnRunning) {

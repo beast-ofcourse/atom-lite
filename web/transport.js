@@ -138,7 +138,7 @@ export function decodeTerminalInputFrame(frame) {
  * Translate a daemon SSE event (type + payload data) into a browser message
  * handled by web/app.js and workbench panes, or null when ignored.
  */
-export function translateSseEvent(type, data) {
+export function translateSseEvent(type, data, sessionId) {
   if (!data || typeof data !== "object") return null;
   switch (type) {
     case "agent.event":
@@ -226,11 +226,16 @@ export function translateSseEvent(type, data) {
     case "terminal.exited":
       return { type: "terminal_exited", id: data.id, code: data.code };
     case "subagents":
-      return { type: "subagents", subagents: data.subagents };
+      return {
+        type: "subagents",
+        subagents: data.subagents,
+        ...(sessionId ? { sessionId } : {}),
+      };
     case "subagents_transcript":
       return {
         type: "subagents_transcript",
         taskId: data.taskId,
+        ...(sessionId ? { sessionId } : {}),
         transcript: data.transcript,
       };
     case "tools":
@@ -389,6 +394,26 @@ export function createDaemonTransport(options = {}) {
     });
   }
 
+  async function refreshSubagents(sid = currentSessionId) {
+    if (!sid) return;
+    const requestSessionId = sid;
+    try {
+      const res = await apiFetch(
+        `/api/subagents?sessionId=${encodeURIComponent(requestSessionId)}`,
+      );
+      if (closed || currentSessionId !== requestSessionId) return;
+      emit({
+        type: "subagents",
+        sessionId: requestSessionId,
+        subagents: extractList(res, "subagents"),
+      });
+    } catch (err) {
+      if (!closed && currentSessionId === requestSessionId) {
+        emit({ type: "error", message: err?.message ?? String(err) });
+      }
+    }
+  }
+
   async function resyncCurrentSession() {
     const sid = currentSessionId;
     if (!sid || closed) return;
@@ -409,10 +434,15 @@ export function createDaemonTransport(options = {}) {
         workspace: currentWorkspace,
         history,
         goal: session.goal ?? null,
+        compacting: Boolean(session.compacting),
         context: session.context ?? {},
+        ...(session.contextDetails
+          ? { contextDetails: session.contextDetails }
+          : {}),
       });
       emitReplay(replay);
       dispatchPending(session);
+      await refreshSubagents(sid);
     } catch (err) {
       if (!closed && currentSessionId === sid) {
         emit({ type: "error", message: err?.message ?? String(err) });
@@ -501,6 +531,12 @@ export function createDaemonTransport(options = {}) {
           currentSession = updated;
           if (updated.workspace) currentWorkspace = updated.workspace;
           if (prev) {
+            if (Boolean(prev.compacting) !== Boolean(updated.compacting)) {
+              emit({
+                type: "compaction_state",
+                compacting: Boolean(updated.compacting),
+              });
+            }
             if (
               prev.provider !== updated.provider ||
               prev.model !== updated.model
@@ -557,7 +593,11 @@ export function createDaemonTransport(options = {}) {
         return;
       }
 
-      const translated = translateSseEvent(envelope.type, envelope.data);
+      const translated = translateSseEvent(
+        envelope.type,
+        envelope.data,
+        currentSessionId,
+      );
       if (translated) emit(translated);
     };
 
@@ -689,7 +729,8 @@ export function createDaemonTransport(options = {}) {
     const eventsResp = await apiFetch(
       `/api/sessions/${encodeURIComponent(currentSessionId)}/events`,
     );
-    if (closed) return;
+    if (closed || currentSessionId !== session.id || currentSession !== session)
+      return;
     const history = extractEvents(eventsResp);
 
     const wsQuery = `workspace=${encodeURIComponent(currentWorkspace)}`;
@@ -714,7 +755,8 @@ export function createDaemonTransport(options = {}) {
       apiFetch(`/api/sessions?${wsQuery}`),
     ]);
 
-    if (closed) return;
+    if (closed || currentSessionId !== session.id || currentSession !== session)
+      return;
 
     modelsCache =
       modelsRes.status === "fulfilled"
@@ -744,7 +786,19 @@ export function createDaemonTransport(options = {}) {
       nativePicker,
       history,
       context: session.context ?? {},
+      ...(session.contextDetails
+        ? { contextDetails: session.contextDetails }
+        : {}),
       goal: session.goal ?? null,
+      compacting: Boolean(session.compacting),
+    });
+    emit({
+      type: "subagents",
+      sessionId: session.id,
+      subagents:
+        subagentsRes.status === "fulfilled"
+          ? extractList(subagentsRes.value, "subagents")
+          : [],
     });
 
     emitReplay(replay);
@@ -782,13 +836,6 @@ export function createDaemonTransport(options = {}) {
         noTools: snapshot.noTools,
       });
     }
-    if (subagentsRes.status === "fulfilled") {
-      emit({
-        type: "subagents",
-        subagents: extractList(subagentsRes.value, "subagents"),
-      });
-    }
-
     dispatchPending(session);
   }
 
@@ -902,6 +949,7 @@ export function createDaemonTransport(options = {}) {
           history: [],
           goal: session.goal ?? null,
         });
+        await refreshSubagents(session.id);
         return;
       }
 
@@ -922,9 +970,13 @@ export function createDaemonTransport(options = {}) {
           history,
           goal: session.goal ?? null,
           context: session.context ?? {},
+          ...(session.contextDetails
+            ? { contextDetails: session.contextDetails }
+            : {}),
         });
         emitReplay(replay);
         dispatchPending(session);
+        await refreshSubagents(session.id);
         return;
       }
 
@@ -1123,6 +1175,61 @@ export function createDaemonTransport(options = {}) {
           currentSession?.variant ??
           "default";
         emit({ type: "runtime_state", mode, variant, effort: variant });
+        return;
+      }
+
+      case "compact": {
+        if (!sid) return;
+        try {
+          emit({ type: "compaction_state", compacting: true });
+          const res = await apiFetch(`/api/sessions/${encSid}/compact`, {
+            method: "POST",
+            body: message.focus ? { focus: message.focus } : {},
+          });
+          if (closed || currentSessionId !== sid) return;
+          const session = res?.session ?? null;
+          if (res?.status === "failed") {
+            emit({ type: "compaction_state", compacting: false });
+            emit({
+              type: "error",
+              message:
+                res.error || "Could not compact context. Please try again.",
+            });
+            return;
+          }
+          if (session) {
+            currentSession = session;
+            emit({
+              type: "event",
+              event: {
+                type: "context_usage",
+                used: session.context?.used,
+                window: session.context?.window,
+                tokens: session.context?.tokens ?? null,
+                contextWindow: session.context?.contextWindow ?? null,
+                percent: session.context?.percent ?? null,
+                details: session.contextDetails,
+              },
+            });
+          }
+          emit({
+            type: "compaction_state",
+            compacting: false,
+          });
+          emit({
+            type: "notice",
+            message: res?.summary
+              ? "Context compacted."
+              : "Nothing to compact yet.",
+          });
+        } catch (err) {
+          if (closed || currentSessionId !== sid) return;
+          emit({ type: "compaction_state", compacting: false });
+          emit({
+            type: "error",
+            message: errorMessage(err, "Compaction failed"),
+          });
+        }
         return;
       }
 
@@ -1375,24 +1482,21 @@ export function createDaemonTransport(options = {}) {
         return;
       }
 
-      case "list_subagents": {
+      case "list_subagents":
         if (!sid) return;
-        const res = await apiFetch(`/api/subagents?sessionId=${encSid}`);
-        emit({
-          type: "subagents",
-          subagents: extractList(res, "subagents"),
-        });
+        await refreshSubagents(sid);
         return;
-      }
 
       case "list_subagent_transcript": {
         if (!sid) return;
         const res = await apiFetch(
           `/api/subagents/${encodeURIComponent(message.taskId)}/transcript?sessionId=${encSid}`,
         );
+        if (closed || currentSessionId !== sid) return;
         emit({
           type: "subagents_transcript",
           taskId: res?.taskId ?? message.taskId,
+          sessionId: sid,
           transcript: res?.transcript ?? res,
         });
         return;
@@ -1408,7 +1512,8 @@ export function createDaemonTransport(options = {}) {
           },
         );
         if (Array.isArray(res?.subagents)) {
-          emit({ type: "subagents", subagents: res.subagents });
+          if (closed || currentSessionId !== sid) return;
+          emit({ type: "subagents", sessionId: sid, subagents: res.subagents });
         }
         return;
       }
@@ -1420,7 +1525,8 @@ export function createDaemonTransport(options = {}) {
           body: { sessionId: sid },
         });
         if (Array.isArray(res?.subagents)) {
-          emit({ type: "subagents", subagents: res.subagents });
+          if (closed || currentSessionId !== sid) return;
+          emit({ type: "subagents", sessionId: sid, subagents: res.subagents });
         }
         return;
       }

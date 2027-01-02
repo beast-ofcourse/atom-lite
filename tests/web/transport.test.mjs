@@ -261,6 +261,184 @@ async function flushMicrotasks(turns = 6) {
   }
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("daemon transport clears old subagent threads and ignores stale roster and transcript replies", async () => {
+  const oldRoster = deferred();
+  const oldTranscript = deferred();
+  const { transport, messages, calls } = createHarness({
+    "GET /api/sessions/sess-b": () =>
+      jsonResponse({
+        session: makeSession({ id: "sess-b", workspace: "/work/b" }),
+      }),
+    "GET /api/sessions/sess-b/events": () => jsonResponse({ events: [] }),
+    "GET /api/subagents": (record) => {
+      if (record.searchParams.get("sessionId") === "sess-b") {
+        return jsonResponse({
+          subagents: [{ id: "task-b", status: "running" }],
+        });
+      }
+      if (
+        record.searchParams.get("sessionId") === "sess-1" &&
+        calls.filter(
+          (call) =>
+            call.pathname === "/api/subagents" &&
+            call.searchParams.get("sessionId") === "sess-1",
+        ).length > 1
+      ) {
+        return oldRoster.promise;
+      }
+      return jsonResponse({
+        subagents: [{ id: "task-a", status: "running" }],
+      });
+    },
+    "GET /api/subagents/task-a/transcript": () => oldTranscript.promise,
+  });
+  await transport.connect();
+  const pendingRoster = transport.send({ type: "list_subagents" });
+  const pendingTranscript = transport.send({
+    type: "list_subagent_transcript",
+    taskId: "task-a",
+  });
+  await transport.send({ type: "resume_session", id: "sess-b" });
+
+  oldRoster.resolve(
+    jsonResponse({ subagents: [{ id: "task-a", status: "running" }] }),
+  );
+  oldTranscript.resolve(
+    jsonResponse({
+      transcript: { state: { taskId: "task-a" } },
+    }),
+  );
+  await Promise.all([pendingRoster, pendingTranscript]);
+  await flushMicrotasks();
+
+  const rosters = messages.filter((message) => message.type === "subagents");
+  assert.deepEqual(rosters.at(-1), {
+    type: "subagents",
+    sessionId: "sess-b",
+    subagents: [{ id: "task-b", status: "running" }],
+  });
+  assert.equal(
+    messages.some(
+      (message) =>
+        message.type === "subagents_transcript" &&
+        message.sessionId !== "sess-b",
+    ),
+    false,
+  );
+  transport.close();
+});
+
+test("daemon transport ignores delayed stop-subagent rosters after changing sessions", async () => {
+  for (const action of ["stop_subagent", "stop_subagents"]) {
+    const stopped = deferred();
+    const { transport, messages } = createHarness({
+      "POST /api/subagents/task-a/stop": () => stopped.promise,
+      "POST /api/subagents/stop": () => stopped.promise,
+      "GET /api/sessions/sess-b": () =>
+        jsonResponse({ session: makeSession({ id: "sess-b" }) }),
+      "GET /api/sessions/sess-b/events": () => jsonResponse({ events: [] }),
+      "GET /api/subagents": (record) =>
+        jsonResponse({
+          subagents:
+            record.searchParams.get("sessionId") === "sess-b"
+              ? [{ id: "task-b", status: "running" }]
+              : [{ id: "task-a", status: "running" }],
+        }),
+    });
+    await transport.connect();
+    const pending = transport.send({ type: action, id: "task-a" });
+    await transport.send({ type: "resume_session", id: "sess-b" });
+    const beforeLateReply = messages.length;
+    stopped.resolve(
+      jsonResponse({ subagents: [{ id: "task-a", status: "completed" }] }),
+    );
+    await pending;
+    await flushMicrotasks();
+    assert.deepEqual(
+      messages.slice(beforeLateReply).filter((m) => m.type === "subagents"),
+      [],
+      action,
+    );
+    const roster = messages.filter((m) => m.type === "subagents").at(-1);
+    assert.equal(roster.sessionId, "sess-b");
+    assert.equal(roster.subagents[0].id, "task-b");
+    transport.close();
+  }
+});
+
+test("daemon transport ignores a compact response after changing sessions", async () => {
+  const compaction = deferred();
+  const { transport, messages } = createHarness({
+    "POST /api/sessions/sess-1/compact": () => compaction.promise,
+    "POST /api/sessions/sess-b/resume": () =>
+      jsonResponse({
+        session: makeSession({
+          id: "sess-b",
+          workspace: "/work/b",
+          context: { used: 42, window: 100_000 },
+        }),
+      }),
+    "GET /api/sessions/sess-b/events": () => jsonResponse({ events: [] }),
+  });
+  await transport.connect();
+  const pending = transport.send({ type: "compact" });
+  await flushMicrotasks();
+  await transport.send({ type: "resume_session", id: "sess-b" });
+  compaction.resolve(
+    jsonResponse({
+      status: "success",
+      summary: "Old session summary",
+      session: makeSession({
+        id: "sess-1",
+        workspace: "/work/a",
+        context: { used: 99_000, window: 1_000_000 },
+      }),
+    }),
+  );
+  await pending;
+  assert.equal(
+    messages.some(
+      (message) =>
+        message.type === "event" &&
+        message.event.type === "context_usage" &&
+        message.event.window === 1_000_000,
+    ),
+    false,
+  );
+  assert.equal(
+    messages.some((message) => message.message === "Context compacted."),
+    false,
+  );
+  transport.close();
+});
+
+test("daemon transport reports an explicit compaction failure rather than a no-op", async () => {
+  const { transport, messages } = createHarness({
+    "POST /api/sessions/sess-1/compact": () =>
+      jsonResponse({
+        status: "failed",
+        error: "Summarizer could not produce a valid summary.",
+      }),
+  });
+  await transport.connect();
+  await transport.send({ type: "compact" });
+  assert.deepEqual(messages.at(-1), {
+    type: "error",
+    message: "Summarizer could not produce a valid summary.",
+  });
+  transport.close();
+});
+
 /* ---------------- file-urls.js ---------------- */
 
 test("file-urls preserves backwards compatibility when workspace is unset and appends ?workspace= when set", () => {
@@ -465,6 +643,7 @@ test("connect() executes full bootstrap sequence, synthesizes hello, replay, cat
     history: [{ type: "user", text: "start" }],
     context: { used: 1200, window: 200000 },
     goal: { statement: "Ship daemon", status: "active" },
+    compacting: false,
   });
 
   assert.deepEqual(byType("replay"), {
@@ -479,7 +658,11 @@ test("connect() executes full bootstrap sequence, synthesizes hello, replay, cat
   assert.ok(byType("skills"));
   assert.ok(byType("mcp"));
   assert.ok(byType("tools"));
-  assert.ok(byType("subagents"));
+  assert.deepEqual(byType("subagents"), {
+    type: "subagents",
+    sessionId: "sess-open",
+    subagents: [{ id: "task-1", status: "running" }],
+  });
 
   assert.deepEqual(byType("approval_request"), {
     type: "approval_request",
@@ -762,10 +945,15 @@ test("SSE events translate accurately across all daemon event types (named and e
       attachmentId: "att-2",
     },
     { type: "terminal_exited", id: "term-1", code: 0 },
-    { type: "subagents", subagents: [{ id: "sa-1", status: "done" }] },
+    {
+      type: "subagents",
+      subagents: [{ id: "sa-1", status: "done" }],
+      sessionId: "sess-1",
+    },
     {
       type: "subagents_transcript",
       taskId: "sa-1",
+      sessionId: "sess-1",
       transcript: { entries: [] },
     },
     {
@@ -1263,7 +1451,7 @@ test("send(message) maps all core, session, model, runtime, prompt, btw, goal, c
   await transport.send({ type: "new_session" });
   assert.deepEqual(
     messages.map((m) => m.type),
-    ["session_changed", "workspace_changed"],
+    ["session_changed", "workspace_changed", "subagents"],
   );
 
   messages.length = 0;
@@ -1272,7 +1460,7 @@ test("send(message) maps all core, session, model, runtime, prompt, btw, goal, c
   assert.equal(transport.workspace, "/work/other");
   assert.deepEqual(
     messages.map((m) => m.type),
-    ["session_changed", "replay"],
+    ["session_changed", "replay", "subagents"],
   );
   assert.ok(
     FakeEventSource.instances.at(-1).url.includes("sessionId=sess-other"),
@@ -1529,6 +1717,7 @@ test("reconnect resyncs session, replay, and pending approvals/questions on seco
       return jsonResponse({
         session: makeSession({
           id: "sess-1",
+          compacting: true,
           running: true,
           pending: {
             approvals: [
@@ -1607,12 +1796,21 @@ test("reconnect resyncs session, replay, and pending approvals/questions on seco
 
   assert.deepEqual(
     messages.map((m) => m.type),
-    ["session_changed", "replay", "approval_request", "question_request"],
+    [
+      "session_changed",
+      "replay",
+      "approval_request",
+      "question_request",
+      "subagents",
+    ],
   );
   assert.equal(messages[0].history.length, 2);
   assert.equal(messages[1].turnId, "t-20");
   assert.equal(messages[2].id, "apr-reconnect");
   assert.equal(messages[3].id, "q-reconnect");
+  assert.equal(messages[0].compacting, true);
+  assert.equal(messages[4].subagents[0].id, "task-1");
+  assert.equal(messages[4].sessionId, "sess-1");
 
   transport.close();
 });

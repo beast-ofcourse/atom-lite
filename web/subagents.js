@@ -6,6 +6,7 @@ const transcripts = new Map();
 const rosterListeners = new Set();
 const transcriptListeners = new Set();
 const selectionListeners = new Set();
+const transcriptCollapseState = new Map();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -45,11 +46,23 @@ export function setSubagentViews(views) {
   currentViews = Array.isArray(views) ? views : [];
   const liveIds = new Set(currentViews.map((view) => view.id));
   for (const taskId of [...transcripts.keys()]) {
-    if (!liveIds.has(taskId)) transcripts.delete(taskId);
+    if (!liveIds.has(taskId)) {
+      transcripts.delete(taskId);
+      transcriptCollapseState.delete(taskId);
+    }
   }
   if (selectedSubagentId && !liveIds.has(selectedSubagentId)) {
     selectedSubagentId = null;
   }
+  for (const listener of rosterListeners) listener(currentViews);
+  for (const listener of selectionListeners) listener(selectedSubagentId);
+}
+
+export function clearSubagentTranscripts() {
+  currentViews = [];
+  transcripts.clear();
+  transcriptCollapseState.clear();
+  selectedSubagentId = null;
   for (const listener of rosterListeners) listener(currentViews);
   for (const listener of selectionListeners) listener(selectedSubagentId);
 }
@@ -84,6 +97,27 @@ export function selectSubagent(taskId) {
   for (const listener of selectionListeners) listener(selectedSubagentId);
 }
 
+export function formatSubagentElapsed(view) {
+  return elapsedFor(view);
+}
+
+export function getSubagentViews() {
+  return currentViews;
+}
+
+export function getRunningSubagentViews() {
+  return currentViews.filter((view) => view.status === "running");
+}
+
+export function getSubagentTranscript(taskId) {
+  return transcripts.get(taskId) ?? null;
+}
+
+export function subscribeSubagentTranscripts(listener) {
+  transcriptListeners.add(listener);
+  return () => transcriptListeners.delete(listener);
+}
+
 export function getSelectedSubagent() {
   return selectedSubagentId;
 }
@@ -113,10 +147,202 @@ function summarizeArgs(args) {
   return text === "{}" ? "" : text.slice(0, 120);
 }
 
+/**
+ * Reconcile keyed live UI instead of replacing focused controls on each update.
+ * Entry identity stays stable; text and attributes change in place. Open
+ * details are deliberately owned by the user / explicit expansion state.
+ */
+export function reconcileStableChildren(container, incomingChildren) {
+  const existing = [...container.children].filter(
+    (child) => child.dataset?.stableKey,
+  );
+  const retained = new Set();
+
+  function merge(current, incoming) {
+    if (current.nodeType !== incoming.nodeType) return false;
+    if (current.nodeType === 3) {
+      if (current.nodeValue !== incoming.nodeValue) {
+        current.nodeValue = incoming.nodeValue;
+      }
+      return true;
+    }
+    if (current.nodeType !== 1 || current.tagName !== incoming.tagName) {
+      return false;
+    }
+    for (const attr of incoming.attributes) {
+      if (attr.name === "open") continue;
+      if (current.getAttribute(attr.name) !== attr.value) {
+        current.setAttribute(attr.name, attr.value);
+      }
+    }
+    for (const attr of [...current.attributes]) {
+      if (attr.name === "open" || incoming.hasAttribute(attr.name)) continue;
+      current.removeAttribute(attr.name);
+    }
+    const before = [...current.childNodes];
+    const desired = [...incoming.childNodes];
+    for (let index = 0; index < desired.length; index++) {
+      const wanted = desired[index];
+      let candidate = before[index];
+      if (wanted.nodeType === 1 && wanted.dataset?.stableKey) {
+        candidate = before.find(
+          (node) =>
+            node.nodeType === 1 &&
+            node.dataset?.stableKey === wanted.dataset.stableKey,
+        );
+      }
+      if (!candidate || !merge(candidate, wanted)) {
+        current.insertBefore(wanted, before[index] ?? null);
+        continue;
+      }
+      if (current.childNodes[index] !== candidate) {
+        current.insertBefore(candidate, current.childNodes[index] ?? null);
+      }
+    }
+    for (const child of [...current.childNodes].slice(desired.length)) {
+      child.remove();
+    }
+    return true;
+  }
+
+  for (let index = 0; index < incomingChildren.length; index++) {
+    const wanted = incomingChildren[index];
+    const key = wanted.dataset?.stableKey;
+    if (!key) throw new Error("live children require a stableKey");
+    const current = existing.find((child) => child.dataset.stableKey === key);
+    if (current && merge(current, wanted)) {
+      retained.add(current);
+      if (container.children[index] !== current) {
+        container.insertBefore(current, container.children[index] ?? null);
+      }
+    } else {
+      container.insertBefore(wanted, container.children[index] ?? null);
+      retained.add(wanted);
+    }
+  }
+  for (const child of [...container.children]) {
+    if (!retained.has(child)) child.remove();
+  }
+}
+
 function statusClass(status) {
   if (status === "running") return "running";
   if (status === "completed") return "done";
   return "error";
+}
+
+export function renderSubagentEntries(container, handle, deps, expandedTools) {
+  const entries = handle?.state.entries ?? [];
+  const taskId = handle?.state?.taskId ?? handle?.taskId ?? "";
+  for (const details of container.querySelectorAll(
+    "details[data-collapse-key]",
+  )) {
+    const key = details.dataset.collapseKey;
+    if (details.open) expandedTools.add(key);
+    else expandedTools.delete(key);
+  }
+  if (entries.length === 0) {
+    const empty = element("div", "sa-empty", "Waiting for subagent output…");
+    empty.dataset.stableKey = `${taskId}:empty`;
+    reconcileStableChildren(container, [empty]);
+    return;
+  }
+  const nodes = [];
+  for (const [index, entry] of entries.entries()) {
+    if (entry.kind === "truncated") {
+      nodes.push(
+        element(
+          "div",
+          "sa-entry sa-truncated",
+          `… ${entry.dropped} earlier entries truncated`,
+        ),
+      );
+    } else if (entry.kind === "user") {
+      const promptEl = element("div", "sa-entry sa-prompt");
+      promptEl.textContent = entry.text ?? "";
+      nodes.push(promptEl);
+    } else if (entry.kind === "thinking") {
+      const details = element("details", "sa-thinking-block");
+      const collapseKey = `thinking:${taskId}:${index}`;
+      details.dataset.collapseKey = collapseKey;
+      details.open = expandedTools.has(collapseKey);
+      details.addEventListener("toggle", () => {
+        if (details.open) expandedTools.add(collapseKey);
+        else expandedTools.delete(collapseKey);
+      });
+      const summary = element("summary", "sa-thinking-summary", "Thinking");
+      const body = element("div", "sa-thinking-body", entry.text ?? "");
+      details.append(summary, body);
+      nodes.push(details);
+    } else if (entry.kind === "error") {
+      nodes.push(
+        element("div", "sa-entry sa-error", `Error: ${entry.text ?? ""}`),
+      );
+    } else if (entry.kind === "tool") {
+      const details = element("details", `sa-tool sa-tool-${entry.status}`);
+      details.dataset.toolCallId = entry.toolCallId;
+      details.dataset.stableKey = `tool:${entry.toolCallId}`;
+      details.open =
+        expandedTools.has(entry.toolCallId) || entry.status === "running";
+      const summary = element("summary", "sa-tool-summary");
+      const dot = element(
+        "span",
+        `tool-status ${statusClass(entry.status === "done" ? "completed" : entry.status === "error" ? "failed" : "running")}`,
+      );
+      dot.setAttribute("aria-hidden", "true");
+      summary.append(
+        dot,
+        element("span", "sa-tool-name", entry.name),
+        element("span", "sa-tool-args", summarizeArgs(entry.args)),
+        element("span", "sa-tool-status", entry.status),
+      );
+      details.append(summary);
+      const output = element("pre", "sa-tool-output");
+      output.textContent =
+        entry.status === "running"
+          ? entry.output || "waiting for output…"
+          : entry.content || entry.output || "(no output)";
+      details.append(output);
+      if (Array.isArray(entry.diff) && entry.diff.length > 0) {
+        const diff = element("pre", "sa-tool-diff");
+        for (const line of entry.diff) {
+          diff.append(
+            element(
+              "span",
+              line.startsWith("+")
+                ? "sa-diff-add"
+                : line.startsWith("-")
+                  ? "sa-diff-del"
+                  : "",
+              `${line}\n`,
+            ),
+          );
+        }
+        details.append(diff);
+      }
+      details.addEventListener("toggle", () => {
+        if (details.open) expandedTools.add(entry.toolCallId);
+        else expandedTools.delete(entry.toolCallId);
+      });
+      nodes.push(details);
+    } else {
+      const node = element("div", "sa-entry sa-assistant");
+      if (typeof deps?.renderMarkdown === "function") {
+        node.innerHTML = deps.renderMarkdown(entry.text ?? "");
+      } else {
+        node.textContent = entry.text ?? "";
+      }
+      nodes.push(node);
+    }
+  }
+  for (const [index, node] of nodes.entries()) {
+    const entry = entries[index];
+    node.dataset.stableKey =
+      entry.kind === "tool"
+        ? `${taskId}:tool:${entry.toolCallId}`
+        : `${taskId}:${entry.kind ?? "assistant"}:${index}`;
+  }
+  reconcileStableChildren(container, nodes);
 }
 
 export function createSubagentsPane(deps) {
@@ -206,6 +432,7 @@ export function createSubagentsPane(deps) {
   function row(view) {
     const item = element("div", "sa-row");
     item.dataset.id = view.id;
+    item.dataset.stableKey = `row:${view.id}`;
     item.dataset.status = view.status;
     item.classList.toggle("is-selected", view.id === selectedId);
 
@@ -243,6 +470,7 @@ export function createSubagentsPane(deps) {
   function toolDetails(entry) {
     const details = element("details", `sa-tool sa-tool-${entry.status}`);
     details.dataset.toolCallId = entry.toolCallId;
+    details.dataset.stableKey = `tool:${entry.toolCallId}`;
     details.open =
       expandedTools.has(entry.toolCallId) || entry.status === "running";
     const summary = element("summary", "sa-tool-summary");
@@ -290,18 +518,22 @@ export function createSubagentsPane(deps) {
 
   function renderTranscript(handle) {
     const previousScrollTop = transcriptEl.scrollTop;
-    transcriptEl.replaceChildren();
+    for (const details of transcriptEl.querySelectorAll(
+      "details[data-collapse-key]",
+    )) {
+      transcriptCollapseState.set(details.dataset.collapseKey, details.open);
+    }
     const entries = handle?.state.entries ?? [];
     if (entries.length === 0) {
-      transcriptEl.append(
-        element("div", "sa-empty", "No subagent activity yet"),
-      );
+      const empty = element("div", "sa-empty", "No subagent activity yet");
+      empty.dataset.stableKey = `${selectedId}:empty`;
+      reconcileStableChildren(transcriptEl, [empty]);
       return;
     }
-    const fragment = document.createDocumentFragment();
-    for (const entry of entries) {
+    const nodes = [];
+    for (const [index, entry] of entries.entries()) {
       if (entry.kind === "truncated") {
-        fragment.append(
+        nodes.push(
           element(
             "div",
             "sa-entry sa-truncated",
@@ -309,19 +541,22 @@ export function createSubagentsPane(deps) {
           ),
         );
       } else if (entry.kind === "user") {
-        fragment.append(
-          element("div", "sa-entry sa-prompt", `▶ ${entry.text}`),
-        );
+        nodes.push(element("div", "sa-entry sa-prompt", `▶ ${entry.text}`));
       } else if (entry.kind === "thinking") {
-        fragment.append(
-          element("div", "sa-entry sa-thinking", `Thinking: ${entry.text}`),
-        );
+        const details = element("details", "sa-thinking-block");
+        const open =
+          transcriptCollapseState.get(`${selectedId}:thinking:${index}`) !==
+          false;
+        details.open = open;
+        details.dataset.collapseKey = `${selectedId}:thinking:${index}`;
+        const summary = element("summary", "sa-thinking-summary", "Thinking");
+        const body = element("div", "sa-thinking-body", entry.text ?? "");
+        details.append(summary, body);
+        nodes.push(details);
       } else if (entry.kind === "error") {
-        fragment.append(
-          element("div", "sa-entry sa-error", `Error: ${entry.text}`),
-        );
+        nodes.push(element("div", "sa-entry sa-error", `Error: ${entry.text}`));
       } else if (entry.kind === "tool") {
-        fragment.append(toolDetails(entry));
+        nodes.push(toolDetails(entry));
       } else {
         const node = element("div", "sa-entry sa-assistant");
         if (typeof deps.renderMarkdown === "function") {
@@ -329,10 +564,17 @@ export function createSubagentsPane(deps) {
         } else {
           node.textContent = entry.text ?? "";
         }
-        fragment.append(node);
+        nodes.push(node);
       }
     }
-    transcriptEl.append(fragment);
+    for (const [index, node] of nodes.entries()) {
+      const entry = entries[index];
+      node.dataset.stableKey =
+        entry.kind === "tool"
+          ? `${selectedId}:tool:${entry.toolCallId}`
+          : `${selectedId}:${entry.kind ?? "assistant"}:${index}`;
+    }
+    reconcileStableChildren(transcriptEl, nodes);
     transcriptEl.scrollTop = following
       ? transcriptEl.scrollHeight
       : previousScrollTop;
@@ -340,16 +582,21 @@ export function createSubagentsPane(deps) {
 
   function render() {
     const readOnly = deps.getReadOnly();
-    const views = currentViews;
+    const views = currentViews.filter((view) => view.status === "running");
     if (!selectedId || !views.some((view) => view.id === selectedId)) {
       selectedId = views[0]?.id ?? null;
     }
-    const running = runningCount(views);
-    summary.textContent = `Subagents (${running} running)`;
+    const running = views.length;
+    summary.textContent =
+      running > 0 ? `Subagents (${running} active)` : "Subagents";
     stopAll.disabled = readOnly || running === 0;
     stopAll.hidden = running === 0;
 
-    list.replaceChildren(...views.map((view) => row(view)));
+    reconcileStableChildren(
+      list,
+      views.map((view) => row(view)),
+    );
+    empty.textContent = "No active subagents";
     empty.hidden = views.length > 0;
 
     const view = views.find((item) => item.id === selectedId);

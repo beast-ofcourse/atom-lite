@@ -307,11 +307,47 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
     let gateRun = makeDeferred();
     let enteredGate = makeDeferred();
     let gateNext = false;
+    let compactionStarted = makeDeferred();
+    let finishCompaction = makeDeferred();
+    let holdCompaction = false;
 
     const provider: ProviderAdapter = {
       id: "fake",
       async generate(request: ModelRequest): Promise<ModelResponse> {
         const prompt = lastUserText(request);
+        const summaryRequested = request.messages.some(
+          (message) =>
+            message.role === "system" &&
+            typeof message.content === "string" &&
+            message.content.includes(
+              "Summarize the following conversation history",
+            ),
+        );
+        if (summaryRequested) {
+          if (holdCompaction) {
+            holdCompaction = false;
+            compactionStarted.resolve();
+            await finishCompaction.promise;
+          }
+          return textResponse(
+            [
+              "## Objective",
+              "Preserve the implementation decisions.",
+              "## Requirements",
+              "Keep the production contract intact.",
+              "## Decisions",
+              "Use the existing daemon transport.",
+              "## Work State",
+              "Reviewed the session controls.",
+              "## Next Move",
+              "Continue verification.",
+              "## Relevant Files",
+              "None.",
+              "## Important Context",
+              "This is a deterministic test summary.",
+            ].join("\n"),
+          );
+        }
         const toolRes = lastToolResultText(request);
 
         // Distinguish side-question (`btw`) calls from regular gated turns so
@@ -629,8 +665,121 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
         `/api/sessions/${id}/compact`,
         { focus: "preserve decisions" },
       );
-      assert.equal(compactRes.status, 200);
+      assert.equal(
+        compactRes.status,
+        200,
+        `compact failed: ${JSON.stringify(compactRes.json)}`,
+      );
       assert.equal(compactRes.json.session.id, id);
+
+      // Compaction excludes concurrent mutations but retains daemon input
+      // queue semantics. The queued prompt starts only after compaction ends.
+      // The first compact summarized all existing history. Add enough new
+      // history to exceed the retained-tail budget so the second compact is
+      // guaranteed to enter the deterministic mocked summarizer rather than
+      // correctly returning a no-op.
+      const seedIndex = sse.events.length;
+      const seeded = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        { text: "Compaction fixture retained history. ".repeat(12_000) },
+      );
+      await sse.waitFor(
+        (ev) =>
+          ev.type === "turn.completed" &&
+          (ev.data as any)?.turnId === seeded.json.turnId,
+        seedIndex,
+      );
+      holdCompaction = true;
+      compactionStarted = makeDeferred();
+      finishCompaction = makeDeferred();
+      const compacting = jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/compact`,
+        { focus: "queue semantics" },
+      );
+      await compactionStarted.promise;
+      const duringCompaction = await jsonReq(
+        daemon.port,
+        password,
+        "GET",
+        `/api/sessions/${id}`,
+      );
+      assert.equal(duringCompaction.json.session.compacting, true);
+      const overlap = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/compact`,
+        {},
+      );
+      assert.equal(overlap.status, 409);
+      const competingMode = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/mode`,
+        { mode: "plan" },
+      );
+      assert.equal(competingMode.status, 409);
+      for (const [path, body] of [
+        ["edit-last-prompt", { text: "must not rewind during compaction" }],
+        ["undo", {}],
+        ["redo", {}],
+      ]) {
+        const mutation = await jsonReq(
+          daemon.port,
+          password,
+          "POST",
+          `/api/sessions/${id}/${path}`,
+          body,
+        );
+        assert.equal(mutation.status, 409, path);
+        assert.equal(mutation.json.error.code, "compaction_running", path);
+      }
+      const switchedWorkspace = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        "/api/sessions",
+        { workspace: ws2 },
+      );
+      assert.equal(switchedWorkspace.status, 201);
+      assert.notEqual(switchedWorkspace.json.session.id, id);
+      const queued = await jsonReq(
+        daemon.port,
+        password,
+        "POST",
+        `/api/sessions/${id}/input`,
+        { text: "after compaction" },
+      );
+      assert.equal(queued.json.queued, true);
+      assert.equal(seenPrompts.includes("after compaction"), false);
+      const eventIndex = sse.events.length;
+      finishCompaction.resolve();
+      const afterCompaction = await compacting;
+      assert.equal(afterCompaction.status, 200);
+      assert.equal(afterCompaction.json.session.id, id);
+      // The HTTP result captures state before compact()'s finally; verify the
+      // settled state below after the queued turn has drained.
+      await sse.waitFor(
+        (ev) =>
+          ev.type === "turn.completed" &&
+          (ev.data as any)?.turnId === queued.json.turnId,
+        eventIndex,
+      );
+      assert.ok(seenPrompts.includes("after compaction"));
+      const restored = await jsonReq(
+        daemon.port,
+        password,
+        "GET",
+        `/api/sessions/${id}`,
+      );
+      assert.equal(restored.json.session.compacting, false);
 
       // 9a. rewrite-prompt without configured provider -> 400 prompt_rewrite_failed
       const rewriteFail = await jsonReq(

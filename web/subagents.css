@@ -70,8 +70,8 @@
 }
 
 .sa-row.is-selected {
-  border-color: var(--accent, #6ea8fe);
-  background: var(--active, rgba(110, 168, 254, 0.1));
+  border-color: var(--brand, #f08a55);
+  background: var(--active, rgba(240, 138, 85, 0.1));
 }
 
 .sa-row[data-status="running"] {
@@ -179,7 +179,7 @@
 
 .sa-prompt {
   padding: 6px 8px;
-  border-left: 2px solid var(--accent, #6ea8fe);
+  border-left: 2px solid var(--brand, #f08a55);
   background: var(--surface-alt, rgba(255, 255, 255, 0.03));
   white-space: pre-wrap;
 }
@@ -261,7 +261,7 @@
 }
 
 .sa-diff-add {
-  color: var(--success, #7ee787);
+  color: var(--ok, #58cd78);
 }
 
 .sa-diff-del {
@@ -280,7 +280,7 @@
   height: 14px;
   border-radius: 7px;
   padding: 0 3px;
-  background: var(--accent, #6ea8fe);
+  background: var(--brand, #f08a55);
   color: var(--bg, #14161d);
   font-size: 9px;
   font-weight: 600;
@@ -289,7 +289,7 @@
 }
 
 .subagents-toggle.has-running {
-  color: var(--accent, #6ea8fe);
+  color: var(--brand, #f08a55);
 }
 
 @media (max-width: 900px) {

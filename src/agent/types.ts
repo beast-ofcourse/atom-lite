@@ -112,6 +112,7 @@ export type AgentEvent =
       tokens?: number | null;
       contextWindow?: number | null;
       percent?: number | null;
+      details?: ContextDetails;
     }
   | { type: "model_switched"; provider: string; model: string }
   | { type: "skill_loaded"; name: string }
@@ -422,6 +423,43 @@ export interface AgentSession {
   appendMessage(m: Message): void;
   appendEvent?(partial: Record<string, unknown>): unknown;
   flush?(): Promise<void> | void;
+}
+
+export interface ContextBreakdown {
+  systemPrompt: number;
+  projectInstructions: number;
+  toolDefinitions: number;
+  sessionMemory: number;
+  history: number;
+  reserveOutput: number;
+}
+
+export interface ContextCumulativeUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cost: number;
+  cacheHitRate?: number;
+  cumulativeCacheHitRate?: number;
+}
+
+export interface ContextCompactionPolicy {
+  /** Effective minimum input budget after reserving provider output tokens. */
+  inputBudgetTokens: number;
+  /** Effective occupancy threshold, including the configured safety buffer. */
+  scheduledAtPercent: number;
+  /** Whether summaries are scheduled in the background. */
+  background: boolean;
+}
+
+export interface ContextDetails {
+  used?: number;
+  window?: number;
+  reserveOutputTokens: number;
+  compaction: ContextCompactionPolicy;
+  breakdown: ContextBreakdown | null;
+  cumulative: ContextCumulativeUsage;
 }
 
 export interface ContextUsage {

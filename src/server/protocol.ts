@@ -1,4 +1,8 @@
-import type { AgentEvent, ContextUsage } from "../agent/types.js";
+import type {
+  AgentEvent,
+  ContextDetails,
+  ContextUsage,
+} from "../agent/types.js";
 import type { AgentTurnPhase } from "../agent/state-machine.js";
 import { clampVariantId } from "../providers/model-catalog.js";
 import type {
@@ -171,6 +175,7 @@ export type ApiErrorCode =
   | "conflict"
   | "session_locked"
   | "turn_running"
+  | "compaction_running"
   | "payload_too_large"
   | "internal_error"
   | "service_starting"
@@ -241,11 +246,14 @@ export interface SessionState {
   approvals: { mode: ApprovalMode; trusted: boolean };
   trusted: boolean;
   running: boolean;
+  /** Manual compaction excludes turns and configuration mutations. */
+  compacting?: boolean;
   turnId: string | null;
   phase?: AgentTurnPhase;
   goal: GoalState | null;
   goalHistory?: GoalHistoryEntry[];
   context?: ContextUsage;
+  contextDetails?: ContextDetails;
   usage?: SessionUsageSnapshot;
   createdAt?: string;
   updatedAt?: string;
