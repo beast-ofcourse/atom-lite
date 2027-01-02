@@ -299,6 +299,7 @@ export interface GoalMutationBody {
   criterionId?: string;
   constraints?: string;
   draft?: boolean;
+  autoStart?: boolean;
   force?: boolean;
   evidence?: string;
   criteriaEvidence?: Record<string, string>;

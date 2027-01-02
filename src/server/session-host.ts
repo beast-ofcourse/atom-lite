@@ -1708,7 +1708,7 @@ export class SessionHost implements SessionHostLike {
         await this.flushSessionSafe();
         this.emitSessionUpdated();
         let turnId: string | undefined;
-        if (!body.draft && !this._running) {
+        if (!body.draft && body.autoStart !== false && !this._running) {
           const started = await this.input({ text: statement });
           turnId = started.turnId;
         }

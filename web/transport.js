@@ -1190,14 +1190,27 @@ export function createDaemonTransport(options = {}) {
         return;
       }
 
+      case "goal":
       case "set_goal":
       case "set_goal_criteria":
       case "set_goal_constraints":
       case "goal_action": {
         if (!sid) return;
         let body;
-        if (message.type === "set_goal") {
-          body = { action: "set", statement: message.statement };
+        if (message.type === "goal" && message.body) {
+          body = message.body;
+        } else if (message.type === "set_goal") {
+          body = {
+            action: "set",
+            statement: message.statement,
+            ...(message.criteria !== undefined
+              ? { criteria: message.criteria }
+              : {}),
+            ...(message.constraints !== undefined
+              ? { constraints: message.constraints }
+              : {}),
+            ...(message.draft ? { draft: true } : {}),
+          };
         } else if (message.type === "set_goal_criteria") {
           body = { action: "criteria", criteria: message.criteria };
         } else if (message.type === "set_goal_constraints") {
@@ -1207,6 +1220,8 @@ export function createDaemonTransport(options = {}) {
             action: message.action,
             ...(message.force ? { force: true } : {}),
             ...(message.evidence ? { evidence: message.evidence } : {}),
+            ...(message.criterion ? { criterion: message.criterion } : {}),
+            ...(message.criterionId ? { criterionId: message.criterionId } : {}),
           };
         }
         const res = await apiFetch(`/api/sessions/${encSid}/goal`, {
@@ -1215,7 +1230,14 @@ export function createDaemonTransport(options = {}) {
         });
         if (res?.session) currentSession = res.session;
         const goal = res?.session?.goal ?? res?.goal ?? null;
-        emit({ type: "goal_state", goal });
+        emit({
+          type: "goal_state",
+          goal,
+          ...(res?.session?.goalHistory
+            ? { goalHistory: res.session.goalHistory }
+            : {}),
+          ...(res?.verification ? { verification: res.verification } : {}),
+        });
         return;
       }
 

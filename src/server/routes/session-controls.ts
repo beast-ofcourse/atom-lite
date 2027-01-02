@@ -151,6 +151,7 @@ function parseGoalBody(body: Record<string, unknown>): GoalMutationBody {
   const criterionId = optionalString(body, "criterionId");
   const constraints = optionalString(body, "constraints");
   const draft = optionalBoolean(body, "draft");
+  const autoStart = optionalBoolean(body, "autoStart");
   const force = optionalBoolean(body, "force");
   const evidence = optionalString(body, "evidence");
   const criteriaEvidence = optionalStringRecord(body, "criteriaEvidence");
@@ -162,6 +163,7 @@ function parseGoalBody(body: Record<string, unknown>): GoalMutationBody {
     ...(criterionId !== undefined ? { criterionId } : {}),
     ...(constraints !== undefined ? { constraints } : {}),
     ...(draft !== undefined ? { draft } : {}),
+    ...(autoStart !== undefined ? { autoStart } : {}),
     ...(force !== undefined ? { force } : {}),
     ...(evidence !== undefined ? { evidence } : {}),
     ...(criteriaEvidence !== undefined ? { criteriaEvidence } : {}),

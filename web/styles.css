@@ -771,9 +771,112 @@ body.sidebar-collapsed .sidebar {
   height: 16px;
 }
 
-.goal-criterion[data-status="completed"] .goal-mark {
+.goal-criterion[data-status="completed"] .goal-mark,
+.goal-criterion[data-status="passed"] .goal-mark {
   border-color: var(--ok);
   background: var(--ok);
+}
+
+.goal-criterion[data-status="failed"] .goal-mark {
+  border-color: var(--err);
+  background: var(--err);
+}
+
+.goal-criterion[data-status="running"] .goal-mark {
+  border-color: var(--accent);
+}
+
+.goal-criterion-check {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+  border: 1px solid var(--border);
+}
+
+.goal-findings {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.goal-finding {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.goal-finding[data-severity="P0"],
+.goal-finding[data-severity="P1"] {
+  color: var(--err);
+}
+
+.goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.goal-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, transparent);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.goal-btn-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.goal-btn-ghost {
+  border-color: transparent;
+  color: var(--text-dim);
+}
+
+.goal-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.goal-field-label {
+  font-size: var(--text-xs);
+  color: var(--text-dim);
+}
+
+.goal-field-input,
+.goal-field-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+}
+
+.goal-history {
+  margin: 8px 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
 }
 
 .goal-criterion-text {

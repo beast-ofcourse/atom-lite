@@ -176,3 +176,71 @@ test("panel rows never exceed the allocated width", () => {
     assert.ok(visibleWidth(row) <= 30);
   }
 });
+
+test("panel renders per-criterion live badges ([x]/[!] /[~]/[cmd]), open findings, draft phase, and history count", () => {
+  const panel = new GoalPanel(ansiTheme);
+  panel.setState({
+    id: "g_test",
+    revision: 3,
+    statement: "Harden auth",
+    criteria: ["typecheck", "unit tests", "docs"],
+    items: [
+      {
+        id: "c1",
+        text: "typecheck",
+        check: { kind: "command", command: "npm run typecheck" },
+        status: "passed",
+      },
+      {
+        id: "c2",
+        text: "unit tests",
+        check: { kind: "command", command: "npm test" },
+        status: "failed",
+      },
+      {
+        id: "c3",
+        text: "docs",
+        status: "running",
+      },
+    ],
+    phase: "needs_attention",
+    status: "active",
+    review: {
+      state: "exhausted",
+      attempts: 2,
+      lastVerdict: "NOT-YET",
+      rounds: [
+        {
+          round: 2,
+          verdict: "NOT-YET",
+          findings: [
+            {
+              severity: "P1",
+              file: "src/auth.ts",
+              line: 42,
+              issue: "missing null check",
+            },
+          ],
+          at: new Date().toISOString(),
+        },
+      ],
+    },
+    history: [
+      {
+        id: "g_prev",
+        statement: "Prior goal",
+        criteriaCount: 1,
+        provenance: "deterministic",
+        completedAt: new Date().toISOString(),
+      },
+    ],
+  });
+  const output = plain(panel, 60);
+  assert.match(output, /Status: needs_attention/);
+  assert.match(output, /\[x\] typecheck \[cmd\]/);
+  assert.match(output, /\[!\] unit tests \[cmd\]/);
+  assert.match(output, /\[~\] docs/);
+  assert.match(output, /Open findings:/);
+  assert.match(output, /\[P1\] src\/auth\.ts:42: missing null check/);
+  assert.match(output, /History: 1 completed/);
+});
