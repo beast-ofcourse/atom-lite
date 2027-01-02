@@ -8,8 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildGoalReviewPacket,
+  captureGitHeadAsync,
+  collectChangeEvidenceAsync,
   computeWorkFingerprint,
+  computeWorkFingerprintAsync,
   parseGoalVerdict,
+  runGoalChecks,
   validateGoalVerdict,
 } from "../../dist/runtime/goal-review.js";
 import { GoalStore } from "../../dist/runtime/goal.js";
@@ -364,4 +368,85 @@ test("work fingerprint tracks untracked files in a git workspace", () => {
   assert.equal(computeWorkFingerprint(dir), first);
   writeFileSync(file, "two");
   assert.notEqual(computeWorkFingerprint(dir), first);
+});
+
+test("work fingerprint and change evidence track commits between review rounds", async () => {
+  const version = spawnSync("git", ["--version"], { encoding: "utf8" });
+  if (version.status !== 0) return;
+  const dir = mkdtempSync(join(tmpdir(), "goal-fingerprint-commit-"));
+  const run = (...args: string[]) =>
+    spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  assert.equal(run("init", "-q").status, 0);
+  run("config", "user.email", "test@example.com");
+  run("config", "user.name", "Test User");
+  writeFileSync(join(dir, "app.txt"), "v1\n");
+  run("add", "app.txt");
+  assert.equal(run("commit", "-q", "-m", "initial").status, 0);
+
+  const baseHead = await captureGitHeadAsync(dir);
+  assert.ok(baseHead);
+  const fp1 = await computeWorkFingerprintAsync(dir, [], { baseHead });
+
+  // Commit a fix so working tree is completely clean again.
+  writeFileSync(join(dir, "app.txt"), "v2-fixed\n");
+  run("add", "app.txt");
+  assert.equal(run("commit", "-q", "-m", "fix bug").status, 0);
+
+  const fp2 = await computeWorkFingerprintAsync(dir, [], { baseHead });
+  assert.notEqual(fp2, fp1, "committing between rounds must change fingerprint");
+  assert.notEqual(computeWorkFingerprint(dir, [], baseHead), fp1);
+
+  const ev = await collectChangeEvidenceAsync(dir, [], { baseHead });
+  assert.ok(ev.currentHead && ev.currentHead !== baseHead);
+  assert.match(ev.changeEvidence, /fix bug/);
+  assert.match(ev.changeEvidence, /\+v2-fixed/);
+});
+
+test("validator matches criteria by stable id as well as text", () => {
+  const expected = [
+    { id: "c1", text: "All unit tests pass without regressions" },
+    { id: "c2", text: "Documentation is updated" },
+  ];
+  const result = validateGoalVerdict(
+    {
+      verdict: "PROMISE-DONE",
+      criteria: [
+        { id: "c1", met: true, evidence: "Tier-1 npm test exit 0" },
+        { id: "c2", criterion: "docs updated", met: true, evidence: "docs/goals.md:10" },
+      ],
+      findings: [],
+      summary: "verified by id",
+    },
+    expected,
+  );
+  assert.equal(result.verdict, "PROMISE-DONE");
+});
+
+test("runGoalChecks executes Tier-1 command criteria and streams results", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "goal-checks-"));
+  const store = new GoalStore();
+  store.set("Ship it", {
+    criteria: [
+      { text: "echo ok", check: { kind: "command", command: "echo check-pass" } },
+      { text: "must fail", check: { kind: "command", command: "echo check-boom >&2; exit 2" } },
+      { text: "semantic only" },
+    ],
+  });
+  const started: string[] = [];
+  const finished: string[] = [];
+  const res = await runGoalChecks({
+    workspace: dir,
+    items: store.get()!.items,
+    signal: new AbortController().signal,
+    onCriterionStart: (item) => started.push(item.id),
+    onCriterionResult: (item, r) => finished.push(`${item.id}:${r.passed}`),
+  });
+  assert.equal(res.ranCount, 2);
+  assert.equal(res.allPassed, false);
+  assert.deepEqual(started, ["c1", "c2"]);
+  assert.deepEqual(finished, ["c1:true", "c2:false"]);
+  assert.equal(res.results[0]?.exitCode, 0);
+  assert.match(res.results[0]?.outputTail ?? "", /check-pass/);
+  assert.equal(res.results[1]?.exitCode, 2);
+  assert.match(res.results[1]?.outputTail ?? "", /check-boom/);
 });

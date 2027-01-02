@@ -764,6 +764,8 @@ export async function createSessionRuntime(
       web: config.web,
       shell: config.shell,
       formatter: config.formatter,
+      timeoutSec: config.goal.reviewerTimeoutSec,
+      allowWeb: config.goal.reviewerAllowWeb,
       supportsVision: currentModelCapabilities?.supportsVision,
       limits: {
         maxParallelToolCalls: config.runtime.maxParallelToolCalls,
