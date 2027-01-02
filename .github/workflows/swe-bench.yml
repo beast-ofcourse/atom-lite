@@ -58,7 +58,7 @@ jobs:
       instances: ${{ steps.plan.outputs.instances }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install planner dependencies
@@ -182,7 +182,7 @@ jobs:
       SWE_INSTANCES: ${{ github.workspace }}/plan/instances.jsonl
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install SWE-bench harness
