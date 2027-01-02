@@ -1071,6 +1071,10 @@ test("Tier-1 deterministic checks fast-fail without LLM reviewer, then short-cir
 test("pause during in-flight review cancels reviewer and never overwrites paused with complete", async () => {
   const session = new MockSession();
   let resolveReviewer!: (val: string) => void;
+  let markEntered!: () => void;
+  const reviewerEntered = new Promise<void>((r) => {
+    markEntered = r;
+  });
   let sawAbort = false;
   const { controller } = createController({
     goalReviewer: async (_packet, signal) => {
@@ -1079,10 +1083,12 @@ test("pause during in-flight review cancels reviewer and never overwrites paused
       });
       return new Promise<string>((resolve) => {
         resolveReviewer = resolve;
+        markEntered();
       });
     },
   });
   controller.setGoal("Ship feature", session, { criteria: ["tests pass"] });
+  controller.getStore().requestCompletion("", { c1: "tests pass" });
 
   const gatePromise = controller.runReviewGate({
     session,
@@ -1093,8 +1099,7 @@ test("pause during in-flight review cancels reviewer and never overwrites paused
     budget: { localNudges: 0 },
   });
 
-  // Wait until reviewer has started, then pause the goal and deliver a late PROMISE-DONE.
-  await new Promise((r) => setTimeout(r, 40));
+  await reviewerEntered;
   controller.pauseGoal(session);
   resolveReviewer(passJson("late pass"));
 
@@ -1108,13 +1113,19 @@ test("pause during in-flight review cancels reviewer and never overwrites paused
 test("editing criteria during in-flight review discards stale PROMISE-DONE verdict", async () => {
   const session = new MockSession();
   let resolveReviewer!: (val: string) => void;
+  let markEntered!: () => void;
+  const reviewerEntered = new Promise<void>((r) => {
+    markEntered = r;
+  });
   const { controller } = createController({
     goalReviewer: async () =>
       new Promise<string>((resolve) => {
         resolveReviewer = resolve;
+        markEntered();
       }),
   });
   controller.setGoal("Ship feature", session, { criteria: ["tests pass"] });
+  controller.getStore().requestCompletion("", { c1: "tests pass" });
 
   const gatePromise = controller.runReviewGate({
     session,
@@ -1125,7 +1136,7 @@ test("editing criteria during in-flight review discards stale PROMISE-DONE verdi
     budget: { localNudges: 0 },
   });
 
-  await new Promise((r) => setTimeout(r, 40));
+  await reviewerEntered;
   // User adds a new criterion mid-review -> bumps revision.
   controller.addGoalCriterion("docs updated", session);
   resolveReviewer(passJson("stale pass for old criteria"));

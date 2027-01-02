@@ -465,3 +465,73 @@ test("runGoalChecks executes Tier-1 command criteria and streams results", async
   assert.equal(res.results[1]?.exitCode, 2);
   assert.match(res.results[1]?.outputTail ?? "", /check-boom/);
 });
+
+test("validator rejects cross-aliased criterion entry attempting to satisfy two criteria at once", () => {
+  const result = validateGoalVerdict(
+    {
+      verdict: "PROMISE-DONE",
+      criteria: [
+        {
+          id: "c2",
+          criterion: "tests pass",
+          met: true,
+          evidence: "only one crafted entry",
+        },
+      ],
+      findings: [],
+      summary: "crafted",
+    },
+    [
+      { id: "c1", text: "tests pass" },
+      { id: "c2", text: "docs updated" },
+    ],
+  );
+  assert.equal(result.verdict, "INCONCLUSIVE");
+  assert.match(result.reason ?? "", /ambiguous criterion entry/);
+});
+
+test("computeWorkFingerprintAsync hashes full file contents beyond 512 KiB", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "goal-large-fp-"));
+  const bigFile = join(dir, "big.bin");
+  const prefix = "a".repeat(600 * 1024);
+  writeFileSync(bigFile, prefix + "tail-v1");
+  const fp1 = await computeWorkFingerprintAsync(dir, [bigFile]);
+  writeFileSync(bigFile, prefix + "tail-v2");
+  const fp2 = await computeWorkFingerprintAsync(dir, [bigFile]);
+  assert.notEqual(
+    fp2,
+    fp1,
+    "edits beyond 512 KiB must still change the work fingerprint",
+  );
+});
+
+test("runGoalChecks escalates to SIGKILL when a timed-out check ignores SIGTERM", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "goal-check-sigkill-"));
+  const store = new GoalStore();
+  store.set("Timeout test", {
+    criteria: [
+      {
+        text: "ignores sigterm",
+        check: {
+          kind: "command",
+          command: "trap '' TERM; sleep 30",
+          timeoutMs: 120,
+        },
+      },
+    ],
+  });
+  const started = Date.now();
+  const res = await runGoalChecks({
+    workspace: dir,
+    items: store.get()!.items,
+    signal: new AbortController().signal,
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(res.allPassed, false);
+  assert.equal(res.results[0]?.timedOut, true);
+  assert.ok(
+    elapsed < 5_000,
+    `expected bounded escalation kill, took ${elapsed}ms`,
+  );
+});

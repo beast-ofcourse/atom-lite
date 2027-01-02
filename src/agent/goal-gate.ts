@@ -780,6 +780,9 @@ export class GoalGateController {
         finalText,
       );
       if (staleAfterFp) return staleAfterFp;
+      if (signal.aborted) {
+        throw new Error("USER_CANCELLED");
+      }
 
       const escalate = (
         round: number,
@@ -852,6 +855,9 @@ export class GoalGateController {
           changedList,
           { baseHead: currentGoal.baseHead, signal: verifyController.signal },
         );
+        if (verifyController.signal.aborted) {
+          throw new Error("aborted");
+        }
         const previousFindings = currentGoal.review?.rounds?.at(-1)?.findings;
         const packet = buildGoalReviewPacket({
           goal: currentGoal,

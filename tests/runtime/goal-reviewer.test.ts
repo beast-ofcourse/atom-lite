@@ -505,3 +505,103 @@ test("a compound git command is blocked inside the reviewer run", async () => {
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test("CodeMode execute scripts inside reviewer enforce the same strict read-only git allowlist", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "goal-reviewer-cm-"));
+  try {
+    writeFileSync(join(workspace, "a.txt"), "hello\n");
+    const marker = join(workspace, "pwned.txt");
+    const executeOutputs: string[] = [];
+    const provider = new FakeProvider(
+      [
+        {
+          toolCalls: [
+            {
+              id: "ex1",
+              name: "execute",
+              arguments: {
+                code: `
+                  let e1 = "";
+                  try {
+                    e1 = String(await tools.bash({ command: "git -c core.pager=touch diff" }));
+                  } catch (err) {
+                    e1 = String(err);
+                  }
+                  let e2 = "";
+                  try {
+                    e2 = String(await tools.bash({ command: "GIT_PAGER=touch git diff" }));
+                  } catch (err) {
+                    e2 = String(err);
+                  }
+                  const r3 = await tools.read({ path: "a.txt" });
+                  return { e1, e2, r3 };
+                `,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              id: "sv1",
+              name: SUBMIT_VERDICT_TOOL_NAME,
+              arguments: {
+                verdict: "PROMISE-DONE",
+                criteria: [
+                  {
+                    id: "c1",
+                    criterion: "a.txt contains hello",
+                    met: true,
+                    evidence: "a.txt:1 hello",
+                  },
+                ],
+                findings: [],
+                summary: "codemode verified read-only",
+              },
+            },
+          ],
+        },
+        { text: "done" },
+      ],
+      {
+        respond: (request) => {
+          for (const m of request.messages) {
+            if (m.role === "tool" && m.name === "execute") {
+              executeOutputs.push(m.content);
+            }
+          }
+          return undefined;
+        },
+      },
+    );
+    const spawner = createGoalReviewerSpawner({
+      provider,
+      workspace,
+      tools: [readTool, grepTool, globTool, bashTool],
+      backgroundTasks: new BackgroundTaskManager(),
+    });
+    const output = await spawner(
+      packet({
+        criteria: ["a.txt contains hello"],
+        criteriaItems: [{ id: "c1", text: "a.txt contains hello" }],
+      }),
+      new AbortController().signal,
+    );
+    const parsed = JSON.parse(output);
+    assert.equal(parsed.verdict, "PROMISE-DONE");
+    assert.ok(
+      executeOutputs.some((t) =>
+        /REVIEWER_BASH_BLOCKED|blocked by extension/.test(t),
+      ),
+      `expected blocked bash error in CodeMode output, got: ${executeOutputs.join("\n")}`,
+    );
+    assert.ok(
+      executeOutputs.some((t) => t.includes("1: hello")),
+      `expected CodeMode tools.read to succeed, got: ${executeOutputs.join("\n")}`,
+    );
+    assert.equal(readFileSync(join(workspace, "a.txt"), "utf8"), "hello\n");
+    assert.throws(() => readFileSync(marker, "utf8"));
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});

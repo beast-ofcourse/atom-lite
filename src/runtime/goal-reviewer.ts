@@ -44,6 +44,9 @@ const ALLOWED_GIT_SUBCOMMANDS = new Set([
 const FORBIDDEN_GIT_FLAGS = new Set([
   "-c",
   "-C",
+  "-p",
+  "--paginate",
+  "--bare",
   "--config-env",
   "--exec-path",
   "--git-dir",
@@ -125,8 +128,8 @@ export function reviewerBashAllowed(command: unknown): boolean {
   // Reject inline environment overrides (e.g. GIT_PAGER=... or FOO=1 git ...).
   if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0]!)) return false;
 
-  const binary = tokens[0]!.split("/").pop() ?? "";
-  if (binary !== "git") return false;
+  const binary = (tokens[0]!.split("/").pop() ?? "").toLowerCase();
+  if (binary !== "git" && binary !== "git.exe") return false;
 
   let index = 1;
   while (index < tokens.length && tokens[index] === "--no-pager") {
@@ -139,12 +142,19 @@ export function reviewerBashAllowed(command: unknown): boolean {
 
   for (let i = 1; i < tokens.length; i++) {
     const token = tokens[i]!;
-    if (FORBIDDEN_GIT_FLAGS.has(token)) return false;
-    const eqIdx = token.indexOf("=");
-    if (eqIdx > 0 && FORBIDDEN_GIT_FLAGS.has(token.slice(0, eqIdx))) {
+    const lower = token.toLowerCase();
+    if (FORBIDDEN_GIT_FLAGS.has(token) || FORBIDDEN_GIT_FLAGS.has(lower)) {
       return false;
     }
-    // Reject short-flag bundled -c<key>=<val> or -C<dir>.
+    const eqIdx = token.indexOf("=");
+    if (
+      eqIdx > 0 &&
+      (FORBIDDEN_GIT_FLAGS.has(token.slice(0, eqIdx)) ||
+        FORBIDDEN_GIT_FLAGS.has(lower.slice(0, eqIdx)))
+    ) {
+      return false;
+    }
+    // Reject short-flag bundled -c<key>=<val>, -C<dir>, or pre-subcommand -p.
     if (/^-[cC].+/.test(token)) return false;
   }
 
@@ -153,7 +163,8 @@ export function reviewerBashAllowed(command: unknown): boolean {
 
 /**
  * Wrap the `bash` tool directly so the strict read-only git allowlist is
- * enforced identically for BOTH direct tool calls AND CodeMode `execute` calls.
+ * enforced identically for BOTH direct tool calls AND CodeMode `execute` calls,
+ * and sanitize pager/external-diff environment variables before execution.
  */
 function wrapReviewerBashTool(bashTool: Tool): Tool {
   return {
@@ -165,8 +176,8 @@ function wrapReviewerBashTool(bashTool: Tool): Tool {
         "Read-only git inspection for goal review. Only `git [--no-pager] status|diff|log|show|rev-parse` is permitted.",
     },
     async execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
-      const cmd = (call.arguments as { command?: unknown } | undefined)
-        ?.command;
+      const args = (call.arguments ?? {}) as Record<string, unknown>;
+      const cmd = args.command;
       if (!reviewerBashAllowed(cmd)) {
         return {
           toolCallId: call.id,
@@ -176,7 +187,18 @@ function wrapReviewerBashTool(bashTool: Tool): Tool {
           isError: true,
         };
       }
-      return bashTool.execute(call, ctx);
+      // Neutralize any repo-local or inherited pager / external diff helpers.
+      const sanitizedCommand =
+        process.platform === "win32"
+          ? String(cmd).trim()
+          : `GIT_PAGER=cat PAGER=cat GIT_EXTERNAL_DIFF= GIT_CONFIG_NOSYSTEM=1 ${String(cmd).trim()}`;
+      return bashTool.execute(
+        {
+          ...call,
+          arguments: { ...args, command: sanitizedCommand },
+        },
+        ctx,
+      );
     },
   };
 }
@@ -481,8 +503,9 @@ export function createGoalReviewerSpawner(
               },
               { hasHandler: (event: string) => event === "tool_call" },
             ),
-            // Enable CodeMode over the filtered read-only toolset for fast batch exploration.
-            codeMode: { enabled: true, mode: "hybrid" },
+            // Enable CodeMode over the filtered read-only toolset for fast batch exploration,
+            // while keeping direct read-only tools and submit_verdict accessible.
+            codeMode: { enabled: true, mode: "direct" },
             supportsVision: deps.supportsVision,
             limits: deps.limits,
             web: deps.web,

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { GoalCriterion, GoalReviewVerdict, GoalState } from "./goal.js";
 
@@ -359,31 +359,74 @@ function runSingleCommandCheck(
 
     let timedOut = false;
     let settled = false;
+    let killEscalationTimer: ReturnType<typeof setTimeout> | undefined;
+    let hardDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const killChild = (): void => {
+    const sendTreeSignal = (sig: NodeJS.Signals): void => {
       if (!child.pid) return;
+      if (isWin) {
+        if (sig === "SIGKILL") {
+          spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], {
+            stdio: "ignore",
+          });
+        } else {
+          try {
+            child.kill(sig);
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
       try {
-        if (!isWin) process.kill(-child.pid, "SIGTERM");
-        else child.kill("SIGTERM");
+        process.kill(-child.pid, sig);
       } catch {
         try {
-          child.kill("SIGKILL");
+          child.kill(sig);
         } catch {
           // ignore
         }
       }
     };
 
+    const killChildWithEscalation = (forceResolveOnDeadline: boolean): void => {
+      sendTreeSignal("SIGTERM");
+      if (killEscalationTimer) return;
+      killEscalationTimer = setTimeout(() => {
+        sendTreeSignal("SIGKILL");
+        if (forceResolveOnDeadline) {
+          hardDeadlineTimer = setTimeout(() => {
+            finish(null, "check timed out and force-killed");
+          }, 500);
+          hardDeadlineTimer.unref?.();
+        }
+      }, 1_000);
+      killEscalationTimer.unref?.();
+    };
+
+    const clearTimers = (): void => {
+      clearTimeout(timer);
+      if (killEscalationTimer) {
+        clearTimeout(killEscalationTimer);
+        killEscalationTimer = undefined;
+      }
+      if (hardDeadlineTimer) {
+        clearTimeout(hardDeadlineTimer);
+        hardDeadlineTimer = undefined;
+      }
+    };
+
     const timer = setTimeout(() => {
       timedOut = true;
-      killChild();
+      killChildWithEscalation(true);
     }, timeoutMs);
+    timer.unref?.();
 
     const onAbort = (): void => {
-      killChild();
+      killChildWithEscalation(false);
       if (!settled) {
         settled = true;
-        clearTimeout(timer);
+        clearTimers();
         reject(new Error("USER_CANCELLED"));
       }
     };
@@ -392,7 +435,7 @@ function runSingleCommandCheck(
     const finish = (exitCode: number | null, errText?: string): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       signal.removeEventListener("abort", onAbort);
       const rawOutput =
         Buffer.concat(chunks).toString("utf8") +
@@ -644,29 +687,58 @@ function normalizeExpectedCriteria(
   );
 }
 
-function criterionEntry(
-  entries: GoalCriterionVerdict[],
-  expected: { id?: string; text: string },
-): GoalCriterionVerdict | undefined {
-  if (expected.id) {
-    const idKey = normalizeText(expected.id);
-    const byId = entries.find(
-      (entry) =>
-        (entry.id && normalizeText(entry.id) === idKey) ||
-        normalizeText(entry.criterion) === idKey,
-    );
-    if (byId) return byId;
+/**
+ * Canonicalize each submitted criterion entry onto at most ONE expected
+ * criterion index. Rejects cross-aliased entries (where `id` matches one
+ * expected criterion and `criterion` text matches a different one) as well as
+ * duplicate mappings to the same expected criterion, preventing forged passes.
+ */
+function mapEntriesToExpected(
+  entries: readonly GoalCriterionVerdict[],
+  expected: readonly { id?: string; text: string }[],
+): {
+  byExpectedIndex: Map<number, GoalCriterionVerdict>;
+  conflictReason?: string;
+} {
+  const byExpectedIndex = new Map<number, GoalCriterionVerdict>();
+  const idIndex = new Map<string, number>();
+  const textIndex = new Map<string, number>();
+  for (let i = 0; i < expected.length; i++) {
+    const exp = expected[i]!;
+    if (exp.id) idIndex.set(normalizeText(exp.id), i);
+    textIndex.set(normalizeText(exp.text), i);
   }
-  const textKey = normalizeText(expected.text);
-  return entries.find((entry) => normalizeText(entry.criterion) === textKey);
-}
 
-function criterionSatisfied(
-  entries: GoalCriterionVerdict[],
-  expected: { id?: string; text: string },
-): boolean {
-  const entry = criterionEntry(entries, expected);
-  return !!entry && entry.met === true && entry.evidence !== "";
+  for (const entry of entries) {
+    const idMatch = entry.id ? idIndex.get(normalizeText(entry.id)) : undefined;
+    const textMatch = entry.criterion
+      ? (textIndex.get(normalizeText(entry.criterion)) ??
+        idIndex.get(normalizeText(entry.criterion)))
+      : undefined;
+
+    if (
+      idMatch !== undefined &&
+      textMatch !== undefined &&
+      idMatch !== textMatch
+    ) {
+      return {
+        byExpectedIndex,
+        conflictReason: `ambiguous criterion entry: id "${entry.id}" conflicts with criterion "${entry.criterion}"`,
+      };
+    }
+
+    const canonical = idMatch ?? textMatch;
+    if (canonical === undefined) continue;
+    if (byExpectedIndex.has(canonical)) {
+      return {
+        byExpectedIndex,
+        conflictReason: "duplicate criterion entries",
+      };
+    }
+    byExpectedIndex.set(canonical, entry);
+  }
+
+  return { byExpectedIndex };
 }
 
 export function validateGoalVerdict(
@@ -717,9 +789,21 @@ export function validateGoalVerdict(
     };
   }
 
+  const mapped = mapEntriesToExpected(normalizedCriteria, expected);
+  if (mapped.conflictReason) {
+    return {
+      verdict: "INCONCLUSIVE",
+      criteria: normalizedCriteria,
+      findings,
+      summary,
+      reason: mapped.conflictReason,
+    };
+  }
+
   if (verdict === "PROMISE-DONE") {
-    for (const item of expected) {
-      const entry = criterionEntry(normalizedCriteria, item);
+    for (let i = 0; i < expected.length; i++) {
+      const item = expected[i]!;
+      const entry = mapped.byExpectedIndex.get(i);
       if (!entry) {
         return {
           verdict: "INCONCLUSIVE",
@@ -772,8 +856,11 @@ export function validateGoalVerdict(
   if (verdict === "NOT-YET") {
     const resultFindings = [...findings];
     if (resultFindings.length === 0) {
-      for (const item of expected) {
-        if (!criterionSatisfied(normalizedCriteria, item)) {
+      for (let i = 0; i < expected.length; i++) {
+        const item = expected[i]!;
+        const entry = mapped.byExpectedIndex.get(i);
+        const met = !!entry && entry.met === true && entry.evidence !== "";
+        if (!met) {
           resultFindings.push({
             severity: "P2",
             issue: `Criterion not met: ${item.text}`,
@@ -856,6 +943,61 @@ function hashPathsSync(
   }
 }
 
+function hashFileStreaming(
+  hash: ReturnType<typeof createHash>,
+  resolved: string,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stream = createReadStream(resolved);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve());
+    stream.on("error", reject);
+  });
+}
+
+function hashGitDiffStreaming(
+  hash: ReturnType<typeof createHash>,
+  workspace: string,
+  diffBase: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const child = spawn("git", ["-C", workspace, "diff", diffBase], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    }, 10_000);
+    timer.unref?.();
+    const onAbort = (): void => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdout?.on("data", (chunk: Buffer) => {
+      hash.update(chunk);
+    });
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    child.on("error", done);
+    child.on("close", done);
+  });
+}
+
 async function hashPathsAsync(
   hash: ReturnType<typeof createHash>,
   workspace: string,
@@ -866,9 +1008,8 @@ async function hashPathsAsync(
     try {
       const st = await stat(resolved);
       if (st.isFile()) {
-        const bytes = (await readFile(resolved)).subarray(0, 512 * 1024);
         hash.update(`content:${path}\0`);
-        hash.update(bytes);
+        await hashFileStreaming(hash, resolved);
         hash.update("\0");
       } else {
         hash.update(`missing:${path}\0`);
@@ -881,8 +1022,8 @@ async function hashPathsAsync(
 
 /**
  * Non-blocking work fingerprint that hashes git HEAD SHA, porcelain status,
- * diff against baseHead (or HEAD), and touched/untracked file contents.
- * Committing between review rounds always yields a distinct fingerprint.
+ * complete streaming diff against baseHead (or HEAD), and complete streaming
+ * file contents (no truncation blindspots).
  */
 export async function computeWorkFingerprintAsync(
   workspace: string,
@@ -911,11 +1052,6 @@ export async function computeWorkFingerprintAsync(
       opts?.baseHead && currentHead && opts.baseHead !== currentHead
         ? opts.baseHead
         : "HEAD";
-    const diffRes = await runGitAsync(
-      workspace,
-      ["diff", diffBase],
-      opts?.signal,
-    );
 
     const hash = createHash("sha256");
     hash.update("head\0");
@@ -930,7 +1066,7 @@ export async function computeWorkFingerprintAsync(
     hash.update("\0");
 
     hash.update("diff\0");
-    hash.update(diffRes.stdout.slice(0, 1_000_000));
+    await hashGitDiffStreaming(hash, workspace, diffBase, opts?.signal);
     hash.update("\0");
 
     await hashPathsAsync(
