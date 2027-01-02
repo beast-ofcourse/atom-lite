@@ -206,7 +206,9 @@ const goalActions = document.getElementById("goal-actions");
 const goalHistoryEl = document.getElementById("goal-history");
 const goalComposeOpenBtn = document.getElementById("goal-compose-open");
 const goalComposerForm = document.getElementById("goal-composer-form");
-const goalComposerStatement = document.getElementById("goal-composer-statement");
+const goalComposerStatement = document.getElementById(
+  "goal-composer-statement",
+);
 const goalComposerCriteria = document.getElementById("goal-composer-criteria");
 const goalComposerConstraints = document.getElementById(
   "goal-composer-constraints",
@@ -3091,7 +3093,8 @@ function renderGoal() {
   goalSection.hidden = !currentGoal;
   if (!currentGoal) return;
   const phase = currentGoal.phase ?? currentGoal.status ?? "active";
-  goalStatement.textContent = currentGoal.statement || "(draft — no statement yet)";
+  goalStatement.textContent =
+    currentGoal.statement || "(draft — no statement yet)";
   goalStatus.textContent = `Status: ${phase}`;
   goalStatus.dataset.status = phase;
   const items =
@@ -3188,8 +3191,11 @@ function renderGoal() {
     const resumeBtn = goalActions.querySelector('[data-goal-btn="resume"]');
     const verifyBtn = goalActions.querySelector('[data-goal-btn="verify"]');
     if (startBtn) startBtn.hidden = phase !== "draft";
-    if (pauseBtn) pauseBtn.hidden = phase === "paused" || phase === "complete" || phase === "draft";
-    if (resumeBtn) resumeBtn.hidden = phase !== "paused" && phase !== "needs_attention";
+    if (pauseBtn)
+      pauseBtn.hidden =
+        phase === "paused" || phase === "complete" || phase === "draft";
+    if (resumeBtn)
+      resumeBtn.hidden = phase !== "paused" && phase !== "needs_attention";
     if (verifyBtn) verifyBtn.hidden = phase === "complete" || phase === "draft";
   }
   if (goalHistoryEl) {
@@ -4621,7 +4627,7 @@ const COMMANDS = [
   {
     name: "goal",
     description:
-      "Goal: /goal <statement> [--criteria \"a;b\"] [--check \"cmd\"] [--draft] | pause | resume | start | verify | complete | clear | new",
+      'Goal: /goal <statement> [--criteria "a;b"] [--check "cmd"] [--draft] | pause | resume | start | verify | complete | clear | new',
     run(args) {
       const rest = String(args ?? "").trim();
       const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest);
@@ -4672,7 +4678,10 @@ const COMMANDS = [
           if (!tok.q && tok.v === "--check" && t + 1 < tokens.length) {
             const cmd = tokens[++t].v.trim();
             if (cmd) {
-              criteria.push({ text: cmd, check: { kind: "command", command: cmd } });
+              criteria.push({
+                text: cmd,
+                check: { kind: "command", command: cmd },
+              });
             }
             continue;
           }
@@ -4735,7 +4744,10 @@ const COMMANDS = [
         return;
       }
       if (first === "constraints") {
-        send({ type: "goal", body: { action: "constraints", constraints: value } });
+        send({
+          type: "goal",
+          body: { action: "constraints", constraints: value },
+        });
         return;
       }
       if (first === "complete") {
@@ -4755,7 +4767,10 @@ const COMMANDS = [
         first === "set" || first === "draft" || first === "--" ? value : rest;
       const parsed = parseSetArgs(rawBody, first === "draft");
       if (!parsed.statement) {
-        showToast("Usage: /goal <statement> [--criteria \"a;b\"] [--check \"cmd\"]", "warn");
+        showToast(
+          'Usage: /goal <statement> [--criteria "a;b"] [--check "cmd"]',
+          "warn",
+        );
         return;
       }
       send({

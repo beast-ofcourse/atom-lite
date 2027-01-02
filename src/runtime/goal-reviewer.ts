@@ -212,7 +212,8 @@ export function forcedReviewerPersona(
   }
   return {
     name: "reviewer",
-    description: "Independent read-only goal reviewer with CodeMode exploration",
+    description:
+      "Independent read-only goal reviewer with CodeMode exploration",
     mode: "primary",
     permissions: REVIEWER_FORCED_PERMISSIONS,
     body: REVIEWER_SYSTEM_INSTRUCTIONS,
@@ -315,7 +316,10 @@ function createSubmitVerdictTool(
       return {
         toolCallId: call.id,
         name: SUBMIT_VERDICT_TOOL_NAME,
-        content: JSON.stringify({ recorded: true, verdict: parsed.data.verdict }),
+        content: JSON.stringify({
+          recorded: true,
+          verdict: parsed.data.verdict,
+        }),
       };
     },
   };
@@ -379,11 +383,7 @@ export function buildGoalReviewPrompt(packet: GoalReviewPacket): string {
     );
   }
 
-  sections.push(
-    "",
-    "## Agent final claim (UNTRUSTED)",
-    packet.finalClaim,
-  );
+  sections.push("", "## Agent final claim (UNTRUSTED)", packet.finalClaim);
 
   if (
     packet.criteriaEvidence &&
@@ -398,11 +398,7 @@ export function buildGoalReviewPrompt(packet: GoalReviewPacket): string {
     );
   }
 
-  sections.push(
-    "",
-    "## Workspace change evidence",
-    packet.changeEvidence,
-  );
+  sections.push("", "## Workspace change evidence", packet.changeEvidence);
 
   return sections.join("\n");
 }

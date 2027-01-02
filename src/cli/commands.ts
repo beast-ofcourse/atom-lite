@@ -625,7 +625,7 @@ export function createCommandRegistry(
     description: "set or control the session goal",
     category: "Agent",
     argumentHint:
-      "[<statement> [--criteria \"a;b\"] [--check \"cmd\"] [--constraints \"...\"] [--draft] | criteria | constraints | pause | resume | start | verify | complete | clear | history | new | status]",
+      '[<statement> [--criteria "a;b"] [--check "cmd"] [--constraints "..."] [--draft] | criteria | constraints | pause | resume | start | verify | complete | clear | history | new | status]',
     run(ctx, args) {
       const runtime = ctx.runtime;
       if (!runtime || typeof runtime.getGoal !== "function") {
@@ -646,13 +646,11 @@ export function createCommandRegistry(
           );
           break;
         case "history":
-          ctx.appendLine(
-            formatGoalHistory(runtime.getGoalHistory?.() ?? []),
-          );
+          ctx.appendLine(formatGoalHistory(runtime.getGoalHistory?.() ?? []));
           break;
         case "compose":
           ctx.appendLine(
-            "Use /goal <statement> --criteria \"...\" --check \"...\" --constraints \"...\" or run in interactive TUI/Web for the goal composer.",
+            'Use /goal <statement> --criteria "..." --check "..." --constraints "..." or run in interactive TUI/Web for the goal composer.',
           );
           return;
         case "set":

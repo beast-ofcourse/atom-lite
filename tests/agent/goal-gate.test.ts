@@ -523,7 +523,9 @@ test("runReviewGate nudges up to 3 times on unmet local criteria, then delivers 
     assert.equal(budget.localNudges, i);
     // Goal feedback is persisted as a typed marker event, never polluting human session.messages.
     assert.equal(session.messages.length, 0);
-    const feedbackEvents = session.events.filter((e) => e.type === "goal_feedback");
+    const feedbackEvents = session.events.filter(
+      (e) => e.type === "goal_feedback",
+    );
     assert.equal(feedbackEvents.length, i);
     const last = feedbackEvents[feedbackEvents.length - 1]!;
     assert.equal(last.kind, "nudge");
@@ -664,7 +666,9 @@ test("runReviewGate NOT-YET injects findings; unchanged fingerprint escalates wi
   assert.equal(controller.getGoal()?.review?.lastVerdict, "NOT-YET");
 
   assert.equal(session.messages.length, 0);
-  const feedbackEvents = session.events.filter((e) => e.type === "goal_feedback");
+  const feedbackEvents = session.events.filter(
+    (e) => e.type === "goal_feedback",
+  );
   assert.equal(feedbackEvents.length, 1);
   const injected = String(feedbackEvents[0]!.content);
   assert.match(injected, /Independent goal review round 1 returned NOT-YET/);
@@ -1012,7 +1016,10 @@ test("Tier-1 deterministic checks fast-fail without LLM reviewer, then short-cir
     criteria: [
       {
         text: "ready flag exists",
-        check: { kind: "command", command: `test -f ${JSON.stringify(marker)}` },
+        check: {
+          kind: "command",
+          command: `test -f ${JSON.stringify(marker)}`,
+        },
       },
     ],
   });
@@ -1049,7 +1056,11 @@ test("Tier-1 deterministic checks fast-fail without LLM reviewer, then short-cir
     bashCommands: [],
     budget,
   });
-  assert.equal(reviewerCalls, 0, "all-check goal with no constraints short-circuits");
+  assert.equal(
+    reviewerCalls,
+    0,
+    "all-check goal with no constraints short-circuits",
+  );
   assert.equal(r2.action, "deliver");
   assert.match(r2.text, /Goal verified: All 1 deterministic check/);
   assert.equal(controller.getGoal()?.phase, "complete");

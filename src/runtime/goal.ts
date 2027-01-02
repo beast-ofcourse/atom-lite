@@ -16,20 +16,12 @@ export const GOAL_PHASES = [
 export type GoalPhase = (typeof GOAL_PHASES)[number];
 
 export type GoalReviewStateName =
-  | "armed"
-  | "verifying"
-  | "passed"
-  | "exhausted"
-  | "forced"
-  | "user-completed";
+  "armed" | "verifying" | "passed" | "exhausted" | "forced" | "user-completed";
 
 export type GoalReviewVerdict = "PROMISE-DONE" | "NOT-YET" | "INCONCLUSIVE";
 
 export type GoalCompletionProvenance =
-  | "reviewed"
-  | "deterministic"
-  | "user-completed"
-  | "forced";
+  "reviewed" | "deterministic" | "user-completed" | "forced";
 
 export type GoalCriterionStatus = "pending" | "running" | "passed" | "failed";
 
@@ -551,7 +543,8 @@ function normalizeHistoryEntry(value: unknown): GoalHistoryEntry | null {
     PROVENANCES.has(rec.provenance as GoalCompletionProvenance)
       ? (rec.provenance as GoalCompletionProvenance)
       : "reviewed";
-  const completedAt = trimmedString(rec.completedAt) ?? new Date().toISOString();
+  const completedAt =
+    trimmedString(rec.completedAt) ?? new Date().toISOString();
   const summary = trimmedString(rec.summary);
   return {
     id,
@@ -616,7 +609,9 @@ export class GoalStore {
       items,
       phase: this.state.phase,
       status: statusFromPhase(this.state.phase),
-      ...(this.state.constraints ? { constraints: this.state.constraints } : {}),
+      ...(this.state.constraints
+        ? { constraints: this.state.constraints }
+        : {}),
       ...(this.state.baseHead ? { baseHead: this.state.baseHead } : {}),
       ...(this.history.length > 0
         ? { history: this.history.map((entry) => ({ ...entry })) }
@@ -657,7 +652,11 @@ export class GoalStore {
   }
 
   private archiveIfCompleted(): void {
-    if (!this.state || this.state.phase !== "complete" || !this.state.statement) {
+    if (
+      !this.state ||
+      this.state.phase !== "complete" ||
+      !this.state.statement
+    ) {
       return;
     }
     const provenance: GoalCompletionProvenance =
@@ -723,8 +722,7 @@ export class GoalStore {
           ? this.state?.constraints
           : undefined;
 
-    const phase: GoalPhase =
-      opts?.draft || !nextStatement ? "draft" : "active";
+    const phase: GoalPhase = opts?.draft || !nextStatement ? "draft" : "active";
     const id = wasComplete || !this.state ? newGoalId() : this.state.id;
     const revision = (this.state?.revision ?? 0) + 1;
     const baseHead =
@@ -754,7 +752,11 @@ export class GoalStore {
     }
   }
 
-  start(baseHead?: string): { ok: boolean; error?: string; goal: GoalState | null } {
+  start(baseHead?: string): {
+    ok: boolean;
+    error?: string;
+    goal: GoalState | null;
+  } {
     if (!this.state) {
       return { ok: false, error: "no goal set", goal: null };
     }
@@ -784,13 +786,14 @@ export class GoalStore {
     const existing = this.state?.items ?? [];
     const items = buildCriteriaItems(values, existing);
     const hasStatement = Boolean(this.state?.statement);
-    const nextPhase: GoalPhase = !this.state || !hasStatement
-      ? "draft"
-      : this.state.phase === "paused"
-        ? "paused"
-        : this.state.phase === "draft"
-          ? "draft"
-          : "active";
+    const nextPhase: GoalPhase =
+      !this.state || !hasStatement
+        ? "draft"
+        : this.state.phase === "paused"
+          ? "paused"
+          : this.state.phase === "draft"
+            ? "draft"
+            : "active";
     const revision = (this.state?.revision ?? 0) + 1;
     // Contract changed: invalidate stale review verdict/fingerprint so the new criteria are verified.
     const nextReview =
@@ -804,7 +807,9 @@ export class GoalStore {
       items,
       phase: nextPhase,
       status: statusFromPhase(nextPhase),
-      ...(this.state?.constraints ? { constraints: this.state.constraints } : {}),
+      ...(this.state?.constraints
+        ? { constraints: this.state.constraints }
+        : {}),
       ...(this.state?.baseHead ? { baseHead: this.state.baseHead } : {}),
       ...(nextReview ? { review: nextReview } : {}),
     };
@@ -822,7 +827,10 @@ export class GoalStore {
     return this.setCriteria([...existing, input]);
   }
 
-  removeCriterion(idOrText: string): { removed: boolean; goal: GoalState | null } {
+  removeCriterion(idOrText: string): {
+    removed: boolean;
+    goal: GoalState | null;
+  } {
     if (!this.state) return { removed: false, goal: null };
     const key = normalizeLine(idOrText).toLowerCase();
     const filtered = this.state.items.filter(
@@ -846,13 +854,14 @@ export class GoalStore {
   setConstraints(value: string): GoalState {
     const constraints = normalizeLine(value);
     const hasStatement = Boolean(this.state?.statement);
-    const nextPhase: GoalPhase = !this.state || !hasStatement
-      ? "draft"
-      : this.state.phase === "paused"
-        ? "paused"
-        : this.state.phase === "draft"
-          ? "draft"
-          : "active";
+    const nextPhase: GoalPhase =
+      !this.state || !hasStatement
+        ? "draft"
+        : this.state.phase === "paused"
+          ? "paused"
+          : this.state.phase === "draft"
+            ? "draft"
+            : "active";
     const revision = (this.state?.revision ?? 0) + 1;
     const nextReview =
       this.state?.review !== undefined ? freshReviewState() : undefined;
@@ -878,7 +887,12 @@ export class GoalStore {
     update: Partial<
       Pick<
         GoalCriterion,
-        "status" | "evidence" | "source" | "checkedAt" | "exitCode" | "durationMs"
+        | "status"
+        | "evidence"
+        | "source"
+        | "checkedAt"
+        | "exitCode"
+        | "durationMs"
       >
     >,
   ): GoalState | null {
@@ -957,8 +971,7 @@ export class GoalStore {
     summary?: string;
   }): GoalState | null {
     if (!this.state) return null;
-    const provenance: GoalCompletionProvenance =
-      opts?.provenance ?? "reviewed";
+    const provenance: GoalCompletionProvenance = opts?.provenance ?? "reviewed";
     const reviewState: GoalReviewStateName =
       provenance === "forced"
         ? "forced"
@@ -1020,7 +1033,10 @@ export class GoalStore {
       ...patch,
       updatedAt: new Date().toISOString(),
     };
-    if (review.rounds && review.rounds.length > MAX_GOAL_REVIEW_HISTORY_ROUNDS) {
+    if (
+      review.rounds &&
+      review.rounds.length > MAX_GOAL_REVIEW_HISTORY_ROUNDS
+    ) {
       review.rounds = review.rounds.slice(-MAX_GOAL_REVIEW_HISTORY_ROUNDS);
     }
     const record = review as unknown as Record<string, unknown>;
@@ -1225,9 +1241,7 @@ export class GoalStore {
       this.state.review?.pendingEvidence ||
       this.state.review?.pendingCriteriaEvidence
     ) {
-      lines.push(
-        "Completion has been requested and is pending verification.",
-      );
+      lines.push("Completion has been requested and is pending verification.");
     }
     const lastRound = this.state.review?.rounds?.at(-1);
     if (
@@ -1379,10 +1393,7 @@ export function checkGoalCompletion(
   for (const item of items) {
     if (item.status === "passed") continue;
     if (opts?.skipCommandChecks && item.check) continue;
-    if (
-      byKey.has(normalized(item.id)) ||
-      byKey.has(normalized(item.text))
-    ) {
+    if (byKey.has(normalized(item.id)) || byKey.has(normalized(item.text))) {
       continue;
     }
     if (criterionSatisfied(item.text, evidence)) continue;
@@ -1480,7 +1491,7 @@ function parseInlineGoalFlags(raw: string): {
 }
 
 export const GOAL_COMMAND_USAGE =
-  "usage: /goal <statement> [--criteria \"a; b\"] [--check \"cmd\"] [--constraints \"...\"] [--draft] | criteria <list> | add-criterion <text> [--check <cmd>] | rm-criterion <id> | constraints [text] | pause | resume | start | verify | complete [--force] [evidence] | clear | history | new | status";
+  'usage: /goal <statement> [--criteria "a; b"] [--check "cmd"] [--constraints "..."] [--draft] | criteria <list> | add-criterion <text> [--check <cmd>] | rm-criterion <id> | constraints [text] | pause | resume | start | verify | complete [--force] [evidence] | clear | history | new | status';
 
 const SINGLE_WORD_VERBS = new Set([
   "status",
@@ -1530,7 +1541,8 @@ export function parseGoalCommand(args?: string): ParsedGoalCommand {
   if (firstLower === "--") {
     if (!rest) return { kind: "error", message: GOAL_COMMAND_USAGE };
     const parsed = parseInlineGoalFlags(rest);
-    if (!parsed.statement) return { kind: "error", message: GOAL_COMMAND_USAGE };
+    if (!parsed.statement)
+      return { kind: "error", message: GOAL_COMMAND_USAGE };
     return {
       kind: "set",
       statement: parsed.statement,
@@ -1545,7 +1557,8 @@ export function parseGoalCommand(args?: string): ParsedGoalCommand {
   if (firstLower === "set" || firstLower === "draft") {
     if (!rest) return { kind: "error", message: GOAL_COMMAND_USAGE };
     const parsed = parseInlineGoalFlags(rest);
-    if (!parsed.statement) return { kind: "error", message: GOAL_COMMAND_USAGE };
+    if (!parsed.statement)
+      return { kind: "error", message: GOAL_COMMAND_USAGE };
     return {
       kind: "set",
       statement: parsed.statement,
@@ -1571,9 +1584,7 @@ export function parseGoalCommand(args?: string): ParsedGoalCommand {
     const checkMatch = /^([\s\S]*?)\s+--check\s+([\s\S]+)$/.exec(rest);
     if (checkMatch) {
       const label = normalizeLine(checkMatch[1]);
-      const cmd = normalizeLine(
-        checkMatch[2]!.replace(/^["']|["']$/g, ""),
-      );
+      const cmd = normalizeLine(checkMatch[2]!.replace(/^["']|["']$/g, ""));
       if (!cmd) return { kind: "error", message: GOAL_COMMAND_USAGE };
       return {
         kind: "add_criterion",
@@ -1676,10 +1687,7 @@ export function formatGoalStatus(
       "Draft goal: add criteria/constraints or run /goal start (or /goal <statement>) to begin.",
     );
   }
-  if (
-    goal.phase === "needs_attention" ||
-    goal.review?.state === "exhausted"
-  ) {
+  if (goal.phase === "needs_attention" || goal.review?.state === "exhausted") {
     lines.push(
       "Review exhausted: /goal resume re-verifies, /goal verify re-checks now, /goal complete accepts, /goal clear drops",
     );

@@ -236,9 +236,9 @@ export class GoalGateController {
     const lastRound = goal.review?.rounds?.at(-1);
     const blockingFinding =
       lastRound && lastRound.verdict !== "PROMISE-DONE"
-        ? lastRound.findings?.find(
+        ? (lastRound.findings?.find(
             (f) => f.severity === "P0" || f.severity === "P1",
-          ) ?? lastRound.findings?.[0]
+          ) ?? lastRound.findings?.[0])
         : undefined;
     const failedItem = goal.items.find((i) => i.status === "failed");
     const pendingItem = goal.items.find((i) => i.status === "pending");
@@ -487,7 +487,11 @@ export class GoalGateController {
       );
       if (!match) continue;
       // Preserve trusted deterministic check pass unless reviewer explicitly failed it.
-      if (item.source === "deterministic" && item.status === "passed" && match.met) {
+      if (
+        item.source === "deterministic" &&
+        item.status === "passed" &&
+        match.met
+      ) {
         continue;
       }
       this.goalStore.updateCriterionStatus(item.id, {
@@ -766,10 +770,7 @@ export class GoalGateController {
       const changedList = [...changedPaths];
       const fingerprint = await computeWorkFingerprintAsync(
         this.workspace,
-        [
-          ...changedList,
-          ...bashCommands.map((command) => `bash:${command}`),
-        ],
+        [...changedList, ...bashCommands.map((command) => `bash:${command}`)],
         { baseHead: currentGoal.baseHead, signal: verifyController.signal },
       );
 
@@ -990,7 +991,10 @@ export class GoalGateController {
           action: "deliver",
           text:
             finalText +
-            goalReviewExhaustedText(round, validated.summary || validated.reason),
+            goalReviewExhaustedText(
+              round,
+              validated.summary || validated.reason,
+            ),
         };
       }
       appendGoalFeedback(
@@ -1022,7 +1026,12 @@ export class GoalGateController {
   }> {
     const goal = this.goalStore.get();
     if (!goal) {
-      return { ok: false, verdict: "UNAVAILABLE", summary: "no goal set", goal: null };
+      return {
+        ok: false,
+        verdict: "UNAVAILABLE",
+        summary: "no goal set",
+        goal: null,
+      };
     }
     if (!goal.statement) {
       return {
@@ -1033,7 +1042,10 @@ export class GoalGateController {
       };
     }
     // Temporarily ensure goal is armed for an explicit user verification request.
-    if (goal.phase === "needs_attention" || goal.review?.state === "exhausted") {
+    if (
+      goal.phase === "needs_attention" ||
+      goal.review?.state === "exhausted"
+    ) {
       this.goalStore.rearmReview();
     } else if (goal.phase === "draft") {
       this.goalStore.start();
@@ -1060,7 +1072,10 @@ export class GoalGateController {
       signal,
       changedPaths: [],
       bashCommands: [],
-      budget: { localNudges: MAX_GOAL_LOCAL_NUDGES, checkFixRounds: this.maxCheckFixRounds },
+      budget: {
+        localNudges: MAX_GOAL_LOCAL_NUDGES,
+        checkFixRounds: this.maxCheckFixRounds,
+      },
     });
     const after = this.goalStore.get();
     if (after?.phase === "complete") {
@@ -1076,7 +1091,9 @@ export class GoalGateController {
       verdict: after?.review?.lastVerdict ?? "NOT-YET",
       summary:
         after?.review?.lastSummary ??
-        (decision.action === "deliver" ? decision.text.trim() : "Verification did not pass"),
+        (decision.action === "deliver"
+          ? decision.text.trim()
+          : "Verification did not pass"),
       goal: after,
     };
   }

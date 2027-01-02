@@ -3,11 +3,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type {
-  GoalCriterion,
-  GoalReviewVerdict,
-  GoalState,
-} from "./goal.js";
+import type { GoalCriterion, GoalReviewVerdict, GoalState } from "./goal.js";
 
 export interface GoalCriterionVerdict {
   id?: string;
@@ -117,8 +113,7 @@ export function buildGoalReviewPacket(input: {
     ...(criteriaItems ? { criteriaItems } : {}),
     ...(input.goal.constraints ? { constraints: input.goal.constraints } : {}),
     finalClaim: input.finalClaim,
-    ...(input.criteriaEvidence &&
-    Object.keys(input.criteriaEvidence).length > 0
+    ...(input.criteriaEvidence && Object.keys(input.criteriaEvidence).length > 0
       ? { criteriaEvidence: { ...input.criteriaEvidence } }
       : {}),
     changeEvidence: input.changeEvidence,
@@ -198,7 +193,9 @@ export async function collectChangeEvidenceAsync(
   }
 
   const headRes = await runGitAsync(workspace, ["rev-parse", "HEAD"], signal);
-  const currentHead = headRes.ok ? headRes.stdout.trim() || undefined : undefined;
+  const currentHead = headRes.ok
+    ? headRes.stdout.trim() || undefined
+    : undefined;
   const diffBase =
     opts?.baseHead && currentHead && opts.baseHead !== currentHead
       ? opts.baseHead
@@ -214,11 +211,7 @@ export async function collectChangeEvidenceAsync(
         )
       : Promise.resolve({ ok: false, stdout: "" }),
     runGitAsync(workspace, ["diff", "--stat", diffBase], signal),
-    runGitAsync(
-      workspace,
-      ["diff", "--no-color", "-U3", diffBase],
-      signal,
-    ),
+    runGitAsync(workspace, ["diff", "--no-color", "-U3", diffBase], signal),
   ]);
 
   const parts: string[] = [];
@@ -341,8 +334,7 @@ function runSingleCommandCheck(
     const startedAt = Date.now();
     const isWin = process.platform === "win32";
     const shell =
-      shellPath ||
-      (isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh");
+      shellPath || (isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh");
     const args = isWin ? ["/d", "/s", "/c", command] : ["-lc", command];
 
     const child = spawn(shell, args, {
@@ -443,9 +435,7 @@ export interface RunGoalChecksOptions {
  * so workspace tests/builds never contend on locks, streaming per-criterion
  * updates live.
  */
-export async function runGoalChecks(
-  options: RunGoalChecksOptions,
-): Promise<{
+export async function runGoalChecks(options: RunGoalChecksOptions): Promise<{
   results: GoalCheckResult[];
   allPassed: boolean;
   ranCount: number;
@@ -985,10 +975,14 @@ export function computeWorkFingerprint(
 
     const hash = createHash("sha256");
 
-    const headResult = spawnSync("git", ["-C", workspace, "rev-parse", "HEAD"], {
-      timeout: 5000,
-      encoding: "utf8",
-    });
+    const headResult = spawnSync(
+      "git",
+      ["-C", workspace, "rev-parse", "HEAD"],
+      {
+        timeout: 5000,
+        encoding: "utf8",
+      },
+    );
     const currentHead =
       headResult.status === 0 && typeof headResult.stdout === "string"
         ? headResult.stdout.trim()
@@ -1022,7 +1016,11 @@ export function computeWorkFingerprint(
     hash.update(diffText.slice(0, 1_000_000));
     hash.update("\0");
 
-    hashPathsSync(hash, workspace, collectStatusPaths(statusLines, changedPaths));
+    hashPathsSync(
+      hash,
+      workspace,
+      collectStatusPaths(statusLines, changedPaths),
+    );
 
     return hash.digest("hex");
   } catch {

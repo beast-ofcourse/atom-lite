@@ -393,7 +393,11 @@ test("work fingerprint and change evidence track commits between review rounds",
   assert.equal(run("commit", "-q", "-m", "fix bug").status, 0);
 
   const fp2 = await computeWorkFingerprintAsync(dir, [], { baseHead });
-  assert.notEqual(fp2, fp1, "committing between rounds must change fingerprint");
+  assert.notEqual(
+    fp2,
+    fp1,
+    "committing between rounds must change fingerprint",
+  );
   assert.notEqual(computeWorkFingerprint(dir, [], baseHead), fp1);
 
   const ev = await collectChangeEvidenceAsync(dir, [], { baseHead });
@@ -412,7 +416,12 @@ test("validator matches criteria by stable id as well as text", () => {
       verdict: "PROMISE-DONE",
       criteria: [
         { id: "c1", met: true, evidence: "Tier-1 npm test exit 0" },
-        { id: "c2", criterion: "docs updated", met: true, evidence: "docs/goals.md:10" },
+        {
+          id: "c2",
+          criterion: "docs updated",
+          met: true,
+          evidence: "docs/goals.md:10",
+        },
       ],
       findings: [],
       summary: "verified by id",
@@ -427,8 +436,14 @@ test("runGoalChecks executes Tier-1 command criteria and streams results", async
   const store = new GoalStore();
   store.set("Ship it", {
     criteria: [
-      { text: "echo ok", check: { kind: "command", command: "echo check-pass" } },
-      { text: "must fail", check: { kind: "command", command: "echo check-boom >&2; exit 2" } },
+      {
+        text: "echo ok",
+        check: { kind: "command", command: "echo check-pass" },
+      },
+      {
+        text: "must fail",
+        check: { kind: "command", command: "echo check-boom >&2; exit 2" },
+      },
       { text: "semantic only" },
     ],
   });

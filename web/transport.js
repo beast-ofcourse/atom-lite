@@ -1221,7 +1221,9 @@ export function createDaemonTransport(options = {}) {
             ...(message.force ? { force: true } : {}),
             ...(message.evidence ? { evidence: message.evidence } : {}),
             ...(message.criterion ? { criterion: message.criterion } : {}),
-            ...(message.criterionId ? { criterionId: message.criterionId } : {}),
+            ...(message.criterionId
+              ? { criterionId: message.criterionId }
+              : {}),
           };
         }
         const res = await apiFetch(`/api/sessions/${encSid}/goal`, {

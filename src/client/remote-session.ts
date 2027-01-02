@@ -81,9 +81,7 @@ function cloneGoal(goal: GoalState | null): GoalState | null {
           },
         }
       : {}),
-    ...(goal.history
-      ? { history: goal.history.map((h) => ({ ...h })) }
-      : {}),
+    ...(goal.history ? { history: goal.history.map((h) => ({ ...h })) } : {}),
   };
 }
 

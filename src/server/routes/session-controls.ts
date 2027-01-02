@@ -1,10 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_ATTACHMENT_BODY_BYTES } from "../../service/protocol.js";
 import { DaemonHttpError, type DaemonRouteDeps } from "../interfaces.js";
-import type {
-  AttachmentUploadBody,
-  GoalMutationBody,
-} from "../protocol.js";
+import type { AttachmentUploadBody, GoalMutationBody } from "../protocol.js";
 import type { GoalCriterionInput } from "../../runtime/goal.js";
 import {
   decodeSegment,
@@ -58,7 +55,9 @@ function parseCriterionInput(
   }
   const out: GoalCriterionInput = {
     text: rec.text,
-    ...(typeof rec.id === "string" && rec.id.trim() ? { id: rec.id.trim() } : {}),
+    ...(typeof rec.id === "string" && rec.id.trim()
+      ? { id: rec.id.trim() }
+      : {}),
   };
   if (rec.check !== undefined) {
     if (

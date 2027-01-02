@@ -3,7 +3,9 @@
 Run `atom-lite` in a project to open the full-screen terminal interface.
 
 ```text
-atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID]
+atom-lite [task] [--provider NAME] [--model MODEL] [--goal STATEMENT]
+          [--criteria LIST] [--check CMD] [--constraints TEXT]
+          [--continue] [--session ID]
           [--list-sessions] [--search-sessions QUERY] [--no-tools] [--json]
           [--mode json] [-p] [--no-session] [--standalone] [--server URL]
           [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE]
@@ -26,6 +28,10 @@ atom-lite export [session-id] [--format md|json|html] [--out path] [--force] [--
 | `task`                            | One-shot task; the agent runs it and exits.                                                                                                                                                                                                     |
 | `--provider NAME`                 | Select a provider profile.                                                                                                                                                                                                                      |
 | `--model MODEL`                   | Override the model for this run.                                                                                                                                                                                                                |
+| `--goal STATEMENT`                | Attach a goal contract for a headless run and verify it before exit (`0` if complete, `2` if unverified / `needs_attention`).                                                                                                                   |
+| `--criteria LIST`                 | Semicolon- or newline-separated success criteria for `--goal` (supports inline `[cmd: <command>]`). Repeatable.                                                                                                                                 |
+| `--check CMD`                     | Attach a Tier-1 deterministic command check criterion to `--goal`. Repeatable.                                                                                                                                                                  |
+| `--constraints TEXT`              | Optional constraints for `--goal`.                                                                                                                                                                                                              |
 | `--continue`                      | Resume the most recent session in this workspace.                                                                                                                                                                                               |
 | `--session ID`                    | Resume a specific session.                                                                                                                                                                                                                      |
 | `--list-sessions`                 | Print the session index and exit.                                                                                                                                                                                                               |

@@ -102,7 +102,11 @@ test("filterReviewerTools wraps bash directly so non-git commands are blocked ev
   const wrapped = filterReviewerTools([bashTool]);
   assert.equal(wrapped.length, 1);
   const res = await wrapped[0]!.execute(
-    { id: "c1", name: "bash", arguments: { command: 'node -e "process.exit(0)"' } },
+    {
+      id: "c1",
+      name: "bash",
+      arguments: { command: 'node -e "process.exit(0)"' },
+    },
     {} as any,
   );
   assert.equal(res.isError, true);
@@ -235,9 +239,21 @@ test("spawner runs a scripted reviewer with CodeMode enabled and submit_verdict 
       new AbortController().signal,
     );
 
-    assert.equal(sawExecuteTool, true, "reviewer should have CodeMode execute enabled");
-    assert.equal(sawSubmitVerdictTool, true, "reviewer should expose submit_verdict tool");
-    assert.equal(sawCodeModePrompt, true, "reviewer system prompt should instruct CodeMode use");
+    assert.equal(
+      sawExecuteTool,
+      true,
+      "reviewer should have CodeMode execute enabled",
+    );
+    assert.equal(
+      sawSubmitVerdictTool,
+      true,
+      "reviewer should expose submit_verdict tool",
+    );
+    assert.equal(
+      sawCodeModePrompt,
+      true,
+      "reviewer system prompt should instruct CodeMode use",
+    );
     const parsed = JSON.parse(output);
     assert.equal(parsed.verdict, "PROMISE-DONE");
     assert.equal(parsed.summary, "verified via submit_verdict");
@@ -333,7 +349,9 @@ test("spawner blocks arbitrary node/shell execution inside reviewer run", async 
             {
               id: "b1",
               name: "bash",
-              arguments: { command: "node -e \"console.log('should-not-run')\"" },
+              arguments: {
+                command: "node -e \"console.log('should-not-run')\"",
+              },
             },
           ],
         },

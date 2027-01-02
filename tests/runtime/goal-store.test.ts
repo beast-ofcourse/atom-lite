@@ -419,7 +419,10 @@ test("checkGoalCompletion supports structured criteriaEvidence, passed criteria,
   assert.equal(strictRes.complete, false);
   assert.deepEqual(strictRes.unmet, ["tests pass"]);
 
-  store.updateCriterionStatus("c1", { status: "passed", source: "deterministic" });
+  store.updateCriterionStatus("c1", {
+    status: "passed",
+    source: "deterministic",
+  });
   const afterPass = checkGoalCompletion(store.get()!, undefined, {
     criteriaEvidence: { c2: "Updated docs/api.md" },
   });
@@ -488,7 +491,9 @@ test("parseGoalCommand supports direct /goal <statement>, flags, and collision-f
 
   // add-criterion / rm-criterion
   assert.deepEqual(
-    parseGoalCommand('add-criterion typecheck clean --check "npm run typecheck"'),
+    parseGoalCommand(
+      'add-criterion typecheck clean --check "npm run typecheck"',
+    ),
     {
       kind: "add_criterion",
       criterion: {
@@ -504,5 +509,8 @@ test("parseGoalCommand supports direct /goal <statement>, flags, and collision-f
 
   const store = new GoalStore();
   store.set("Ship it", { criteria: ["tests pass [cmd: npm test]"] });
-  assert.match(formatGoalStatus(store.get()), /\[ \] \(c1\) tests pass \[cmd: npm test\]/);
+  assert.match(
+    formatGoalStatus(store.get()),
+    /\[ \] \(c1\) tests pass \[cmd: npm test\]/,
+  );
 });
