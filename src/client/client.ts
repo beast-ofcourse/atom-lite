@@ -448,6 +448,14 @@ export class AtomLiteClient {
             } catch (err) {
               options.onError?.(toError(err));
             }
+            if (
+              !closed &&
+              daemonEvent.type === "agent.event" &&
+              (daemonEvent.data as { event?: { type?: string } } | null)?.event
+                ?.type === "tool_diff"
+            ) {
+              await new Promise<void>((r) => setImmediate(r));
+            }
           }
         } catch (err) {
           if (!closed) {
