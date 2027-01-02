@@ -1,9 +1,7 @@
-<p align="center">
-  <img src="./assets/brand/atom-lite-banner.svg" alt="Atom-lite - local-first, model-agnostic coding agent for the terminal" width="820">
-</p>
+<h1 align="center">Atom-lite</h1>
 
 <p align="center">
-  <img src="./assets/web-ui.png" alt="Atom-lite web UI" width="820">
+  <video src="./assets/demo.webm" width="820" autoplay loop muted playsinline controls></video>
 </p>
 
 <p align="center">
