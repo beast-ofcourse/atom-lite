@@ -229,6 +229,8 @@ test("workspace switches and active session deletion rebind session-specific sta
     client.send({ type: "switch_workspace", path: nextWorkspace });
     const workspace = await client.waitForNext("workspace_changed");
     const activeDelete = workspace.sessionId;
+    client.send({ type: "input", text: "seed durable history for deletion" });
+    await client.waitForNext("turn_end");
     client.send({ type: "delete_session", id: activeDelete });
     const deleted = await client.waitForNext("session_changed");
     assert.deepEqual(boundSessions, [workspace.sessionId, deleted.sessionId]);

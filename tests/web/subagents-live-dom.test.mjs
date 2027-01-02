@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,7 +43,10 @@ async function launchBrave(profile) {
       `--user-data-dir=${profile}`,
       "about:blank",
     ],
-    { stdio: ["ignore", "ignore", "pipe"] },
+    {
+      stdio: ["ignore", "ignore", "pipe"],
+      detached: process.platform !== "win32",
+    },
   );
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -72,14 +76,32 @@ async function launchBrave(profile) {
 }
 
 async function stopBrave(child) {
-  if (child.exitCode !== null) return;
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  child.kill("SIGTERM");
-  await Promise.race([
-    exited,
-    new Promise((resolve) => setTimeout(resolve, 3000)),
-  ]);
-  if (child.exitCode === null) child.kill("SIGKILL");
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  // A browser can have descendants: close its own process group, not another
+  // running browser or the test runner. Wait for the launcher to actually exit.
+  const stop = (signal) => {
+    try {
+      if (process.platform === "win32") child.kill(signal);
+      else process.kill(-child.pid, signal);
+    } catch {
+      // The process already exited between the status check and signal.
+    }
+  };
+  stop("SIGTERM");
+  try {
+    await Promise.race([
+      exited,
+      import("node:timers/promises").then(({ setTimeout }) =>
+        setTimeout(2000, undefined, { ref: false }),
+      ),
+    ]);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      stop("SIGKILL");
+      await exited;
+    }
+  }
 }
 
 async function connect(url) {

@@ -727,7 +727,7 @@ describe("session controls (all 24 endpoints + 409 turn_running guard matrix)", 
       );
       assert.equal(competingMode.status, 409);
       for (const [path, body] of [
-        ["edit-last", { text: "must not rewind during compaction" }],
+        ["edit-last-prompt", { text: "must not rewind during compaction" }],
         ["undo", {}],
         ["redo", {}],
       ]) {
