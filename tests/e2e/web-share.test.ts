@@ -8,13 +8,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { request as httpRequest } from "node:http";
-import { WebSocket } from "ws";
+import { Readable } from "node:stream";
+import { parseSseStream } from "../../dist/client/sse.js";
+import type { DaemonEvent } from "../../dist/server/protocol.js";
 
 interface Fixture {
   root: string;
   project: string;
   home: string;
   configHome: string;
+  stateHome: string;
   agentDir: string;
 }
 
@@ -23,13 +26,14 @@ function fixture(): Fixture {
   const project = join(root, "project");
   const home = join(root, "home");
   const configHome = join(root, "config");
+  const stateHome = join(root, "state");
   const configDir = join(configHome, "atom-lite");
   const agentDir = join(root, "agent");
-  for (const dir of [project, home, configDir, agentDir]) {
+  for (const dir of [project, home, configDir, stateHome, agentDir]) {
     mkdirSync(dir, { recursive: true });
   }
   writeFileSync(join(configDir, "config.json"), "{}");
-  return { root, project, home, configHome, agentDir };
+  return { root, project, home, configHome, stateHome, agentDir };
 }
 
 function launch(env: Fixture): ChildProcess {
@@ -37,7 +41,7 @@ function launch(env: Fixture): ChildProcess {
     process.execPath,
     [
       join(process.cwd(), "dist", "cli", "main.js"),
-      "--serve",
+      "serve",
       "0",
       "--share",
       "--no-qr",
@@ -49,6 +53,7 @@ function launch(env: Fixture): ChildProcess {
         ATOM_LITE_TELEMETRY: "0",
         HOME: env.home,
         XDG_CONFIG_HOME: env.configHome,
+        XDG_STATE_HOME: env.stateHome,
         PI_CODING_AGENT_DIR: env.agentDir,
         NO_COLOR: "1",
       },
@@ -87,17 +92,77 @@ function waitForOutput(
   });
 }
 
-function rawStatus(
+function rawRequest(
   port: number,
   path: string,
   headers: Record<string, string>,
-): Promise<number> {
+): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       { host: "127.0.0.1", port, path, headers },
       (res) => {
-        res.resume();
-        res.on("end", () => resolve(res.statusCode ?? 0));
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function readFirstSseEvent(
+  port: number,
+  path: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; event: DaemonEvent }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path,
+        headers: { accept: "text/event-stream", ...headers },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status !== 200) {
+          res.resume();
+          res.on("end", () =>
+            reject(new Error(`SSE failed with HTTP ${status}`)),
+          );
+          return;
+        }
+        const controller = new AbortController();
+        const webStream = Readable.toWeb(
+          res,
+        ) as unknown as ReadableStream<Uint8Array>;
+        void (async () => {
+          try {
+            for await (const frame of parseSseStream(
+              webStream,
+              controller.signal,
+            )) {
+              if (!frame.data) continue;
+              const event = JSON.parse(frame.data) as DaemonEvent;
+              controller.abort();
+              req.destroy();
+              res.destroy();
+              resolve({ status, event });
+              return;
+            }
+            reject(new Error("SSE stream ended before first event"));
+          } catch (err) {
+            if (!controller.signal.aborted) {
+              reject(err instanceof Error ? err : new Error(String(err)));
+            }
+          }
+        })();
       },
     );
     req.on("error", reject);
@@ -124,31 +189,68 @@ test("share mode binds the LAN and accepts the printed host", async () => {
       "shared URL uses a private LAN address",
     );
 
-    const path = `/?token=${encodeURIComponent(token)}`;
+    const encodedToken = encodeURIComponent(token);
+    const path = `/?token=${encodedToken}`;
     assert.equal(
-      await rawStatus(localPort, path, { host: allowedHost }),
+      (await rawRequest(localPort, path, { host: allowedHost })).status,
       200,
       "the LAN host is accepted",
     );
     assert.equal(
-      await rawStatus(localPort, path, { host: "evil.example.test" }),
+      (await rawRequest(localPort, path, { host: "evil.example.test" })).status,
       403,
       "a foreign host is forbidden",
     );
     assert.equal(
-      await rawStatus(localPort, "/", { host: allowedHost }),
+      (await rawRequest(localPort, "/", { host: allowedHost })).status,
       401,
       "the token is still required",
     );
-
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${localPort}/?token=${encodeURIComponent(token)}`,
-      { headers: { Host: allowedHost } },
+    assert.equal(
+      (await rawRequest(localPort, "/api/info", { host: allowedHost })).status,
+      401,
+      "API also requires the token",
     );
-    await once(ws, "open");
-    const hello = await once(ws, "message");
-    assert.equal(JSON.parse(hello[0].toString()).type, "hello");
-    ws.close();
+    assert.equal(
+      (
+        await rawRequest(localPort, `/api/info?token=${encodedToken}`, {
+          host: "evil.example.test",
+        })
+      ).status,
+      403,
+      "a foreign host is forbidden on API routes",
+    );
+
+    const infoRes = await rawRequest(
+      localPort,
+      `/api/info?token=${encodedToken}`,
+      { host: allowedHost },
+    );
+    assert.equal(
+      infoRes.status,
+      200,
+      "authenticated HTTP API accepts LAN host",
+    );
+    const info = JSON.parse(infoRes.body) as { status: string; urls: string[] };
+    assert.equal(info.status, "ready");
+    assert.ok(
+      info.urls.includes(`http://${allowedHost}:${localPort}`),
+      "daemon info advertises the shared LAN URL",
+    );
+
+    const sse = await readFirstSseEvent(
+      localPort,
+      `/api/event?token=${encodedToken}`,
+      { host: allowedHost },
+    );
+    assert.equal(sse.status, 200);
+    assert.equal(sse.event.type, "server.connected");
+    assert.ok(
+      typeof (sse.event.data as { subscriberId?: unknown })?.subscriberId ===
+        "string" &&
+        (sse.event.data as { subscriberId: string }).subscriberId.length > 0,
+      "SSE stream authenticates over the shared LAN host",
+    );
   } finally {
     if (child.exitCode === null) {
       child.kill("SIGTERM");

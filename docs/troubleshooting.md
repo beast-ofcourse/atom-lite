@@ -31,7 +31,7 @@ Live model lists are fetched in the background. `/model` includes providers whos
 
 ## A session is locked
 
-Another process owns the session. The refusal names the holder. Close that terminal or tab, or resume a different session with `/sessions`. A lock left by a killed process is reclaimed automatically.
+Another process owns the session. The refusal names the holder. Close that terminal or process, or resume a different session with `/sessions`. When TUI windows and browser tabs both connect to the managed background daemon, the daemon holds one lock and shares the session across every connected client; `--standalone` runs still acquire the lock exclusively. A lock left by a killed process is reclaimed automatically.
 
 ## A media read is refused
 
@@ -76,6 +76,68 @@ Project config cannot set `mode`, token budgets, `agent`, `ui`, `mcpServers`, or
 ## MCP server does not connect
 
 Check the `mcpServers` entry in user config; project entries are ignored. Set `disable` to `false` or remove it, keep `enabled` true, then run `/mcp reconnect <server>`. In the TUI, press Space on the server in `/mcp` and watch the connection spinner. See [`mcpServers`](./config.md#mcpservers).
+
+## Background service
+
+### Port already in use
+
+The managed background service binds `127.0.0.1:7317` by default. If another process already listens on that port, startup fails and identifies the occupying process (`PID <pid> (<cmd>)` via `lsof` or `ss` on Unix). Configure a free port and start again:
+
+```bash
+atom-lite service set port 7318
+atom-lite service start
+```
+
+### Stale or damaged registration file
+
+Clients discover the daemon through `<state>/service.json` and verify its `pid`, `version`, and `protocol` against `GET /api/info`. Dead PIDs are cleaned up automatically on `atom-lite service start` or `stop`. If the registration file is corrupted or stuck pointing at an unreachable process, stop and restart the service:
+
+```bash
+atom-lite service stop
+atom-lite service start
+```
+
+If `service stop` cannot clear it, delete `<state>/service.json` (`~/.local/state/atom-lite/service.json` on Linux, `~/Library/Application Support/atom-lite/state/service.json` on macOS, `%LOCALAPPDATA%\atom-lite\state\service.json` on Windows) and run `atom-lite service start`.
+
+### 401 Unauthorized or expired pairing link
+
+Pairing links (`/auth/connect/<code>`) are single-use and expire after 5 minutes. Reusing or opening an expired link returns `401`. Mint a fresh link:
+
+```bash
+atom-lite service pair
+```
+
+If `--server URL` or an API request returns `401`, check that `ATOM_LITE_PASSWORD` matches the daemon's current password (`atom-lite service get password`). Changing or unsetting the password with `atom-lite service set password` also invalidates all previously issued 30-day browser session cookies; pair browsers again after rotating the password.
+
+If a browser request returns `403`, confirm the `Host` and `Origin` match the daemon's listen address or configured CORS origins (`atom-lite service get cors`). Cookie authentication is rejected across ports on localhost by design.
+
+### Remote tunnel timeout or HTTP proxy
+
+`atom-lite service pair --remote` waits up to 180 seconds for the tunnel URL and requires the optional `@opentunnel/client` package. Behind a corporate HTTP proxy, give the background service the proxy environment variables (and `NODE_USE_ENV_PROXY=1` on Node 22), then retry:
+
+```bash
+atom-lite service set env HTTPS_PROXY http://proxy.example:8080
+atom-lite service set env NODE_USE_ENV_PROXY 1
+atom-lite service set env NO_PROXY localhost,127.0.0.1
+atom-lite service pair --remote
+```
+
+Check `atom-lite service logs` if the tunnel still fails to connect; fatal tunnel errors (missing `@opentunnel/client`, invalid proxy URL, or certificate issuance failure) stop the tunnel without crashing the local daemon.
+
+### Unresponsive service and auto-recovery
+
+When ensuring the daemon, three consecutive `GET /api/info` timeouts (2 seconds each) against the same daemon `pid` and `id` trigger automatic recovery: Atom-lite sends `SIGKILL`, removes `<state>/service.json`, clears any PTY handoff sidecar (persistent terminals cannot be preserved during forced recovery), and spawns a fresh daemon. To recover manually while preserving healthy terminals, run `atom-lite service restart`; to reset everything cleanly, run `atom-lite service stop && atom-lite service start`.
+
+### Reading service logs
+
+The managed daemon writes stdout and stderr to `<state>/logs/service.log` (rotating to `service.log.1` at 10 MiB). Print the recent tail without locating the file manually:
+
+```bash
+atom-lite service logs            # last 50 lines
+atom-lite service logs --lines 200
+```
+
+See [Daemon service](./daemon.md) for the full command and path reference.
 
 ## Tests or typecheck fail after a docs change
 

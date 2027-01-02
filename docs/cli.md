@@ -5,46 +5,78 @@ Run `atom-lite` in a project to open the full-screen terminal interface.
 ```text
 atom-lite [task] [--provider NAME] [--model MODEL] [--continue] [--session ID]
           [--list-sessions] [--search-sessions QUERY] [--no-tools] [--json]
-          [--mode json] [-p] [--no-session] [--thinking LEVEL]
-          [--tools NAMES] [--append-system-prompt FILE]
-          [--theme NAME] [--no-color] [-e SOURCE] [--serve [PORT]] [--no-browser] [--version] [--help]
+          [--mode json] [-p] [--no-session] [--standalone] [--server URL]
+          [--thinking LEVEL] [--tools NAMES] [--append-system-prompt FILE]
+          [--time-budget SECONDS] [--theme NAME] [--no-color] [-e SOURCE]
+          [--serve [PORT]] [--share] [--no-qr] [--no-browser] [--version] [--help]
+atom-lite serve [port] [--hostname H] [--port N] [--cors O]... [--service]
+                [--stdio] [--share] [--no-qr] [--no-browser] [--workspace PATH]
+                [--theme NAME]
+atom-lite service|daemon <start|stop|restart|status|health|sessions|logs|get|set|unset|pair> [args]
 atom-lite install <source> [flags]
 atom-lite remove|uninstall <id|source>
 atom-lite extension <install|link|new|remove|uninstall|list|update|enable|disable|doctor|test> [source|id] [flags]
+atom-lite export [session-id] [--format md|json|html] [--out path] [--force] [--no-redact]
 ```
 
 ## Flags
 
-| Flag                              | Behavior                                                                                                                                                                                                                          |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `task`                            | One-shot task; the agent runs it and exits.                                                                                                                                                                                       |
-| `--provider NAME`                 | Select a provider profile.                                                                                                                                                                                                        |
-| `--model MODEL`                   | Override the model for this run.                                                                                                                                                                                                  |
-| `--continue`                      | Resume the most recent session in this workspace.                                                                                                                                                                                 |
-| `--session ID`                    | Resume a specific session.                                                                                                                                                                                                        |
-| `--list-sessions`                 | Print the session index and exit.                                                                                                                                                                                                 |
-| `--search-sessions QUERY`         | Print matching sessions with snippets and exit.                                                                                                                                                                                   |
-| `--no-tools`                      | Disable all tools; model-only chat.                                                                                                                                                                                               |
-| `--json`                          | Non-interactive JSON output as one object.                                                                                                                                                                                        |
-| `--mode json`                     | Non-interactive NDJSON event stream, then a `result` record.                                                                                                                                                                      |
-| `-p`                              | Print mode marker; forces non-interactive behavior.                                                                                                                                                                               |
-| `--no-session`                    | Use an ephemeral session and write no session log.                                                                                                                                                                                |
-| `--thinking LEVEL`                | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.                                                                                                                                                             |
-| `--tools NAMES`                   | Comma-separated allowlist of model-visible tool names; `tool_search` is a valid name, `--no-tools` removes every tool, and the synthetic `execute` tool is included only when `execute` is named (or no `--tools` filter is set). |
-| `--append-system-prompt FILE`     | Append a file to the base system prompt. Repeatable.                                                                                                                                                                              |
-| `--time-budget SECONDS`           | Wall-clock budget; the agent is reminded of the time left each turn.                                                                                                                                                              |
-| `--theme NAME`                    | A built-in theme name or `auto` for this run. See [Themes](./config.md#themes).                                                                                                                                                   |
-| `--no-color`                      | Force the no-colour theme.                                                                                                                                                                                                        |
-| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable.                                                                                                                                                                 |
-| `--serve [PORT]`                  | Serve the browser UI on localhost.                                                                                                                                                                                                |
-| `--share`                         | With `--serve`, bind the UI on the LAN and print a QR code.                                                                                                                                                                       |
-| `--no-qr`                         | With `--share`, print the URL without a QR code.                                                                                                                                                                                  |
-| `--no-browser`                    | With `--serve`, print the URL without opening a browser.                                                                                                                                                                          |
-| `--version`                       | Print the version.                                                                                                                                                                                                                |
-| `--help`                          | Print usage.                                                                                                                                                                                                                      |
+| Flag                              | Behavior                                                                                                                                                                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`                            | One-shot task; the agent runs it and exits.                                                                                                                                                                                                     |
+| `--provider NAME`                 | Select a provider profile.                                                                                                                                                                                                                      |
+| `--model MODEL`                   | Override the model for this run.                                                                                                                                                                                                                |
+| `--continue`                      | Resume the most recent session in this workspace.                                                                                                                                                                                               |
+| `--session ID`                    | Resume a specific session.                                                                                                                                                                                                                      |
+| `--list-sessions`                 | Print the session index and exit.                                                                                                                                                                                                               |
+| `--search-sessions QUERY`         | Print matching sessions with snippets and exit.                                                                                                                                                                                                 |
+| `--no-tools`                      | Disable all tools; model-only chat.                                                                                                                                                                                                             |
+| `--json`                          | Non-interactive JSON output as one object.                                                                                                                                                                                                      |
+| `--mode json`                     | Non-interactive NDJSON event stream, then a `result` record.                                                                                                                                                                                    |
+| `-p`                              | Print mode marker; forces non-interactive behavior.                                                                                                                                                                                             |
+| `--no-session`                    | Use an ephemeral session and write no session log.                                                                                                                                                                                              |
+| `--thinking LEVEL`                | Select a variant: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.                                                                                                                                                                           |
+| `--tools NAMES`                   | Comma-separated allowlist of model-visible tool names; `tool_search` is a valid name, `--no-tools` removes every tool, and the synthetic `execute` tool is included only when `execute` is named (or no `--tools` filter is set).               |
+| `--append-system-prompt FILE`     | Append a file to the base system prompt. Repeatable.                                                                                                                                                                                            |
+| `--time-budget SECONDS`           | Wall-clock budget; the agent is reminded of the time left each turn.                                                                                                                                                                            |
+| `--theme NAME`                    | A built-in theme name or `auto` for this run. See [Themes](./config.md#themes).                                                                                                                                                                 |
+| `--no-color`                      | Force the no-colour theme.                                                                                                                                                                                                                      |
+| `-e SOURCE`, `--extension SOURCE` | Load an extension path or npm/git source for one run. Repeatable.                                                                                                                                                                               |
+| `--standalone`                    | Bypass the managed background service and spawn a private ephemeral server (`serve --stdio`) bound to this process. Cannot be combined with `--server`.                                                                                         |
+| `--server URL`                    | Connect to an existing Atom-lite server URL (`http://` or `https://`, without embedded credentials or query string) without spawning a daemon. Uses `ATOM_LITE_PASSWORD` if authentication is required. Cannot be combined with `--standalone`. |
+| `--serve [PORT]`                  | Legacy alias for foreground `atom-lite serve [PORT]`; serves the browser UI on localhost.                                                                                                                                                       |
+| `--share`                         | With `serve` or `--serve`, bind the UI on the LAN (`0.0.0.0`) and print a QR code.                                                                                                                                                              |
+| `--no-qr`                         | With `--share`, print the URL without a QR code.                                                                                                                                                                                                |
+| `--no-browser`                    | With `serve` or `--serve`, print the URL without opening a browser.                                                                                                                                                                             |
+| `--version`                       | Print the version.                                                                                                                                                                                                                              |
+| `--help`                          | Print usage.                                                                                                                                                                                                                                    |
 
 > **Note:** The implicit `default` variant is available through `/variants`,
 > not through `--thinking`. An unsupported level exits with an error.
+
+## Background service
+
+By default, Atom-lite separates the agent runtime from the terminal interface by running a per-user background daemon (`atom-lite serve --service`).
+
+- **Interactive TUI (daemon-first default)**: running `atom-lite` ensures the background service is running (starting it if missing, or restarting it with terminal handoff on a version mismatch) and connects over HTTP JSON + SSE. Closing the terminal does not terminate background sessions or persistent workbench shells, and browser tabs can attach to the same live session concurrently.
+- **Headless and one-shot runs** (`task`, `-p`, `--json`, `--mode json`): if a compatible background service is already running, Atom-lite reuses it. Otherwise it spawns a private ephemeral `atom-lite serve --stdio` server for that command and shuts it down when the command exits, so scripts and CI do not leave a background daemon behind.
+- **Opting out or connecting remotely**: pass `--standalone` (or set `ATOM_LITE_STANDALONE=1`) to force an isolated ephemeral server for one run, or run `atom-lite service set disabled true` to make standalone mode the default. Pass `--server URL` (with `ATOM_LITE_PASSWORD` when required) to attach directly to a local or remote daemon without spawning one.
+
+Manage the background daemon with `atom-lite service` (alias `atom-lite daemon`) or start a foreground server with `atom-lite serve`:
+
+```bash
+atom-lite service start
+atom-lite service status
+atom-lite service pair
+atom-lite serve 8765 --no-browser
+```
+
+| Environment variable   | Behavior                                                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `ATOM_LITE_PASSWORD`   | Password sent when connecting with `--server URL`, required by `atom-lite serve --stdio`, and optional override for `atom-lite serve`. |
+| `ATOM_LITE_STANDALONE` | When set to `1`, behaves like `--standalone` and uses a private ephemeral server instead of the managed background service.            |
+
+See [Daemon service](./daemon.md) for the complete `service` and `serve` command reference, configuration keys, persistent terminals, authentication, and remote access. See [Config](./config.md#environment-variables) for all environment variables.
 
 ## Extensions
 
@@ -189,6 +221,7 @@ uses these flags to run agents in separate processes.
 
 ## Next
 
+- [Daemon service](./daemon.md) — background service, `serve`/`service` commands, pairing, and remote access.
 - [Commands](./commands.md) — slash command reference.
-- [Web UI](./web.md) — browser surface and share mode.
+- [Web UI](./web.md) — browser surface, pairing, and share mode.
 - [Troubleshooting](./troubleshooting.md) — common failures.

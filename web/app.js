@@ -1,13 +1,14 @@
 // Browser client for the Atom-lite web surface.
 //
-// Protocol (JSON over WebSocket), mirrored by src/web/protocol.ts:
+// Protocol (HTTP JSON + SSE via web/transport.js), backed by the daemon API:
 //   server -> hello | event | replay | turn_start | turn_stopping | turn_end
-//             | input_queued | approval_request | question_request
-//             | question_resolved | workspace_pick_cancelled | sessions
+//             | input_queued | approval_request | approval_resolved
+//             | question_request | question_resolved
+//             | workspace_pick_cancelled | sessions
 //             | session_changed | workspace_changed
 //             | model_changed | runtime_state | models | notice
 //             | prompt_rewritten | prompt_rewrite_failed
-//             | btw_answer | btw_error
+//             | btw_answer | btw_error | goal_state
 //             | agents | agent_changed | attachment | attachment_removed
 //             | skills | mcp | tools | subagents | subagents_transcript
 //             | directory | control | error
@@ -27,12 +28,14 @@
 //             | list_tools | set_tool_enabled
 //             | terminal_open | terminal_input | terminal_resize | terminal_close
 //
-// HTTP (token in the query string), used by the workbench tabs:
+// HTTP (token + workspace in the query string), used by the workbench tabs:
 //   GET /tree?path=… | GET /file?path=… | PUT /file?path=… | GET /diff
-//   plus the existing tokenized /image and /vendor asset routes.
+//   plus the existing tokenized /image, /media, /download, and /vendor routes.
 
 import { buildDiffModel } from "./diff.js";
 import { isTypeToFocusKey } from "./dom.js";
+import { imageUrl, setWorkspace } from "./file-urls.js";
+import { createDaemonTransport } from "./transport.js";
 import { installMath, isMathFence, renderMathBlock } from "./math.js";
 import { createPacedText, firstChangedBlock } from "./stream-text.js";
 import {
@@ -239,7 +242,7 @@ const chatMarkdown = window.markdownit
 
 const mobileQuery = window.matchMedia("(max-width: 768px)");
 
-let socket = null;
+let transport = null;
 const socketListeners = new Set();
 let workbench = null;
 let readOnly = false;
@@ -264,6 +267,7 @@ let modelsCache = [];
 let agentsCache = [];
 let activeAgent = null;
 let workspacePath = storageGet(WORKSPACE_KEY) ?? "";
+if (workspacePath) setWorkspace(workspacePath);
 let nativePickerAvailable = true;
 let sessionMenuTarget = null;
 let renameTargetId = null;
@@ -668,7 +672,7 @@ function configureMarkdown(md, chat) {
     const src = token.attrGet("src") ?? "";
     if (src && !/^(https?:\/\/|data:|blob:)/i.test(src)) {
       const relative = src.replace(/^sandbox:\/?\/?/i, "");
-      const local = `/image?token=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(relative)}`;
+      const local = imageUrl(relative, TOKEN);
       token.attrSet("src", local);
     }
     token.attrSet("loading", "lazy");
@@ -4701,15 +4705,13 @@ function openPalette() {
 /* ---------------- protocol ---------------- */
 
 function send(message) {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify(message));
-  }
+  transport?.send(message);
 }
 
 function sendBinary(frame) {
-  if (socket?.readyState !== WebSocket.OPEN) return;
-  if (frame instanceof ArrayBuffer || ArrayBuffer.isView(frame))
-    socket.send(frame);
+  if (frame instanceof ArrayBuffer || ArrayBuffer.isView(frame)) {
+    transport?.sendBinary(frame);
+  }
 }
 
 function handleEvent(event) {
@@ -4821,20 +4823,14 @@ function summarizeArgs(args) {
   }
 }
 
-function setReadOnly(next, nextWriteToken) {
-  readOnly = Boolean(next);
-  if (readOnly) writeToken = null;
-  else if (typeof nextWriteToken === "string") writeToken = nextWriteToken;
-  roleEl.hidden = false;
-  roleEl.classList.toggle("role-control", !readOnly);
-  roleEl.textContent = readOnly ? "Read-only viewer" : "Controlling";
-  inputEl.disabled = readOnly;
-  if (readOnly) {
-    approvalLayer.hidden = true;
-    if (pendingQuestion) closeQuestion();
-  } else if (lastApproval && !pendingApproval) {
-    openApproval(lastApproval);
-  }
+function setReadOnly(_next, nextWriteToken) {
+  // Multi-tab daemon clients are equal peers: never enter read-only mode.
+  readOnly = false;
+  if (typeof nextWriteToken === "string") writeToken = nextWriteToken;
+  roleEl.hidden = true;
+  roleEl.classList.remove("role-control");
+  roleEl.textContent = "";
+  inputEl.disabled = false;
   syncSendState();
   updateSessionControls();
   refreshLastPromptEdit();
@@ -4844,7 +4840,7 @@ function setReadOnly(next, nextWriteToken) {
 function handleMessage(message) {
   switch (message.type) {
     case "hello":
-      setReadOnly(message.readOnly, message.writeToken);
+      setReadOnly(false, message.writeToken);
       nativePickerAvailable = message.nativePicker !== false;
       currentProvider = message.provider;
       currentModel = message.model;
@@ -4853,6 +4849,7 @@ function handleMessage(message) {
       activeAgent = typeof message.agent === "string" ? message.agent : null;
       renderAgentLabel();
       workspacePath = message.workspace ?? workspacePath;
+      setWorkspace(workspacePath);
       storageSet(WORKSPACE_KEY, workspacePath);
       currentMode = message.mode ?? "yolo";
       currentVariant = message.variant ?? message.effort ?? "default";
@@ -4874,7 +4871,7 @@ function handleMessage(message) {
       send({ type: "list_sessions" });
       break;
     case "control":
-      setReadOnly(message.readOnly, message.writeToken);
+      setReadOnly(false, message.writeToken);
       break;
     case "event":
       handleEvent(message.event);
@@ -4949,11 +4946,19 @@ function handleMessage(message) {
       lastApproval = message;
       if (!readOnly) openApproval(message);
       break;
+    case "approval_resolved":
+      if (lastApproval?.id === message.id) lastApproval = null;
+      if (pendingApproval?.id === message.id) dismissApprovalModal();
+      break;
     case "question_request":
       if (!readOnly) openQuestion(message);
       break;
     case "question_resolved":
       if (pendingQuestion?.id === message.id) closeQuestion();
+      break;
+    case "goal_state":
+      currentGoal = message.goal ?? null;
+      renderGoal();
       break;
     case "sessions":
       // Session refreshes arrive at turn_end; keep a slash menu the user is
@@ -4982,6 +4987,12 @@ function handleMessage(message) {
       break;
     case "session_changed":
       closePopovers();
+      if (typeof message.workspace === "string" && message.workspace) {
+        workspacePath = message.workspace;
+        storageSet(WORKSPACE_KEY, workspacePath);
+        renderWorkspaceLabel();
+      }
+      setWorkspace(workspacePath);
       setTurnActive(false);
       applySession(message);
       resetContextUsage();
@@ -4989,15 +5000,24 @@ function handleMessage(message) {
     case "workspace_pick_cancelled":
       showToast("No folder selected.", "warn");
       break;
-    case "workspace_changed":
-      workspacePath = message.workspace;
+    case "workspace_changed": {
+      const sameSessionAndWorkspace =
+        message.workspace === workspacePath &&
+        message.sessionId === currentSessionId;
+      workspacePath = message.workspace ?? workspacePath;
+      setWorkspace(workspacePath);
+      storageSet(WORKSPACE_KEY, workspacePath);
       renderWorkspaceLabel();
-      setTurnActive(false);
-      applySession(message);
-      resetContextUsage();
-      closeModal(workspaceModal);
-      showToast(`Workspace: ${workspacePath}`);
+      if (!sameSessionAndWorkspace) {
+        setTurnActive(false);
+        applySession(message);
+        resetContextUsage();
+        closeModal(workspaceModal);
+        showToast(`Workspace: ${workspacePath}`);
+        send({ type: "list_sessions" });
+      }
       break;
+    }
     case "model_changed":
       currentProvider = message.provider;
       currentModel = message.model;
@@ -5179,6 +5199,15 @@ function openApproval(message) {
   approvalLayer.querySelector(".approval")?.focus();
 }
 
+function dismissApprovalModal() {
+  pendingApproval = null;
+  lastApproval = null;
+  approvalLayer.hidden = true;
+  const target = approvalReturnFocus ?? inputEl;
+  approvalReturnFocus = null;
+  if (target && typeof target.focus === "function") target.focus();
+}
+
 function closeApproval(decision) {
   if (pendingApproval) {
     send({
@@ -5188,12 +5217,7 @@ function closeApproval(decision) {
       decision,
     });
   }
-  pendingApproval = null;
-  lastApproval = null;
-  approvalLayer.hidden = true;
-  const target = approvalReturnFocus ?? inputEl;
-  approvalReturnFocus = null;
-  if (target && typeof target.focus === "function") target.focus();
+  dismissApprovalModal();
 }
 
 approvalLayer.addEventListener("keydown", (event) => {
@@ -5545,27 +5569,31 @@ transcriptEl.addEventListener("click", async (event) => {
 /* ---------------- connection ---------------- */
 
 function connect() {
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  socket = new WebSocket(
-    `${protocol}//${location.host}/?token=${encodeURIComponent(TOKEN)}`,
-  );
-  socket.addEventListener("message", (event) => {
-    let message;
-    try {
-      message = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    handleMessage(message);
-    for (const listener of [...socketListeners]) listener(message);
+  transport?.close();
+  transport = createDaemonTransport({
+    token: TOKEN,
+    onMessage(message) {
+      handleMessage(message);
+      for (const listener of [...socketListeners]) listener(message);
+    },
+    onConnectionState(state) {
+      if (state === "reconnecting" || state === "disconnected") {
+        metaEl.textContent = "disconnected — retrying…";
+        showToast("Disconnected — retrying…", "warn", true);
+      } else if (state === "connected") {
+        if (currentProvider || currentModel) {
+          metaEl.textContent = `${currentProvider} · ${currentModel}`;
+        }
+        hideToast();
+      }
+    },
   });
-  socket.addEventListener("close", () => {
+  transport.connect().catch(() => {
     metaEl.textContent = "disconnected — retrying…";
     showToast("Disconnected — retrying…", "warn", true);
     pendingApproval = null;
     lastApproval = null;
     approvalLayer.hidden = true;
-    resetTranscript();
     setTurnActive(false);
     setTimeout(connect, 1000);
   });
@@ -6243,13 +6271,42 @@ document.addEventListener("keydown", (event) => {
 
 /* ---------------- workbench ---------------- */
 
+const WORKSPACE_ROUTES = new Set([
+  "/tree",
+  "/file",
+  "/diff",
+  "/image",
+  "/media",
+  "/download",
+]);
+
 function requestWithToken(path, init = {}) {
-  const joiner = path.includes("?") ? "&" : "?";
+  const qIndex = path.indexOf("?");
+  const pathname = qIndex === -1 ? path : path.slice(0, qIndex);
+  const query = qIndex === -1 ? "" : path.slice(qIndex + 1);
+  const existingParams = new URLSearchParams(query);
+  let url = path;
+  const append = (key, value) => {
+    url += `${url.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(value)}`;
+  };
+  if (!existingParams.has("token")) {
+    append("token", TOKEN);
+  }
+  if (
+    workspacePath &&
+    WORKSPACE_ROUTES.has(pathname) &&
+    !existingParams.has("workspace")
+  ) {
+    append("workspace", workspacePath);
+  }
   const headers = new Headers(init.headers || {});
+  if (TOKEN && !headers.has("x-atom-lite-token")) {
+    headers.set("x-atom-lite-token", TOKEN);
+  }
   if (writeToken && (init.method || "GET").toUpperCase() !== "GET") {
     headers.set("x-atom-lite-write-token", writeToken);
   }
-  return fetch(`${path}${joiner}token=${encodeURIComponent(TOKEN)}`, {
+  return fetch(url, {
     ...init,
     headers,
   });

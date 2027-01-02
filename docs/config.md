@@ -13,14 +13,20 @@ Atom-lite is configured with JSON files and a small set of environment variables
 
 ## Files
 
-| Scope       | Path                                                       | Notes                                                            |
-| ----------- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
-| User        | `${XDG_CONFIG_HOME:-~/.config}/atom-lite/config.json`      | Auto-created with defaults on first run. Never overwritten.      |
-| Project     | `<workspace>/.atom-lite/config.json`                       | Intended for non-secret, per-repository settings.                |
-| Credentials | `${XDG_CONFIG_HOME:-~/.config}/atom-lite/credentials.json` | Written by `/provider` with `0600` permissions. Never commit it. |
+| Scope       | Path                                                       | Notes                                                                                                     |
+| ----------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| User        | `${XDG_CONFIG_HOME:-~/.config}/atom-lite/config.json`      | Auto-created with defaults on first run. Never overwritten.                                               |
+| Project     | `<workspace>/.atom-lite/config.json`                       | Intended for non-secret, per-repository settings.                                                         |
+| Credentials | `${XDG_CONFIG_HOME:-~/.config}/atom-lite/credentials.json` | Written by `/provider` with `0600` permissions. Never commit it.                                          |
+| Service     | `${XDG_CONFIG_HOME:-~/.config}/atom-lite/service.json`     | Managed background daemon settings written with `0600` permissions by `atom-lite service set`. See below. |
 
 Malformed JSON fails with `Invalid JSON in config file: <path>`. Unknown keys are
 rejected by the strict schema; validation errors name the offending path.
+Background daemon settings (`disabled`, `hostname`, `port`, `password`, `cors`,
+`env`, `remote`, `remoteAccepted`) intentionally live in the separate
+`<config>/service.json` file rather than `config.json`, so `config.json` stays
+strictly validated and free of daemon credentials; see
+[Daemon service](./daemon.md#service-configuration).
 
 ## Precedence
 
@@ -870,14 +876,19 @@ declaration with the same id wins. Manage these entries with
 `atom-lite extension install`, `remove`, `enable`, and `disable`; see
 [Extensions](./extensions.md#install).
 
-| Variable                | Effect                                                         |
-| ----------------------- | -------------------------------------------------------------- |
-| `ATOM_LITE_PROVIDER`    | Selects the default provider profile.                          |
-| `ATOM_LITE_PACKAGE_DIR` | Overrides the package directory holding shipped docs.          |
-| `ATOM_LITE_MODE`        | Sets `runtime.mode`.                                           |
-| `NO_COLOR`              | Forces the no-colour (`ansi`) theme when non-empty.            |
-| `COLORFGBG`             | Falls back to this value to detect a light or dark background. |
-| Any name in `apiKeyEnv` | Supplies that provider's API key.                              |
+## Environment variables
+
+| Variable                | Effect                                                                                                                                                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ATOM_LITE_PROVIDER`    | Selects the default provider profile.                                                                                                                                                                                         |
+| `ATOM_LITE_PACKAGE_DIR` | Overrides the package directory holding shipped docs.                                                                                                                                                                         |
+| `ATOM_LITE_MODE`        | Sets `runtime.mode`.                                                                                                                                                                                                          |
+| `ATOM_LITE_PASSWORD`    | Password for `--server URL` connections, required for `atom-lite serve --stdio`, and optional override for foreground `atom-lite serve`. Stripped from the server environment before tools, extensions, or MCP servers spawn. |
+| `ATOM_LITE_STANDALONE`  | When set to `1`, bypasses the managed background service and launches a private ephemeral `serve --stdio` server (equivalent to `--standalone`).                                                                              |
+| `ATOM_LITE_SURFACE`     | Internal telemetry surface label (`cli` or `headless`) passed to `serve --stdio`; stripped from the server environment at startup and reserved against `atom-lite service set env`.                                           |
+| `NO_COLOR`              | Forces the no-colour (`ansi`) theme when non-empty.                                                                                                                                                                           |
+| `COLORFGBG`             | Falls back to this value to detect a light or dark background.                                                                                                                                                                |
+| Any name in `apiKeyEnv` | Supplies that provider's API key.                                                                                                                                                                                             |
 
 ## `lsp`
 

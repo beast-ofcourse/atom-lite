@@ -49,8 +49,12 @@ const hostConsumers = {
   getAllTools: [
     ["src/extensions/tool-adapter.ts", "registries.tools.values()"],
   ],
-  registerCommand: [["src/cli/app.ts", "registries?.commands?.values?.()"]],
-  unregisterCommand: [["src/cli/app.ts", "registries?.commands?.values?.()"]],
+  registerCommand: [
+    ["src/server/session-host.ts", "registries?.commands?.values?.()"],
+  ],
+  unregisterCommand: [
+    ["src/server/session-host.ts", "registries?.commands?.values?.()"],
+  ],
   on: [["src/extensions/loader.ts", "registries.handlers.get(event.type)"]],
   off: [["src/extensions/loader.ts", "registries.handlers.get(event.type)"]],
   getToolsExpanded: [["src/extensions/ui.ts", "callbacks.getToolsExpanded"]],
@@ -62,10 +66,10 @@ const hostConsumers = {
   getSession: [["src/extensions/loader.ts", "createExtensionAPI("]],
   isProjectTrusted: [["src/extensions/loader.ts", "trusted: entry.trusted"]],
   registerProvider: [
-    ["src/cli/app.ts", "loaded.registries?.providers ?? new Map()"],
+    ["src/server/session-runtime.ts", "loaded.registries?.providers ??"],
   ],
   unregisterProvider: [
-    ["src/cli/app.ts", "loaded.registries?.providers ?? new Map()"],
+    ["src/server/session-runtime.ts", "loaded.registries?.providers ??"],
   ],
   span: [["src/extensions/loader.ts", "registries.observability.snapshot()"]],
   metric: [["src/extensions/loader.ts", "registries.observability.snapshot()"]],

@@ -16,6 +16,26 @@ export function userConfigDir(): string {
   return join(base, "atom-lite");
 }
 
+/** Base directory for Atom-lite mutable runtime state (service registration, logs, turn journals, PTY state). */
+export function userStateDir(): string {
+  if (platform() === "win32") {
+    const base =
+      process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
+    return join(base, "atom-lite", "state");
+  }
+  if (platform() === "darwin") {
+    return join(
+      homedir(),
+      "Library",
+      "Application Support",
+      "atom-lite",
+      "state",
+    );
+  }
+  const base = process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state");
+  return join(base, "atom-lite");
+}
+
 /** Base directory for Atom-lite cache data and generated artifacts. */
 export function userCacheDir(): string {
   if (platform() === "win32") {
