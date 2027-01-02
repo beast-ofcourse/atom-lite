@@ -16,7 +16,9 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
-import { WebSocket } from "ws";
+import { AtomLiteClient } from "../../dist/client/client.js";
+import { parseSseStream } from "../../dist/client/sse.js";
+import type { DaemonEvent } from "../../dist/server/protocol.js";
 
 const require = createRequire(import.meta.url);
 const pty = require("node-pty") as typeof import("node-pty");
@@ -156,21 +158,24 @@ function tempRoot(prefix: string): {
   root: string;
   home: string;
   configHome: string;
+  stateHome: string;
   project: string;
 } {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const home = join(root, "home");
   const configHome = join(root, "config");
+  const stateHome = join(root, "state");
   const project = join(root, "project");
-  for (const dir of [home, configHome, project])
+  for (const dir of [home, configHome, stateHome, project])
     mkdirSync(dir, { recursive: true });
-  return { root, home, configHome, project };
+  return { root, home, configHome, stateHome, project };
 }
 
 function spawnTui(options: {
   project: string;
   home: string;
   configHome: string;
+  stateHome: string;
   args?: string[];
 }) {
   let raw = "";
@@ -187,6 +192,7 @@ function spawnTui(options: {
         ATOM_LITE_TELEMETRY: "0",
         HOME: options.home,
         XDG_CONFIG_HOME: options.configHome,
+        XDG_STATE_HOME: options.stateHome,
         TERM: "xterm-256color",
         NO_COLOR: "1",
       },
@@ -215,7 +221,9 @@ function spawnTui(options: {
 
 test("headless one-shot /tools prints the inventory without a provider call", async () => {
   const stub = await startStub();
-  const { home, configHome, project } = tempRoot("atom-headless-tools-");
+  const { home, configHome, stateHome, project } = tempRoot(
+    "atom-headless-tools-",
+  );
   writeUserConfig(configHome, stub.url);
   try {
     const child = spawn(
@@ -233,6 +241,7 @@ test("headless one-shot /tools prints the inventory without a provider call", as
           ATOM_LITE_TELEMETRY: "0",
           HOME: home,
           XDG_CONFIG_HOME: configHome,
+          XDG_STATE_HOME: stateHome,
           NO_COLOR: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -259,12 +268,14 @@ test("headless one-shot /tools prints the inventory without a provider call", as
 
 test("TUI /tools with --no-tools reports tools are disabled", async () => {
   const stub = await startStub();
-  const { home, configHome, project } = tempRoot("atom-tui-notools-");
+  const { home, configHome, stateHome, project } =
+    tempRoot("atom-tui-notools-");
   writeUserConfig(configHome, stub.url);
   const tui = spawnTui({
     project,
     home,
     configHome,
+    stateHome,
     args: ["--no-tools"],
   });
   try {
@@ -284,11 +295,13 @@ test("TUI /tools with --no-tools reports tools are disabled", async () => {
 
 test("TUI /tools text forms persist toggles when runtime.disabledTools is present", async () => {
   const stub = await startStub();
-  const { home, configHome, project } = tempRoot("atom-tui-tools-persist-");
+  const { home, configHome, stateHome, project } = tempRoot(
+    "atom-tui-tools-persist-",
+  );
   const configPath = writeUserConfig(configHome, stub.url, {
     runtime: { mode: "yolo", disabledTools: ["bash"] },
   });
-  const tui = spawnTui({ project, home, configHome });
+  const tui = spawnTui({ project, home, configHome, stateHome });
   try {
     await tui.waitFor("ready", 0, "TUI footer");
     let since = tui.rawLength();
@@ -342,7 +355,8 @@ test("TUI /tools picker disables a tool, applies next turn, and re-enables it", 
   const stub = await startStub();
   let proc: ReturnType<typeof pty.spawn> | undefined;
   try {
-    const { home, configHome, project } = tempRoot("atom-tui-tools-");
+    const { home, configHome, stateHome, project } =
+      tempRoot("atom-tui-tools-");
     const configPath = writeUserConfig(configHome, stub.url, {
       extensions: { trustedProjects: [realpathSync(project)] },
     });
@@ -361,6 +375,7 @@ test("TUI /tools picker disables a tool, applies next turn, and re-enables it", 
           ATOM_LITE_TELEMETRY: "0",
           HOME: home,
           XDG_CONFIG_HOME: configHome,
+          XDG_STATE_HOME: stateHome,
           TERM: "xterm-256color",
           NO_COLOR: "1",
         },
@@ -476,82 +491,133 @@ test("TUI /tools picker disables a tool, applies next turn, and re-enables it", 
   }
 });
 
-class WebClient {
-  readonly ws: WebSocket;
-  readonly messages: any[] = [];
-  private waiters: Array<{
-    matches: (m: any) => boolean;
-    resolve: (m: any) => void;
-  }> = [];
+class SseClient {
+  readonly events: DaemonEvent[] = [];
+  private readonly controller = new AbortController();
+  private readonly listeners = new Set<(event: DaemonEvent) => void>();
+  private readonly pumpPromise: Promise<void>;
+  readonly connected: Promise<{ subscriberId: string }>;
 
-  constructor(url: string) {
-    this.ws = new WebSocket(url);
-    this.ws.on("error", () => {});
-    this.ws.on("message", (data) => {
-      const msg = JSON.parse(data.toString());
-      this.messages.push(msg);
-      for (const waiter of [...this.waiters]) {
-        if (waiter.matches(msg)) {
-          this.waiters.splice(this.waiters.indexOf(waiter), 1);
-          waiter.resolve(msg);
+  constructor(
+    baseUrl: string,
+    token: string,
+    opts: { sessionId?: string } = {},
+  ) {
+    const params = new URLSearchParams();
+    params.set("token", token);
+    if (opts.sessionId) params.set("sessionId", opts.sessionId);
+    const url = `${baseUrl}/api/event?${params.toString()}`;
+
+    let settled = false;
+    let resolveConnected!: (value: { subscriberId: string }) => void;
+    let rejectConnected!: (err: Error) => void;
+    this.connected = new Promise((res, rej) => {
+      resolveConnected = (v) => {
+        if (settled) return;
+        settled = true;
+        res(v);
+      };
+      rejectConnected = (e) => {
+        if (settled) return;
+        settled = true;
+        rej(e);
+      };
+    });
+
+    this.pumpPromise = (async () => {
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: "text/event-stream" },
+          signal: this.controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          rejectConnected(new Error(`SSE failed with HTTP ${res.status}`));
+          return;
+        }
+        for await (const frame of parseSseStream(
+          res.body,
+          this.controller.signal,
+        )) {
+          if (!frame.data) continue;
+          let parsed: DaemonEvent;
+          try {
+            parsed = JSON.parse(frame.data) as DaemonEvent;
+          } catch {
+            continue;
+          }
+          if (parsed.type === "server.connected") {
+            const subId = (parsed.data as { subscriberId?: string })
+              ?.subscriberId;
+            if (subId) resolveConnected({ subscriberId: subId });
+          }
+          this.events.push(parsed);
+          for (const listener of [...this.listeners]) {
+            listener(parsed);
+          }
+        }
+        if (!settled && !this.controller.signal.aborted) {
+          rejectConnected(
+            new Error("SSE stream closed before server.connected"),
+          );
+        }
+      } catch (err) {
+        if (!this.controller.signal.aborted) {
+          rejectConnected(err instanceof Error ? err : new Error(String(err)));
         }
       }
-    });
+    })();
   }
 
-  async open(): Promise<void> {
-    if (this.ws.readyState === WebSocket.OPEN) return;
-    await once(this.ws, "open");
-  }
-
-  send(message: unknown): void {
-    this.ws.send(JSON.stringify(message));
-  }
-
-  waitFor(type: string, timeoutMs = 20000): Promise<any> {
-    const existing = this.messages.find((m) => m.type === type);
-    if (existing) return Promise.resolve(existing);
-    return this.waitForMatching((m) => m.type === type, timeoutMs);
-  }
-
-  waitForNext(type: string, timeoutMs = 20000): Promise<any> {
-    return this.waitForMatching((m) => m.type === type, timeoutMs);
-  }
-
-  waitForMatching(
-    matches: (message: any) => boolean,
-    timeoutMs = 20000,
-  ): Promise<any> {
+  waitFor<T = any>(
+    predicate: (event: DaemonEvent) => boolean,
+    fromIndex = 0,
+    timeoutMs = 20_000,
+  ): Promise<DaemonEvent<T>> {
+    for (let i = fromIndex; i < this.events.length; i++) {
+      if (predicate(this.events[i])) {
+        return Promise.resolve(this.events[i] as DaemonEvent<T>);
+      }
+    }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("timed out waiting for a matching message")),
-        timeoutMs,
-      );
-      this.waiters.push({
-        matches,
-        resolve: (m) => {
+      const onEvent = (event: DaemonEvent) => {
+        if (predicate(event)) {
           clearTimeout(timer);
-          resolve(m);
-        },
-      });
+          this.listeners.delete(onEvent);
+          resolve(event as DaemonEvent<T>);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.listeners.delete(onEvent);
+        reject(
+          new Error(
+            `timed out waiting for a matching SSE event (seen ${this.events.length}: ${this.events
+              .slice(-15)
+              .map((e) => e.type)
+              .join(", ")})`,
+          ),
+        );
+      }, timeoutMs);
+      this.listeners.add(onEvent);
     });
   }
 
-  close(): void {
-    this.ws.close();
+  async close(): Promise<void> {
+    this.controller.abort();
+    await this.pumpPromise.catch(() => {});
   }
 }
 
 async function startWebServer(options: {
   configHome: string;
+  stateHome: string;
   home: string;
   project: string;
-}): Promise<{ url: string; child: ChildProcess }> {
+}): Promise<{ baseUrl: string; token: string; child: ChildProcess }> {
   const child = spawn(
     process.execPath,
     [
       join(process.cwd(), "dist", "cli", "main.js"),
-      "--serve",
+      "serve",
       "0",
       "--no-browser",
       "--no-qr",
@@ -563,23 +629,31 @@ async function startWebServer(options: {
         ATOM_LITE_TELEMETRY: "0",
         HOME: options.home,
         XDG_CONFIG_HOME: options.configHome,
+        XDG_STATE_HOME: options.stateHome,
         NO_COLOR: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  const url = await new Promise<string>((resolve, reject) => {
+  const { baseUrl, token } = await new Promise<{
+    baseUrl: string;
+    token: string;
+  }>((resolve, reject) => {
     let output = "";
     const timer = setTimeout(
       () => reject(new Error(`web server did not start:\n${output}`)),
-      20000,
+      20_000,
     );
     const onData = (chunk: Buffer) => {
       output += chunk.toString();
       const match = output.match(/web UI at (http:\/\/\S+)/);
       if (match) {
         clearTimeout(timer);
-        resolve(match[1]);
+        const parsed = new URL(match[1]);
+        resolve({
+          baseUrl: parsed.origin,
+          token: parsed.searchParams.get("token") ?? "",
+        });
       }
     };
     child.stdout?.on("data", onData);
@@ -591,37 +665,53 @@ async function startWebServer(options: {
       }
     });
   });
-  return { url, child };
+  return { baseUrl, token, child };
 }
 
 test("Web UI tools panel toggles a tool over the real binary", async () => {
   const stub = await startStub();
-  const { home, configHome, project } = tempRoot("atom-web-tools-");
+  const { home, configHome, stateHome, project } = tempRoot("atom-web-tools-");
   writeUserConfig(configHome, stub.url);
-  const server = await startWebServer({ configHome, home, project });
-  const client = new WebClient(server.url.replace(/^http:/, "ws:"));
+  const server = await startWebServer({ configHome, stateHome, home, project });
+  const client = new AtomLiteClient({
+    baseUrl: server.baseUrl,
+    password: server.token,
+  });
+  let sse: SseClient | undefined;
   try {
-    await client.open();
-    await client.waitFor("hello");
+    const session = await client.createSession({ workspace: project });
+    sse = new SseClient(server.baseUrl, server.token, {
+      sessionId: session.id,
+    });
+    await sse.connected;
 
-    client.send({ type: "list_tools" });
-    const listed = await client.waitFor("tools");
+    const listed = await client.tools(session.id);
     assert.ok(Array.isArray(listed.entries));
-    const bash = listed.entries.find((entry: any) => entry.name === "bash");
+    const bash = listed.entries.find((entry) => entry.name === "bash");
     assert.ok(bash, "bash is in the inventory");
     assert.equal(bash.state, "on");
     assert.equal(bash.origin.kind, "builtin");
 
-    client.send({ type: "set_tool_enabled", name: "bash", enabled: false });
-    const updated = await client.waitForNext("tools");
+    const beforeDisable = sse.events.length;
+    const updated = await client.setToolEnabled("bash", false, session.id);
     assert.equal(
-      updated.entries.find((entry: any) => entry.name === "bash").state,
+      updated.entries.find((entry) => entry.name === "bash")?.state,
       "off",
     );
     assert.equal(updated.disabledCount, 1);
+    const updatedEvent = await sse.waitFor<{
+      entries: any[];
+      disabledCount: number;
+    }>((e) => e.type === "tools", beforeDisable);
+    assert.equal(
+      updatedEvent.data.entries.find((entry) => entry.name === "bash")?.state,
+      "off",
+    );
+    assert.equal(updatedEvent.data.disabledCount, 1);
 
-    client.send({ type: "input", text: "first question" });
-    await client.waitFor("turn_end");
+    const beforeTurn1 = sse.events.length;
+    await client.input(session.id, "first question");
+    await sse.waitFor((e) => e.type === "turn.completed", beforeTurn1);
     const first = stub.requests[0];
     assert.ok(
       !requestToolNames(first).includes("bash"),
@@ -629,20 +719,23 @@ test("Web UI tools panel toggles a tool over the real binary", async () => {
     );
     assert.deepEqual(requestHintLines(first), [`${HINT_PREFIX} bash.`]);
     assert.ok(
-      !client.messages.some(
-        (message) =>
-          message.type === "event" &&
-          JSON.stringify(message.event).includes(HINT_PREFIX),
+      !sse.events.some(
+        (event) =>
+          event.type === "agent.event" &&
+          JSON.stringify((event.data as any).event).includes(HINT_PREFIX),
       ),
       "the model-facing hint must not be broadcast to the browser transcript",
     );
 
-    client.send({ type: "set_tool_enabled", name: "bash", enabled: true });
-    await client.waitForMatching(
-      (message) => message.type === "tools" && message.disabledCount === 0,
+    const beforeReenable = sse.events.length;
+    await client.setToolEnabled("bash", true, session.id);
+    await sse.waitFor(
+      (e) => e.type === "tools" && (e.data as any).disabledCount === 0,
+      beforeReenable,
     );
-    client.send({ type: "input", text: "second question" });
-    await client.waitForNext("turn_end");
+    const beforeTurn2 = sse.events.length;
+    await client.input(session.id, "second question");
+    await sse.waitFor((e) => e.type === "turn.completed", beforeTurn2);
     const second = stub.requests[stub.requests.length - 1];
     assert.ok(requestToolNames(second).includes("bash"));
     assert.deepEqual(requestHintLines(second), []);
@@ -650,52 +743,72 @@ test("Web UI tools panel toggles a tool over the real binary", async () => {
       `${ENABLED_HINT_PREFIX} bash.`,
     ]);
 
-    client.send({ type: "input", text: "third question" });
-    await client.waitForNext("turn_end");
+    const beforeTurn3 = sse.events.length;
+    await client.input(session.id, "third question");
+    await sse.waitFor((e) => e.type === "turn.completed", beforeTurn3);
     const third = stub.requests[stub.requests.length - 1];
     assert.deepEqual(requestEnabledHintLines(third), []);
   } finally {
-    client.close();
-    server.child.kill();
+    await sse?.close();
+    if (server.child.exitCode === null) {
+      server.child.kill("SIGTERM");
+      await once(server.child, "exit");
+    }
     await stub.close();
   }
 });
 
 test("runtime.disabledTools in user config seeds the session and writes back on toggle", async () => {
   const stub = await startStub();
-  const { home, configHome, project } = tempRoot("atom-web-tools-persist-");
+  const { home, configHome, stateHome, project } = tempRoot(
+    "atom-web-tools-persist-",
+  );
   const configPath = writeUserConfig(configHome, stub.url, {
     runtime: { mode: "yolo", disabledTools: ["webfetch"] },
   });
-  const server = await startWebServer({ configHome, home, project });
-  const client = new WebClient(server.url.replace(/^http:/, "ws:"));
+  const server = await startWebServer({ configHome, stateHome, home, project });
+  const client = new AtomLiteClient({
+    baseUrl: server.baseUrl,
+    password: server.token,
+  });
+  let sse: SseClient | undefined;
   try {
-    await client.open();
-    await client.waitFor("hello");
+    const session = await client.createSession({ workspace: project });
+    sse = new SseClient(server.baseUrl, server.token, {
+      sessionId: session.id,
+    });
+    await sse.connected;
 
-    client.send({ type: "list_tools" });
-    const listed = await client.waitFor("tools");
-    const byName = (snapshot: any) =>
-      new Map(snapshot.entries.map((entry: any) => [entry.name, entry]));
+    const listed = await client.tools(session.id);
+    const byName = (snapshot: { entries: any[] }) =>
+      new Map(snapshot.entries.map((entry) => [entry.name, entry]));
     assert.equal(byName(listed).get("webfetch").state, "off");
     assert.equal(listed.disabledCount, 1);
 
-    client.send({ type: "input", text: "seeded" });
-    await client.waitFor("turn_end");
+    const beforeTurn = sse.events.length;
+    await client.input(session.id, "seeded");
+    await sse.waitFor((e) => e.type === "turn.completed", beforeTurn);
     const seeded = stub.requests[0];
     assert.ok(!requestToolNames(seeded).includes("webfetch"));
     assert.deepEqual(requestHintLines(seeded), [`${HINT_PREFIX} webfetch.`]);
 
-    client.send({ type: "set_tool_enabled", name: "bash", enabled: false });
-    const updated = await client.waitForNext("tools");
+    const beforeToggle = sse.events.length;
+    const updated = await client.setToolEnabled("bash", false, session.id);
+    await sse.waitFor(
+      (e) => e.type === "tools" && (e.data as any).disabledCount === 2,
+      beforeToggle,
+    );
     assert.equal(byName(updated).get("bash").state, "off");
     assert.equal(updated.disabledCount, 2);
     const saved = JSON.parse(readFileSync(configPath, "utf8"));
     assert.deepEqual(saved.runtime.disabledTools, ["bash", "webfetch"]);
     assert.equal(saved.defaultProvider, "stub");
   } finally {
-    client.close();
-    server.child.kill();
+    await sse?.close();
+    if (server.child.exitCode === null) {
+      server.child.kill("SIGTERM");
+      await once(server.child, "exit");
+    }
     await stub.close();
   }
 });

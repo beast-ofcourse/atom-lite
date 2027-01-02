@@ -1,6 +1,7 @@
-// E2E: the real --serve binary streams live subagent transcripts over the web
-// protocol (prompt, tool call/result, assistant text), snapshots them on
-// request, and stops only the selected worker. Local stub provider only.
+// E2E: the real `serve` binary streams live subagent transcripts over HTTP JSON
+// + SSE (prompt, tool call/result, assistant text), snapshots them via
+// `GET /api/subagents/:taskId/transcript?sessionId=`, and stops only the
+// selected worker. Local stub provider only.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -9,14 +10,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
-import { WebSocket } from "ws";
+import { AtomLiteClient } from "../../dist/client/client.js";
+import { parseSseStream } from "../../dist/client/sse.js";
+import type { DaemonEvent } from "../../dist/server/protocol.js";
 
 const root = mkdtempSync(join(tmpdir(), "atom-e2e-web-subagent-transcript-"));
 const home = join(root, "home");
 const configHome = join(root, "config");
+const stateHome = join(root, "state");
 const agentDir = join(root, "agent");
 const project = join(root, "project");
-for (const dir of [home, configHome, agentDir, project]) {
+for (const dir of [home, configHome, stateHome, agentDir, project]) {
   mkdirSync(dir, { recursive: true });
 }
 writeFileSync(join(project, "note.txt"), "NOTE-CONTENT-A\n");
@@ -179,69 +183,129 @@ after(() => {
   if (child && child.exitCode === null && !child.killed) child.kill("SIGKILL");
 });
 
-class Client {
-  readonly ws: WebSocket;
-  readonly messages: any[] = [];
-  private waiters: Array<{
-    matches: (m: any) => boolean;
-    resolve: (m: any) => void;
-  }> = [];
+class SseClient {
+  readonly events: DaemonEvent[] = [];
+  private readonly controller = new AbortController();
+  private readonly listeners = new Set<(event: DaemonEvent) => void>();
+  private readonly pumpPromise: Promise<void>;
+  readonly connected: Promise<{ subscriberId: string }>;
 
-  constructor(url: string) {
-    this.ws = new WebSocket(url);
-    this.ws.on("error", () => {});
-    this.ws.on("message", (data) => {
-      const msg = JSON.parse(data.toString());
-      this.messages.push(msg);
-      for (const waiter of [...this.waiters]) {
-        if (waiter.matches(msg)) {
-          this.waiters.splice(this.waiters.indexOf(waiter), 1);
-          waiter.resolve(msg);
+  constructor(
+    baseUrl: string,
+    token: string,
+    opts: { sessionId?: string } = {},
+  ) {
+    const params = new URLSearchParams();
+    params.set("token", token);
+    if (opts.sessionId) params.set("sessionId", opts.sessionId);
+    const url = `${baseUrl}/api/event?${params.toString()}`;
+
+    let settled = false;
+    let resolveConnected!: (value: { subscriberId: string }) => void;
+    let rejectConnected!: (err: Error) => void;
+    this.connected = new Promise((res, rej) => {
+      resolveConnected = (v) => {
+        if (settled) return;
+        settled = true;
+        res(v);
+      };
+      rejectConnected = (e) => {
+        if (settled) return;
+        settled = true;
+        rej(e);
+      };
+    });
+
+    this.pumpPromise = (async () => {
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: "text/event-stream" },
+          signal: this.controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          rejectConnected(new Error(`SSE failed with HTTP ${res.status}`));
+          return;
+        }
+        for await (const frame of parseSseStream(
+          res.body,
+          this.controller.signal,
+        )) {
+          if (!frame.data) continue;
+          let parsed: DaemonEvent;
+          try {
+            parsed = JSON.parse(frame.data) as DaemonEvent;
+          } catch {
+            continue;
+          }
+          if (parsed.type === "server.connected") {
+            const subId = (parsed.data as { subscriberId?: string })
+              ?.subscriberId;
+            if (subId) resolveConnected({ subscriberId: subId });
+          }
+          this.events.push(parsed);
+          for (const listener of [...this.listeners]) {
+            listener(parsed);
+          }
+        }
+        if (!settled && !this.controller.signal.aborted) {
+          rejectConnected(
+            new Error("SSE stream closed before server.connected"),
+          );
+        }
+      } catch (err) {
+        if (!this.controller.signal.aborted) {
+          rejectConnected(err instanceof Error ? err : new Error(String(err)));
         }
       }
-    });
+    })();
   }
 
-  async open(): Promise<void> {
-    if (this.ws.readyState === WebSocket.OPEN) return;
-    await once(this.ws, "open");
-  }
-
-  send(message: unknown): void {
-    this.ws.send(JSON.stringify(message));
-  }
-
-  waitForMatching(
-    matches: (message: any) => boolean,
-    timeoutMs = 15000,
-  ): Promise<any> {
-    const existing = this.messages.find(matches);
-    if (existing) return Promise.resolve(existing);
+  waitFor<T = any>(
+    predicate: (event: DaemonEvent) => boolean,
+    fromIndex = 0,
+    timeoutMs = 15_000,
+  ): Promise<DaemonEvent<T>> {
+    for (let i = fromIndex; i < this.events.length; i++) {
+      if (predicate(this.events[i])) {
+        return Promise.resolve(this.events[i] as DaemonEvent<T>);
+      }
+    }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("timed out waiting for a matching message")),
-        timeoutMs,
-      );
-      this.waiters.push({
-        matches,
-        resolve: (m) => {
+      const onEvent = (event: DaemonEvent) => {
+        if (predicate(event)) {
           clearTimeout(timer);
-          resolve(m);
-        },
-      });
+          this.listeners.delete(onEvent);
+          resolve(event as DaemonEvent<T>);
+        }
+      };
+      const timer = setTimeout(() => {
+        this.listeners.delete(onEvent);
+        reject(
+          new Error(
+            `timed out waiting for a matching SSE event (seen ${this.events.length}: ${this.events
+              .slice(-15)
+              .map((e) => e.type)
+              .join(", ")})`,
+          ),
+        );
+      }, timeoutMs);
+      this.listeners.add(onEvent);
     });
+  }
+
+  async close(): Promise<void> {
+    this.controller.abort();
+    await this.pumpPromise.catch(() => {});
   }
 }
 
-function startServer(): Promise<string> {
+function startServer(): Promise<{ baseUrl: string; token: string }> {
   child = spawn(
     process.execPath,
     [
       join(process.cwd(), "dist", "cli", "main.js"),
-      "--serve",
+      "serve",
       "0",
-      "--tools",
-      "read,edit,write,bash,task,tool_search",
       "--no-browser",
     ],
     {
@@ -251,6 +315,7 @@ function startServer(): Promise<string> {
         ATOM_LITE_TELEMETRY: "0",
         HOME: home,
         XDG_CONFIG_HOME: configHome,
+        XDG_STATE_HOME: stateHome,
         PI_CODING_AGENT_DIR: agentDir,
         NO_COLOR: "1",
       },
@@ -261,14 +326,18 @@ function startServer(): Promise<string> {
     let output = "";
     const timer = setTimeout(
       () => reject(new Error(`web server did not start:\n${output}`)),
-      20000,
+      20_000,
     );
     const onData = (chunk: Buffer) => {
       output += chunk.toString();
       const match = output.match(/web UI at (http:\/\/\S+)/);
       if (match) {
         clearTimeout(timer);
-        resolve(match[1]);
+        const parsed = new URL(match[1]);
+        resolve({
+          baseUrl: parsed.origin,
+          token: parsed.searchParams.get("token") ?? "",
+        });
       }
     };
     child?.stdout?.on("data", onData);
@@ -282,61 +351,85 @@ function startServer(): Promise<string> {
   });
 }
 
-test("--serve streams live subagent transcripts and stops only the selected worker", async () => {
-  const url = await startServer();
-  const client = new Client(url.replace(/^http:/, "ws:"));
+test("serve streams live subagent transcripts and stops only the selected worker", async () => {
+  const { baseUrl, token } = await startServer();
+  const client = new AtomLiteClient({ baseUrl, password: token });
+  let sse: SseClient | undefined;
+  let sseSecond: SseClient | undefined;
   try {
-    await client.open();
-    await client.waitForMatching((m) => m.type === "hello");
+    const session = await client.createSession({
+      workspace: project,
+      tools: ["read", "edit", "write", "bash", "task", "tool_search"],
+    });
+    sse = new SseClient(baseUrl, token, { sessionId: session.id });
+    await sse.connected;
 
-    client.send({ type: "input", text: "start two workers" });
-    const roster = await client.waitForMatching(
-      (m) =>
-        m.type === "subagents" &&
-        m.subagents.length === 2 &&
-        m.subagents.every((v: any) => v.status === "running"),
+    await client.input(session.id, "start two workers");
+    const roster = await sse.waitFor<{ subagents: any[] }>(
+      (e) =>
+        e.type === "subagents" &&
+        (e.data as any).subagents?.length === 2 &&
+        (e.data as any).subagents.every((v: any) => v.status === "running"),
     );
-    const workerA = roster.subagents.find((v: any) => v.title === "Worker A");
-    const workerB = roster.subagents.find((v: any) => v.title === "Worker B");
+    const workerA = roster.data.subagents.find(
+      (v: any) => v.title === "Worker A",
+    );
+    const workerB = roster.data.subagents.find(
+      (v: any) => v.title === "Worker B",
+    );
     assert.ok(workerA && workerB);
 
-    const toolEvent = await client.waitForMatching(
-      (m) =>
-        m.type === "event" &&
-        m.event.type === "subagent_event" &&
-        m.event.taskId === workerA.id &&
-        m.event.event.type === "tool_call" &&
-        m.event.event.name === "read",
+    const toolEvent = await sse.waitFor(
+      (e) =>
+        e.type === "agent.event" &&
+        (e.data as any).event?.type === "subagent_event" &&
+        (e.data as any).event.taskId === workerA.id &&
+        (e.data as any).event.event?.type === "tool_call" &&
+        (e.data as any).event.event.name === "read",
     );
-    assert.equal(toolEvent.event.childSessionId?.length > 0, true);
-
-    await client.waitForMatching(
-      (m) =>
-        m.type === "event" &&
-        m.event.type === "subagent_event" &&
-        m.event.taskId === workerA.id &&
-        m.event.event.type === "assistant_delta" &&
-        m.event.event.text === "WORKER-A-TEXT",
-    );
-    await client.waitForMatching(
-      (m) =>
-        m.type === "event" &&
-        m.event.type === "subagent_event" &&
-        m.event.taskId === workerB.id &&
-        m.event.event.type === "assistant_delta" &&
-        m.event.event.text === "WORKER-B-TEXT",
+    assert.equal(
+      ((toolEvent.data as any).event.childSessionId?.length ?? 0) > 0,
+      true,
     );
 
-    client.send({ type: "list_subagent_transcript", taskId: workerA.id });
-    const snapshot = await client.waitForMatching(
-      (m) =>
-        m.type === "subagents_transcript" &&
-        m.taskId === workerA.id &&
-        m.transcript.entries.some(
-          (e: any) => e.kind === "tool" && e.name === "read",
+    await sse.waitFor(
+      (e) =>
+        e.type === "agent.event" &&
+        (e.data as any).event?.type === "subagent_event" &&
+        (e.data as any).event.taskId === workerA.id &&
+        (e.data as any).event.event?.type === "assistant_delta" &&
+        (e.data as any).event.event.text === "WORKER-A-TEXT",
+    );
+    await sse.waitFor(
+      (e) =>
+        e.type === "agent.event" &&
+        (e.data as any).event?.type === "subagent_event" &&
+        (e.data as any).event.taskId === workerB.id &&
+        (e.data as any).event.event?.type === "assistant_delta" &&
+        (e.data as any).event.event.text === "WORKER-B-TEXT",
+    );
+
+    // Live subagents_transcript SSE streaming delivers worker A's transcript updates.
+    const liveTranscript = await sse.waitFor<{
+      taskId: string;
+      transcript: { entries: any[] };
+    }>(
+      (e) =>
+        e.type === "subagents_transcript" &&
+        (e.data as any).taskId === workerA.id &&
+        (e.data as any).transcript?.entries?.some(
+          (entry: any) => entry.kind === "tool" && entry.name === "read",
+        ) &&
+        (e.data as any).transcript?.entries?.some(
+          (entry: any) =>
+            entry.kind === "assistant" && entry.text === "WORKER-A-TEXT",
         ),
     );
-    const entries = snapshot.transcript.entries;
+    assert.equal(liveTranscript.data.taskId, workerA.id);
+
+    // Snapshot endpoint returns the same structured transcript for worker A.
+    const snapshot = await client.subagentTranscript(workerA.id, session.id);
+    const entries = snapshot.entries as any[];
     assert.equal(entries[0].kind, "user");
     assert.equal(entries[0].text, "SLOW-WORKER-A");
     const tool = entries.find(
@@ -350,55 +443,62 @@ test("--serve streams live subagent transcripts and stops only the selected work
       ),
     );
 
-    const viewer = new Client(url.replace(/^http:/, "ws:"));
-    try {
-      await viewer.open();
-      const viewerHello = await viewer.waitForMatching(
-        (m) => m.type === "hello",
-      );
-      assert.equal(viewerHello.readOnly, true);
-      await viewer.waitForMatching(
-        (m) =>
-          m.type === "subagents" &&
-          m.subagents.length === 2 &&
-          m.subagents.every((v: any) => v.status === "running"),
-      );
-      for (const worker of [workerA, workerB]) {
-        await viewer.waitForMatching(
-          (m) =>
-            m.type === "subagents_transcript" &&
-            m.taskId === worker.id &&
-            m.transcript.entries.some((e: any) => e.kind === "user"),
-        );
-      }
-      viewer.send({ type: "stop_subagent", id: workerA.id });
-      const viewerError = await viewer.waitForMatching(
-        (m) => m.type === "error",
-      );
-      assert.match(viewerError.message, /read-only viewer/);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      assert.equal(abortedWorkers.length, 0);
-    } finally {
-      viewer.ws.close();
+    // A second HTTP+SSE client joining mid-flight can inspect roster & snapshots
+    // and receives live updates, while unauthenticated stop is rejected with 401.
+    const secondClient = new AtomLiteClient({ baseUrl, password: token });
+    sseSecond = new SseClient(baseUrl, token, { sessionId: session.id });
+    await sseSecond.connected;
+
+    const listed = await secondClient.subagents(session.id);
+    assert.equal(listed.length, 2);
+    assert.ok(listed.every((v) => v.status === "running"));
+    for (const worker of [workerA, workerB]) {
+      const snap = await secondClient.subagentTranscript(worker.id, session.id);
+      assert.ok(snap.entries.some((e) => e.kind === "user"));
     }
 
-    const turnStartsBeforeStop = client.messages.filter(
-      (m) => m.type === "turn_start",
-    ).length;
-    client.send({ type: "stop_subagent", id: workerA.id });
-    await client.waitForMatching(
-      (m) =>
-        m.type === "subagents" &&
-        m.subagents.some(
-          (v: any) => v.id === workerA.id && v.status === "cancelled",
-        ) &&
-        m.subagents.some(
-          (v: any) => v.id === workerB.id && v.status === "running",
-        ),
+    const unauthStop = await fetch(
+      `${baseUrl}/api/subagents/${encodeURIComponent(workerA.id)}/stop?sessionId=${encodeURIComponent(session.id)}`,
+      { method: "POST" },
     );
+    assert.equal(unauthStop.status, 401, "unauthenticated stop is rejected");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(abortedWorkers.length, 0);
+
+    // Stop only worker A; worker B remains running and parent does not start a turn.
+    const turnStartsBeforeStop = sse.events.filter(
+      (e) => e.type === "turn.started",
+    ).length;
+    const beforeStopA = sse.events.length;
+    const beforeStopB = sseSecond.events.length;
+    await client.stopSubagent(workerA.id, session.id);
+    await Promise.all([
+      sse.waitFor(
+        (e) =>
+          e.type === "subagents" &&
+          (e.data as any).subagents.some(
+            (v: any) => v.id === workerA.id && v.status === "cancelled",
+          ) &&
+          (e.data as any).subagents.some(
+            (v: any) => v.id === workerB.id && v.status === "running",
+          ),
+        beforeStopA,
+      ),
+      sseSecond.waitFor(
+        (e) =>
+          e.type === "subagents" &&
+          (e.data as any).subagents.some(
+            (v: any) => v.id === workerA.id && v.status === "cancelled",
+          ) &&
+          (e.data as any).subagents.some(
+            (v: any) => v.id === workerB.id && v.status === "running",
+          ),
+        beforeStopB,
+      ),
+    ]);
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(
-      client.messages.filter((m) => m.type === "turn_start").length,
+      sse.events.filter((e) => e.type === "turn.started").length,
       turnStartsBeforeStop,
       "stopping a subagent starts no parent turn",
     );
@@ -408,15 +508,19 @@ test("--serve streams live subagent transcripts and stops only the selected work
     }
     assert.deepEqual(abortedWorkers, ["A"]);
 
-    client.send({ type: "input", text: "parent check" });
-    await client.waitForMatching(
-      (m) =>
-        m.type === "event" &&
-        m.event.type === "assistant_delta" &&
-        /PARENT-3/.test(m.event.text ?? ""),
+    const beforeCheck = sse.events.length;
+    await client.input(session.id, "parent check");
+    await sse.waitFor(
+      (e) =>
+        e.type === "agent.event" &&
+        (e.data as any).event?.type === "assistant_delta" &&
+        /PARENT-3/.test((e.data as any).event.text ?? ""),
+      beforeCheck,
     );
+    await sse.waitFor((e) => e.type === "turn.completed", beforeCheck);
   } finally {
-    client.ws.close();
+    await sseSecond?.close();
+    await sse?.close();
     child?.kill("SIGTERM");
     if (child && child.exitCode === null) await once(child, "exit");
   }
