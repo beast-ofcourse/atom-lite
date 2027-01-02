@@ -124,6 +124,10 @@ export class EventFeed implements EventFeedLike {
       return subscriberId;
     }
 
+    // Disable Nagle coalescing so low-latency SSE deltas and tool_diff frames
+    // flush immediately over loopback and LAN connections.
+    res.socket?.setNoDelay(true);
+
     this.subscribers.add(sub);
     res.on("drain", sub.onDrain);
     res.on("close", sub.onClose);
