@@ -6,6 +6,7 @@ const transcripts = new Map();
 const rosterListeners = new Set();
 const transcriptListeners = new Set();
 const selectionListeners = new Set();
+const transcriptCollapseState = new Map();
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -45,11 +46,23 @@ export function setSubagentViews(views) {
   currentViews = Array.isArray(views) ? views : [];
   const liveIds = new Set(currentViews.map((view) => view.id));
   for (const taskId of [...transcripts.keys()]) {
-    if (!liveIds.has(taskId)) transcripts.delete(taskId);
+    if (!liveIds.has(taskId)) {
+      transcripts.delete(taskId);
+      transcriptCollapseState.delete(taskId);
+    }
   }
   if (selectedSubagentId && !liveIds.has(selectedSubagentId)) {
     selectedSubagentId = null;
   }
+  for (const listener of rosterListeners) listener(currentViews);
+  for (const listener of selectionListeners) listener(selectedSubagentId);
+}
+
+export function clearSubagentTranscripts() {
+  currentViews = [];
+  transcripts.clear();
+  transcriptCollapseState.clear();
+  selectedSubagentId = null;
   for (const listener of rosterListeners) listener(currentViews);
   for (const listener of selectionListeners) listener(selectedSubagentId);
 }
@@ -142,6 +155,14 @@ function statusClass(status) {
 
 export function renderSubagentEntries(container, handle, deps, expandedTools) {
   const entries = handle?.state.entries ?? [];
+  const taskId = handle?.state?.taskId ?? handle?.taskId ?? "";
+  for (const details of container.querySelectorAll(
+    "details[data-collapse-key]",
+  )) {
+    const key = details.dataset.collapseKey;
+    if (details.open) expandedTools.add(key);
+    else expandedTools.delete(key);
+  }
   container.replaceChildren();
   if (entries.length === 0) {
     container.append(
@@ -150,7 +171,7 @@ export function renderSubagentEntries(container, handle, deps, expandedTools) {
     return;
   }
   const fragment = document.createDocumentFragment();
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     if (entry.kind === "truncated") {
       fragment.append(
         element(
@@ -165,6 +186,13 @@ export function renderSubagentEntries(container, handle, deps, expandedTools) {
       fragment.append(promptEl);
     } else if (entry.kind === "thinking") {
       const details = element("details", "sa-thinking-block");
+      const collapseKey = `thinking:${taskId}:${index}`;
+      details.dataset.collapseKey = collapseKey;
+      details.open = expandedTools.has(collapseKey);
+      details.addEventListener("toggle", () => {
+        if (details.open) expandedTools.add(collapseKey);
+        else expandedTools.delete(collapseKey);
+      });
       const summary = element("summary", "sa-thinking-summary", "Thinking");
       const body = element("div", "sa-thinking-body", entry.text ?? "");
       details.append(summary, body);
@@ -403,6 +431,11 @@ export function createSubagentsPane(deps) {
 
   function renderTranscript(handle) {
     const previousScrollTop = transcriptEl.scrollTop;
+    for (const details of transcriptEl.querySelectorAll(
+      "details[data-collapse-key]",
+    )) {
+      transcriptCollapseState.set(details.dataset.collapseKey, details.open);
+    }
     transcriptEl.replaceChildren();
     const entries = handle?.state.entries ?? [];
     if (entries.length === 0) {
@@ -412,7 +445,7 @@ export function createSubagentsPane(deps) {
       return;
     }
     const fragment = document.createDocumentFragment();
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
       if (entry.kind === "truncated") {
         fragment.append(
           element(
@@ -426,9 +459,16 @@ export function createSubagentsPane(deps) {
           element("div", "sa-entry sa-prompt", `▶ ${entry.text}`),
         );
       } else if (entry.kind === "thinking") {
-        fragment.append(
-          element("div", "sa-entry sa-thinking", `Thinking: ${entry.text}`),
-        );
+        const details = element("details", "sa-thinking-block");
+        const open =
+          transcriptCollapseState.get(`${selectedId}:thinking:${index}`) !==
+          false;
+        details.open = open;
+        details.dataset.collapseKey = `${selectedId}:thinking:${index}`;
+        const summary = element("summary", "sa-thinking-summary", "Thinking");
+        const body = element("div", "sa-thinking-body", entry.text ?? "");
+        details.append(summary, body);
+        fragment.append(details);
       } else if (entry.kind === "error") {
         fragment.append(
           element("div", "sa-entry sa-error", `Error: ${entry.text}`),

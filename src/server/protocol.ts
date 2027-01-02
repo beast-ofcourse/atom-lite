@@ -171,6 +171,7 @@ export type ApiErrorCode =
   | "conflict"
   | "session_locked"
   | "turn_running"
+  | "compaction_running"
   | "payload_too_large"
   | "internal_error"
   | "service_starting"
@@ -241,6 +242,8 @@ export interface SessionState {
   approvals: { mode: ApprovalMode; trusted: boolean };
   trusted: boolean;
   running: boolean;
+  /** Manual compaction excludes turns and configuration mutations. */
+  compacting?: boolean;
   turnId: string | null;
   phase?: AgentTurnPhase;
   goal: GoalState | null;

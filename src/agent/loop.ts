@@ -130,7 +130,12 @@ export class AgentRuntime {
   private pendingCompactionFailure: {
     model: string;
     strategy: string;
+    reason?: string;
   } | null = null;
+  private lastCompactionOutcome: {
+    status: "success" | "failed" | "noop";
+    reason?: string;
+  } = { status: "noop" };
   /** System prompt without host environment or persona, used when recomposing. */
   private rawSystemPrompt: string;
   /** System prompt without any persona body, used when recomposing. */
@@ -277,6 +282,7 @@ export class AgentRuntime {
         this.pendingCompactionFailure = {
           model: detail.model,
           strategy: detail.strategy,
+          reason: detail.reason,
         };
       }
     });
@@ -557,7 +563,7 @@ export class AgentRuntime {
     return {
       used: this.contextUsed,
       window: this.contextWindow,
-      compactAtPercent: this.contextManager.getCompactAtPercent(),
+      compaction: this.contextManager.getCompactionPolicy(),
       reserveOutputTokens,
       breakdown: attr
         ? {
@@ -862,6 +868,15 @@ export class AgentRuntime {
     return this.contextManager.isCompactionInProgress();
   }
 
+  getLastCompactionOutcome():
+    | Readonly<{
+        status: "success" | "failed" | "noop";
+        reason?: string;
+      }>
+    | undefined {
+    return this.lastCompactionOutcome;
+  }
+
   async compactSession(
     session: AgentSession,
     focus?: string,
@@ -876,47 +891,66 @@ export class AgentRuntime {
       ),
     );
     this.pendingCompactionFailure = null;
-    const summary = await this.contextManager.compactHistory(
-      this.workspace,
-      sessionContextMessages(session),
-      focus,
-      signal,
-    );
-    this.toolCatalog.consumeEnabledToolsHint();
-    const compactFailure = this.contextManager.consumeCompactionFailure();
-    if (compactFailure) {
-      this.emitCompactionFailure(compactFailure);
-    }
-    if (summary) {
-      this.contextUsed = undefined;
-      this.emitContextUsage();
-      this.contextManager.resetUsage();
-      this.contextManager.setSessionMemory(
-        summary,
-        this.contextManager.getLastCompactionCoveredCount(),
+    this.lastCompactionOutcome = { status: "noop" };
+    try {
+      const summary = await this.contextManager.compactHistory(
+        this.workspace,
+        sessionContextMessages(session),
+        focus,
+        signal,
       );
-      if (typeof session.appendEvent === "function") {
-        session.appendEvent({
-          type: "context_compacted",
-          ...(this.contextManager.getLastCompactionCheckpoint() ?? {
-            schemaVersion: 1,
-            summary,
-            coveredCount: this.contextManager.getLastCompactionCoveredCount(),
-            coveredTokens: 0,
-            keptCount: 0,
-            model: this.model,
-            strategy: "summary",
-          }),
-        });
+      this.toolCatalog.consumeEnabledToolsHint();
+      const compactFailure = this.contextManager.consumeCompactionFailure();
+      const failure =
+        compactFailure ??
+        (this.pendingCompactionFailure as { reason?: string } | null)?.reason;
+      if (compactFailure) {
+        this.emitCompactionFailure(compactFailure);
       }
-      foldInstructionBaselineOnCompaction({
-        workspace: this.workspace,
-        session,
-        contextManager: this.contextManager,
-      });
-      this.mirrorContinuation(this.contextManager.getContinuation(), session);
+      if (summary) {
+        // Never publish the pre-compaction attribution or occupied token count.
+        this.contextUsed = undefined;
+        this.contextManager.resetUsage();
+        this.emitContextUsage();
+        this.contextManager.setSessionMemory(
+          summary,
+          this.contextManager.getLastCompactionCoveredCount(),
+        );
+        if (typeof session.appendEvent === "function") {
+          session.appendEvent({
+            type: "context_compacted",
+            ...(this.contextManager.getLastCompactionCheckpoint() ?? {
+              schemaVersion: 1,
+              summary,
+              coveredCount: this.contextManager.getLastCompactionCoveredCount(),
+              coveredTokens: 0,
+              keptCount: 0,
+              model: this.model,
+              strategy: "summary",
+            }),
+          });
+        }
+        foldInstructionBaselineOnCompaction({
+          workspace: this.workspace,
+          session,
+          contextManager: this.contextManager,
+        });
+        this.mirrorContinuation(this.contextManager.getContinuation(), session);
+        this.lastCompactionOutcome = { status: "success" };
+        // All summaries terminate the pending UI state, not only goal summaries.
+        this.emitEvent({
+          type: "compaction_continuation",
+          text: this.contextManager.getContinuation() ?? "",
+        });
+      } else if (failure) {
+        this.lastCompactionOutcome = { status: "failed", reason: failure };
+      }
+      return summary;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.lastCompactionOutcome = { status: "failed", reason };
+      throw error;
     }
-    return summary;
   }
 
   restoreContextMemory(session: unknown): void {
@@ -945,6 +979,7 @@ export class AgentRuntime {
         this.model = targetModel;
         this.contextManager.setProvider(this.provider, this.model);
         this.contextUsed = undefined;
+        this.contextManager.resetUsage();
       }
     }
     this.restoreContextMemory(session);

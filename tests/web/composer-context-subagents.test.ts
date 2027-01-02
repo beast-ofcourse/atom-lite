@@ -40,7 +40,10 @@ test("hello and context_usage carry real ContextDetails breakdown and cumulative
     const hello = await client.waitFor("hello");
     assert.ok(hello.contextDetails, "hello includes contextDetails");
     assert.equal(hello.contextDetails.window, 200_000);
-    assert.equal(typeof hello.contextDetails.compactAtPercent, "number");
+    assert.equal(
+      typeof hello.contextDetails.compaction.inputBudgetTokens,
+      "number",
+    );
     assert.equal(typeof hello.contextDetails.reserveOutputTokens, "number");
     assert.equal(hello.contextDetails.breakdown, null);
 
@@ -98,6 +101,93 @@ test("compact message is controller-gated and emits a notice when idle", async (
   } finally {
     viewer.close();
     controller.close();
+    await server.close();
+  }
+});
+
+test("compaction locks mutations, flushes the captured session, and survives reconnect", async () => {
+  const built = buildRuntime([{ text: "queued reply" }]);
+  let release!: () => void;
+  let started!: () => void;
+  const startedGate = new Promise<void>((resolve) => (started = resolve));
+  const releasedGate = new Promise<void>((resolve) => (release = resolve));
+  let flushed = 0;
+  const session = built.session as any;
+  const originalFlush = session.flush?.bind(session);
+  session.flush = async () => {
+    flushed += 1;
+    await originalFlush?.();
+  };
+  built.runtime.compactSession = async () => {
+    started();
+    await releasedGate;
+    return "valid deterministic summary";
+  };
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    const hello = await client.waitFor("hello");
+    assert.equal(hello.compacting, false);
+    client.send({ type: "compact" });
+    await startedGate;
+
+    for (const message of [
+      { type: "compact" },
+      { type: "new_session" },
+      { type: "set_mode", mode: "plan" },
+      { type: "recall_input", text: "old prompt" },
+    ]) {
+      client.send(message as any);
+      const rejected = await client.waitForNext(
+        message.type === "compact" ? "notice" : "error",
+      );
+      assert.match(rejected.message, /compaction/i);
+    }
+    const reconnect = new Client(server.wsUrl);
+    await reconnect.open();
+    assert.equal((await reconnect.waitFor("hello")).compacting, true);
+    reconnect.close();
+
+    release();
+    const notice = await client.waitForNext("notice");
+    assert.equal(notice.message, "Context compacted.");
+    assert.equal(flushed, 1);
+    assert.equal(
+      client.messages.some((m) => m.type === "session_changed"),
+      false,
+    );
+    assert.equal(
+      client.messages.some((m) => m.type === "turn_start"),
+      false,
+    );
+  } finally {
+    release();
+    client.close();
+    await server.close();
+  }
+});
+
+test("failed compaction reports an error and re-enables the next compaction", async () => {
+  const built = buildRuntime([{ text: "unused" }]);
+  built.runtime.compactSession = async () => null;
+  built.runtime.getLastCompactionOutcome = () => ({
+    status: "failed",
+    reason: "deterministic summarizer failure",
+  });
+  const server = await start(built);
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    assert.equal((await client.waitFor("hello")).compacting, false);
+    client.send({ type: "compact" });
+    assert.match((await client.waitForNext("error")).message, /deterministic/);
+    const reconnect = new Client(server.wsUrl);
+    await reconnect.open();
+    assert.equal((await reconnect.waitFor("hello")).compacting, false);
+    reconnect.close();
+  } finally {
+    client.close();
     await server.close();
   }
 });

@@ -346,6 +346,8 @@ export class ContextManager {
     if (provider.id !== previousProvider || this.opts.model !== previousModel) {
       this.modelSwitched = true;
       this.lastRequestAt = null;
+      this.lastMessages = null;
+      this.lastAttribution = null;
     }
     if (!this.isCheckpointPortable()) {
       this.sessionMemory = null;
@@ -710,8 +712,17 @@ export class ContextManager {
     return this.lastAttribution ? { ...this.lastAttribution } : null;
   }
 
-  getCompactAtPercent(): number {
-    return this.opts.compactAtPercent;
+  getCompactionPolicy(): {
+    inputBudgetTokens: number;
+    scheduledAtPercent: number;
+    background: boolean;
+  } {
+    const budget = this.budget();
+    return {
+      inputBudgetTokens: budget,
+      scheduledAtPercent: (this.threshold() / budget) * 100,
+      background: this.opts.background === true,
+    };
   }
 
   getReserveOutputTokens(): number {

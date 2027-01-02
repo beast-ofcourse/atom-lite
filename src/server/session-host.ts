@@ -226,6 +226,7 @@ export class SessionHost implements SessionHostLike {
 
   private _lastActiveAt: number = Date.now();
   private _running = false;
+  private _manualCompacting = false;
   private activeTurnId: string | null = null;
   private activeAbort: AbortController | undefined;
   private activeTurnPromise: Promise<void> | undefined;
@@ -474,6 +475,13 @@ export class SessionHost implements SessionHostLike {
   private assertIdle(message: string): void {
     if (this._running) {
       throw new DaemonHttpError(409, "turn_running", message);
+    }
+    if (this._manualCompacting) {
+      throw new DaemonHttpError(
+        409,
+        "compaction_running",
+        "Wait for context compaction to finish before changing this session.",
+      );
     }
   }
 
@@ -1047,6 +1055,7 @@ export class SessionHost implements SessionHostLike {
       },
       trusted,
       running: this._running,
+      compacting: this._manualCompacting,
       turnId: this.activeTurnId,
       phase: this.runtime.getTurnState().phase,
       goal: this.runtime.getGoal(),
@@ -1101,6 +1110,8 @@ export class SessionHost implements SessionHostLike {
   }): Promise<{ queued: boolean; turnId?: string }> {
     this.assertNotDisposed();
     const trimmed = typeof body.text === "string" ? body.text.trim() : "";
+    // Queue input while a manual compaction owns the session. Other
+    // configuration mutations and overlapping compactions are rejected.
     if (!trimmed && !body.allowEmpty) {
       throw new DaemonHttpError(
         400,
@@ -1121,12 +1132,12 @@ export class SessionHost implements SessionHostLike {
     const attachments = this.pendingAttachments.splice(0);
     const effectiveText = appendAttachmentSuffix(displayText, attachments);
 
-    if (!this._running) {
+    if (!this._running && !this._manualCompacting) {
       const turnId = this.startTurnAsync(effectiveText);
       return { queued: false, turnId };
     }
 
-    const steer = Boolean(body.steer);
+    const steer = Boolean(body.steer) && !this._manualCompacting;
     let queuedTurnId: string | undefined;
     if (steer) {
       // runtime.steer() writes into the attached this.steeringQueue when real
@@ -1173,6 +1184,7 @@ export class SessionHost implements SessionHostLike {
       attempts?: number;
     },
   ): string {
+    this.assertIdle("cannot start a turn while the session is busy");
     const turnId = opts?.turnId ?? randomUUID();
     const abortController = new AbortController();
     this._running = true;
@@ -1810,16 +1822,47 @@ export class SessionHost implements SessionHostLike {
     }
   }
 
-  async compact(
-    focus?: string,
-  ): Promise<{ session: SessionState; summary?: string | null }> {
+  async compact(focus?: string): Promise<{
+    session: SessionState;
+    summary?: string | null;
+    error?: string;
+  }> {
     this.assertNotDisposed();
     this.assertIdle("cannot compact while a turn is running");
+    this._manualCompacting = true;
     this._lastActiveAt = Date.now();
-    const summary = await this.runtime.compactSession(this.session, focus);
-    await this.flushSessionSafe();
-    this.emitSessionUpdated();
-    return { session: this.info(), summary };
+    try {
+      const summary = await this.runtime.compactSession(this.session, focus);
+      // Flush this host's captured session; never a subsequently selected one.
+      await this.flushSessionSafe();
+      const outcome = this.runtime.getLastCompactionOutcome() ?? {
+        status: summary ? "success" : "failed",
+        reason: "Summarization failed. Please try again.",
+      };
+      if (outcome.status === "failed") {
+        throw new DaemonHttpError(
+          409,
+          "conflict",
+          outcome.reason ?? "Compaction failed.",
+        );
+      }
+      this.emitSessionUpdated();
+      return {
+        session: this.info(),
+        summary,
+      };
+    } finally {
+      this._manualCompacting = false;
+      const nextSteer = this.steeringQueue.shift();
+      const nextQueued = this.nextTurnQueue.shift();
+      if (nextSteer !== undefined) {
+        this.startTurnAsync(nextSteer);
+      } else if (nextQueued !== undefined) {
+        this.startTurnAsync(nextQueued.text, { turnId: nextQueued.turnId });
+      } else {
+        this.emitSessionUpdated();
+      }
+    }
   }
 
   async rewritePrompt(draft: string): Promise<{ text: string }> {

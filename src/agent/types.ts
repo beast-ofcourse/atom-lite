@@ -441,11 +441,20 @@ export interface ContextCumulativeUsage {
   cumulativeCacheHitRate?: number;
 }
 
+export interface ContextCompactionPolicy {
+  /** Effective minimum input budget after reserving provider output tokens. */
+  inputBudgetTokens: number;
+  /** Effective occupancy threshold, including the configured safety buffer. */
+  scheduledAtPercent: number;
+  /** Whether summaries are scheduled in the background. */
+  background: boolean;
+}
+
 export interface ContextDetails {
   used?: number;
   window?: number;
-  compactAtPercent: number;
   reserveOutputTokens: number;
+  compaction: ContextCompactionPolicy;
   breakdown: ContextBreakdown | null;
   cumulative: ContextCumulativeUsage;
 }

@@ -1141,6 +1141,8 @@ export async function startWebServer(
   let session = options.session;
   let controller: WebSocket | null = null;
   let turnRunning = false;
+  let manualCompactionRunning = false;
+  let agentSwitchRunning = false;
   let pickingWorkspace = false;
   let turnCounter = 0;
   let turnStartedAt = 0;
@@ -1189,7 +1191,7 @@ export async function startWebServer(
     const payload = JSON.stringify(subagents);
     if (payload === lastSubagentsPayload) return;
     lastSubagentsPayload = payload;
-    broadcast({ type: "subagents", subagents });
+    broadcast({ type: "subagents", subagents, sessionId: session.id });
   };
   const unsubscribeSubagents = options.subagents?.subscribe(() => {
     broadcastSubagents();
@@ -1213,6 +1215,7 @@ export async function startWebServer(
     sendTo(client, {
       type: "subagents_transcript",
       taskId,
+      sessionId: session.id,
       transcript: transcriptFor(taskId),
     });
   };
@@ -2196,18 +2199,34 @@ export async function startWebServer(
   };
 
   const switchAgent = async (name: string): Promise<void> => {
-    if (turnRunning) {
-      throw new Error("cannot switch agent while a turn is running");
+    if (turnRunning || manualCompactionRunning) {
+      throw new Error(
+        manualCompactionRunning
+          ? "Wait for context compaction to finish before changing the agent."
+          : "cannot switch agent while a turn is running",
+      );
     }
     if (!options.switchAgent) throw new Error("agent switching is disabled");
-    const result = await options.switchAgent(name, workspace);
-    if ("error" in result) throw new Error(result.error);
-    activeAgent = result.agent;
-    broadcast({
-      type: "agent_changed",
-      agent: activeAgent,
-      agents: result.agents,
-    });
+    agentSwitchRunning = true;
+    try {
+      const result = await options.switchAgent(name, workspace);
+      if (manualCompactionRunning || turnRunning) {
+        throw new Error(
+          manualCompactionRunning
+            ? "Wait for context compaction to finish before changing the agent."
+            : "cannot switch agent while a turn is running",
+        );
+      }
+      if ("error" in result) throw new Error(result.error);
+      activeAgent = result.agent;
+      broadcast({
+        type: "agent_changed",
+        agent: activeAgent,
+        agents: result.agents,
+      });
+    } finally {
+      agentSwitchRunning = false;
+    }
   };
 
   const denyPendingApprovals = (): void => {
@@ -2457,7 +2476,22 @@ export async function startWebServer(
     }
     const trimmed = text.trim();
     if (!trimmed) return;
+    // Do not execute or queue a second mutation while compaction owns the
+    // shared context. The user's prompt is echoed, but no provider is called.
+    if (manualCompactionRunning) {
+      broadcast({ type: "user_input", text: trimmed });
+      sendTo(client, {
+        type: "notice",
+        message:
+          "Wait for context compaction to finish before sending a message.",
+      });
+      return;
+    }
     // Every tab sees the prompt, including viewer tabs that cannot send one.
+    if (agentSwitchRunning) {
+      fail(client, new Error("An agent switch is already in progress."));
+      return;
+    }
     broadcast({ type: "user_input", text: trimmed });
     if (turnRunning) {
       const attachments = sessionAttachments.get(session.id) ?? [];
@@ -3119,12 +3153,16 @@ export async function startWebServer(
 
   /** Session switches race turns; refuse them until the turn ends. */
   const rejectWhileTurnRunning = (client: WebSocket): boolean => {
-    if (!turnRunning) return false;
-    sendTo(client, {
-      type: "error",
-      message: "cannot switch sessions while a turn is running",
-    });
-    return true;
+    if (turnRunning || manualCompactionRunning) {
+      sendTo(client, {
+        type: "error",
+        message: manualCompactionRunning
+          ? "Wait for context compaction to finish before changing the agent."
+          : "cannot switch agent while a turn is running",
+      });
+      return true;
+    }
+    return false;
   };
 
   const switchSessionIfIdle = (
@@ -3222,6 +3260,14 @@ export async function startWebServer(
         return;
       case "recall_input":
         if (!requireController(client)) return;
+        if (manualCompactionRunning) {
+          sendTo(client, {
+            type: "error",
+            message:
+              "Wait for context compaction to finish before recalling input.",
+          });
+          return;
+        }
         recallInput(client, message.text);
         return;
       case "edit_last_prompt":
@@ -3281,6 +3327,7 @@ export async function startWebServer(
         sendTo(client, {
           type: "subagents",
           subagents: options.subagents?.list() ?? [],
+          sessionId: session.id,
         });
         return;
       case "list_subagent_transcript":
@@ -3302,22 +3349,37 @@ export async function startWebServer(
         options.subagents?.cancelSubagents();
         broadcastSubagents();
         return;
-      case "compact":
+      case "compact": {
         if (!requireController(client)) return;
-        if (turnRunning) {
+        if (turnRunning || manualCompactionRunning) {
           sendTo(client, {
             type: "notice",
-            message: "Wait for the current turn to finish before compacting.",
+            message: manualCompactionRunning
+              ? "Context compaction is already running."
+              : "Wait for the current turn to finish before compacting.",
           });
           return;
         }
+        // Take the guard before the first await; session switches and input are
+        // rejected while the summarizer is mutating context state.
+        manualCompactionRunning = true;
+        const targetSession = session;
         void (async () => {
           try {
             const summary = await options.runtime.compactSession(
-              session,
+              targetSession,
               message.focus,
             );
-            await session.flush?.();
+            await targetSession.flush?.();
+            const outcome = options.runtime.getLastCompactionOutcome() ?? {
+              status: summary ? "success" : "failed",
+              reason: summary
+                ? undefined
+                : "Summarization failed. Please try again.",
+            };
+            if (outcome.status === "failed") {
+              throw new Error(outcome.reason ?? "Compaction failed.");
+            }
             broadcast({
               type: "notice",
               message: summary
@@ -3326,9 +3388,12 @@ export async function startWebServer(
             });
           } catch (err) {
             fail(client, err);
+          } finally {
+            manualCompactionRunning = false;
           }
         })();
         return;
+      }
       case "list_sessions":
         sendTo(client, { type: "sessions", sessions: listSessions() });
         return;
@@ -3404,6 +3469,7 @@ export async function startWebServer(
         return;
       case "switch_agent":
         if (!requireController(client)) return;
+        if (rejectWhileTurnRunning(client)) return;
         void switchAgent(message.name).catch((err) => fail(client, err));
         return;
       case "browse_directory":
@@ -3437,6 +3503,13 @@ export async function startWebServer(
             )();
             if (!picked) {
               sendTo(client, { type: "workspace_pick_cancelled" });
+              return;
+            }
+            if (turnRunning || manualCompactionRunning) {
+              fail(
+                client,
+                new Error("Wait for the active turn or compaction to finish."),
+              );
               return;
             }
             await switchWorkspace(picked);
@@ -3833,6 +3906,7 @@ export async function startWebServer(
       history: visibleHistory(),
       context: options.runtime.getContextUsage(),
       contextDetails: options.runtime.getContextDetails?.(),
+      compacting: manualCompactionRunning,
       goal: goalOf(session),
     });
     if (turnRunning) {

@@ -294,14 +294,17 @@ export type ServerMessage =
       context: { used?: number; window?: number };
       /** Detailed context breakdown, compaction threshold, and cumulative usage. */
       contextDetails?: ContextDetails;
+      /** Manual compaction is changing this session's history. */
+      compacting?: boolean;
       /** Last known goal state for the active session. */
       goal: import("../runtime/goal.js").GoalState | null;
     }
   | { type: "event"; event: AgentEvent }
-  | { type: "subagents"; subagents: SubagentView[] }
+  | { type: "subagents"; subagents: SubagentView[]; sessionId?: string }
   | {
       type: "subagents_transcript";
       taskId: string;
+      sessionId?: string;
       transcript: SubagentTranscript;
     }
   | {

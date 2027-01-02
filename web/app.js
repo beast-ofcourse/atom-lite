@@ -74,6 +74,7 @@ import {
   selectSubagent,
   setSubagentTranscript,
   setSubagentViews,
+  clearSubagentTranscripts,
   subscribeSubagentTranscripts,
   subscribeSubagents,
 } from "./subagents.js";
@@ -265,6 +266,7 @@ let transport = null;
 const socketListeners = new Set();
 let workbench = null;
 let readOnly = false;
+let compacting = false;
 let writeToken = null;
 let pendingApproval = null;
 let lastApproval = null;
@@ -1902,9 +1904,15 @@ function renderContextPopover() {
   const rawPercent = knownUsed && knownWindow ? (used / win) * 100 : null;
   const remaining =
     knownUsed && knownWindow ? Math.max(0, win - used) : undefined;
-  const compactAt = Number.isFinite(contextDetails?.compactAtPercent)
-    ? contextDetails.compactAtPercent
-    : 85;
+  const effectiveInputBudget = Number(
+    contextDetails?.compaction?.inputBudgetTokens,
+  );
+  const compactAt =
+    Number.isFinite(effectiveInputBudget) &&
+    effectiveInputBudget > 0 &&
+    knownWindow
+      ? (effectiveInputBudget / win) * 100
+      : null;
   const breakdown = contextDetails?.breakdown ?? null;
   const cumulative = contextDetails?.cumulative ?? null;
 
@@ -1943,10 +1951,6 @@ function renderContextPopover() {
     systemTotal + toolDefs + memoryTokens + historyTokens + reserveTokens;
 
   if (breakdown && knownWindow && breakdownSum > 0) {
-    const barPercent =
-      rawPercent !== null
-        ? Math.min(100, Math.max(0, rawPercent))
-        : Math.min(100, (breakdownSum / win) * 100);
     const segs = [
       ["ctx-seg-sys", systemTotal],
       ["ctx-seg-tools", toolDefs],
@@ -1958,7 +1962,7 @@ function renderContextPopover() {
       if (val <= 0) continue;
       const seg = document.createElement("span");
       seg.className = cls;
-      seg.style.width = `${Math.max(0.8, (val / breakdownSum) * barPercent).toFixed(2)}%`;
+      seg.style.width = `${Math.min(100, Math.max(0.8, (val / win) * 100)).toFixed(2)}%`;
       bar.append(seg);
     }
   } else {
@@ -1968,6 +1972,14 @@ function renderContextPopover() {
     bar.append(fill);
   }
   contextPopover.append(bar);
+
+  if (breakdown) {
+    const note = document.createElement("p");
+    note.className = "ctx-pop-footnote";
+    note.textContent =
+      "Prompt categories are estimates. Output reserve is unused capacity.";
+    contextPopover.append(note);
+  }
 
   if (breakdown && breakdownSum > 0) {
     const rows = document.createElement("div");
@@ -2057,15 +2069,20 @@ function renderContextPopover() {
   compactBtn.type = "button";
   compactBtn.className = "ctx-compact-btn";
   compactBtn.id = "context-compact-btn";
-  compactBtn.textContent = "Compact context";
-  compactBtn.disabled = readOnly || turnActive || !knownUsed;
+  compactBtn.textContent = compacting ? "Compacting…" : "Compact context";
+  compactBtn.disabled = readOnly || turnActive || compacting || !knownUsed;
   compactBtn.addEventListener("click", () => {
+    if (compacting || readOnly || turnActive) return;
+    compacting = true;
     closePopovers();
     send({ type: "compact" });
   });
   const threshold = document.createElement("span");
   threshold.className = "ctx-pop-threshold";
-  threshold.textContent = `Auto-compacts at ${compactAt}%`;
+  threshold.textContent =
+    compactAt === null
+      ? "Auto-compaction depends on the model context budget"
+      : `Input limit ${Math.round(compactAt)}% · ${formatTokenCount(effectiveInputBudget)} tokens. Background summaries may run earlier.`;
   actions.append(compactBtn, threshold);
   contextPopover.append(actions);
 }
@@ -3427,6 +3444,7 @@ function renderCompactionNotice() {
 function clearCompactionNotice() {
   compactionNotice = null;
   renderCompactionNotice();
+  renderContextUsage();
 }
 
 const goalInner = goalPanel.querySelector(".goal-inner");
@@ -3636,6 +3654,7 @@ function renderActiveSubagentStage() {
   ]
     .filter(Boolean)
     .join(" · ");
+  subagentStripMeta.dataset.subagentElapsedId = active.id;
 
   subagentStripStop.disabled = readOnly;
   subagentStripStop.hidden = false;
@@ -3685,7 +3704,26 @@ function syncSubagentElapsedTicker(runningCount) {
         return;
       }
       renderSessions(sessionsCache);
-      if (activeSubagentThreadId) renderActiveSubagentStage();
+      const active = getRunningSubagentViews().find(
+        (view) => view.id === activeSubagentThreadId,
+      );
+      if (active && subagentStripMeta) {
+        subagentStripMeta.textContent = [
+          active.agent,
+          active.model,
+          formatSubagentElapsed(active),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      }
+      for (const label of document.querySelectorAll(
+        "[data-subagent-elapsed-id]",
+      )) {
+        const view = running.find(
+          (item) => item.id === label.dataset.subagentElapsedId,
+        );
+        if (view) label.textContent = formatSubagentElapsed(view);
+      }
     }, 1000);
   } else if (runningCount === 0 && subagentElapsedTimer) {
     clearInterval(subagentElapsedTimer);
@@ -3722,7 +3760,7 @@ subscribeSubagents((views) => {
     renderActiveSubagentStage();
     showToast(`${name} finished — returned to main thread`, "info");
   } else if (activeSubagentThreadId) {
-    renderActiveSubagentStage();
+    scheduleSubagentStageRender();
   }
   const changed =
     nextIds.size !== lastRunningSubagentIds.size ||
@@ -3732,10 +3770,19 @@ subscribeSubagents((views) => {
   if (changed) renderSessions(sessionsCache);
 });
 
+let scheduledSubagentFrame = null;
+function scheduleSubagentStageRender() {
+  if (scheduledSubagentFrame !== null) return;
+  scheduledSubagentFrame = requestAnimationFrame(() => {
+    scheduledSubagentFrame = null;
+    renderActiveSubagentStage();
+  });
+}
+
 subscribeSubagentTranscripts((record) => {
   const id = record?.state?.taskId ?? record?.taskId;
   if (activeSubagentThreadId && id === activeSubagentThreadId) {
-    renderActiveSubagentStage();
+    scheduleSubagentStageRender();
   }
 });
 
@@ -5328,12 +5375,21 @@ function handleEvent(event) {
       renderGoalReviewNotice();
       break;
     case "context_compaction_started":
+      compacting = true;
+      renderContextUsage();
       compactionNotice = `compacting with ${event.model} (${event.strategy})`;
       renderCompactionNotice();
       break;
     case "context_compaction_failed":
-      compactionNotice = `compaction failed: ${event.reason}`;
+      compacting = false;
+      renderContextUsage();
+      compactionNotice = null;
       renderCompactionNotice();
+      break;
+    case "context_compaction_completed":
+      compacting = false;
+      renderContextUsage();
+      clearCompactionNotice();
       break;
     case "compaction_continuation":
       clearCompactionNotice();
@@ -5406,6 +5462,8 @@ function handleMessage(message) {
   switch (message.type) {
     case "hello":
       setReadOnly(false, message.writeToken);
+      compacting = Boolean(message.compacting);
+      renderContextUsage();
       nativePickerAvailable = message.nativePicker !== false;
       currentProvider = message.provider;
       currentModel = message.model;
@@ -5443,10 +5501,12 @@ function handleMessage(message) {
       handleEvent(message.event);
       break;
     case "subagents":
+      if (message.sessionId && message.sessionId !== displayedSessionId) break;
       setSubagentViews(message.subagents);
       syncSubagentsToggle();
       break;
     case "subagents_transcript":
+      if (message.sessionId && message.sessionId !== displayedSessionId) break;
       setSubagentTranscript(message.transcript);
       syncSubagentsToggle();
       break;
@@ -5553,6 +5613,10 @@ function handleMessage(message) {
       break;
     case "session_changed":
       closePopovers();
+      compacting = Boolean(message.compacting);
+      renderContextUsage();
+      clearSubagentTranscripts();
+      clearCompactionNotice();
       exitSubagentThread(false);
       if (typeof message.workspace === "string" && message.workspace) {
         workspacePath = message.workspace;
@@ -5620,12 +5684,20 @@ function handleMessage(message) {
     case "directory":
       renderDirectory(message.listing);
       break;
+    case "compaction_state":
+      compacting = Boolean(message.compacting);
+      if (compacting) clearCompactionNotice();
+      renderContextUsage();
+      break;
     case "runtime_state":
       currentMode = message.mode;
       currentVariant = message.variant ?? message.effort ?? "default";
       renderRuntimeState();
       break;
     case "notice":
+      compacting = false;
+      clearCompactionNotice();
+      renderContextUsage();
       showToast(message.message, "info");
       break;
     case "prompt_rewritten": {
@@ -5761,7 +5833,6 @@ function handleMessage(message) {
       showToast(message.message, "error");
       break;
     default:
-      break;
   }
 }
 

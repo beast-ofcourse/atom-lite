@@ -3187,6 +3187,13 @@ body.is-empty .home {
   background: var(--border-strong);
 }
 
+.ctx-pop-footnote {
+  margin: 4px 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
 .ctx-pop-rows {
   display: flex;
   flex-direction: column;
