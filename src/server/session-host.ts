@@ -84,6 +84,7 @@ import {
   type AttachmentUploadBody,
   type DaemonCommandCatalog,
   type GoalMutationBody,
+  type GoalMutationResponse,
   type PendingApprovalView,
   type PendingExtensionUiView,
   type PendingQuestionView,
@@ -1050,6 +1051,7 @@ export class SessionHost implements SessionHostLike {
       turnId: this.activeTurnId,
       phase: this.runtime.getTurnState().phase,
       goal: this.runtime.getGoal(),
+      goalHistory: this.runtime.getGoalHistory(),
       context: this.runtime.getContextUsage(),
       usage: this.runtime.getCumulativeUsage(),
       ...(createdAt !== undefined ? { createdAt } : {}),
@@ -1681,9 +1683,7 @@ export class SessionHost implements SessionHostLike {
     return this.info();
   }
 
-  async goal(
-    body: GoalMutationBody,
-  ): Promise<{ session: SessionState; turnId?: string }> {
+  async goal(body: GoalMutationBody): Promise<GoalMutationResponse> {
     this.assertNotDisposed();
     this._lastActiveAt = Date.now();
 
@@ -1698,12 +1698,37 @@ export class SessionHost implements SessionHostLike {
             "goal statement must not be empty",
           );
         }
-        this.runtime.setGoal(statement, this.session);
+        this.runtime.setGoal(statement, this.session, {
+          ...(body.criteria !== undefined ? { criteria: body.criteria } : {}),
+          ...(body.constraints !== undefined
+            ? { constraints: body.constraints }
+            : {}),
+          ...(body.draft ? { draft: true } : {}),
+        });
         await this.flushSessionSafe();
         this.emitSessionUpdated();
         let turnId: string | undefined;
-        if (!this._running) {
+        if (!body.draft && !this._running) {
           const started = await this.input({ text: statement });
+          turnId = started.turnId;
+        }
+        return { session: this.info(), ...(turnId ? { turnId } : {}) };
+      }
+      case "start": {
+        this.assertIdle("cannot start draft goal while a turn is running");
+        const res = this.runtime.startGoal(this.session);
+        if (!res.ok || !res.goal) {
+          throw new DaemonHttpError(
+            400,
+            "invalid_request",
+            res.error ?? "cannot start goal",
+          );
+        }
+        await this.flushSessionSafe();
+        this.emitSessionUpdated();
+        let turnId: string | undefined;
+        if (!this._running && res.goal.statement) {
+          const started = await this.input({ text: res.goal.statement });
           turnId = started.turnId;
         }
         return { session: this.info(), ...(turnId ? { turnId } : {}) };
@@ -1714,10 +1739,46 @@ export class SessionHost implements SessionHostLike {
           throw new DaemonHttpError(
             400,
             "invalid_request",
-            "criteria must be an array of strings",
+            "criteria must be an array",
           );
         }
         this.runtime.setGoalCriteria(body.criteria, this.session);
+        await this.flushSessionSafe();
+        this.emitSessionUpdated();
+        return { session: this.info() };
+      }
+      case "add_criterion": {
+        this.assertIdle("cannot update goal while a turn is running");
+        if (!body.criterion) {
+          throw new DaemonHttpError(
+            400,
+            "invalid_request",
+            "criterion is required",
+          );
+        }
+        this.runtime.addGoalCriterion(body.criterion, this.session);
+        await this.flushSessionSafe();
+        this.emitSessionUpdated();
+        return { session: this.info() };
+      }
+      case "remove_criterion": {
+        this.assertIdle("cannot update goal while a turn is running");
+        const id = (body.criterionId ?? "").trim();
+        if (!id) {
+          throw new DaemonHttpError(
+            400,
+            "invalid_request",
+            "criterionId is required",
+          );
+        }
+        const removed = this.runtime.removeGoalCriterion(id, this.session);
+        if (!removed.removed) {
+          throw new DaemonHttpError(
+            404,
+            "not_found",
+            `criterion not found: ${id}`,
+          );
+        }
         await this.flushSessionSafe();
         this.emitSessionUpdated();
         return { session: this.info() };
@@ -1757,11 +1818,14 @@ export class SessionHost implements SessionHostLike {
         this.runtime.resumeGoal(this.session);
         await this.flushSessionSafe();
         const shouldStart =
-          before?.status === "paused" || before?.review?.state === "exhausted";
+          before?.status === "paused" ||
+          before?.phase === "needs_attention" ||
+          before?.review?.state === "exhausted";
         const notice =
           before?.status === "paused"
             ? "Goal resumed"
-            : before?.review?.state === "exhausted"
+            : before?.phase === "needs_attention" ||
+                before?.review?.state === "exhausted"
               ? "Goal review rearmed"
               : "Goal not paused";
         this.eventFeed.publish(
@@ -1777,6 +1841,24 @@ export class SessionHost implements SessionHostLike {
         }
         return { session: this.info(), ...(turnId ? { turnId } : {}) };
       }
+      case "verify": {
+        this.assertIdle("cannot verify goal while a turn is running");
+        const controller = new AbortController();
+        const result = await this.runtime.verifyGoal(
+          this.session,
+          controller.signal,
+        );
+        await this.flushSessionSafe();
+        this.emitSessionUpdated();
+        return {
+          session: this.info(),
+          verification: {
+            ok: result.ok,
+            verdict: result.verdict,
+            summary: result.summary,
+          },
+        };
+      }
       case "clear": {
         this.assertIdle("cannot update goal while a turn is running");
         this.runtime.clearGoal(this.session);
@@ -1788,6 +1870,9 @@ export class SessionHost implements SessionHostLike {
         this.assertIdle("cannot update goal while a turn is running");
         const result = this.runtime.completeGoal(body.evidence, this.session, {
           force: body.force === true,
+          ...(body.criteriaEvidence
+            ? { criteriaEvidence: body.criteriaEvidence }
+            : {}),
         });
         if (!result.ok) {
           throw new DaemonHttpError(

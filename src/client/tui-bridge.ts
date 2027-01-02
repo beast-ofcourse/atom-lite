@@ -9,7 +9,11 @@ import {
 import { formatMcpStatus } from "../mcp/format.js";
 import type { McpServerStatus } from "../mcp/types.js";
 import type { ApprovalDecision } from "../runtime/approvals.js";
-import { formatGoalReviewLine, type GoalState } from "../runtime/goal.js";
+import {
+  formatGoalHistory,
+  formatGoalStatus,
+  parseGoalCommand,
+} from "../runtime/goal.js";
 import type { SubagentTranscript } from "../runtime/subagent-transcript.js";
 import type { SubagentView } from "../runtime/subagent-view.js";
 import type {
@@ -21,6 +25,7 @@ import type {
   DaemonEventPayloads,
   DirectoryListing,
   GoalMutationBody,
+  GoalMutationResponse,
   PendingApprovalView,
   PendingExtensionUiView,
   PendingQuestionView,
@@ -85,7 +90,8 @@ export type CommandPickerKind =
   | "fork"
   | "mcp"
   | "tools"
-  | "subagents";
+  | "subagents"
+  | "goal-compose";
 
 export interface CommandExecutionResult {
   handled: boolean;
@@ -317,36 +323,6 @@ function buildCreateSessionBody(
     };
   }
   return body;
-}
-
-function formatGoalStatus(goal: GoalState | null): string {
-  if (!goal) return "no goal set";
-  const lines = [
-    `Goal: ${goal.statement}`,
-    `Status: ${goal.status}`,
-    "Success criteria:",
-    ...(goal.criteria.length
-      ? goal.criteria.map((criterion) => `  - ${criterion}`)
-      : ["  - (none declared)"]),
-  ];
-  if (goal.constraints) lines.push(`Constraints: ${goal.constraints}`);
-  if (goal.review) {
-    lines.push(`Review: ${formatGoalReviewLine(goal.review)}`);
-    if (goal.review.lastSummary) {
-      lines.push(`Review summary: ${goal.review.lastSummary}`);
-    }
-  }
-  if (!goal.criteria.length) {
-    lines.push(
-      "Review: no criteria declared — review judges the statement only",
-    );
-  }
-  if (goal.review?.state === "exhausted") {
-    lines.push(
-      "Review exhausted: /goal resume re-verifies, /goal complete accepts, /goal clear drops",
-    );
-  }
-  return lines.join("\n");
 }
 
 function formatUsageBreakdown(entries: readonly UsageBreakdownEntry[]): string {
@@ -1604,10 +1580,11 @@ export class TuiDaemonBridge {
   // Goals
   // ---------------------------------------------------------------------------
 
-  async goal(
-    body: GoalMutationBody,
-  ): Promise<{ session: SessionState; turnId?: string }> {
-    const mayStartTurn = body.action === "set" || body.action === "resume";
+  async goal(body: GoalMutationBody): Promise<GoalMutationResponse> {
+    const mayStartTurn =
+      (body.action === "set" && !body.draft) ||
+      body.action === "start" ||
+      body.action === "resume";
     const res = mayStartTurn
       ? await this.withLocalStartToken(
           () => this.client.goal(this._session.id, body),
@@ -2096,112 +2073,185 @@ export class TuiDaemonBridge {
         };
       }
 
-      // Goals
+      // Goals (single-source parser shared with daemon, CLI, and Web)
       case "goal": {
-        const usage =
-          "usage: /goal set <statement>|criteria <list>|constraints <text>|pause|resume|clear|complete [--force] [evidence]|status";
-        const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(argStr);
-        const sub = (match?.[1] ?? "status").toLowerCase();
-        const rest = (match?.[2] ?? "").trim();
-
-        if (sub === "status") {
-          const goalState = this._session.goal;
-          return {
-            handled: true,
-            name: "goal",
-            data: goalState,
-            output: formatGoalStatus(goalState),
-          };
+        const parsed = parseGoalCommand(argStr);
+        switch (parsed.kind) {
+          case "error":
+            return { handled: true, name: "goal", output: parsed.message };
+          case "status": {
+            const goalState = this._session.goal;
+            return {
+              handled: true,
+              name: "goal",
+              data: goalState,
+              output: formatGoalStatus(goalState, this._session.goalHistory),
+            };
+          }
+          case "history":
+            return {
+              handled: true,
+              name: "goal",
+              data: this._session.goalHistory,
+              output: formatGoalHistory(this._session.goalHistory),
+            };
+          case "compose":
+            return {
+              handled: true,
+              name: "goal",
+              needsPicker: "goal-compose",
+              data: this._session.goal,
+            };
+          case "set": {
+            const res = await this.goal({
+              action: "set",
+              statement: parsed.statement,
+              ...(parsed.criteria ? { criteria: parsed.criteria } : {}),
+              ...(parsed.constraints !== undefined
+                ? { constraints: parsed.constraints }
+                : {}),
+              ...(parsed.draft ? { draft: true } : {}),
+            });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              startedTurn: Boolean(res.turnId),
+              turnId: res.turnId,
+              output: parsed.draft
+                ? `goal draft saved: ${parsed.statement} (run /goal start to begin)`
+                : `goal set: ${parsed.statement}`,
+            };
+          }
+          case "start": {
+            const res = await this.goal({ action: "start" });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              startedTurn: Boolean(res.turnId),
+              turnId: res.turnId,
+              output: `goal started: ${res.session.goal?.statement ?? ""}`,
+            };
+          }
+          case "criteria": {
+            const res = await this.goal({
+              action: "criteria",
+              criteria: parsed.criteria,
+            });
+            const labels = parsed.criteria.map((c) =>
+              c.check ? `${c.text} [cmd: ${c.check.command}]` : c.text,
+            );
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: `success criteria: ${labels.length ? labels.join("; ") : "(none)"}`,
+            };
+          }
+          case "add_criterion": {
+            const res = await this.goal({
+              action: "add_criterion",
+              criterion: parsed.criterion,
+            });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: `criterion added: ${parsed.criterion.text}${parsed.criterion.check ? ` [cmd: ${parsed.criterion.check.command}]` : ""}`,
+            };
+          }
+          case "remove_criterion": {
+            const res = await this.goal({
+              action: "remove_criterion",
+              criterionId: parsed.id,
+            });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: `criterion removed: ${parsed.id}`,
+            };
+          }
+          case "constraints": {
+            const res = await this.goal({
+              action: "constraints",
+              constraints: parsed.constraints,
+            });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: parsed.constraints
+                ? `constraints: ${parsed.constraints}`
+                : "constraints cleared",
+            };
+          }
+          case "pause": {
+            const res = await this.goal({ action: "pause" });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: "goal paused",
+            };
+          }
+          case "resume": {
+            const before = this._session.goal;
+            const res = await this.goal({ action: "resume" });
+            const output =
+              before?.status === "paused"
+                ? "goal resumed"
+                : before?.phase === "needs_attention" ||
+                    before?.review?.state === "exhausted"
+                  ? "goal review rearmed"
+                  : "goal not paused";
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              startedTurn: Boolean(res.turnId),
+              turnId: res.turnId,
+              output,
+            };
+          }
+          case "verify": {
+            const res = await this.goal({ action: "verify" });
+            const v = res.verification;
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: v
+                ? `goal verify: ${v.verdict}${v.summary ? ` — ${v.summary}` : ""}`
+                : "goal verification finished",
+            };
+          }
+          case "clear": {
+            const res = await this.goal({ action: "clear" });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: "goal cleared",
+            };
+          }
+          case "complete": {
+            const res = await this.goal({
+              action: "complete",
+              ...(parsed.force ? { force: true } : {}),
+              ...(parsed.evidence ? { evidence: parsed.evidence } : {}),
+            });
+            return {
+              handled: true,
+              name: "goal",
+              data: res,
+              output: parsed.force
+                ? "goal complete (forced, not reviewed)"
+                : "goal complete (user-completed, not reviewed)",
+            };
+          }
         }
-        if (sub === "set") {
-          if (!rest) return { handled: true, name: "goal", output: usage };
-          const res = await this.goal({ action: "set", statement: rest });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            startedTurn: Boolean(res.turnId),
-            turnId: res.turnId,
-            output: `goal set: ${rest}`,
-          };
-        }
-        if (sub === "criteria") {
-          if (!rest) return { handled: true, name: "goal", output: usage };
-          const criteria = rest
-            .split(/\r?\n|;/)
-            .map((line) => line.trim())
-            .filter(Boolean);
-          const res = await this.goal({ action: "criteria", criteria });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            output: `success criteria: ${criteria.length ? criteria.join("; ") : "(none)"}`,
-          };
-        }
-        if (sub === "constraints") {
-          const res = await this.goal({
-            action: "constraints",
-            constraints: rest,
-          });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            output: rest ? `constraints: ${rest}` : "constraints cleared",
-          };
-        }
-        if (sub === "pause") {
-          const res = await this.goal({ action: "pause" });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            output: "goal paused",
-          };
-        }
-        if (sub === "resume") {
-          const res = await this.goal({ action: "resume" });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            startedTurn: Boolean(res.turnId),
-            turnId: res.turnId,
-            output: "goal resumed",
-          };
-        }
-        if (sub === "clear") {
-          const res = await this.goal({ action: "clear" });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            output: "goal cleared",
-          };
-        }
-        if (sub === "complete") {
-          const force = rest === "--force" || rest.startsWith("--force ");
-          const evidence = force ? rest.slice("--force".length).trim() : rest;
-          const res = await this.goal({
-            action: "complete",
-            ...(force ? { force: true } : {}),
-            ...(evidence ? { evidence } : {}),
-          });
-          return {
-            handled: true,
-            name: "goal",
-            data: res,
-            output: force
-              ? "goal complete (forced, not reviewed)"
-              : "goal complete (user-completed, not reviewed)",
-          };
-        }
-        return {
-          handled: true,
-          name: "goal",
-          output: `unknown goal subcommand: ${sub}\n${usage}`,
-        };
       }
 
       // Session lifecycle

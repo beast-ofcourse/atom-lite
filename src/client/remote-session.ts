@@ -14,7 +14,12 @@ import type {
 } from "../agent/types.js";
 import type { AgentPersona } from "../agents/registry.js";
 import type { CodeModeSurface } from "../codemode/selection.js";
-import { checkGoalCompletion, type GoalState } from "../runtime/goal.js";
+import {
+  checkGoalCompletion,
+  type GoalCriterionInput,
+  type GoalHistoryEntry,
+  type GoalState,
+} from "../runtime/goal.js";
 import type {
   DaemonEvent,
   DaemonEventPayloads,
@@ -46,7 +51,39 @@ function cloneGoal(goal: GoalState | null): GoalState | null {
   return {
     ...goal,
     criteria: [...goal.criteria],
-    ...(goal.review ? { review: { ...goal.review } } : {}),
+    items: Array.isArray(goal.items)
+      ? goal.items.map((item) => ({
+          ...item,
+          ...(item.check ? { check: { ...item.check } } : {}),
+        }))
+      : [],
+    ...(goal.review
+      ? {
+          review: {
+            ...goal.review,
+            ...(goal.review.pendingCriteriaEvidence
+              ? {
+                  pendingCriteriaEvidence: {
+                    ...goal.review.pendingCriteriaEvidence,
+                  },
+                }
+              : {}),
+            ...(goal.review.rounds
+              ? {
+                  rounds: goal.review.rounds.map((r) => ({
+                    ...r,
+                    ...(r.findings
+                      ? { findings: r.findings.map((f) => ({ ...f })) }
+                      : {}),
+                  })),
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(goal.history
+      ? { history: goal.history.map((h) => ({ ...h })) }
+      : {}),
   };
 }
 
@@ -55,6 +92,9 @@ function cloneSessionState(state: SessionState): SessionState {
     ...state,
     approvals: { ...state.approvals },
     goal: cloneGoal(state.goal),
+    ...(state.goalHistory
+      ? { goalHistory: state.goalHistory.map((h) => ({ ...h })) }
+      : {}),
     ...(state.context ? { context: { ...state.context } } : {}),
     ...(state.usage ? { usage: { ...state.usage } } : {}),
     pending: {
@@ -218,6 +258,12 @@ export class RemoteSession implements AgentSession {
 
   get goal(): GoalState | null {
     return cloneGoal(this.state.goal);
+  }
+
+  get goalHistory(): GoalHistoryEntry[] {
+    return (this.state.goalHistory ?? this.state.goal?.history ?? []).map(
+      (h) => ({ ...h }),
+    );
   }
 
   get approvals(): SessionState["approvals"] {
@@ -1102,20 +1148,40 @@ export class RemoteRuntime {
     return cloneGoal(this.goal);
   }
 
+  getGoalHistory(): GoalHistoryEntry[] {
+    return this.session.goalHistory;
+  }
+
   async setGoal(
     statement: string,
     _session?: unknown,
+    opts?: {
+      criteria?: (string | GoalCriterionInput)[];
+      constraints?: string;
+      draft?: boolean;
+    },
   ): Promise<GoalState | null> {
     const res = await this.client.goal(this.session.id, {
       action: "set",
       statement,
+      ...(opts?.criteria ? { criteria: opts.criteria } : {}),
+      ...(opts?.constraints !== undefined
+        ? { constraints: opts.constraints }
+        : {}),
+      ...(opts?.draft ? { draft: true } : {}),
     });
     this.applySessionState(res.session);
     return this.getGoal();
   }
 
+  async startGoal(_session?: unknown): Promise<GoalState | null> {
+    const res = await this.client.goal(this.session.id, { action: "start" });
+    this.applySessionState(res.session);
+    return this.getGoal();
+  }
+
   async setGoalCriteria(
-    criteria: string[],
+    criteria: (string | GoalCriterionInput)[],
     _session?: unknown,
   ): Promise<GoalState | null> {
     const res = await this.client.goal(this.session.id, {
@@ -1124,6 +1190,36 @@ export class RemoteRuntime {
     });
     this.applySessionState(res.session);
     return this.getGoal();
+  }
+
+  async addGoalCriterion(
+    criterion: string | GoalCriterionInput,
+    _session?: unknown,
+  ): Promise<GoalState | null> {
+    const res = await this.client.goal(this.session.id, {
+      action: "add_criterion",
+      criterion,
+    });
+    this.applySessionState(res.session);
+    return this.getGoal();
+  }
+
+  async removeGoalCriterion(
+    criterionId: string,
+    _session?: unknown,
+  ): Promise<GoalState | null> {
+    const res = await this.client.goal(this.session.id, {
+      action: "remove_criterion",
+      criterionId,
+    });
+    this.applySessionState(res.session);
+    return this.getGoal();
+  }
+
+  async verifyGoal(_session?: unknown) {
+    const res = await this.client.goal(this.session.id, { action: "verify" });
+    this.applySessionState(res.session);
+    return res.verification;
   }
 
   async setGoalConstraints(

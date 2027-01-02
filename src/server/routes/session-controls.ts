@@ -1,7 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_ATTACHMENT_BODY_BYTES } from "../../service/protocol.js";
 import { DaemonHttpError, type DaemonRouteDeps } from "../interfaces.js";
-import type { AttachmentUploadBody, GoalMutationBody } from "../protocol.js";
+import type {
+  AttachmentUploadBody,
+  GoalMutationBody,
+} from "../protocol.js";
+import type { GoalCriterionInput } from "../../runtime/goal.js";
 import {
   decodeSegment,
   optionalBoolean,
@@ -18,15 +22,113 @@ const SESSION_SUBPATH_RE = /^\/api\/sessions\/([^/]+)\/(.+)$/;
 
 const VALID_GOAL_ACTIONS = new Set<GoalMutationBody["action"]>([
   "set",
+  "start",
   "criteria",
+  "add_criterion",
+  "remove_criterion",
   "constraints",
   "pause",
   "resume",
+  "verify",
   "clear",
   "complete",
 ]);
 
 const VALID_EXPORT_FORMATS = new Set(["md", "json", "html"]);
+
+function parseCriterionInput(
+  raw: unknown,
+  fieldLabel: string,
+): string | GoalCriterionInput {
+  if (typeof raw === "string") return raw;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new DaemonHttpError(
+      400,
+      "invalid_request",
+      `${fieldLabel} entries must be strings or { text, check? } objects`,
+    );
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.text !== "string") {
+    throw new DaemonHttpError(
+      400,
+      "invalid_request",
+      `${fieldLabel} entry requires a string "text"`,
+    );
+  }
+  const out: GoalCriterionInput = {
+    text: rec.text,
+    ...(typeof rec.id === "string" && rec.id.trim() ? { id: rec.id.trim() } : {}),
+  };
+  if (rec.check !== undefined) {
+    if (
+      !rec.check ||
+      typeof rec.check !== "object" ||
+      Array.isArray(rec.check) ||
+      typeof (rec.check as Record<string, unknown>).command !== "string"
+    ) {
+      throw new DaemonHttpError(
+        400,
+        "invalid_request",
+        `${fieldLabel} check must be { kind: "command", command: string }`,
+      );
+    }
+    const checkRec = rec.check as Record<string, unknown>;
+    out.check = {
+      kind: "command",
+      command: String(checkRec.command),
+      ...(typeof checkRec.timeoutMs === "number" &&
+      Number.isFinite(checkRec.timeoutMs) &&
+      checkRec.timeoutMs > 0
+        ? { timeoutMs: Math.floor(checkRec.timeoutMs) }
+        : {}),
+    };
+  }
+  return out;
+}
+
+function optionalCriteriaArray(
+  body: Record<string, unknown>,
+  field: string,
+): (string | GoalCriterionInput)[] | undefined {
+  const val = body[field];
+  if (val === undefined) return undefined;
+  if (!Array.isArray(val)) {
+    throw new DaemonHttpError(
+      400,
+      "invalid_request",
+      `Field "${field}" must be an array`,
+    );
+  }
+  return val.map((entry) => parseCriterionInput(entry, field));
+}
+
+function optionalStringRecord(
+  body: Record<string, unknown>,
+  field: string,
+): Record<string, string> | undefined {
+  const val = body[field];
+  if (val === undefined) return undefined;
+  if (!val || typeof val !== "object" || Array.isArray(val)) {
+    throw new DaemonHttpError(
+      400,
+      "invalid_request",
+      `Field "${field}" must be a string map`,
+    );
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (typeof v !== "string") {
+      throw new DaemonHttpError(
+        400,
+        "invalid_request",
+        `Field "${field}.${k}" must be a string`,
+      );
+    }
+    out[k] = v;
+  }
+  return out;
+}
 
 function parseGoalBody(body: Record<string, unknown>): GoalMutationBody {
   const action = body.action;
@@ -37,21 +139,32 @@ function parseGoalBody(body: Record<string, unknown>): GoalMutationBody {
     throw new DaemonHttpError(
       400,
       "invalid_request",
-      'Field "action" must be one of set, criteria, constraints, pause, resume, clear, complete',
+      `Field "action" must be one of ${[...VALID_GOAL_ACTIONS].join(", ")}`,
     );
   }
   const statement = optionalString(body, "statement");
-  const criteria = optionalStringArray(body, "criteria");
+  const criteria = optionalCriteriaArray(body, "criteria");
+  const criterion =
+    body.criterion !== undefined
+      ? parseCriterionInput(body.criterion, "criterion")
+      : undefined;
+  const criterionId = optionalString(body, "criterionId");
   const constraints = optionalString(body, "constraints");
+  const draft = optionalBoolean(body, "draft");
   const force = optionalBoolean(body, "force");
   const evidence = optionalString(body, "evidence");
+  const criteriaEvidence = optionalStringRecord(body, "criteriaEvidence");
   return {
     action: action as GoalMutationBody["action"],
     ...(statement !== undefined ? { statement } : {}),
     ...(criteria !== undefined ? { criteria } : {}),
+    ...(criterion !== undefined ? { criterion } : {}),
+    ...(criterionId !== undefined ? { criterionId } : {}),
     ...(constraints !== undefined ? { constraints } : {}),
+    ...(draft !== undefined ? { draft } : {}),
     ...(force !== undefined ? { force } : {}),
     ...(evidence !== undefined ? { evidence } : {}),
+    ...(criteriaEvidence !== undefined ? { criteriaEvidence } : {}),
   };
 }
 
