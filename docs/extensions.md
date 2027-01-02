@@ -206,7 +206,10 @@ directory is missing is reported with a reinstall hint.
 
 Project extensions are skipped until the project is trusted. Interactive
 sessions prompt for approval; non-interactive runs skip untrusted project
-extensions. Trust decisions are stored in user config.
+extensions. Trust decisions are stored in user config. A declaration in project
+config must use `scope: "project"`; a project config cannot declare, install,
+or load a user-scope extension, and missing project installs are repaired only
+after the project is trusted.
 
 The prompt lists the exact scopes an extension declares. Declare them under
 `permissions` in the `atom` (or `pi`) manifest field:

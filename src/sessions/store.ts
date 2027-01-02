@@ -32,13 +32,20 @@ import {
 } from "./events.js";
 import { userConfigDir } from "../config/paths.js";
 import {
+  findLastLogEvent,
+  readLogHeadEvents,
+  readLogTailEvent,
   scanLogMetadata,
   parseEventsBuffer,
   parseJsonlEvents,
   recoverTail,
   splitSessionHeader,
 } from "./recovery.js";
-import { acquireSessionLock, type SessionLock } from "./lock.js";
+import {
+  acquireSessionLock,
+  isSessionLockLive,
+  type SessionLock,
+} from "./lock.js";
 import { sessionSearchText, sessionTitleFromEvents } from "./search.js";
 import { sessionWorkspaceFromEvents } from "./history.js";
 import {
@@ -462,6 +469,7 @@ export class JsonlSession extends SessionBase {
   private handleIdentity: { dev: number; ino: number } | undefined;
   private writeError: unknown;
   private lastWriteError: unknown;
+  private failedBatchPending = false;
   private persisted = false;
   private lock?: SessionLock;
 
@@ -527,6 +535,7 @@ export class JsonlSession extends SessionBase {
   private recordWriteError(error: unknown): void {
     this.writeError ??= error;
     this.lastWriteError = error;
+    this.failedBatchPending = true;
   }
 
   private persist(event: SessionEvent | SessionHeader): void {
@@ -541,10 +550,13 @@ export class JsonlSession extends SessionBase {
   private async drainWrites(): Promise<void> {
     try {
       while (this.pendingWrites.length > 0) {
-        const batch = this.pendingWrites.splice(0).join("");
+        const batch = this.pendingWrites[0];
         try {
           const handle = await this.ensureHandle();
           await handle.write(batch);
+          this.pendingWrites.shift();
+          this.failedBatchPending = false;
+          this.writeError = undefined;
         } catch (err) {
           this.recordWriteError(err);
           console.error(
@@ -552,12 +564,13 @@ export class JsonlSession extends SessionBase {
             err instanceof Error ? err.message : String(err),
           );
           await this.dropHandle();
+          break;
         }
       }
     } finally {
       this.drainPromise = undefined;
-      if (this.pendingWrites.length > 0) {
-        this.drainPromise = this.drainWrites();
+      if (this.pendingWrites.length > 0 && this.writeError === undefined) {
+        this.drainPromise = Promise.resolve().then(() => this.drainWrites());
       }
     }
   }
@@ -657,19 +670,21 @@ export class JsonlSession extends SessionBase {
   }
 
   get degraded(): boolean {
-    return this.writeError !== undefined;
+    return this.writeError !== undefined || this.failedBatchPending;
   }
 
   /**
-   * Wait for queued writes. The first failure since the previous flush is
-   * thrown once and then drained, so the queue keeps running and a later
-   * flush resolves once writes succeed again.
+   * Wait for queued writes. A failed batch stays queued for retry, so the
+   * failure is thrown once per flush attempt until the writes actually land.
    */
   async flush(): Promise<void> {
-    let draining = this.drainPromise;
-    while (draining) {
+    if (!this.drainPromise && this.pendingWrites.length > 0) {
+      this.drainPromise = Promise.resolve().then(() => this.drainWrites());
+    }
+    while (this.drainPromise) {
+      const draining = this.drainPromise;
       await draining;
-      draining = this.drainPromise;
+      if (this.drainPromise === draining) break;
     }
     if (this.writeError !== undefined) {
       const error = this.writeError;
@@ -911,23 +926,44 @@ function scanLargeLog(
   return { summary: summarizeScanned(scanned) };
 }
 
-/** Workspace and last-event time for resumeLatest, from one raw scan. */
+/** Workspace, role, and last-event time for resumeLatest from bounded reads. */
 function cheapSessionMeta(
   filePath: string,
   fallbackUpdatedAt: string,
 ): { workspace: string; updatedAt: string; role?: SessionRole } {
   try {
-    const scanned = scanLogMetadata(readFileSync(filePath));
-    const started = scanned.started;
+    const head = readLogHeadEvents(filePath);
+    let startedWorkspace: string | undefined;
+    let role: SessionRole | undefined;
+    for (const event of head) {
+      if (event.type !== "session_started" && event.type !== "session") {
+        continue;
+      }
+      if (
+        startedWorkspace === undefined &&
+        typeof event.workspace === "string"
+      ) {
+        startedWorkspace = event.workspace;
+      }
+      if (role === undefined) role = sessionRoleOf(event.role);
+    }
+    const tail = readLogTailEvent(filePath);
+    const updatedAt =
+      typeof tail?.timestamp === "string" ? tail.timestamp : fallbackUpdatedAt;
+    const directoryChanged = findLastLogEvent(
+      filePath,
+      (event) =>
+        event.type === "session_directory_changed" &&
+        typeof event.directory === "string" &&
+        event.directory.length > 0,
+    );
     return {
       workspace:
-        typeof scanned.directoryChanged?.directory === "string"
-          ? scanned.directoryChanged.directory
-          : typeof started?.workspace === "string"
-            ? started.workspace
-            : "",
-      updatedAt: scanned.updatedAt ?? fallbackUpdatedAt,
-      role: scanned.role,
+        typeof directoryChanged?.directory === "string"
+          ? directoryChanged.directory
+          : (startedWorkspace ?? ""),
+      updatedAt,
+      role,
     };
   } catch {
     return { workspace: "", updatedAt: fallbackUpdatedAt };
@@ -1356,17 +1392,24 @@ export class JsonlSessionStore {
         continue;
       }
       if (stat.mtimeMs >= cutoff) continue;
+      const id = f.replace(/\.jsonl$/, "");
+      const lockPath = `${filePath}.lock`;
+      if (isSessionLockLive(lockPath)) continue;
+      let lock: SessionLock;
+      try {
+        lock = acquireSessionLock(lockPath, id, {
+          reclaimAfterMs: this.lockReclaimMs,
+        });
+      } catch {
+        continue;
+      }
       try {
         unlinkSync(filePath);
-        // The owner lock dies with its log.
-        try {
-          unlinkSync(`${filePath}.lock`);
-        } catch {
-          // no lock, or it is already gone
-        }
-        removed.push(f.replace(/\.jsonl$/, ""));
+        removed.push(id);
       } catch {
         // A file we cannot delete now is judged during the next startup.
+      } finally {
+        lock.release();
       }
     }
     return removed;

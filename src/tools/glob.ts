@@ -4,7 +4,11 @@ import { isAbsolute, resolve, relative, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { packageDocsDir, packageExamplesDir } from "../config/paths.js";
 import { isWithinAnyRoot } from "../security/paths.js";
-import { searchHasExcludedDir, searchRgExcludeArgs } from "./grep.js";
+import {
+  searchGlobEscapesRoot,
+  searchHasExcludedDir,
+  searchRgExcludeArgs,
+} from "./grep.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
 import type { ToolCall } from "../types.js";
 import { z } from "zod";
@@ -134,13 +138,12 @@ export const globTool: Tool = {
     const root = searchPath
       ? resolve(ctx.workspace, searchPath)
       : ctx.workspace;
-    if (
-      searchPath &&
-      !isWithinAnyRoot(
-        [ctx.workspace, packageDocsDir(), packageExamplesDir()],
-        root,
-      )
-    ) {
+    const allowedRoots = [
+      ctx.workspace,
+      packageDocsDir(),
+      packageExamplesDir(),
+    ];
+    if (searchPath && !isWithinAnyRoot(allowedRoots, root)) {
       return {
         toolCallId: call.id,
         name: "glob",
@@ -198,30 +201,37 @@ export const globTool: Tool = {
     let matches: string[];
     if (res.error || (res.code !== null && res.code !== 0 && res.code !== 1)) {
       // Fallback to Node fs.globSync.
-      try {
-        matches = (fs as any).globSync(pattern, { cwd: root }) as string[];
-        matches = matches
-          .map((m: string) => resolve(root, m))
-          .filter(
-            (m: string) => !searchHasExcludedDir(relative(root, m), pattern),
-          );
-      } catch (err) {
-        return {
-          toolCallId: call.id,
-          name: "glob",
-          content:
-            "INVALID_GLOB: " +
-            (err instanceof Error ? err.message : String(err)),
-          isError: true,
-        };
+      if (searchGlobEscapesRoot(pattern)) {
+        matches = [];
+      } else {
+        try {
+          matches = (fs as any).globSync(pattern, { cwd: root }) as string[];
+          matches = matches
+            .map((m: string) => resolve(root, m))
+            .filter(
+              (m: string) =>
+                isWithinAnyRoot(allowedRoots, m) &&
+                !searchHasExcludedDir(relative(root, m), pattern),
+            );
+        } catch (err) {
+          return {
+            toolCallId: call.id,
+            name: "glob",
+            content:
+              "INVALID_GLOB: " +
+              (err instanceof Error ? err.message : String(err)),
+            isError: true,
+          };
+        }
       }
     } else {
       matches = (res.stdout || "").split("\n").filter((l) => l.length > 0);
     }
 
     const out = matches
-      .map((m) => {
-        const abs = resolve(root, m);
+      .map((m) => resolve(root, m))
+      .filter((abs) => isWithinAnyRoot(allowedRoots, abs))
+      .map((abs) => {
         const rel = relative(ctx.workspace, abs);
         return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)
           ? abs

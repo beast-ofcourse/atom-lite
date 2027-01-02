@@ -82,6 +82,8 @@ export interface ContextManagerOptions {
   userMemoryPath?: string;
   /** Configured instruction entries from config (paths, globs, or http(s) URLs). */
   instructions?: string[];
+  /** Instruction entries that came from project config and must stay workspace-confined. */
+  projectInstructions?: readonly string[];
   /** Pre-fetched content for configured instruction URLs, keyed by URL. */
   instructionUrlContent?: ReadonlyMap<string, string>;
   /** Home directory used to expand `~/` in configured instructions; defaults to os.homedir(). */
@@ -454,6 +456,7 @@ export class ContextManager {
       workspace,
       this.instructionHomeDir(),
       (message) => this.reportInstructionWarning(message),
+      this.opts.projectInstructions ?? [],
     );
     const discovered = [
       ...(this.discoveredInstructionPaths.get("") ?? []),
@@ -483,6 +486,7 @@ export class ContextManager {
       workspace,
       this.opts.maxProjectInstructionBytes,
       this.opts.instructions ?? [],
+      this.opts.projectInstructions ?? [],
       resolved.userPath,
       resolved.userMemoryPath,
       resolved.configured.paths,
@@ -1658,7 +1662,8 @@ export class ContextManager {
         instructionMessages.length +
         skillMessages.length +
         memoryMessages.length
-      : statics.length +
+      : 1 +
+        statics.length +
         instructionMessages.length +
         skillMessages.length +
         memoryMessages.length;

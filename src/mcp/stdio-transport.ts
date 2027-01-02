@@ -108,6 +108,15 @@ export class StdioTransport implements McpTransport {
       }
       this.child = child;
 
+      child.stdin.on("error", (error) => {
+        const err = error instanceof Error ? error : new Error(String(error));
+        this.handlers?.onError(err);
+        this.handlers?.onClose({
+          code: child.exitCode,
+          signal: child.signalCode,
+        });
+      });
+
       child.once("spawn", () => {
         settled = true;
         resolve();
@@ -157,10 +166,16 @@ export class StdioTransport implements McpTransport {
 
   send(message: unknown): void {
     const stdin = this.child?.stdin;
-    if (!stdin || stdin.destroyed) {
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) {
       throw new Error("MCP server stdin is not available");
     }
-    stdin.write(JSON.stringify(message) + "\n");
+    try {
+      stdin.write(JSON.stringify(message) + "\n");
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.handlers?.onError(err);
+      throw err;
+    }
   }
 
   async close(): Promise<void> {

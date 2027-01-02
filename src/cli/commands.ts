@@ -58,7 +58,7 @@ export interface CommandContext {
   approvals: any;
   appendLine(text: string): void;
   clearContent(): void;
-  newSession(): void;
+  newSession(): void | Promise<void>;
   updateStatus(): void;
   runDoctor(): Promise<string>;
   runMcp(args: string): Promise<void> | void;
@@ -1032,8 +1032,8 @@ export function createCommandRegistry(
     aliases: ["clear"],
     description: "start a new session",
     category: "Session",
-    run(ctx) {
-      ctx.newSession();
+    async run(ctx) {
+      await ctx.newSession();
     },
   });
 

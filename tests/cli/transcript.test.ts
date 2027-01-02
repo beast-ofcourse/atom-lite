@@ -52,6 +52,17 @@ test("transcript reset clears history and pruning state", () => {
   assert.equal(t.container.children.length, 1);
 });
 
+test("transcript pruning notifies the owner for every removed child", () => {
+  const t = new Transcript();
+  const pruned: Component[] = [];
+  t.onPrune = (child) => pruned.push(child);
+  for (let i = 0; i < TRANSCRIPT_MAX_CHILDREN + TRANSCRIPT_PRUNE_COUNT; i++) {
+    t.add(new Text(`line ${i}`));
+  }
+  assert.equal(pruned.length, TRANSCRIPT_PRUNE_COUNT);
+  assert.equal(t.wasPruned(pruned[0]), true);
+});
+
 test("transcript prunes repeatedly and updates the marker", () => {
   const t = new Transcript();
   for (

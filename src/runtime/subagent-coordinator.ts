@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readlinkSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { AgentRuntime } from "../agent/loop.js";
 import type { AgentEvent, SubagentStartInfo } from "../agent/types.js";
 import type { AgentPersona, AgentRegistry } from "../agents/registry.js";
@@ -19,6 +19,7 @@ import {
   terminateProcessTree,
   type ShellConfig,
 } from "../security/process.js";
+import { isWithinWorkspace } from "../security/paths.js";
 import { errorCode, errorDetails, errorMessage } from "./error-info.js";
 import { subagentTelemetryEmitter } from "../telemetry/client.js";
 import type { TelemetryEmitter } from "../telemetry/client.js";
@@ -279,8 +280,7 @@ function isDirectory(path: string): boolean {
 }
 
 function checkPathInside(workspace: string, focus: string): boolean {
-  const rel = relative(resolve(workspace), resolve(focus));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return isWithinWorkspace(workspace, focus);
 }
 
 function excerpt(bytes: string): string {
@@ -1134,17 +1134,17 @@ export class SubagentCoordinator {
         throwIfAborted(controller.signal);
         const focusPath = contract.path;
         const childWorkspace = readOnlyPath(taskRoot, focusPath);
+        if (!checkPathInside(taskRoot, childWorkspace)) {
+          throw new SubagentWorktreeError(
+            "PATH_OUTSIDE_WORKSPACE",
+            `Focus path "${focusPath}" escapes the task workspace`,
+          );
+        }
         if (!isDirectory(childWorkspace)) {
           throw new SubagentWorktreeError(
             "PATH_NOT_DIRECTORY",
             `Focus path "${focusPath}" does not exist in the task workspace`,
             { path: focusPath, workspace: taskRoot },
-          );
-        }
-        if (!checkPathInside(taskRoot, childWorkspace)) {
-          throw new SubagentWorktreeError(
-            "PATH_OUTSIDE_WORKSPACE",
-            `Focus path "${focusPath}" escapes the task workspace`,
           );
         }
 

@@ -18,6 +18,7 @@ import {
   join,
   relative,
   resolve,
+  sep,
 } from "node:path";
 
 export const INSTRUCTION_NAMES = ["AGENTS.md", "CLAUDE.md", "MEMORY.md"];
@@ -154,27 +155,59 @@ function searchDirectories(workspace: string): string[] {
   return dirs;
 }
 
+function isInsideRoot(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+  );
+}
+
 export function resolveConfiguredInstructionPatterns(
   patterns: readonly string[],
   workspace: string,
   userDir: string = homedir(),
   onWarning: (message: string) => void = defaultWarning,
+  projectPatterns: readonly string[] = [],
 ): ConfiguredInstructions {
   const urls: string[] = [];
   const seenUrls = new Set<string>();
   const paths: string[] = [];
   const seenPaths = new Set<string>();
+  const projectSet = new Set(projectPatterns);
+  const workspaceRoot = resolve(workspace);
+  const workspaceReal = realpathOrResolved(workspaceRoot);
   for (const pattern of patterns) {
+    const projectOwned = projectSet.has(pattern);
     if (isInstructionUrl(pattern)) {
+      if (projectOwned) {
+        onWarning(
+          `ignoring project instruction "${pattern}"; project instructions must be workspace-relative paths or globs`,
+        );
+        continue;
+      }
       if (seenUrls.has(pattern)) continue;
       seenUrls.add(pattern);
       urls.push(pattern);
       continue;
     }
+    if (
+      projectOwned &&
+      (pattern.startsWith("~") ||
+        isAbsolute(pattern) ||
+        !isInsideRoot(workspaceRoot, resolve(workspaceRoot, pattern)))
+    ) {
+      onWarning(
+        `ignoring project instruction "${pattern}"; project instructions must be workspace-relative paths or globs`,
+      );
+      continue;
+    }
     const expanded = expandHome(pattern, userDir);
     const searchPath = isAbsolute(expanded)
       ? [expanded]
-      : searchDirectories(workspace).map((dir) => join(dir, expanded));
+      : (projectOwned ? [workspaceRoot] : searchDirectories(workspace)).map(
+          (dir) => join(dir, expanded),
+        );
     const glob = isGlobPattern(pattern);
     let matched = false;
     for (const candidate of searchPath) {
@@ -186,6 +219,12 @@ export function resolveConfiguredInstructionPatterns(
       for (const match of matches) {
         matched = true;
         const key = realpathOrResolved(match);
+        if (projectOwned && !isInsideRoot(workspaceReal, key)) {
+          onWarning(
+            `ignoring project instruction "${pattern}"; it resolves outside the workspace`,
+          );
+          continue;
+        }
         if (seenPaths.has(key)) continue;
         seenPaths.add(key);
         paths.push(key);
@@ -391,6 +430,7 @@ const DEFAULT_INSTRUCTION_URL_TIMEOUT_MS = 5000;
 async function fetchInstructionUrl(
   url: string,
   timeoutMs: number,
+  maxBytes?: number,
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -400,7 +440,44 @@ async function fetchInstructionUrl(
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`HTTP ${response.status}`);
     }
-    return await response.text();
+    if (!response.body) return "";
+    const cap =
+      maxBytes !== undefined && Number.isFinite(maxBytes) && maxBytes > 0
+        ? maxBytes
+        : undefined;
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        if (cap === undefined) {
+          chunks.push(Buffer.from(value));
+          total += value.byteLength;
+          continue;
+        }
+        const remaining = cap - total;
+        if (value.byteLength >= remaining) {
+          if (remaining > 0) {
+            chunks.push(Buffer.from(value.subarray(0, remaining)));
+          }
+          total = cap;
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
+        chunks.push(Buffer.from(value));
+        total += value.byteLength;
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // The stream is already closed.
+      }
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
   } catch (error) {
     if (controller.signal.aborted) {
       throw new Error(`timed out after ${timeoutMs}ms`);
@@ -416,6 +493,7 @@ export async function fetchInstructionUrls(
   timeoutMs: number = DEFAULT_INSTRUCTION_URL_TIMEOUT_MS,
   previous: ReadonlyMap<string, string> = new Map(),
   onWarning: (message: string) => void = defaultWarning,
+  maxBytes?: number,
 ): Promise<Map<string, string>> {
   const unique: string[] = [];
   const seen = new Set<string>();
@@ -434,7 +512,7 @@ export async function fetchInstructionUrls(
       if (index >= unique.length) return;
       const url = unique[index];
       try {
-        results[index] = await fetchInstructionUrl(url, timeoutMs);
+        results[index] = await fetchInstructionUrl(url, timeoutMs, maxBytes);
       } catch (error) {
         const preserved = previous.get(url);
         if (preserved !== undefined) results[index] = preserved;

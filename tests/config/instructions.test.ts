@@ -124,3 +124,55 @@ test("an invalid project instructions entry warns and keeps valid user entries",
   );
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("project instructions cannot use absolute, home-relative, URL, or escaping entries", () => {
+  const { dir, userPath, projectRoot } = workspace();
+  writeFileSync(
+    userPath,
+    JSON.stringify({
+      instructions: [
+        "~/personal.md",
+        "/etc/hostname",
+        "https://example.com/user.md",
+        "docs/a.md",
+      ],
+    }),
+  );
+  writeProjectConfig(projectRoot, {
+    instructions: [
+      "/etc/hosts",
+      "~/secret.md",
+      "https://example.com/project.md",
+      "../outside.md",
+      "docs/team.md",
+    ],
+  });
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot,
+    userConfigPath: userPath,
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.deepEqual(cfg.instructions, [
+    "~/personal.md",
+    "/etc/hostname",
+    "https://example.com/user.md",
+    "docs/a.md",
+    "docs/team.md",
+  ]);
+  for (const rejected of [
+    "/etc/hosts",
+    "~/secret.md",
+    "https://example.com/project.md",
+    "../outside.md",
+  ]) {
+    assert.ok(
+      warnings.some(
+        (w) =>
+          w.includes("ignoring project instruction") && w.includes(rejected),
+      ),
+      `${rejected}: ${warnings.join("\n")}`,
+    );
+  }
+  rmSync(dir, { recursive: true, force: true });
+});

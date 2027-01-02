@@ -33,3 +33,19 @@ test("exitHeadless flushes queued session writes before exiting", () => {
     .split("\n");
   assert.equal(lines.length, 3);
 });
+
+test("exitHeadless exits non-zero when the final flush fails", () => {
+  const script = `
+    const { exitHeadless } = await import(${JSON.stringify(dist("cli/headless-exit.js"))});
+    await exitHeadless(async () => {
+      throw new Error("disk full");
+    });
+  `;
+  const result = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /session persist failed: disk full/);
+});

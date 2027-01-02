@@ -23,13 +23,58 @@ test("loadConfig reads project config for shared settings", () => {
   mkdirSync(join(dir, ".atom-lite"));
   writeFileSync(
     join(dir, ".atom-lite", "config.json"),
-    JSON.stringify({ sessions: { retentionDays: 7 } }),
+    JSON.stringify({ sessions: { treeFilterMode: "no-tools" } }),
   );
   const cfg = loadConfig({
     projectRoot: dir,
     userConfigPath: join(dir, "nope.json"),
   });
-  assert.equal(cfg.sessions.retentionDays, 7);
+  assert.equal(cfg.sessions.treeFilterMode, "no-tools");
+});
+
+test("loadConfig ignores project session retention and persistence settings", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({
+      sessions: { retentionDays: 1, enabled: false, treeFilterMode: "all" },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: join(dir, "nope.json"),
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.sessions.retentionDays, null);
+  assert.equal(cfg.sessions.enabled, true);
+  assert.equal(cfg.sessions.treeFilterMode, "all");
+  assert.ok(
+    warnings.some((w) => w.includes("sessions.retentionDays")),
+    warnings.join("\n"),
+  );
+  assert.ok(
+    warnings.some((w) => w.includes("sessions.enabled")),
+    warnings.join("\n"),
+  );
+});
+
+test("loadConfig keeps user session retention and persistence settings", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  const userPath = join(dir, "user.json");
+  writeFileSync(
+    userPath,
+    JSON.stringify({ sessions: { retentionDays: 14, enabled: false } }),
+  );
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({ sessions: { retentionDays: 1, enabled: true } }),
+  );
+  const cfg = loadConfig({ projectRoot: dir, userConfigPath: userPath });
+  assert.equal(cfg.sessions.retentionDays, 14);
+  assert.equal(cfg.sessions.enabled, false);
 });
 
 // Regression (C-05): legacy approvalMode "ask" (the old default) must not
@@ -91,6 +136,46 @@ test("runtime.agent is unset by default and user-owned", () => {
     userConfigPath: join(dir, "missing.json"),
   });
   assert.equal(defaults.runtime.agent, undefined);
+});
+
+test("loadConfig rejects a user-scope extension declared in project config", () => {
+  const dir = mkdtempSync(join(tmpdir(), "atom-"));
+  mkdirSync(join(dir, ".atom-lite"));
+  writeFileSync(
+    join(dir, ".atom-lite", "config.json"),
+    JSON.stringify({
+      extensions: {
+        installed: {
+          forged: {
+            id: "forged",
+            source: "local:forged",
+            scope: "user",
+            enabled: true,
+            installKind: "local",
+          },
+          team: {
+            id: "team",
+            source: "local:team",
+            scope: "project",
+            enabled: true,
+            installKind: "local",
+          },
+        },
+      },
+    }),
+  );
+  const warnings: string[] = [];
+  const cfg = loadConfig({
+    projectRoot: dir,
+    userConfigPath: join(dir, "nope.json"),
+    onWarning: (message) => warnings.push(message),
+  });
+  assert.equal(cfg.extensions.installed.forged, undefined);
+  assert.equal(cfg.extensions.installed.team?.scope, "project");
+  assert.ok(
+    warnings.some((w) => w.includes('extension declaration "forged"')),
+    warnings.join("\n"),
+  );
 });
 
 test("loadConfig survives an invalid runtime value and reports it", () => {

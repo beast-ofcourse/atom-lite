@@ -59,9 +59,15 @@ export function searchHasExcludedDir(
 
 let rgUnavailablePath: string | null = null;
 
+export function searchGlobEscapesRoot(pattern: string): boolean {
+  if (isAbsolute(pattern)) return true;
+  return pattern.replace(/\\/g, "/").split("/").includes("..");
+}
+
 async function collectFiles(
   root: string,
-  globPattern?: string,
+  globPattern: string | undefined,
+  allowedRoots: string[],
 ): Promise<string[]> {
   try {
     if ((await statAsync(root)).isFile()) return [root];
@@ -69,12 +75,14 @@ async function collectFiles(
     // fall through
   }
   if (globPattern) {
+    if (searchGlobEscapesRoot(globPattern)) return [];
     // Node 22+ async glob keeps the event loop free while walking. The
     // AsyncIterable form lives on fs/promises, not on the callback-based fs.
     try {
       const out: string[] = [];
       for await (const m of globAsync(globPattern, { cwd: root })) {
         const abs = resolve(root, m);
+        if (!isWithinAnyRoot(allowedRoots, abs)) continue;
         if (searchHasExcludedDir(relative(root, abs), globPattern)) continue;
         // Match the old globSync contract: files only.
         try {
@@ -127,8 +135,9 @@ async function grepJs(
   maxResults: number,
   outputMode: string,
   cap: number,
+  allowedRoots: string[],
 ): Promise<string> {
-  const files = await collectFiles(root, globPattern);
+  const files = await collectFiles(root, globPattern, allowedRoots);
   let output = "";
   let matchCount = 0;
   const filesWithMatches = new Set<string>();
@@ -359,13 +368,12 @@ export const grepTool: Tool = {
     const root = searchPath
       ? resolve(ctx.workspace, searchPath)
       : ctx.workspace;
-    if (
-      searchPath &&
-      !isWithinAnyRoot(
-        [ctx.workspace, packageDocsDir(), packageExamplesDir()],
-        root,
-      )
-    ) {
+    const allowedRoots = [
+      ctx.workspace,
+      packageDocsDir(),
+      packageExamplesDir(),
+    ];
+    if (searchPath && !isWithinAnyRoot(allowedRoots, root)) {
       return {
         toolCallId: call.id,
         name: "grep",
@@ -435,6 +443,7 @@ export const grepTool: Tool = {
         max_results,
         output_mode,
         ctx.maxToolOutputBytes ?? 30000,
+        allowedRoots,
       );
       if (content.startsWith("INVALID_REGEX")) {
         return {
@@ -452,9 +461,12 @@ export const grepTool: Tool = {
     const filesWithMatches = new Set<string>();
     const counts: string[] = [];
     const lines = (res.stdout || "").split("\n").filter((l) => l.length > 0);
+    const allowedFile = (file: string): boolean =>
+      isWithinAnyRoot(allowedRoots, resolve(root, file));
 
     if (output_mode === "files_with_matches") {
       const list = lines
+        .filter((l) => allowedFile(l))
         .map((l) => toRelative(l, root, ctx.workspace))
         .slice(0, max_results);
       return {
@@ -469,8 +481,10 @@ export const grepTool: Tool = {
           const idx = l.lastIndexOf(":");
           const file = l.slice(0, idx);
           const n = l.slice(idx + 1);
-          return `${toRelative(file, root, ctx.workspace)}: ${n}`;
+          return { file, n };
         })
+        .filter(({ file }) => allowedFile(file))
+        .map(({ file, n }) => `${toRelative(file, root, ctx.workspace)}: ${n}`)
         .slice(0, max_results);
       return {
         toolCallId: call.id,
@@ -486,12 +500,14 @@ export const grepTool: Tool = {
       const m = line.match(/^(.+?):(\d+):(.*)$/);
       const ctxm = line.match(/^(.+?)-(\d+)-(.*)$/);
       if (m) {
+        if (!allowedFile(m[1])) continue;
         const file = toRelative(m[1], root, ctx.workspace);
         const outLine = `${file}:${m[2]}: ${m[3]}`;
         if (output.length + outLine.length + 1 > cap) break;
         output += outLine + "\n";
         matchCount++;
       } else if (ctxm) {
+        if (!allowedFile(ctxm[1])) continue;
         const file = toRelative(ctxm[1], root, ctx.workspace);
         const outLine = `${file}-${ctxm[2]}- ${ctxm[3]}`;
         if (output.length + outLine.length + 1 > cap) break;

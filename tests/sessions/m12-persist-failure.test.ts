@@ -31,7 +31,7 @@ async function withSession(
   }
 }
 
-test("a failed append rejects flush once and the queue keeps running", async () => {
+test("a failed append stays queued for retry and is reported on every flush", async () => {
   await withSession(async (session, filePath) => {
     session.appendMessage({
       role: "user",
@@ -53,8 +53,11 @@ test("a failed append rejects flush once and the queue keeps running", async () 
       session.lastError instanceof Error,
       "the failure stays visible after flush reports it",
     );
-    assert.equal(session.degraded, false, "flush drained the pending failure");
-    await session.flush();
+    assert.equal(session.degraded, true, "the failed batch is still pending");
+    await assert.rejects(
+      session.flush(),
+      "a still-failing batch is retried, not silently dropped",
+    );
 
     rmSync(filePath, { recursive: true });
     session.appendMessage({
@@ -65,11 +68,10 @@ test("a failed append rejects flush once and the queue keeps running", async () 
     assert.equal(session.degraded, false);
 
     const persisted = parseJsonlEvents(filePath);
-    const last = persisted.at(-1) as any;
-    assert.equal(last?.type, "user_message");
-    assert.deepEqual(last?.message.content, [
-      { type: "text", text: "recovered" },
-    ]);
+    const texts = persisted
+      .filter((event) => event.type === "user_message")
+      .map((event: any) => event.message.content[0].text);
+    assert.deepEqual(texts, ["lost", "recovered"]);
   });
 });
 

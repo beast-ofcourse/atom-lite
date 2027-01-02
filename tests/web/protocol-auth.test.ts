@@ -175,6 +175,26 @@ test("requests with a foreign origin or host are rejected", async () => {
     });
     assert.equal(foreignOrigin.status, 403);
 
+    const path = `/?token=${encodeURIComponent(server.token)}`;
+    const foreignPort = await rawStatus(
+      server.port,
+      {
+        Host: `127.0.0.1:${server.port}`,
+        Origin: "http://127.0.0.1:9999",
+      },
+      path,
+    );
+    assert.equal(foreignPort, 403, "another port on localhost is foreign");
+    const sameOrigin = await rawStatus(
+      server.port,
+      {
+        Host: `127.0.0.1:${server.port}`,
+        Origin: `http://127.0.0.1:${server.port}`,
+      },
+      path,
+    );
+    assert.equal(sameOrigin, 200);
+
     // fetch() forbids overriding Host, so use a raw request for the
     // DNS-rebinding shape.
     const status = await rawStatus(server.port, { Host: "evil.example" });

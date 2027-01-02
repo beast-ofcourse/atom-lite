@@ -1,6 +1,7 @@
-import { readFile, writeFile, mkdir, rename, unlink } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
+import { replaceFileAtomically } from "./atomic-write.js";
 import { emitDiff, renderAddedLines, renderDiff } from "./diff.js";
 import { formatCommittedFile } from "./formatter.js";
 import type { Tool, ToolContext, ToolResult } from "./types.js";
@@ -90,15 +91,7 @@ export const writeTool: Tool = {
     // create parent dirs
     await mkdir(dirname(full), { recursive: true });
     const buf = Buffer.from(content, "utf8");
-    // atomic write
-    const tmp = full + ".tmp-" + process.pid;
-    await writeFile(tmp, buf);
-    try {
-      await rename(tmp, full);
-    } catch (err) {
-      await unlink(tmp).catch(() => {});
-      throw err;
-    }
+    await replaceFileAtomically(full, buf);
     const formatted = await formatCommittedFile(full, {
       workspace: ctx.workspace,
       config: ctx.formatter ?? false,

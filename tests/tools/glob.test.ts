@@ -1,7 +1,7 @@
 // glob tool: pattern matching, workspace guards, caps.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { globTool } from "../../dist/tools/index.js";
@@ -162,4 +162,31 @@ test("only package docs and examples are globbable outside the workspace", async
   );
   assert.equal(denied.content, "PATH_OUTSIDE_WORKSPACE");
   assert.equal(denied.isError, true);
+});
+
+test("without ripgrep, glob stays inside the workspace for escaping patterns and symlinks", async () => {
+  const outer = mkdtempSync(join(tmpdir(), "glob-outer-"));
+  const ws = join(outer, "ws");
+  mkdirSync(ws);
+  writeFileSync(join(outer, "outside.txt"), "");
+  writeFileSync(join(ws, "inside.txt"), "");
+  symlinkSync(join(outer, "outside.txt"), join(ws, "leak.txt"));
+  const emptyBin = mkdtempSync(join(tmpdir(), "glob-no-rg-"));
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyBin;
+    for (const pattern of ["../outside.txt", join(outer, "outside.txt")]) {
+      const escaped = await globTool.execute(call({ pattern }), ctx(ws));
+      assert.ok(!escaped.content.includes("outside.txt"), escaped.content);
+      assert.ok(!escaped.content.includes("leak.txt"), escaped.content);
+      assert.match(escaped.content, /no matches/i);
+    }
+    const listed = await globTool.execute(call({ pattern: "*.txt" }), ctx(ws));
+    assert.match(listed.content, /inside\.txt/);
+    assert.ok(!listed.content.includes("outside.txt"), listed.content);
+    assert.ok(!listed.content.includes("leak.txt"), listed.content);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
 });

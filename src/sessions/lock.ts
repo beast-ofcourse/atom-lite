@@ -120,6 +120,14 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** True when the lock is owned by this process or a live process. */
+export function isSessionLockLive(lockPath: string): boolean {
+  if (activeLocks.has(lockPath)) return true;
+  const holder = readHolder(lockPath);
+  if (!holder) return false;
+  return holder.pid === process.pid || processAlive(holder.pid);
+}
+
 function lockAgeMs(lockPath: string): number {
   try {
     return Date.now() - statSync(lockPath).mtimeMs;

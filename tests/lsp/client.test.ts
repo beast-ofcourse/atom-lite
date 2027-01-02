@@ -123,3 +123,32 @@ test("kill stops a spawned server synchronously", async () => {
   assert.ok(child.exitCode !== null || child.signalCode !== null);
   assert.equal((client as any).exited, true);
 });
+
+test("a server that closes stdin reports an error instead of crashing", async () => {
+  const { LspClient } = await import("../../dist/lsp/client.js");
+  const ws = mkdtempSync(join(tmpdir(), "lsp-epipe-"));
+  const client = new LspClient(
+    {
+      id: "epipe",
+      command: process.execPath,
+      args: ["-e", 'require("fs").closeSync(0); setInterval(() => {}, 1000);'],
+      extensions: [".ts"],
+      rootMarkers: [],
+    } as any,
+    ws,
+  );
+  try {
+    const readyRejected = assert.rejects(
+      () => client.ready,
+      (error: Error) => /EPIPE|stdin|exited/i.test(error.message),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    for (let i = 0; i < 20 && !(client as any).exited; i++) {
+      (client as any).writeMessage({ jsonrpc: "2.0", method: "ping" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await readyRejected;
+  } finally {
+    client.kill();
+  }
+});

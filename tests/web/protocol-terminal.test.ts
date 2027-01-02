@@ -362,18 +362,18 @@ test("closing the socket detaches its shells instead of killing them", async () 
         return false;
       }
     }, "a shell to survive its socket closing");
-    await attachTerminal(observer, "socket1", "socket1-next");
-    observer.send({
-      type: "terminal_takeover",
-      id: "socket1",
-      attachmentId: "socket1-next",
-    });
     await observer.waitForMatchingFrom(
       observer.messages.length,
-      (message) =>
-        message.type === "terminal_controller_changed" &&
-        message.id === "socket1",
+      (message) => message.type === "control" && message.readOnly === false,
     );
+    const attached = await attachTerminal(
+      observer,
+      "socket1",
+      "socket1-next",
+      0,
+      "controller",
+    );
+    assert.equal(attached.role, "controller");
     const exit = terminalExit(observer, "socket1");
     observer.send({
       type: "terminal_input",
@@ -518,7 +518,7 @@ test("attaching replays retained output with a cursor and a completion frame", a
   }
 });
 
-test("takeover revokes the previous controller and announces the change", async () => {
+test("a promoted session controller can take over a terminal", async () => {
   const built = buildRuntime([]);
   const server = await start(built);
   const first = new Client(server.wsUrl);
@@ -529,11 +529,21 @@ test("takeover revokes the previous controller and announces the change", async 
     await openTerminal(first, "take1");
     await attachTerminal(second, "take1", "second");
 
-    const announcedFirst = first.waitForMatchingFrom(
-      first.messages.length,
-      (message) =>
-        message.type === "terminal_controller_changed" &&
-        message.id === "take1",
+    await expectError(
+      second,
+      () =>
+        second.send({
+          type: "terminal_takeover",
+          id: "take1",
+          attachmentId: "second",
+        }),
+      /viewer|controller/i,
+    );
+
+    first.close();
+    await second.waitForMatchingFrom(
+      second.messages.length,
+      (message) => message.type === "control" && message.readOnly === false,
     );
     const announcedSecond = second.waitForMatchingFrom(
       second.messages.length,
@@ -546,39 +556,64 @@ test("takeover revokes the previous controller and announces the change", async 
       id: "take1",
       attachmentId: "second",
     });
-    const [changeFirst, changeSecond] = await Promise.all([
-      announcedFirst,
-      announcedSecond,
-    ]);
-    assert.equal(changeFirst.attachmentId, "second");
+    const changeSecond = await announcedSecond;
     assert.equal(changeSecond.attachmentId, "second");
 
-    await expectError(
-      first,
-      () =>
-        first.send({ type: "terminal_input", id: "take1", data: "echo NO\r" }),
-      /another tab|controller/i,
-    );
     second.send({
       type: "terminal_input",
       id: "take1",
       data: "printf 'YES\\n'\r",
     });
     await terminalOutput(second, "take1", "YES");
-    await expectError(
-      first,
-      () =>
-        first.send({
-          type: "terminal_attach",
-          id: "take1",
-          attachmentId: "take1-controller",
-          cursor: 0,
-        }),
-      /stale terminal attachment/,
-    );
   } finally {
     first.close();
     second.close();
+    await server.close();
+  }
+});
+
+test("a read-only viewer may observe a terminal but cannot control or take it over", async () => {
+  const built = buildRuntime([]);
+  const server = await start(built);
+  const controller = new Client(server.wsUrl);
+  const viewer = new Client(server.wsUrl);
+  try {
+    await controller.open();
+    await viewer.open();
+    const viewerHello = await viewer.waitFor("hello");
+    assert.equal(viewerHello.readOnly, true);
+    assert.equal(viewerHello.writeToken, undefined);
+
+    await openTerminal(controller, "viewer1");
+    const attached = await attachTerminal(viewer, "viewer1", "viewer-attach");
+    assert.equal(attached.role, "observer");
+
+    for (const message of [
+      { type: "terminal_input", id: "viewer1", data: "echo NO\r" },
+      { type: "terminal_resize", id: "viewer1", cols: 120, rows: 40 },
+      { type: "terminal_close", id: "viewer1" },
+      {
+        type: "terminal_takeover",
+        id: "viewer1",
+        attachmentId: "viewer-attach",
+      },
+    ]) {
+      await expectError(
+        viewer,
+        () => viewer.send(message),
+        /viewer|controller/i,
+      );
+    }
+
+    controller.send({
+      type: "terminal_input",
+      id: "viewer1",
+      data: "printf 'STILL_MINE\\n'\r",
+    });
+    await terminalOutput(viewer, "viewer1", "STILL_MINE");
+  } finally {
+    viewer.close();
+    controller.close();
     await server.close();
   }
 });
@@ -797,6 +832,7 @@ test("controller changes and exits reach only attachments of that shell", async 
     await openTerminal(first, "scope1");
     await openTerminal(first, "scope2");
     await attachTerminal(second, "scope1", "scope-observer");
+    await attachTerminal(first, "scope1", "scope1-observer");
 
     const changeFirst = first.waitForMatchingFrom(
       first.messages.length,
@@ -810,15 +846,15 @@ test("controller changes and exits reach only attachments of that shell", async 
         message.type === "terminal_controller_changed" &&
         message.id === "scope1",
     );
-    second.send({
+    first.send({
       type: "terminal_takeover",
       id: "scope1",
-      attachmentId: "scope-observer",
+      attachmentId: "scope1-observer",
     });
     await Promise.all([changeFirst, changeSecond]);
 
     const exit = terminalExit(second, "scope1");
-    second.send({ type: "terminal_close", id: "scope1" });
+    first.send({ type: "terminal_close", id: "scope1" });
     await exit;
     await new Promise((resolve) => setTimeout(resolve, 50));
 

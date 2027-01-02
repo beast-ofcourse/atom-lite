@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -370,6 +376,36 @@ test("path escapes fail with PATH_OUTSIDE_WORKSPACE", () => {
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a symlinked focus path escaping the workspace fails with PATH_OUTSIDE_WORKSPACE", () => {
+  const dir = workspace();
+  const outside = workspace();
+  try {
+    mkdirSync(join(dir, "safe"));
+    writeFileSync(join(outside, "secret.txt"), "secret");
+    symlinkSync(outside, join(dir, "link-dir"));
+    symlinkSync(join(outside, "secret.txt"), join(dir, "link-file"));
+    symlinkSync(join(dir, "safe"), join(dir, "alias"));
+
+    for (const path of ["link-dir", "link-file"]) {
+      const err = captureError(() =>
+        parseSubagentContract({ prompt: "x", path }, {}, { workspace: dir }),
+      );
+      assert.equal(err.code, "PATH_OUTSIDE_WORKSPACE", path);
+    }
+    assert.equal(
+      parseSubagentContract(
+        { prompt: "x", path: "alias" },
+        {},
+        { workspace: dir },
+      ).path,
+      "alias",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

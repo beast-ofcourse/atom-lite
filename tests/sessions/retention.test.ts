@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   mkdtempSync,
   writeFileSync,
+  readFileSync,
   utimesSync,
   existsSync,
   readdirSync,
@@ -33,6 +34,61 @@ function seedSession(dir: string, id: string, mtimeDaysAgo: number): void {
   const then = new Date(Date.now() - mtimeDaysAgo * 24 * 60 * 60 * 1000);
   utimesSync(p, then, then);
 }
+
+test("pruneOldSessions skips a live locked session and keeps its history", async () => {
+  const dir = makeStoreDir();
+  const live = new JsonlSessionStore({ rootDir: dir });
+  const session = live.create({
+    workspace: "/w",
+    provider: "fake",
+    id: "live",
+  });
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "first" }],
+  });
+  await session.flush();
+  const file = join(dir, "live.jsonl");
+  const then = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+  utimesSync(file, then, then);
+
+  const other = new JsonlSessionStore({ rootDir: dir });
+  assert.deepEqual(other.pruneOldSessions(30), []);
+  assert.equal(existsSync(file), true);
+  assert.equal(existsSync(`${file}.lock`), true);
+
+  session.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "second" }],
+  });
+  await session.flush();
+  const resumedText = readFileSync(file, "utf8");
+  assert.match(resumedText, /first/);
+  assert.match(resumedText, /second/);
+  session.releaseLock?.();
+
+  utimesSync(file, then, then);
+  assert.deepEqual(other.pruneOldSessions(30), ["live"]);
+});
+
+test("pruneOldSessions leaves another live process's lock file untouched", () => {
+  const dir = makeStoreDir();
+  seedSession(dir, "remote", 40);
+  const lockPath = join(dir, "remote.jsonl.lock");
+  writeFileSync(
+    lockPath,
+    JSON.stringify({
+      pid: process.pid,
+      host: "test",
+      sessionId: "remote",
+      startedAt: new Date().toISOString(),
+    }),
+  );
+  const store = new JsonlSessionStore({ rootDir: dir });
+  assert.deepEqual(store.pruneOldSessions(30), []);
+  assert.equal(existsSync(join(dir, "remote.jsonl")), true);
+  assert.equal(existsSync(lockPath), true);
+});
 
 test("pruneOldSessions deletes only files older than the retention window", () => {
   const dir = makeStoreDir();

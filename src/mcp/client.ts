@@ -539,7 +539,6 @@ export class McpClient {
   }
 
   async close(): Promise<void> {
-    if (this.closed) return;
     this.closed = true;
     const error = new McpNotConnectedError("MCP client closed");
     for (const [id, pending] of this.pending) {

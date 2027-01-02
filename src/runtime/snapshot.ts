@@ -87,6 +87,10 @@ function runGitInput(
     const child = spawn("git", args, { cwd, env });
     let stdout = "";
     let stderr = "";
+    let stdinError: Error | undefined;
+    child.stdin.on("error", (error) => {
+      stdinError = error instanceof Error ? error : new Error(String(error));
+    });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -97,6 +101,10 @@ function runGitInput(
     });
     child.on("error", reject);
     child.on("close", (code) => {
+      if (stdinError) {
+        reject(stdinError);
+        return;
+      }
       if (code === 0) {
         resolve(stdout);
         return;
@@ -105,7 +113,11 @@ function runGitInput(
         new Error(`git ${args.join(" ")} failed: ${stderr.trim() || code}`),
       );
     });
-    child.stdin.end(input, "utf8");
+    try {
+      child.stdin.end(input, "utf8");
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
   });
 }
 

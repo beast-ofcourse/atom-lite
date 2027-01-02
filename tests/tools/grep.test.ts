@@ -3,7 +3,7 @@
 // contract, so assertions avoid depending on which engine ran.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { grepTool } from "../../dist/tools/index.js";
@@ -290,6 +290,43 @@ test("JS fallback emits each context line once for adjacent matches", async () =
     assert.equal(lines.length, 4);
     assert.match(r.content, /a\.txt:2: needle one/);
     assert.match(r.content, /a\.txt:3: needle two/);
+  } finally {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+  }
+});
+
+test("JS fallback stays inside the workspace for escaping globs and symlinks", async () => {
+  const outer = mkdtempSync(join(tmpdir(), "grep-outer-"));
+  const ws = join(outer, "ws");
+  mkdirSync(ws);
+  writeFileSync(join(outer, "outside.txt"), "needle outside\n");
+  writeFileSync(join(ws, "inside.txt"), "needle inside\n");
+  symlinkSync(join(outer, "outside.txt"), join(ws, "leak.txt"));
+  const emptyBin = mkdtempSync(join(tmpdir(), "grep-no-rg-"));
+  const originalPath = process.env.PATH;
+  try {
+    process.env.PATH = emptyBin;
+    const escaped = await grepTool.execute(
+      call({ pattern: "needle", glob: "../outside.txt" }),
+      ctx(ws),
+    );
+    assert.ok(!escaped.content.includes("needle"), escaped.content);
+
+    const globbed = await grepTool.execute(
+      call({ pattern: "needle", glob: "*.txt" }),
+      ctx(ws),
+    );
+    assert.match(globbed.content, /inside\.txt:1: needle inside/);
+    assert.ok(!globbed.content.includes("needle outside"), globbed.content);
+    assert.ok(!globbed.content.includes("leak.txt"), globbed.content);
+
+    const symlinkPath = await grepTool.execute(
+      call({ pattern: "needle", path: "leak.txt" }),
+      ctx(ws),
+    );
+    assert.equal(symlinkPath.content, "PATH_OUTSIDE_WORKSPACE");
+    assert.equal(symlinkPath.isError, true);
   } finally {
     if (originalPath === undefined) delete process.env.PATH;
     else process.env.PATH = originalPath;

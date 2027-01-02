@@ -231,6 +231,12 @@ test("local images are served from the workspace behind the token", async () => 
     assert.equal((await fetch(endpoint)).status, 404);
     endpoint.searchParams.set("path", "notes.txt");
     assert.equal((await fetch(endpoint)).status, 404);
+    writeFileSync(join(workspace, "assets", "huge.png"), "");
+    truncateSync(join(workspace, "assets", "huge.png"), 20 * 1024 * 1024 + 1);
+    endpoint.searchParams.set("path", "assets/huge.png");
+    const huge = await fetch(endpoint);
+    assert.equal(huge.status, 413);
+    assert.match(await huge.text(), /too large/i);
     symlinkSync("/etc/hosts", join(workspace, "leak.png"));
     endpoint.searchParams.set("path", "leak.png");
     assert.equal(

@@ -1,4 +1,4 @@
-import { loadConfig } from "../config/load.js";
+import { loadConfig, projectInstructionPatterns } from "../config/load.js";
 import { resolveTelemetryConfig } from "../telemetry/config.js";
 import {
   createTelemetryClient,
@@ -1073,6 +1073,7 @@ export async function run(args: string[]): Promise<void> {
     undefined,
     undefined,
     reportInstructionWarning,
+    config.context.maxProjectInstructionBytes,
   );
 
   const contextManager = new ContextManager({
@@ -1092,6 +1093,7 @@ export async function run(args: string[]): Promise<void> {
     model: modelOverride ?? provider.model ?? "default",
     userInstructionsPath: undefined,
     instructions: config.instructions,
+    projectInstructions: projectInstructionPatterns(config),
     instructionUrlContent,
     onInstructionWarning: reportInstructionWarning,
     usageLedger,
@@ -2515,6 +2517,13 @@ export async function run(args: string[]): Promise<void> {
   const toolBoxes: InstanceType<typeof ToolBox>[] = [];
   const toolBoxesById = new Map<string, InstanceType<typeof ToolBox>>();
   let shellBoxCounter = 0;
+  transcript.onPrune = (child) => {
+    const index = toolBoxes.indexOf(child as InstanceType<typeof ToolBox>);
+    if (index >= 0) toolBoxes.splice(index, 1);
+    if (child instanceof ToolBox && toolBoxesById.get(child.id) === child) {
+      toolBoxesById.delete(child.id);
+    }
+  };
 
   /**
    * Close whichever modal overlay owns the keyboard. Callers that clear the
@@ -3322,6 +3331,7 @@ export async function run(args: string[]): Promise<void> {
     }
     session.workspace = resolved;
     runtime.setWorkspace(resolved);
+    sessionTrusted = false;
     refreshAutocompleteProvider();
     resetPendingAttachments();
     undoManager.clear(session);
@@ -3381,6 +3391,7 @@ export async function run(args: string[]): Promise<void> {
     box.setExpanded(expandTools);
     transcript.add(box);
     toolBoxes.push(box);
+    toolBoxesById.set(box.id, box);
     const cap = 30000;
     let stdout = "";
     let stderr = "";
@@ -4507,9 +4518,29 @@ export async function run(args: string[]): Promise<void> {
       session.messages.length = 0;
       finalizeText();
       transcript.reset();
+      toolBoxes.length = 0;
+      toolBoxesById.clear();
       tui.requestRender();
     },
-    newSession: () => {
+    newSession: async () => {
+      if (activeTurnController !== null) {
+        appendLine(
+          "cannot switch sessions while a turn is running",
+          theme.tokens.error,
+        );
+        tui.requestRender();
+        return;
+      }
+      try {
+        await session.flush?.();
+      } catch (err) {
+        appendLine(
+          `could not flush session before switching: ${err instanceof Error ? err.message : String(err)}`,
+          theme.tokens.error,
+        );
+        tui.requestRender();
+        return;
+      }
       const next = store.create(process.cwd(), provider.id);
       session.releaseLock?.();
       session = next;
@@ -4519,6 +4550,8 @@ export async function run(args: string[]): Promise<void> {
       session.messages.length = 0;
       finalizeText();
       transcript.reset();
+      toolBoxes.length = 0;
+      toolBoxesById.clear();
       runtime.resetContextUsage();
       runtime.resetSessionState(session);
       resetBashOnly();
@@ -4822,6 +4855,7 @@ export async function run(args: string[]): Promise<void> {
           }
           transcript.add(box);
           toolBoxes.push(box);
+          toolBoxesById.set(box.id, box);
         }
         continue;
       }
@@ -4842,8 +4876,26 @@ export async function run(args: string[]): Promise<void> {
   }
 
   async function resumeSession(id: string): Promise<void> {
+    if (activeTurnController !== null) {
+      appendLine(
+        "cannot switch sessions while a turn is running",
+        theme.tokens.error,
+      );
+      tui.requestRender();
+      return;
+    }
     if (id === session.id) {
       appendLine(`already on session ${id}`);
+      return;
+    }
+    try {
+      await session.flush?.();
+    } catch (err) {
+      appendLine(
+        `could not flush session before switching: ${err instanceof Error ? err.message : String(err)}`,
+        theme.tokens.error,
+      );
+      tui.requestRender();
       return;
     }
     let next;
@@ -4866,6 +4918,7 @@ export async function run(args: string[]): Promise<void> {
     );
     const previous = session;
     session = next;
+    sessionTrusted = false;
     resetPendingAttachments();
     syncBackgroundTasks();
     previous.releaseLock?.();
@@ -5324,6 +5377,14 @@ export async function run(args: string[]): Promise<void> {
   }
 
   function openSessionsPicker(initialScope: "workspace" | "all"): void {
+    if (activeTurnController !== null) {
+      appendLine(
+        "cannot switch sessions while a turn is running",
+        theme.tokens.error,
+      );
+      tui.requestRender();
+      return;
+    }
     uiModalOpen = true;
     let scope = initialScope;
     const buildItems = (): PickerItem[] => {
@@ -5904,7 +5965,7 @@ export async function run(args: string[]): Promise<void> {
         return { consume: true };
       }
       if (matchesBinding("newSession")) {
-        commandContext.newSession();
+        void commandContext.newSession();
         tui.requestRender();
         return { consume: true };
       }
@@ -6264,8 +6325,7 @@ export async function run(args: string[]): Promise<void> {
       }
     } else if (e.type === "tool_result") {
       const last =
-        toolBoxes.find((b) => b.id === e.toolCallId) ??
-        toolBoxes[toolBoxes.length - 1];
+        toolBoxesById.get(e.toolCallId) ?? toolBoxes[toolBoxes.length - 1];
       if (last) {
         last.setResult(e.content, { isError: e.isError, diff: e.diff });
         if (e.name === "task") {

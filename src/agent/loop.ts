@@ -3926,8 +3926,11 @@ export class AgentRuntime {
       const postTurnStartedAt = Date.now();
       try {
         await session.flush?.();
-      } catch {
-        // Best-effort durability; never fail the turn on flush errors.
+      } catch (error) {
+        this.onEvent?.({
+          type: "error",
+          message: `session persist failed: ${error instanceof Error ? error.message : String(error)}`,
+        });
       }
       postTurnMs = Date.now() - postTurnStartedAt;
       emitTurnTiming();

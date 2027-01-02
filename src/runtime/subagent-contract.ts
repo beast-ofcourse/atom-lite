@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { TSchema } from "typebox";
 import type { AgentPersona, AgentRegistry } from "../agents/registry.js";
+import { isWithinWorkspace } from "../security/paths.js";
 import { errorMessage } from "./error-info.js";
 
 // Typebox is large and only needed when a subagent declares an output schema.
@@ -354,7 +355,12 @@ function normalizeFocusPath(input: unknown, workspace?: string): string {
   const root = resolve(workspace ?? process.cwd());
   const target = resolve(root, input);
   const rel = relative(root, target);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+  if (
+    rel === ".." ||
+    rel.startsWith(`..${sep}`) ||
+    isAbsolute(rel) ||
+    !isWithinWorkspace(root, target)
+  ) {
     throw new SubagentContractError(
       "PATH_OUTSIDE_WORKSPACE",
       `path "${input}" is outside the workspace`,

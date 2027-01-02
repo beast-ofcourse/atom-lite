@@ -394,3 +394,104 @@ test("a pending approval fails safe when the only client disconnects", async () 
     await server.close();
   }
 });
+
+test("reconnecting within the approval grace period cancels the fail-safe timer", async () => {
+  const log: string[] = [];
+  const built = buildRuntime(
+    [
+      { toolCalls: [{ id: "a1", name: "mutate", arguments: {} }] },
+      { text: "done" },
+    ],
+    { tools: [mutatingTool(log)] },
+  );
+  const server = await start(built, { approvalGraceMs: 150 });
+  const first = new Client(server.wsUrl);
+  let second: Client | undefined;
+  try {
+    await first.open();
+    first.send({ type: "input", text: "mutate please" });
+    const firstRequest = await first.waitFor("approval_request");
+    first.close();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    second = new Client(server.wsUrl);
+    await second.open();
+    const again = await second.waitFor("approval_request");
+    assert.equal(again.id, firstRequest.id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(log, [], "the old timer did not deny the approval");
+    assert.ok(
+      !second.messages.some((m) => m.type === "error"),
+      "no denial error was broadcast",
+    );
+
+    second.send({
+      type: "approval",
+      id: again.id,
+      turnId: again.turnId,
+      decision: "approve",
+    });
+    await second.waitFor("turn_end");
+    assert.deepEqual(log, ["allowed"]);
+  } finally {
+    first.close();
+    second?.close();
+    await server.close();
+  }
+});
+
+test("trust-for-session is reset when resuming another session", async () => {
+  const log: string[] = [];
+  const storeRoot = tempWorkspace("web-trust-store-");
+  const workspace = tempWorkspace("web-trust-workspace-");
+  const store = new JsonlSessionStore(storeRoot);
+  const sessionA = store.create(workspace, "fake");
+  const sessionB = store.create(workspace, "fake");
+  sessionB.appendMessage({
+    role: "user",
+    content: [{ type: "text", text: "earlier" }],
+  });
+  await sessionB.flush();
+  sessionB.releaseLock?.();
+  const built = buildRuntime(
+    [
+      { toolCalls: [{ id: "a1", name: "mutate", arguments: {} }] },
+      { text: "done A" },
+      { toolCalls: [{ id: "b1", name: "mutate", arguments: {} }] },
+      { text: "done B" },
+    ],
+    { tools: [mutatingTool(log)], workspace, session: sessionA },
+  );
+  const server = await start(built, { store });
+  const client = new Client(server.wsUrl);
+  try {
+    await client.open();
+    client.send({ type: "input", text: "mutate in A" });
+    const requestA = await client.waitFor("approval_request");
+    client.send({
+      type: "approval",
+      id: requestA.id,
+      turnId: requestA.turnId,
+      decision: "trust-session",
+    });
+    await client.waitFor("turn_end");
+    assert.deepEqual(log, ["allowed"]);
+
+    client.send({ type: "resume_session", id: sessionB.id });
+    await client.waitForMatching((m) => m.type === "session_changed");
+    client.send({ type: "input", text: "mutate in B" });
+    const requestB = await client.waitForNext("approval_request");
+    assert.equal(requestB.request.tool, "mutate");
+    client.send({
+      type: "approval",
+      id: requestB.id,
+      turnId: requestB.turnId,
+      decision: "deny",
+    });
+    await client.waitForMatching((m) => m.type === "turn_end");
+    assert.deepEqual(log, ["allowed", "denied"]);
+  } finally {
+    client.close();
+    await server.close();
+  }
+});

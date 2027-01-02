@@ -84,8 +84,10 @@ export class Transcript {
   private marker: Text | null = null;
   private theme: Theme;
   private readonly heights = new Map<Component, number>();
-  private readonly pruned = new Set<Component>();
+  private pruned = new WeakSet<Component>();
   private lastWidth = -1;
+  /** Called for each child removed from the visible transcript by pruning. */
+  onPrune?: (child: Component) => void;
 
   constructor(theme: Theme = darkTheme) {
     this.theme = theme;
@@ -104,7 +106,7 @@ export class Transcript {
     this.hidden = 0;
     this.marker = null;
     this.heights.clear();
-    this.pruned.clear();
+    this.pruned = new WeakSet<Component>();
     this.markStructureChanged();
   }
 
@@ -280,6 +282,7 @@ export class Transcript {
     for (const child of this.container.children.splice(start, removable)) {
       this.heights.delete(child);
       this.pruned.add(child);
+      this.onPrune?.(child);
     }
     this.hidden += removable;
     this.updateMarker();

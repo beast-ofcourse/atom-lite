@@ -12,8 +12,15 @@ export async function exitHeadless(
   stopRemoteCatalogRefresh();
   try {
     await flush?.();
-  } catch {
-    // Best-effort durability; never block exit on a flush error.
+  } catch (error) {
+    process.exitCode = process.exitCode || 1;
+    try {
+      process.stderr.write(
+        `atom-lite: session persist failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    } catch {
+      // Diagnostics must never block exit.
+    }
   }
   await Promise.all([drain(process.stdout), drain(process.stderr)]);
   process.exit(process.exitCode ?? 0);

@@ -37,12 +37,16 @@ merge key by key; a project config does not replace the whole section.
 Deliberate exceptions:
 **`runtime.mode`, `runtime.bashOnly`, `runtime.maxTokensPerSession`,
 `runtime.maxTokensPerTurn`, `runtime.agent`, `runtime.disabledTools`, the whole
-`ui` section, and the `subagents` section are read only from user config or the
-environment** (`runtime.bashOnly` and `runtime.disabledTools` have no
-environment override), so a repository cannot silently relax safety settings,
-change your personal tool set, select an agent persona, or change your colours
-and editor behaviour. The `shell` section is also user config only, and
-project `formatter` settings apply only when the project is trusted.
+`ui` section, the `subagents` section, and `sessions.enabled` /
+`sessions.retentionDays` are read only from user config or the
+environment** (`runtime.bashOnly`, `runtime.disabledTools`, and the session
+persistence keys have no environment override), so a repository cannot
+silently relax safety settings, change your personal tool set, select an agent
+persona, delete saved conversations, or change your colours and editor
+behaviour. The `shell` section is also user config only, and project
+`formatter` settings apply only when the project is trusted. Project
+`instructions` entries may only be workspace-relative paths or globs; `extensions.installed`
+entries in project config must declare `scope: "project"`.
 
 ## Top level
 
@@ -452,17 +456,17 @@ and cost before adopting it for a workflow.
 
 ## `instructions`
 
-Extra instruction files to load in addition to the built-in `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` files. Entries are relative paths or globs searched from the workspace up to the project root, `~/` paths, absolute paths or globs, or `http(s)://` URLs.
+Extra instruction files to load in addition to the built-in `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md` files. In user config, entries may be relative paths or globs searched from the workspace up to the project root, `~/` paths, absolute paths or globs, or `http(s)://` URLs. Project config entries may only be relative paths or globs that resolve inside the workspace; absolute, `~/`, URL, or escaping entries in project config are ignored with a warning.
 
-```json title=".atom-lite/config.json"
+```json title="~/.config/atom-lite/config.json"
 {
   "instructions": ["CONTRIBUTING.md", "docs/guidelines/*.md", "~/team-rules.md"]
 }
 ```
 
-User config entries load before project config entries, and each list keeps its order. Configured files load after workspace `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md`, and before nested files discovered beside reads and configured URLs. Duplicates load once by resolved path.
+User config entries load before project config entries, and each list keeps its order. Configured files load after workspace `AGENTS.md`, `CLAUDE.md`, and `MEMORY.md`, and before nested files discovered beside reads and configured URLs. Duplicates load once by resolved path. Project config entries whose resolved symlink target escapes the workspace are also skipped with a warning.
 
-A missing file is skipped with a startup warning. URLs are fetched once at startup with a 5-second timeout; in the CLI a failed fetch is skipped with a warning (the `fetchInstructionUrls` helper can keep last-good content passed by a caller, but no cross-restart cache is persisted). `MEMORY.md` injects whole, while every other instruction file and configured URL is capped by `context.maxProjectInstructionBytes`.
+A missing file is skipped with a startup warning. URLs are fetched once at startup with a 5-second timeout and the body is read only up to `context.maxProjectInstructionBytes` before being cancelled; in the CLI a failed fetch is skipped with a warning (the `fetchInstructionUrls` helper can keep last-good content passed by a caller, but no cross-restart cache is persisted). `MEMORY.md` injects whole, while every other instruction file and configured URL is capped by `context.maxProjectInstructionBytes`.
 
 ## `web`
 
@@ -531,10 +535,12 @@ Product usage telemetry. On by default; see [Telemetry](./telemetry.md) for the 
 
 ## `sessions`
 
+`enabled` and `retentionDays` are user config only: a project config value is ignored with a warning, so opening a repository can never disable persistence or delete saved conversations. `treeFilterMode` and `branchSummarySkipPrompt` remain readable from project config.
+
 | Key                       | Type                                                                | Default     | Description                                                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`                 | boolean                                                             | `true`      | Persist sessions as JSONL.                                                                                                                                        |
-| `retentionDays`           | positive integer \| null                                            | `null`      | Delete sessions older than this. `null` keeps everything.                                                                                                         |
+| `enabled`                 | boolean                                                             | `true`      | Persist sessions as JSONL. User config only.                                                                                                                      |
+| `retentionDays`           | positive integer \| null                                            | `null`      | Delete sessions older than this. `null` keeps everything. User config only.                                                                                       |
 | `treeFilterMode`          | `"default" \| "no-tools" \| "user-only" \| "labeled-only" \| "all"` | `"default"` | Initial filter for the `/tree` selector. Changing the filter in the selector writes the new mode to your user config. See [Commands](./commands.md#session-tree). |
 | `branchSummarySkipPrompt` | boolean                                                             | `false`     | Skip the branch-summary prompt when you navigate the session tree. `true` navigates with no summary; `false` asks on each navigation.                             |
 
@@ -841,6 +847,9 @@ Extension trust settings and installed declarations.
 
 Project-local extensions are discovered but disabled until their project is
 listed here. User, global, and CLI extensions load without this setting.
+Declarations read from project config must declare `scope: "project"`; a
+project declaration claiming `scope: "user"` is ignored with a warning and is
+never installed, discovered, or loaded as a user extension.
 
 Each `installed` entry is keyed by extension id:
 

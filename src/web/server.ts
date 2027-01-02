@@ -571,29 +571,34 @@ function isNullOriginSubresource(req: IncomingMessage): boolean {
 
 function createHostCheck(allowedHost?: string) {
   const extra = allowedHost ? normalizeHost(allowedHost) : "";
+  const isAllowedHost = (hostname: string): boolean =>
+    hostname === "127.0.0.1" ||
+    hostname === "localhost" ||
+    (extra !== "" && hostname === extra);
   return (req: IncomingMessage): boolean => {
-    const hostname = normalizeHost(req.headers.host ?? "");
-    if (
-      hostname !== "127.0.0.1" &&
-      hostname !== "localhost" &&
-      hostname !== extra
-    ) {
+    const hostHeader = req.headers.host ?? "";
+    if (!isAllowedHost(normalizeHost(hostHeader))) {
       return false;
     }
     const origin = req.headers.origin;
     if (origin) {
       if (origin === "null" && isNullOriginSubresource(req)) return true;
-      let originHost = "";
+      let parsedOrigin: URL;
       try {
-        originHost = normalizeHost(new URL(origin).hostname);
+        parsedOrigin = new URL(origin);
       } catch {
         return false;
       }
-      if (
-        originHost !== "127.0.0.1" &&
-        originHost !== "localhost" &&
-        originHost !== extra
-      ) {
+      if (!isAllowedHost(normalizeHost(parsedOrigin.hostname))) {
+        return false;
+      }
+      let requestPort = "";
+      try {
+        requestPort = new URL(`http://${hostHeader}`).port;
+      } catch {
+        return false;
+      }
+      if (parsedOrigin.port !== requestPort) {
         return false;
       }
     }
@@ -1088,6 +1093,10 @@ export async function startWebServer(
   options: WebServerOptions,
 ): Promise<WebServerHandle> {
   const token = randomBytes(24).toString("base64url");
+  let writeToken = randomBytes(24).toString("base64url");
+  const rotateWriteToken = (): void => {
+    writeToken = randomBytes(24).toString("base64url");
+  };
   const host = options.bindHost ?? "127.0.0.1";
   const localHost = host === "0.0.0.0" ? "127.0.0.1" : host;
   const isAllowedRequest = createHostCheck(options.allowedHost);
@@ -1386,6 +1395,8 @@ export async function startWebServer(
   const terminals = new Map<string, TerminalSession>();
   const pendingTerminalOpens = new Set<Promise<TerminalProcess>>();
   const isTerminalViewer = (): boolean => options.approvals.mode === "deny";
+  const isSessionViewer = (client: WebSocket): boolean =>
+    controller !== null && client !== controller;
 
   const liveTerminalCount = (): number => {
     let count = 0;
@@ -1637,7 +1648,7 @@ export async function startWebServer(
       sendTerminalError(client, "unknown terminal session", id);
       return null;
     }
-    if (isTerminalViewer()) {
+    if (isTerminalViewer() || isSessionViewer(client)) {
       sendTerminalError(client, "this viewer cannot control a terminal", id);
       return null;
     }
@@ -1700,6 +1711,7 @@ export async function startWebServer(
     const role: "controller" | "observer" =
       !session.finished &&
       !isTerminalViewer() &&
+      !isSessionViewer(client) &&
       (ownership.controllerId === null ||
         (ownership.controllerId === attachmentId &&
           existing?.socket === client))
@@ -1747,7 +1759,7 @@ export async function startWebServer(
     id: string,
     attachmentId: string,
   ): void => {
-    if (isTerminalViewer()) {
+    if (isTerminalViewer() || isSessionViewer(client)) {
       sendTerminalError(client, "this viewer cannot take over a terminal", id);
       return;
     }
@@ -2211,9 +2223,15 @@ export async function startWebServer(
     const grace = Math.max(0, options.approvalGraceMs ?? 120_000);
     approvalTimer = setTimeout(() => {
       approvalTimer = undefined;
-      denyPendingApprovals();
+      if (clients.size === 0) denyPendingApprovals();
     }, grace);
     approvalTimer.unref?.();
+  };
+
+  const cancelApprovalFailSafe = (): void => {
+    if (!approvalTimer) return;
+    clearTimeout(approvalTimer);
+    approvalTimer = undefined;
   };
 
   /** Hand a still-pending prompt to the client that can answer it. */
@@ -2468,6 +2486,7 @@ export async function startWebServer(
     sessionAttachments.delete(previous.id);
     removeAttachmentDirectory(previous.id);
     session = next;
+    options.approvals.resetTrust?.();
     options.subagents?.setSession?.(session.id);
     steeringQueue.length = 0;
     // A switched session has no live context occupancy until its next turn;
@@ -2698,6 +2717,12 @@ export async function startWebServer(
           sendText(res, 403, "file edits are not allowed for this viewer\n");
           return;
         }
+        const writeHeader = req.headers["x-atom-lite-write-token"];
+        if (typeof writeHeader !== "string" || writeHeader !== writeToken) {
+          req.resume();
+          sendText(res, 403, "file edits require the controlling tab\n");
+          return;
+        }
         const persona = options.runtime.getPersona();
         const invocation = permissionInvocation("edit", { path: relativePath });
         const permission = resolveToolPermission(
@@ -2808,6 +2833,11 @@ export async function startWebServer(
           if (real !== root && !real.startsWith(root + sep)) {
             res.writeHead(404, { "content-type": "text/plain" });
             res.end("not found\n");
+            return;
+          }
+          if (statSync(real).size > WORKSPACE_FILE_MAX_BYTES) {
+            res.writeHead(413, { "content-type": "text/plain" });
+            res.end("file too large\n");
             return;
           }
           const bytes = await readFile(real);
@@ -3749,7 +3779,11 @@ export async function startWebServer(
     // become an uncaught exception that takes the server down.
     ws.on("error", () => {});
     clients.add(ws);
-    if (!controller) controller = ws;
+    if (!controller) {
+      controller = ws;
+      rotateWriteToken();
+    }
+    cancelApprovalFailSafe();
     sendTo(ws, {
       type: "hello",
       sessionId: session.id,
@@ -3763,6 +3797,7 @@ export async function startWebServer(
       agent: activeAgent,
       agents: agentList(),
       readOnly: controller !== ws,
+      ...(controller === ws ? { writeToken } : {}),
       nativePicker: !isAndroid(),
       history: visibleHistory(),
       context: options.runtime.getContextUsage(),
@@ -3817,8 +3852,13 @@ export async function startWebServer(
       clients.delete(ws);
       if (controller === ws) {
         controller = [...clients][0] ?? null;
+        rotateWriteToken();
         for (const client of clients) {
-          sendTo(client, { type: "control", readOnly: controller !== client });
+          sendTo(client, {
+            type: "control",
+            readOnly: controller !== client,
+            ...(controller === client ? { writeToken } : {}),
+          });
         }
         // The new controller must be able to answer a request that was still
         // pending when control moved.

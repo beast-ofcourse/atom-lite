@@ -110,13 +110,13 @@ function createFixture(baseUrl: string, urlPath = "/remote.md"): FlowFixture {
   writeFileSync(
     fixture.userConfigPath,
     JSON.stringify({
-      instructions: ["~/team-rules.md", "docs/guidelines/*.md"],
+      instructions: ["~/team-rules.md", "docs/guidelines/*.md", fixture.url],
     }),
   );
   writeFileSync(
     join(workspace, ".atom-lite", "config.json"),
     JSON.stringify({
-      instructions: ["docs/team.md", "*.md", fixture.url],
+      instructions: ["docs/team.md", "*.md"],
     }),
   );
   return fixture;
@@ -297,9 +297,9 @@ test("configured instruction sources flow from config and URL fetch into the fir
       assert.deepEqual(config.instructions, [
         "~/team-rules.md",
         "docs/guidelines/*.md",
+        fixture.url,
         "docs/team.md",
         "*.md",
-        fixture.url,
       ]);
       const urlContent = await fetchFixtureUrls(
         fixture,

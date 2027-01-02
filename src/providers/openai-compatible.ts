@@ -525,6 +525,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     try {
       res = await fetch(url, init);
     } catch (err) {
+      if (init.signal?.aborted) throw new Error("USER_CANCELLED");
       throw providerConnectionError(err);
     }
     if (res.ok) return res;
@@ -673,7 +674,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         });
         return res;
       } catch (err) {
-        if (request.signal?.aborted) throw err;
+        if (request.signal?.aborted) throw new Error("USER_CANCELLED");
         throw providerConnectionError(err, { timeout: timedOut });
       } finally {
         clearTimeout(timer);

@@ -283,6 +283,8 @@ export type ServerMessage =
       agent: string | null;
       agents: WebAgent[];
       readOnly: boolean;
+      /** Per-controller capability required for workspace file writes. */
+      writeToken?: string;
       /** False on Android/Termux, where the native OS folder picker is unusable. */
       nativePicker: boolean;
       history: SessionEvent[];
@@ -402,7 +404,7 @@ export type ServerMessage =
   | { type: "mcp"; servers: WebMcpServer[] }
   | ({ type: "tools" } & WebToolSnapshot)
   | { type: "directory"; listing: DirectoryListing }
-  | { type: "control"; readOnly: boolean }
+  | { type: "control"; readOnly: boolean; writeToken?: string }
   | { type: "terminal_started"; id: string }
   | {
       type: "terminal_attached";

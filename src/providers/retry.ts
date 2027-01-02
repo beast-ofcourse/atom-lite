@@ -227,6 +227,14 @@ export async function withProviderRetry<T>(
     try {
       return await operation();
     } catch (raw) {
+      if (
+        options.signal?.aborted ||
+        (raw instanceof Error &&
+          (raw.message === "USER_CANCELLED" ||
+            raw.message.startsWith("USER_CANCELLED")))
+      ) {
+        throw raw;
+      }
       const error = toProviderError(raw);
       const decision = policy.decide(error, { allowRetry: true });
       if (!decision.retry) throw raw;
@@ -298,7 +306,7 @@ export async function nextStreamChunk(
   signal?: AbortSignal,
 ): Promise<StreamChunkResult> {
   if (signal?.aborted) {
-    throw signal.reason ?? new Error("USER_CANCELLED");
+    throw new Error("USER_CANCELLED");
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
@@ -322,7 +330,7 @@ export async function nextStreamChunk(
     onAbort = () => {
       cleanup();
       reader.cancel?.().catch(() => {});
-      reject(signal?.reason ?? new Error("USER_CANCELLED"));
+      reject(new Error("USER_CANCELLED"));
     };
     if (signal) signal.addEventListener("abort", onAbort, { once: true });
     readPromise.then(
@@ -332,7 +340,7 @@ export async function nextStreamChunk(
       },
       (err) => {
         cleanup();
-        reject(err);
+        reject(signal?.aborted ? new Error("USER_CANCELLED") : err);
       },
     );
   });

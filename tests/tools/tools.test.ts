@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   writeFileSync,
   readFileSync,
+  statSync,
   symlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,6 +35,68 @@ test("read returns numbered lines", async () => {
     ctx(dir),
   );
   assert.match(r.content, /1: line1/);
+});
+
+test("write and edit preserve an existing file mode and keep the default for new files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ws-mode-"));
+  const secret = join(dir, "secret.txt");
+  writeFileSync(secret, "token\n");
+  chmodSync(secret, 0o600);
+  const written = await writeTool.execute(
+    {
+      id: "1",
+      name: "write",
+      arguments: { path: "secret.txt", content: "updated\n" },
+    },
+    ctx(dir),
+  );
+  assert.ok(!written.isError, written.content);
+  assert.equal(statSync(secret).mode & 0o777, 0o600);
+
+  const edited = await editTool.execute(
+    {
+      id: "2",
+      name: "edit",
+      arguments: {
+        path: "secret.txt",
+        old_string: "updated",
+        new_string: "rotated",
+      },
+    },
+    ctx(dir),
+  );
+  assert.ok(!edited.isError, edited.content);
+  assert.equal(statSync(secret).mode & 0o777, 0o600);
+
+  const script = join(dir, "run.sh");
+  writeFileSync(script, "#!/bin/sh\necho hi\n");
+  chmodSync(script, 0o755);
+  const scriptEdit = await editTool.execute(
+    {
+      id: "3",
+      name: "edit",
+      arguments: {
+        path: "run.sh",
+        old_string: "hi",
+        new_string: "bye",
+      },
+    },
+    ctx(dir),
+  );
+  assert.ok(!scriptEdit.isError, scriptEdit.content);
+  assert.equal(statSync(script).mode & 0o777, 0o755);
+
+  const fresh = join(dir, "fresh.txt");
+  const created = await writeTool.execute(
+    {
+      id: "4",
+      name: "write",
+      arguments: { path: "fresh.txt", content: "new\n" },
+    },
+    ctx(dir),
+  );
+  assert.ok(!created.isError, created.content);
+  assert.equal(statSync(fresh).mode & 0o777, 0o666 & ~process.umask());
 });
 
 test("write creates and replaces a file without a hash", async () => {

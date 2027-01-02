@@ -1,6 +1,7 @@
-import { readFile, writeFile, rename, unlink } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isWithinWorkspace } from "../security/paths.js";
+import { replaceFileAtomically } from "./atomic-write.js";
 import { emitDiff, renderDiff, renderRegionDiff } from "./diff.js";
 import {
   createReplacementContext,
@@ -268,14 +269,7 @@ export const editTool: Tool = {
     }
     newText += text.slice(cursor);
     const newBuf = Buffer.from(newText, "utf8");
-    const tmp = full + ".tmp-" + process.pid;
-    await writeFile(tmp, newBuf);
-    try {
-      await rename(tmp, full);
-    } catch (err) {
-      await unlink(tmp).catch(() => {});
-      throw err;
-    }
+    await replaceFileAtomically(full, newBuf);
     const formatted = await formatCommittedFile(full, {
       workspace: ctx.workspace,
       config: ctx.formatter ?? false,

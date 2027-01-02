@@ -34,6 +34,7 @@ import {
   isSafeExtensionId,
   type InstalledExtension,
 } from "../config/schema.js";
+import { sanitizeInstalledDeclarations } from "../config/load.js";
 import { isObject } from "../config/object.js";
 import { readUserConfig, updateUserConfig } from "../config/write.js";
 import { describeScopes, parseScopeManifest } from "./manifest.js";
@@ -114,14 +115,26 @@ function declarationConfigPath(scope: InstallScope): string {
     : join(process.cwd(), ".atom-lite", "config.json");
 }
 
-export function readDeclarations(): InstalledExtension[] {
+export function readDeclarations(
+  warn: (message: string) => void = (message) => {
+    try {
+      process.stderr.write(`atom-lite: ${message}\n`);
+    } catch {
+      // Diagnostics must never break startup.
+    }
+  },
+): InstalledExtension[] {
   const out: InstalledExtension[] = [];
   for (const scope of ["user", "project"] as const) {
     const extensions = readUserConfig(declarationConfigPath(scope)).extensions;
     if (!isObject(extensions) || !isObject(extensions.installed)) continue;
-    for (const value of Object.values(extensions.installed)) {
-      const parsed = InstalledExtensionSchema.safeParse(value);
-      if (parsed.success) out.push(parsed.data);
+    const sanitized = sanitizeInstalledDeclarations(
+      extensions.installed,
+      scope,
+      warn,
+    );
+    for (const value of Object.values(sanitized)) {
+      out.push(value as InstalledExtension);
     }
   }
   return out;

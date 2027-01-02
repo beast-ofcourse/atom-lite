@@ -1,4 +1,11 @@
-import { readFileSync, existsSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 import {
   isSessionHeader,
   sessionRoleOf,
@@ -107,6 +114,130 @@ function parseEventLine(line: string): SessionEvent | undefined {
     // invalid line
   }
   return undefined;
+}
+
+export const SESSION_META_HEAD_BYTES = 64 * 1024;
+export const SESSION_META_TAIL_BYTES = 64 * 1024;
+
+function readRange(
+  fd: number,
+  offset: number,
+  length: number,
+): Buffer | undefined {
+  if (length <= 0) return Buffer.alloc(0);
+  const buffer = Buffer.allocUnsafe(length);
+  let total = 0;
+  while (total < length) {
+    const n = readSync(fd, buffer, total, length - total, offset + total);
+    if (n <= 0) break;
+    total += n;
+  }
+  return buffer.subarray(0, total);
+}
+
+/** Events from the start of a log, bounded to the first `maxBytes`. */
+export function readLogHeadEvents(
+  filePath: string,
+  maxBytes: number = SESSION_META_HEAD_BYTES,
+): SessionEvent[] {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return [];
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const data = readRange(fd, 0, Math.min(size, maxBytes));
+    return data && data.length > 0 ? parseEventsBuffer(data) : [];
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Newest parseable event in the bounded tail of a log. */
+export function readLogTailEvent(
+  filePath: string,
+  maxBytes: number = SESSION_META_TAIL_BYTES,
+): SessionEvent | undefined {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const length = Math.min(size, maxBytes);
+    const data = readRange(fd, size - length, length);
+    return data && data.length > 0 ? lastValidEvent(data) : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Newest event matching `predicate`, scanning the log backwards in bounded
+ * chunks. Only complete lines are JSON-parsed, newest first.
+ */
+export function findLastLogEvent(
+  filePath: string,
+  predicate: (event: SessionEvent) => boolean,
+  chunkBytes: number = SESSION_META_TAIL_BYTES,
+): SessionEvent | undefined {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const size = fstatSync(fd).size;
+    let cursor = size;
+    let partial: Buffer = Buffer.alloc(0);
+    while (cursor > 0) {
+      const length = Math.min(chunkBytes, cursor);
+      const start = cursor - length;
+      const chunk = readRange(fd, start, length);
+      if (!chunk || chunk.length === 0) break;
+      const data = partial.length > 0 ? Buffer.concat([chunk, partial]) : chunk;
+      let regionStart = 0;
+      let nextPartial: Buffer = Buffer.alloc(0);
+      if (start > 0) {
+        const newline = data.indexOf(NEWLINE);
+        if (newline === -1) {
+          partial = data;
+          cursor = start;
+          continue;
+        }
+        nextPartial = data.subarray(0, newline + 1);
+        regionStart = newline + 1;
+      } else {
+        nextPartial = Buffer.alloc(0);
+      }
+      let lineEnd = data.length;
+      for (let i = data.length - 1; i >= regionStart; i--) {
+        if (data[i] !== NEWLINE) continue;
+        const line = data.subarray(i + 1, lineEnd).toString("utf8");
+        lineEnd = i;
+        if (!line.trim()) continue;
+        const event = parseEventLine(line);
+        if (event && predicate(event)) return event;
+      }
+      if (lineEnd > regionStart) {
+        const line = data.subarray(regionStart, lineEnd).toString("utf8");
+        if (line.trim()) {
+          const event = parseEventLine(line);
+          if (event && predicate(event)) return event;
+        }
+      }
+      partial = nextPartial;
+      cursor = start;
+    }
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /**

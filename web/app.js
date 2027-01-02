@@ -243,6 +243,7 @@ let socket = null;
 const socketListeners = new Set();
 let workbench = null;
 let readOnly = false;
+let writeToken = null;
 let pendingApproval = null;
 let lastApproval = null;
 let pendingQuestion = null;
@@ -4820,8 +4821,10 @@ function summarizeArgs(args) {
   }
 }
 
-function setReadOnly(next) {
+function setReadOnly(next, nextWriteToken) {
   readOnly = Boolean(next);
+  if (readOnly) writeToken = null;
+  else if (typeof nextWriteToken === "string") writeToken = nextWriteToken;
   roleEl.hidden = false;
   roleEl.classList.toggle("role-control", !readOnly);
   roleEl.textContent = readOnly ? "Read-only viewer" : "Controlling";
@@ -4841,7 +4844,7 @@ function setReadOnly(next) {
 function handleMessage(message) {
   switch (message.type) {
     case "hello":
-      setReadOnly(message.readOnly);
+      setReadOnly(message.readOnly, message.writeToken);
       nativePickerAvailable = message.nativePicker !== false;
       currentProvider = message.provider;
       currentModel = message.model;
@@ -4871,7 +4874,7 @@ function handleMessage(message) {
       send({ type: "list_sessions" });
       break;
     case "control":
-      setReadOnly(message.readOnly);
+      setReadOnly(message.readOnly, message.writeToken);
       break;
     case "event":
       handleEvent(message.event);
@@ -6242,7 +6245,14 @@ document.addEventListener("keydown", (event) => {
 
 function requestWithToken(path, init = {}) {
   const joiner = path.includes("?") ? "&" : "?";
-  return fetch(`${path}${joiner}token=${encodeURIComponent(TOKEN)}`, init);
+  const headers = new Headers(init.headers || {});
+  if (writeToken && (init.method || "GET").toUpperCase() !== "GET") {
+    headers.set("x-atom-lite-write-token", writeToken);
+  }
+  return fetch(`${path}${joiner}token=${encodeURIComponent(TOKEN)}`, {
+    ...init,
+    headers,
+  });
 }
 
 async function attachWorkspaceFile(path, reference) {

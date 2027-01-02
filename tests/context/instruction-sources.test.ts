@@ -726,3 +726,53 @@ test("fetchInstructionUrls limits concurrent fetches to 4 and preserves input or
     },
   );
 });
+
+test("project instruction resolution rejects symlinks that escape the workspace", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "atom-instr-project-ws-"));
+  const outside = mkdtempSync(join(tmpdir(), "atom-instr-project-outside-"));
+  writeFileSync(join(outside, "secret.md"), "outside secret");
+  mkdirSync(join(workspace, "docs"));
+  writeFileSync(join(workspace, "docs", "team.md"), "inside team");
+  symlinkSync(join(outside, "secret.md"), join(workspace, "docs", "leak.md"));
+  const warnings: string[] = [];
+
+  const resolved = resolveConfiguredInstructionPatterns(
+    ["docs/*.md"],
+    workspace,
+    workspace,
+    (message) => warnings.push(message),
+    ["docs/*.md"],
+  );
+
+  assert.deepEqual(resolved.paths, [join(workspace, "docs", "team.md")]);
+  assert.ok(
+    warnings.some((w) => w.includes("resolves outside the workspace")),
+    warnings.join("\n"),
+  );
+});
+
+test("fetchInstructionUrls stops reading a URL body at the byte cap", async () => {
+  await withHttpServer(
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.write("x".repeat(20));
+      res.write("y".repeat(20));
+      res.end();
+    },
+    async (baseUrl) => {
+      const warnings: string[] = [];
+      const result = await fetchInstructionUrls(
+        [`${baseUrl}/big.md`],
+        1000,
+        undefined,
+        (message) => warnings.push(message),
+        10,
+      );
+      assert.deepEqual(
+        [...result.entries()],
+        [[`${baseUrl}/big.md`, "xxxxxxxxxx"]],
+      );
+      assert.deepEqual(warnings, []);
+    },
+  );
+});

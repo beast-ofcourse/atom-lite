@@ -43,6 +43,7 @@ export class LspClient {
       cwd: root,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    this.proc.stdin?.on("error", (err: Error) => this.handleProcessExit(err));
     this.proc.stdout?.on("data", (chunk: Buffer) => this.onData(chunk));
     this.proc.stderr?.resume();
     this.proc.on("error", (err: Error) => this.handleProcessExit(err));
@@ -83,13 +84,18 @@ export class LspClient {
   private writeMessage(message: unknown): void {
     if (this.exited) return;
     const stdin = this.proc.stdin;
-    if (!stdin || stdin.destroyed || !stdin.writable) return;
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) {
+      this.handleProcessExit(new Error("LSP process stdin is not available"));
+      return;
+    }
     try {
       const json = JSON.stringify(message);
       const header = `Content-Length: ${Buffer.byteLength(json, "utf8")}\r\n\r\n`;
       stdin.write(header + json, "utf8");
-    } catch {
-      // Best effort; request will time out if write failed.
+    } catch (err) {
+      this.handleProcessExit(
+        err instanceof Error ? err : new Error(String(err)),
+      );
     }
   }
 

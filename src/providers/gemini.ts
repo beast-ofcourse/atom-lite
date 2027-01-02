@@ -371,6 +371,7 @@ export class GeminiAdapter implements ProviderAdapter {
         signal,
       });
     } catch (err) {
+      if (signal?.aborted) throw new Error("USER_CANCELLED");
       throw providerConnectionError(err);
     }
     if (res.ok) return res;

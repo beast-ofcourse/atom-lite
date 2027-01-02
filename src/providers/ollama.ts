@@ -414,6 +414,7 @@ export class OllamaAdapter implements ProviderAdapter {
         signal: request.signal,
       });
     } catch (err) {
+      if (request.signal?.aborted) throw new Error("USER_CANCELLED");
       throw providerConnectionError(err);
     }
     if (res.ok) return res;

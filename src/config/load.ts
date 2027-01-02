@@ -1,5 +1,5 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { mergeFormatterConfig } from "./formatter-merge.js";
 import {
   ConfigSchema,
@@ -14,6 +14,28 @@ import { defaultUserConfigPath } from "./paths.js";
 import { isObject } from "./object.js";
 
 type Warning = (message: string) => void;
+
+const PROJECT_INSTRUCTION_PATTERNS = Symbol(
+  "atom-lite.projectInstructionPatterns",
+);
+
+export function projectInstructionPatterns(config: Config): readonly string[] {
+  const patterns = (config as unknown as Record<symbol, unknown>)[
+    PROJECT_INSTRUCTION_PATTERNS
+  ];
+  return Array.isArray(patterns) ? (patterns as string[]) : [];
+}
+
+function withProjectInstructionPatterns(
+  config: Config,
+  patterns: readonly string[],
+): Config {
+  Object.defineProperty(config, PROJECT_INSTRUCTION_PATTERNS, {
+    value: [...patterns],
+    enumerable: false,
+  });
+  return config;
+}
 
 export interface LoadConfigOptions {
   userConfigPath?: string;
@@ -240,6 +262,42 @@ function readInstructions(
   return [];
 }
 
+export function isProjectInstructionPatternAllowed(
+  pattern: string,
+  projectRoot: string,
+): boolean {
+  if (
+    pattern.startsWith("http://") ||
+    pattern.startsWith("https://") ||
+    pattern.startsWith("~") ||
+    isAbsolute(pattern)
+  ) {
+    return false;
+  }
+  const root = resolve(projectRoot);
+  const target = resolve(root, pattern);
+  const rel = relative(root, target);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+function filterProjectInstructions(
+  patterns: readonly string[],
+  projectRoot: string,
+  warn: Warning,
+): string[] {
+  const out: string[] = [];
+  for (const pattern of patterns) {
+    if (!isProjectInstructionPatternAllowed(pattern, projectRoot)) {
+      warn(
+        `ignoring project instruction "${pattern}"; project instructions must be workspace-relative paths or globs`,
+      );
+      continue;
+    }
+    out.push(pattern);
+  }
+  return out;
+}
+
 function sanitizeProviders(
   raw: unknown,
   warn: Warning,
@@ -261,6 +319,29 @@ function installedRecord(value: unknown): Record<string, unknown> {
   return isObject(value) ? { ...value } : {};
 }
 
+export function sanitizeInstalledDeclarations(
+  value: unknown,
+  origin: "user" | "project" | undefined,
+  warn: Warning = defaultWarning,
+): Record<string, unknown> {
+  const installed: Record<string, unknown> = {};
+  for (const [id, declaration] of Object.entries(installedRecord(value))) {
+    const parsed = InstalledExtensionSchema.safeParse(declaration);
+    if (!parsed.success) {
+      warn(`installed extension "${id}": invalid declaration; ignored`);
+      continue;
+    }
+    if (origin && parsed.data.scope !== origin) {
+      warn(
+        `ignoring ${origin} extension declaration "${id}" with scope "${parsed.data.scope}"; scope must match its config file`,
+      );
+      continue;
+    }
+    installed[id] = parsed.data;
+  }
+  return installed;
+}
+
 function sanitizeExtensions(
   raw: Record<string, unknown>,
   warn: Warning,
@@ -274,18 +355,10 @@ function sanitizeExtensions(
       return false;
     });
   };
-  const installed: Record<string, unknown> = {};
-  for (const [id, declaration] of Object.entries(
-    installedRecord(raw.installed),
-  )) {
-    const parsed = InstalledExtensionSchema.safeParse(declaration);
-    if (parsed.success) installed[id] = parsed.data;
-    else warn(`installed extension "${id}": invalid declaration; ignored`);
-  }
   return {
     trustedProjects: stringArray("trustedProjects"),
     deniedProjects: stringArray("deniedProjects"),
-    installed,
+    installed: sanitizeInstalledDeclarations(raw.installed, undefined, warn),
   };
 }
 
@@ -445,7 +518,23 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   }
 
   const userInstructions = readInstructions(userRaw, userPath, warn);
-  const projectInstructions = readInstructions(projectRaw, projectPath, warn);
+  const projectInstructions = filterProjectInstructions(
+    readInstructions(projectRaw, projectPath, warn),
+    projectPathResolved,
+    warn,
+  );
+
+  const projectSessionsRaw = isObject(projectRaw.sessions)
+    ? { ...projectRaw.sessions }
+    : {};
+  for (const key of ["enabled", "retentionDays"] as const) {
+    if (projectSessionsRaw[key] !== undefined) {
+      warn(
+        `ignoring sessions.${key} from project config; session persistence settings are user-config only`,
+      );
+      delete projectSessionsRaw[key];
+    }
+  }
 
   // Precedence (low -> high): defaults, user, project (allowed non-secret),
   // env, overrides. Security-critical user settings (approvalMode) are not
@@ -493,8 +582,8 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
     },
     sessions: {
       ...DEFAULT_CONFIG.sessions,
-      ...((userRaw.sessions as object) ?? {}),
-      ...((projectRaw.sessions as object) ?? {}),
+      ...(isObject(userRaw.sessions) ? userRaw.sessions : {}),
+      ...projectSessionsRaw,
     },
     // Telemetry settings are user-owned: a repository must not enable
     // tracking for its visitors or redirect install ids to its own server.
@@ -538,13 +627,17 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
           userRaw.extensions as Record<string, unknown> | undefined
         )?.deniedProjects,
         installed: {
-          ...installedRecord(
+          ...sanitizeInstalledDeclarations(
             (projectRaw.extensions as Record<string, unknown> | undefined)
               ?.installed,
+            "project",
+            warn,
           ),
-          ...installedRecord(
+          ...sanitizeInstalledDeclarations(
             (userRaw.extensions as Record<string, unknown> | undefined)
               ?.installed,
+            "user",
+            warn,
           ),
         },
       },
@@ -623,11 +716,15 @@ export function loadConfig(options: LoadConfigOptions = {}): Config {
   };
   candidate.mcpServers = normalizeMcpDisable(candidate.mcpServers);
   const parsed = ConfigSchema.safeParse(candidate);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    return withProjectInstructionPatterns(parsed.data, projectInstructions);
+  }
 
   const recovered = ConfigSchema.safeParse(recoverConfig(candidate, warn));
-  if (recovered.success) return recovered.data;
+  if (recovered.success) {
+    return withProjectInstructionPatterns(recovered.data, projectInstructions);
+  }
 
   warn("config recovery failed; using built-in defaults");
-  return ConfigSchema.parse(DEFAULT_CONFIG);
+  return withProjectInstructionPatterns(ConfigSchema.parse(DEFAULT_CONFIG), []);
 }
