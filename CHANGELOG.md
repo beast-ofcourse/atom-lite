@@ -6,6 +6,71 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Every release increments the patch number, regardless of change size: `0.18.0`
 becomes `0.18.1`. Explicitly requested minor versions are the exception.
 
+## v1.1.8 — 2027-01-03
+
+### Added
+
+- `daemon`: per-user background service (`atom-lite service start`, alias `atom-lite daemon`) that hosts sessions, workspaces, tools, MCP servers, LSP clients, and optional persistent terminals over HTTP JSON and Server-Sent Events. It listens on `127.0.0.1:7317` by default, publishes an owner-only `<state>/service.json` registration, keeps settings in `<config>/service.json`, and supports `start`, `stop`, `restart`, `status`, `health`, `sessions`, `logs`, `get`, `set`, `unset`, and `pair`.
+- `daemon`: multi-session and multi-workspace hosting with up to 32 concurrent sessions, idle-session sweeping, per-session `.jsonl.lock` ownership, shared daemon-wide MCP servers, usage ledger, and telemetry, plus per-workspace config, persona, skill, and LSP caches.
+- `daemon`: turn journal for crash safety that records an in-flight persisted turn and resumes it automatically after a daemon restart or crash (up to 10 attempts).
+- `daemon`: companion `pty-daemon` for persistent browser workbench terminals, with single-use handoff tickets so running shells and replay buffers survive `atom-lite service restart` and CLI version upgrades.
+- `daemon`: authentication and access control for every `/api/*` route and workbench asset through Basic, Bearer, query token, header, or cookie credentials; single-use 5-minute pairing links (`atom-lite service pair`) that mint 30-day `HttpOnly` session cookies; strict `Host`/`Origin` checks; CORS allowlists; and an optional end-to-end encrypted remote tunnel via `service pair --remote`.
+- `cli`: `atom-lite serve [port]` foreground server with `--hostname`, `--cors`, `--service`, `--stdio`, `--share`, `--no-qr`, `--no-browser`, `--workspace`, and `--theme`; `--serve` remains a legacy alias. Runs gain `--standalone`, `--server URL`, `ATOM_LITE_STANDALONE`, and `ATOM_LITE_PASSWORD`.
+- `cli`: interactive TUI is daemon-first; headless and one-shot runs reuse a compatible daemon or spawn an ephemeral `serve --stdio` server. Closing the terminal no longer terminates background sessions or persistent workbench shells.
+- `web`: browser UI migrated to daemon HTTP JSON and SSE transport (`web/transport.js`); connected browser tabs, TUI windows, and SDK clients are equal peers that can prompt, steer, answer approvals and questions, switch models and modes, and open terminals. Workbench file routes are scoped with `?workspace=`.
+- `client`: daemon client SDK with `AtomLiteClient`, SSE parsing, server resolution, `RemoteSession` and `RemoteRuntime`, a daemon-backed headless runner, and a TUI daemon bridge.
+- `goal`: redesigned goal flow with a 6-phase FSM (`draft`, `active`, `verifying`, `paused`, `needs_attention`, `complete`), structured criteria with stable IDs and live status, completed-goal history and archival, legacy state migration, and pause/resume race protection that discards stale verdicts.
+- `goal`: unified `/goal` parser across TUI, Web, daemon, and headless CLI with direct `/goal <statement>`, inline `--criteria`, `--check`, `--constraints`, `--draft`, and `draft`, `start`, `new`, `edit`, `verify`, `history`, `add-criterion`, `rm-criterion`, `pause`, `resume`, `complete`, `clear`, and `status` subcommands; TUI and Web include interactive goal composers.
+- `goal`: Tier-1 deterministic command checks through per-criterion `[cmd: ...]` or `--check`, with async execution, timeout and process-group abort cleanup, live statuses, fast-fail feedback, and deterministic completion when every criterion is a passing check.
+- `goal`: Tier-2 independent CodeMode reviewer with a strict read-only git/bash allowlist, structured `submit_verdict` tool, async HEAD-aware work fingerprints, prior-round findings, bounded review rounds, and typed `goal_feedback` context markers. Configure budgets with `goal.maxReviewRounds` (default `2`), `goal.maxCheckFixRounds` (default `3`), `goal.reviewerTimeoutSec` (default `300`), and `goal.reviewerAllowWeb` (default `false`).
+- `cli`: headless `--goal` runs with `--criteria`, `--check`, and `--constraints`; they exit `0` when the goal is complete and `2` when verification leaves it unverified or `needs_attention`, and `--json` includes the final goal object.
+- `tui`, `web`: goal panels show phase, live per-criterion badges, open findings with `file:line`, constraints, review provenance, history count, inline editors, and Start, Verify, Pause/Resume, Complete, and Clear actions.
+- `cli`: clicking a user message in the TUI opens a popover to undo to before that message (restoring files), undo without reverting files, or fork a new session from there. Restored messages support fork only, and multi-turn undo/redo stacks stay consistent.
+- `cli`: `/subagents` opens a searchable picker of running and recently finished workers; Enter opens the live full-screen transcript and Escape returns to the picker.
+- `agents`: bundled `general` and `explore` subagent personas alongside `worker`.
+- `web`: the composer now has a circular context gauge with a popover showing the real context breakdown and cumulative usage; the sidebar context panel, `@` and `/` buttons, and composer focus outline were removed.
+- `web`: the context popover includes a Compact context action; compaction accepts an optional focus, locks conflicting mutations while running, survives reconnects, and reports explicit failures.
+- `web`: main-pane live subagent thread view with a worker strip, running-worker filtering, task-card navigation, session-scoped rosters and transcripts, stale-response protection, and DOM-preserving updates that keep focus and expansion state.
+- `agent`: core loop overhauled into an event-driven finite-state-machine architecture with `AgentEventBus`, `AsyncEventChannel`, `TurnStateMachine` (12 phases), `TurnSingleFlightGuard`, `TurnCommandInbox`, `StopGateTracker`, `LoopGuard` (exact repeats and period-2/3 oscillating doom loops), modular model executor, tool catalog, tool pipeline, session sync, and goal gate. New public APIs include `streamAgentTurn()`, `subscribe()`, `on()`, `once()`, `steer()`, `getTurnState()`, `isTurnActive()`, and `dispose()`, plus new turn, step, phase, execution-progress, steering, and loop-guard events.
+- `agent`: failed model calls persist `model_error` events with provider, model, request id, and reason; replayed prompts carry a `retry_of` marker; the stop gate also fires after repeated tool failures; bash result metadata names the shell that ran the command; `websearch` surfaces challenge pages and consecutive empty results as errors with a short circuit breaker.
+- `docs`: added `docs/daemon.md` and updated CLI, Web, config, goals, agents, tools, troubleshooting, README, and the docs index for the daemon, redesigned goals, subagent picker, and Web composer.
+- `evals`: the Terminal-Bench runner accepts explicit task lists and saves agent sessions; added the 25-task run results document.
+
+### Changed
+
+- `cli`: the interactive TUI runs on the managed background daemon by default; `--standalone` or `ATOM_LITE_STANDALONE=1` forces an isolated ephemeral server, and `--server URL` attaches to an existing local or remote daemon.
+- `cli`: `/subagents` replaced the side panel with a picker; `ctrl+g` and `keybindings.toggleSubagentPanel` were removed (`toggleSubagentPanel` is ignored with a warning).
+- `web`: the single-controller and read-only-viewer tab model was replaced by equal-peer tabs over the shared daemon session.
+- `config`: loaded Code Mode defaults now match the documented values: `runtime.codeMode.timeoutMs` is `120000` ms and `runtime.codeMode.maxToolCalls` is `500`.
+- `config`: project config entries for `instructions` must be workspace-relative paths or globs that resolve inside the workspace; `extensions.installed` entries in project config must declare `scope: "project"`; `sessions.enabled`, `sessions.retentionDays`, and legacy `modelThinkingLevels` are user config only.
+- `tests`: added the `test:budgets` script, temp-workspace cleanup, a 180-second test timeout, and split the monolithic Web protocol suite into topical files.
+
+### Fixed
+
+- `runtime`: failed cached-prefix compaction keeps instructions and does not duplicate history; skill messages survive compaction; budget truncation accounts for tool-definition tokens; background summaries no longer race inline compaction at the hard limit.
+- `runtime`: `Snapshot.restoreToTree` protects `.git` and nested repositories; subdirectory snapshots share the parent Git object store; subagent worktree patches land in the correct subdirectory; plan mode blocks `task followup`; adopted background jobs wait for stdio close and keep per-job timeouts and rounds across restarts; `LockManager` canonical cache is bounded.
+- `agent`: restoring a session with no usage clears stale context occupancy; compaction failures report the actual model and strategy; disabled MCP tools are no longer advertised in prompt metadata or instructions; small tool-output byte caps respect UTF-8 boundaries; the instruction baseline no longer reuses persisted event metadata.
+- `tools`: `edit` and `write` replace files atomically; workspace containment accepts names beginning with `..` without treating them as parent escapes; package read access is limited to shipped `docs/` and `examples/`; `bash`, `webfetch`, `websearch`, Code Mode, and provider requests honor already-aborted turn signals; LSP tools reject paths and symlinks outside the workspace.
+- `providers`: live retry policy enforces the 5-second 429 floor up to 60 seconds, caps `ETIMEDOUT` transport retries at three, ignores past HTTP-date `Retry-After` values, honors per-request model selection in Anthropic and Gemini adapters, parses plain-JSON Anthropic stream responses, and avoids sending requests for pre-aborted signals or after user cancellation.
+- `mcp`: chained cross-origin redirects no longer restore credentials; multi-line SSE `data:` events parse correctly; the notification GET stream sends the negotiated protocol version; connect failures retain captured stderr; elicitation survives expired-session reconnects; `initialize` advertises only configured capabilities.
+- `extensions`: tool arguments no longer treat `Object.prototype` names as supplied; extension factories are bounded by `handlerTimeoutMs`; Lua `extension_unload` handlers run before engine disposal; offline Git updates skip cleanly; colliding extension ids stay unique; `ExtensionStore.get()` only returns own keys; caret ranges follow semver for `0.x` versions; the test harness no longer reads or mutates real user config; project config cannot install or load user-scope extensions.
+- `sessions`: Markdown export uses real newlines; JSON export stays parseable after secret redaction; same-name attachments saved in the same millisecond no longer overwrite each other; session titles ignore empty or image-only messages; search includes extension custom messages; appending at a non-current parent preserves the active projection; truncating a foreign-header session keeps its leading header.
+- `cli`: a refused 11th `/attach` no longer blocks later sends; `/cd` clears pending attachments and refreshes `@` completion for the new workspace; clipboard import reports empty files correctly; mouse-wheel scrolling works in the subagent transcript view.
+- `web`: disallowed `Host` values and cross-port `Origin` cookies are rejected; file writes require a matching revision and the controlling write capability; workspace-scoped file routes reject escaping paths and symlinks; images above the 20 MiB workspace file cap return `413`; pending approvals fail safe only when no client remains connected.
+- `security`: project config can no longer inject absolute, URL, home-directory, or escaping instruction paths, disable session persistence, set legacy model thinking levels, or declare user-scope extensions; package read exceptions are limited to shipped docs and examples.
+- `dependencies`: upgraded `htmlparser2` to `^12.0.0` and `ws` to `8.23.4` to resolve high-severity audit advisories.
+
+### Performance
+
+- `daemon`: SSE streams disable Nagle coalescing (`TCP_NODELAY`), idle sessions are swept and released, and goal fingerprinting hashes Git state asynchronously without blocking the daemon event loop.
+- `runtime`: context-detail totals reuse cached layout totals without prefix hashing; streamed TUI diffs yield one tick after SSE tool-diff frames so incremental output paints promptly.
+- `tests`: the speed-budget reporter, shared temp cleanup, split Web protocol suites, and hardened timing-sensitive fixtures reduce full-suite time and flakiness.
+
+### Breaking
+
+- `cli`: removed `keybindings.toggleSubagentPanel` and the `ctrl+g` subagent side panel; use `/subagents` to open the searchable picker.
+- `web`: removed the single-controller/read-only-viewer tab model; all authenticated browser tabs now share control of the live daemon session.
+
 ## v1.1.7 — 2026-12-29
 
 ### Added
